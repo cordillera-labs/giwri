@@ -210,6 +210,7 @@ mod materialization_cache;
 mod process_environment;
 mod projection;
 mod publish;
+mod publish_mutation;
 mod record_encoding;
 mod runtime_realization;
 mod runtime_resolution;
@@ -312,8 +313,8 @@ pub use capture::{
     CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture, capture_within,
 };
 pub use capture_walk::{
-    Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_root,
-    preserve_subtree,
+    Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_anchored,
+    preserve_root, preserve_subtree,
 };
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
@@ -348,10 +349,11 @@ pub use process_environment::{
     InvocationEnvironmentSelection, secret_path_variable,
 };
 pub use publish::{
-    Collision, DestinationEvidence, PublicationMode, PublishAttempt, PublishAttemptOutcome,
-    PublishFailure, PublishOutcome, Refusal, publish_safe, publish_safe_file,
-    safe_publish_disposition,
+    Collision, DestinationEvidence, Displacement, PublicationMode, PublishAttempt,
+    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_force, publish_merge,
+    publish_safe, publish_safe_file, safe_publish_disposition,
 };
+pub use publish_mutation::MergeConflict;
 
 pub use record_encoding::RecordDecodeError;
 

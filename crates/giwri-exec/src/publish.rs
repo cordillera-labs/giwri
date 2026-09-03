@@ -79,6 +79,10 @@
 
 use crate::anchored_walk::{Created, Directory, FileCreation, NodeState};
 use crate::materialization_cache::{CacheError, MaterializationCache};
+use crate::publish_mutation::{
+    Apply, Halted, HostMutations, MergeConflict, Mutations, Projection, Transition,
+    preserve_destination, preserve_projection, projected, refuse_engine_root, residue, three_way,
+};
 use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
 use giwri_core::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
@@ -105,24 +109,49 @@ const PUBLISHED_EXECUTABLE_MODE: u32 = 0o755;
 
 /// The publication mode an attempt was made under.
 ///
-/// The architecture freezes three (§13); this slice implements one. The
-/// enumeration names only what exists, so merge and force arrive as new
-/// variants with their preservation machinery rather than as a spelling this
-/// module already accepts and quietly mishandles.
+/// The architecture freezes exactly these three (§13), and each names a
+/// different answer to one question: what may this attempt do to state that is
+/// already at the destination?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublicationMode {
     /// Create-only. Creates what is absent, refuses every collision, and
     /// overwrites and deletes nothing.
     Safe,
+    /// Three-way reconciliation against an explicit common base. Neither side
+    /// is discarded: a path only one side moved takes that side's state, and a
+    /// path both sides moved differently is a conflict that mutates nothing.
+    Merge,
+    /// Applies the target over conflicting managed state without
+    /// reconciliation. Force bypasses reconciliation; it does not bypass
+    /// preservation, and without an explicit base it deletes nothing at all.
+    Force,
 }
 
 impl PublicationMode {
+    /// Every mode, so a caller enumerating the vocabulary reads it from here.
+    pub const ALL: [Self; 3] = [Self::Safe, Self::Merge, Self::Force];
+
     /// The stable keyword this mode records as.
     #[must_use]
     pub const fn keyword(self) -> &'static str {
         match self {
             Self::Safe => "safe",
+            Self::Merge => "merge",
+            Self::Force => "force",
         }
+    }
+
+    /// The mode one recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(keyword: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.keyword() == keyword)
+    }
+
+    /// Whether this mode may displace state that is already at the
+    /// destination — and therefore whether it owes §15's preservation.
+    #[must_use]
+    pub const fn displaces(self) -> bool {
+        !matches!(self, Self::Safe)
     }
 }
 
@@ -214,6 +243,15 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// The refusal `message` states about `path`.
+    ///
+    /// One constructor for every mode, so a located refusal is spelled once
+    /// however it was reached — a failed creation, a refused rename, a
+    /// rollback that could not restore, or a verification that disagreed.
+    pub(crate) fn at(path: PathBuf, message: String) -> Self {
+        Self { path, message }
+    }
+
     /// The destination path the attempt stopped at.
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -251,7 +289,7 @@ impl fmt::Display for Refusal {
 /// The one translation from a failed creation to a located refusal, so a
 /// stopped attempt reports where it stopped without each call site restating
 /// how to say so.
-trait Refused<T> {
+pub(crate) trait Refused<T> {
     fn refused_at(self, path: &Path) -> Result<T, Refusal>;
 }
 
@@ -260,6 +298,15 @@ impl<T> Refused<T> for io::Result<T> {
         self.map_err(|error| Refusal {
             path: path.to_path_buf(),
             message: error.to_string(),
+        })
+    }
+}
+
+impl Refused<()> for Result<(), FileCreation> {
+    fn refused_at(self, path: &Path) -> Result<(), Refusal> {
+        self.map_err(|refusal| Refusal {
+            path: path.to_path_buf(),
+            message: refusal.error().to_string(),
         })
     }
 }
@@ -291,6 +338,48 @@ pub enum PublishAttemptOutcome {
         /// Every path that was in the way, in inspection order.
         collisions: Vec<Collision>,
     },
+    /// A displacing mode established its whole transition: what it created,
+    /// what it replaced, what it removed, and what abandoned staging residue
+    /// it swept on the way.
+    Applied {
+        /// Every path this attempt brought into existence.
+        created: Vec<PathBuf>,
+        /// Every path whose prior content this attempt replaced. The prior
+        /// content is in the CAS under the attempt's preserved pre-state.
+        replaced: Vec<PathBuf>,
+        /// Every managed path this attempt removed, children before parents.
+        /// Empty unless a base was given: without one there is no recorded
+        /// statement that a path was managed and is now gone (§14).
+        removed: Vec<PathBuf>,
+        /// Abandoned staging residue from an earlier publish here whose
+        /// process did not survive to clear it, removed and reported rather
+        /// than passed over in silence.
+        swept: Vec<PathBuf>,
+    },
+    /// Three-way resolution could not be established from the three operands
+    /// alone. The destination is untouched and every operand is preserved.
+    MergeConflicted {
+        /// Every path the operands disagree about, in path order.
+        conflicts: Vec<MergeConflict>,
+    },
+    /// The apply stopped, and everything it had done was put back. The
+    /// destination holds exactly what the attempt found.
+    Reverted {
+        /// What stopped it.
+        refusal: Refusal,
+    },
+    /// The apply stopped, or established and then failed its own verification,
+    /// and GIWRI cannot establish the destination as either the prior state or
+    /// the intended one.
+    Ambiguous {
+        /// What stopped it, or the verification that disagreed first.
+        refusal: Refusal,
+        /// Everything that could not be established, in the order it was met.
+        unresolved: Vec<Refusal>,
+        /// Every path whose displaced node is still intact under a staging
+        /// name beside it. Nothing removes one.
+        displaced: Vec<PathBuf>,
+    },
     /// Creation was refused after the attempt had begun. Whatever is listed in
     /// `created` is at the destination and stays there.
     Partial {
@@ -312,6 +401,10 @@ impl PublishAttemptOutcome {
             Self::Created { .. } => "created",
             Self::RefusedCollision { .. } => "refused_collision",
             Self::Partial { .. } => "partial",
+            Self::Applied { .. } => "applied",
+            Self::MergeConflicted { .. } => "merge_conflicted",
+            Self::Reverted { .. } => "reverted",
+            Self::Ambiguous { .. } => "ambiguous",
         }
     }
 
@@ -319,8 +412,135 @@ impl PublishAttemptOutcome {
     #[must_use]
     pub fn created(&self) -> &[PathBuf] {
         match self {
-            Self::Created { created } | Self::Partial { created, .. } => created,
-            Self::RefusedCollision { .. } => &[],
+            Self::Created { created }
+            | Self::Partial { created, .. }
+            | Self::Applied { created, .. } => created,
+            Self::RefusedCollision { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. }
+            | Self::Ambiguous { .. } => &[],
+        }
+    }
+
+    /// Every destination path whose prior content this attempt replaced.
+    #[must_use]
+    pub fn replaced(&self) -> &[PathBuf] {
+        match self {
+            Self::Applied { replaced, .. } => replaced,
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::RefusedCollision { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. }
+            | Self::Ambiguous { .. } => &[],
+        }
+    }
+
+    /// Every managed destination path this attempt removed.
+    #[must_use]
+    pub fn removed(&self) -> &[PathBuf] {
+        match self {
+            Self::Applied { removed, .. } => removed,
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::RefusedCollision { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. }
+            | Self::Ambiguous { .. } => &[],
+        }
+    }
+
+    /// Everything an ambiguous outcome could not establish, in the order it
+    /// was met.
+    #[must_use]
+    pub fn unresolved(&self) -> &[Refusal] {
+        match self {
+            Self::Ambiguous { unresolved, .. } => unresolved,
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::RefusedCollision { .. }
+            | Self::Applied { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. } => &[],
+        }
+    }
+
+    /// Every abandoned staging path this attempt swept on the way.
+    #[must_use]
+    pub fn swept(&self) -> &[PathBuf] {
+        match self {
+            Self::Applied { swept, .. } => swept,
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::RefusedCollision { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. }
+            | Self::Ambiguous { .. } => &[],
+        }
+    }
+
+    /// Every path the three-way resolution could not settle.
+    #[must_use]
+    pub fn conflicts(&self) -> &[MergeConflict] {
+        match self {
+            Self::MergeConflicted { conflicts } => conflicts,
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::RefusedCollision { .. }
+            | Self::Applied { .. }
+            | Self::Reverted { .. }
+            | Self::Ambiguous { .. } => &[],
+        }
+    }
+
+    /// Whether the destination was mutated by the attempt this outcome
+    /// describes.
+    ///
+    /// Asked at exactly one moment: when the observation of what happened
+    /// cannot be made durable. Recording is what makes an external effect
+    /// recoverable, so a persistence failure *after* the effect leaves history
+    /// unable to distinguish "GIWRI wrote nothing" from "GIWRI wrote and forgot
+    /// it". That is an ambiguity in the strict §18 sense, and this is the
+    /// question that decides whether the failure has to say so.
+    ///
+    /// A collision refused before writing, a merge conflict, and an apply the
+    /// rollback fully reverted all leave the destination exactly as it was
+    /// found, so their unrecorded failure is an ordinary failure. Everything
+    /// else touched something.
+    #[must_use]
+    pub fn mutated(&self) -> bool {
+        match self {
+            Self::RefusedCollision { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. } => false,
+            Self::Created { created } => !created.is_empty(),
+            // Empty or not, a partial had already been cleared to write when
+            // something refused it: the pre-flight said the destination was
+            // free, and what the attempt met instead is a state it cannot
+            // describe as untouched.
+            Self::Partial { .. } | Self::Ambiguous { .. } => true,
+            Self::Applied {
+                created,
+                replaced,
+                removed,
+                swept,
+            } => [created, replaced, removed, swept]
+                .into_iter()
+                .any(|paths| !paths.is_empty()),
+        }
+    }
+
+    /// Every path whose displaced node is still under a staging name beside it.
+    #[must_use]
+    pub fn displaced(&self) -> &[PathBuf] {
+        match self {
+            Self::Ambiguous { displaced, .. } => displaced,
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::RefusedCollision { .. }
+            | Self::Applied { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. } => &[],
         }
     }
 
@@ -330,7 +550,12 @@ impl PublishAttemptOutcome {
     pub fn collisions(&self) -> &[Collision] {
         match self {
             Self::RefusedCollision { collisions } => collisions,
-            Self::Created { .. } | Self::Partial { .. } => &[],
+            Self::Created { .. }
+            | Self::Partial { .. }
+            | Self::Applied { .. }
+            | Self::MergeConflicted { .. }
+            | Self::Reverted { .. }
+            | Self::Ambiguous { .. } => &[],
         }
     }
 
@@ -338,8 +563,13 @@ impl PublishAttemptOutcome {
     #[must_use]
     pub const fn refusal(&self) -> Option<&Refusal> {
         match self {
-            Self::Partial { refusal, .. } => Some(refusal),
-            Self::Created { .. } | Self::RefusedCollision { .. } => None,
+            Self::Partial { refusal, .. }
+            | Self::Reverted { refusal }
+            | Self::Ambiguous { refusal, .. } => Some(refusal),
+            Self::Created { .. }
+            | Self::RefusedCollision { .. }
+            | Self::Applied { .. }
+            | Self::MergeConflicted { .. } => None,
         }
     }
 
@@ -354,6 +584,36 @@ impl PublishAttemptOutcome {
             Self::Partial { created, refusal } => {
                 members.push(member("created", paths(created)));
                 members.push(member("refusal", refusal.to_canonical_value()));
+            }
+            Self::Applied {
+                created,
+                replaced,
+                removed,
+                swept,
+            } => {
+                members.push(member("created", paths(created)));
+                members.push(member("removed", paths(removed)));
+                members.push(member("replaced", paths(replaced)));
+                members.push(member("swept", paths(swept)));
+            }
+            Self::MergeConflicted { conflicts } => members.push(member(
+                "conflicts",
+                CanonicalJson::array(conflicts.iter().map(conflict_value)),
+            )),
+            Self::Reverted { refusal } => {
+                members.push(member("refusal", refusal.to_canonical_value()));
+            }
+            Self::Ambiguous {
+                refusal,
+                unresolved,
+                displaced,
+            } => {
+                members.push(member("displaced", paths(displaced)));
+                members.push(member("refusal", refusal.to_canonical_value()));
+                members.push(member(
+                    "unresolved",
+                    CanonicalJson::array(unresolved.iter().map(Refusal::to_canonical_value)),
+                ));
             }
         }
         CanonicalJson::object_of_distinct_members(members)
@@ -391,6 +651,31 @@ impl PublishAttemptOutcome {
                 created: created("created")?,
                 refusal: Refusal::decode(&reader.object("refusal")?)?,
             }),
+            "applied" => Ok(Self::Applied {
+                created: created("created")?,
+                replaced: created("replaced")?,
+                removed: created("removed")?,
+                swept: created("swept")?,
+            }),
+            "merge_conflicted" => Ok(Self::MergeConflicted {
+                conflicts: reader
+                    .array("conflicts")?
+                    .iter()
+                    .map(|entry| decode_conflict(&BodyReader::item("conflicts", entry)?))
+                    .collect::<Result<Vec<_>, _>>()?,
+            }),
+            "reverted" => Ok(Self::Reverted {
+                refusal: Refusal::decode(&reader.object("refusal")?)?,
+            }),
+            "ambiguous" => Ok(Self::Ambiguous {
+                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                unresolved: reader
+                    .array("unresolved")?
+                    .iter()
+                    .map(|entry| Refusal::decode(&BodyReader::item("unresolved", entry)?))
+                    .collect::<Result<Vec<_>, _>>()?,
+                displaced: created("displaced")?,
+            }),
             other => Err(RecordDecodeError::UnreadableValue {
                 member: "kind".to_owned(),
                 value: other.to_owned(),
@@ -409,8 +694,57 @@ impl fmt::Display for PublishAttemptOutcome {
             Self::Partial { created, refusal } => {
                 write!(f, "partial after {} path(s): {refusal}", created.len())
             }
+            Self::Applied {
+                created,
+                replaced,
+                removed,
+                ..
+            } => write!(
+                f,
+                "applied: created {}, replaced {}, removed {} path(s)",
+                created.len(),
+                replaced.len(),
+                removed.len()
+            ),
+            Self::MergeConflicted { conflicts } => {
+                write!(f, "conflicted: {} path(s)", conflicts.len())
+            }
+            Self::Reverted { refusal } => {
+                write!(f, "reverted, the destination is as it was found: {refusal}")
+            }
+            Self::Ambiguous {
+                refusal, displaced, ..
+            } => write!(
+                f,
+                "ambiguous after {refusal}, with {} displaced node(s) intact beside their paths",
+                displaced.len()
+            ),
         }
     }
+}
+
+/// The canonical object one merge conflict records as.
+fn conflict_value(conflict: &MergeConflict) -> CanonicalJson {
+    let mut members: Vec<_> = conflict
+        .sides()
+        .into_iter()
+        .map(|(side, state)| member(side, CanonicalJson::string(state.keyword())))
+        .collect();
+    members.push(member(
+        "path",
+        CanonicalJson::string(conflict.path().to_string_lossy()),
+    ));
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+/// The conflict one recorded object states.
+fn decode_conflict(reader: &BodyReader<'_>) -> Result<MergeConflict, RecordDecodeError> {
+    Ok(MergeConflict::restored(
+        PathBuf::from(reader.text("path")?),
+        reader.named("base", node_state_of)?,
+        reader.named("destination", node_state_of)?,
+        reader.named("target", node_state_of)?,
+    ))
 }
 
 fn paths(paths: &[PathBuf]) -> CanonicalJson {
@@ -480,6 +814,8 @@ pub struct PublishAttempt {
     mode: PublicationMode,
     outcome: PublishAttemptOutcome,
     authority: AuthorityContext,
+    preserved_pre_state: Option<ContentDigest>,
+    merged_result: Option<ContentDigest>,
 }
 
 impl PublishAttempt {
@@ -532,6 +868,31 @@ impl PublishAttempt {
         &self.outcome
     }
 
+    /// The immutable tree holding exactly what stood at the destination before
+    /// this attempt touched it, when the attempt was one that could displace
+    /// something.
+    ///
+    /// This is §15's obligation as an identity: whatever the attempt went on to
+    /// overwrite or delete is recoverable through recorded immutable GIWRI
+    /// content, and this names it. It is **not** a `CaptureRecord`: source-root
+    /// evidence structurally carries project-configuration facts, and an
+    /// arbitrary destination on somebody's filesystem has none, so recording
+    /// one would be a false statement about where the content came from
+    /// (`docs/boundary-summon-semantics.md` §7). Safe Publish displaces
+    /// nothing, so it records nothing here.
+    #[must_use]
+    pub const fn preserved_pre_state(&self) -> Option<ContentDigest> {
+        self.preserved_pre_state
+    }
+
+    /// The immutable tree a successful three-way resolution produced — §13.2's
+    /// `R18`, preserved before the destination was mutated toward it, and
+    /// existing independently of whether that mutation resolved (§16).
+    #[must_use]
+    pub const fn merged_result(&self) -> Option<ContentDigest> {
+        self.merged_result
+    }
+
     /// Whose authority was exercised, when, and why.
     #[must_use]
     pub const fn authority(&self) -> &AuthorityContext {
@@ -545,14 +906,27 @@ impl PublishAttempt {
     /// Returns [`AuthorityEnvelopeError`] when the envelope's wall-clock
     /// reading has no exact canonical JSON number. Nothing else here can fail.
     pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, AuthorityEnvelopeError> {
-        Ok(body(vec![
+        let mut members = vec![
             member("authority", authority_envelope(&self.authority)?),
             member("destination", self.destination.to_canonical_value()),
             member("id", CanonicalJson::string(self.id().to_string())),
             member("mode", CanonicalJson::string(self.mode.keyword())),
             member("outcome", self.outcome.to_canonical_value()),
             member("source", CanonicalJson::string(self.source.to_string())),
-        ]))
+        ];
+        // Both are absent from a mode that has nothing to say with them, which
+        // is what keeps safe Publish's recorded bytes exactly the bytes they
+        // have always been: an optional member that is never present cannot
+        // move an existing one.
+        for (name, digest) in [
+            ("merged_result", self.merged_result),
+            ("preserved_pre_state", self.preserved_pre_state),
+        ] {
+            if let Some(digest) = digest {
+                members.push(member(name, CanonicalJson::string(digest.to_string())));
+            }
+        }
+        Ok(body(members))
     }
 
     /// The attempt one recorded body states.
@@ -586,13 +960,30 @@ impl PublishAttempt {
                 .expect("a record identity is already a version 7 UUID"),
             source: reader.named("source", |source| source.parse().ok())?,
             destination: DestinationEvidence::decode(&reader.object("destination")?)?,
-            mode: reader.named("mode", |mode| {
-                (mode == PublicationMode::Safe.keyword()).then_some(PublicationMode::Safe)
-            })?,
+            mode: reader.named("mode", PublicationMode::of_keyword)?,
             outcome: PublishAttemptOutcome::decode(&reader.object("outcome")?)?,
+            preserved_pre_state: optional_digest(&reader, "preserved_pre_state")?,
+            merged_result: optional_digest(&reader, "merged_result")?,
             authority: read_authority_envelope(&mut reader, "authority")?,
         })
     }
+}
+
+/// The content identity one optional member names, when the body states it.
+fn optional_digest(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<Option<ContentDigest>, RecordDecodeError> {
+    reader
+        .optional_text(member)?
+        .map(|text| {
+            text.parse()
+                .map_err(|_| RecordDecodeError::UnreadableValue {
+                    member: member.to_owned(),
+                    value: text.to_owned(),
+                })
+        })
+        .transpose()
 }
 
 /// The terminal disposition one completed safe-Publish outcome determines.
@@ -627,7 +1018,20 @@ pub const fn safe_publish_disposition(outcome: &PublishAttemptOutcome) -> Dispos
     match outcome {
         PublishAttemptOutcome::Created { .. } => Disposition::Resolved,
         PublishAttemptOutcome::RefusedCollision { .. } => Disposition::ExecutionFailed,
-        PublishAttemptOutcome::Partial { .. } => Disposition::PublishAmbiguous,
+        PublishAttemptOutcome::Partial { .. } | PublishAttemptOutcome::Ambiguous { .. } => {
+            Disposition::PublishAmbiguous
+        }
+        // The three displacing-mode outcomes that are not already ambiguous. A boundary Activation authors no
+        // `mode` key at all (§13), so safe is the only mode it can reach and
+        // none of these can arrive here from an authored graph. One that did
+        // would mean the engine had run a mode the authored surface cannot
+        // express, which is a defect in the contract between the two rather
+        // than anything the destination did — so it is the typed
+        // `contract_failed`, stated here once, and never a disposition that
+        // reads as an ordinary execution outcome.
+        PublishAttemptOutcome::Applied { .. }
+        | PublishAttemptOutcome::MergeConflicted { .. }
+        | PublishAttemptOutcome::Reverted { .. } => Disposition::ContractFailed,
     }
 }
 
@@ -662,13 +1066,32 @@ impl PublishOutcome {
     }
 }
 
-/// Why a Publish attempt never reached an outcome.
+/// Why a Publish attempt has no admitted attempt record.
 ///
-/// Each of these is refused before the destination is touched, so a failure
-/// here is a destination in exactly the state the caller left it — and no
-/// attempt record, because no attempt was made.
+/// All but one of these is refused before the destination is touched, so the
+/// failure is a destination in exactly the state the caller left it and no
+/// attempt record because no attempt was made. [`PublishFailure::Unrecorded`]
+/// is the exception, and it exists because the alternative was worse: an
+/// external effect that really happened, reported as a plain storage error, is
+/// indistinguishable from one that never began.
 #[derive(Debug)]
 pub enum PublishFailure {
+    /// The destination was mutated and the observation of that could not be
+    /// made durable.
+    ///
+    /// §18: "If process/system failure leaves the external effect outcome
+    /// uncertain, GIWRI must record that ambiguity rather than pretending
+    /// exactly-once external mutation." Recording is precisely what failed
+    /// here, so the ambiguity cannot be recorded — it is carried out to the
+    /// caller instead, with the outcome the destination actually reached and
+    /// the paths that outcome names, so that a recovery has the same facts a
+    /// record would have carried.
+    Unrecorded {
+        /// What actually happened at the destination.
+        outcome: Box<PublishAttemptOutcome>,
+        /// Why the observation could not become durable.
+        reason: Box<PublishFailure>,
+    },
     /// The immutable source could not be fully produced, so there was nothing
     /// truthful to publish. §4 of the storage semantics classifies an
     /// unavailable value as an infrastructure failure, never as content that
@@ -691,6 +1114,33 @@ pub enum PublishFailure {
     Encoding(AuthorityEnvelopeError),
     /// The attempt could not become durable or authoritative.
     Storage(StoreError),
+    /// A merge was asked for with no common base. The base is explicit and
+    /// required, because there is no honest inference of "what both sides came
+    /// from" available to the engine and a merge run against a guessed
+    /// ancestor is a merge nobody authorized. Refused before anything is
+    /// resolved and before the destination is inspected.
+    MissingBase,
+}
+
+impl PublishFailure {
+    /// The outcome the destination reached, and why recording it failed, when
+    /// this is an external effect that really happened and was not recorded.
+    ///
+    /// Every other failure answers `None`, which is the honest reading: it was
+    /// refused before the destination was touched, so there is no outcome to
+    /// report and nothing uncertain about the destination.
+    #[must_use]
+    pub fn unrecorded(&self) -> Option<(&PublishAttemptOutcome, &Self)> {
+        match self {
+            Self::Unrecorded { outcome, reason } => Some((outcome, reason)),
+            Self::Source(_)
+            | Self::SourceKind { .. }
+            | Self::Destination(_)
+            | Self::Encoding(_)
+            | Self::Storage(_)
+            | Self::MissingBase => None,
+        }
+    }
 }
 
 impl fmt::Display for PublishFailure {
@@ -704,6 +1154,15 @@ impl fmt::Display for PublishFailure {
                 "{source} names {} content and this Publish applies {needed} content",
                 source.domain()
             ),
+            Self::MissingBase => f.write_str(
+                "merge Publish reconciles three states and the common one is never inferred: \
+                 state the base",
+            ),
+            Self::Unrecorded { outcome, reason } => write!(
+                f,
+                "the destination was mutated ({outcome}) and the attempt could not be \
+                 recorded, so the effect is real and unrecorded: {reason}"
+            ),
         }
     }
 }
@@ -712,8 +1171,9 @@ impl std::error::Error for PublishFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Source(error) | Self::Storage(error) => Some(error),
-            Self::Destination(_) | Self::SourceKind { .. } => None,
+            Self::Destination(_) | Self::SourceKind { .. } | Self::MissingBase => None,
             Self::Encoding(error) => Some(error),
+            Self::Unrecorded { reason, .. } => Some(reason.as_ref()),
         }
     }
 }
@@ -732,7 +1192,7 @@ impl From<StoreError> for PublishFailure {
 
 /// One node the source tree requires at the destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum PlannedNode {
+pub(crate) enum PlannedNode {
     Directory,
     File {
         content: ContentDigest,
@@ -745,7 +1205,7 @@ enum PlannedNode {
 
 impl PlannedNode {
     /// The destination state this node needs to occupy.
-    const fn needed(&self) -> NodeState {
+    pub(crate) const fn needed(&self) -> NodeState {
         match self {
             Self::Directory => NodeState::Directory,
             Self::File { .. } => NodeState::File,
@@ -800,19 +1260,17 @@ where
     let mut plan = Vec::new();
     plan_tree(content, source_tree, Path::new(""), &mut plan)?;
 
-    refuse_dot_segments(destination)?;
-    let ancestors = required_directories(destination);
-    let (anchor, anchored) = anchor_for(destination)
-        .refused_at(destination)
-        .map_err(PublishFailure::Destination)?;
-    let chain = &ancestors[anchored.min(ancestors.len())..];
-    let steps = plan_steps(destination, chain, &plan);
+    let Approach {
+        anchor,
+        steps,
+        chain,
+    } = approach(destination, &plan)?;
     let (descent, collisions) = preflight(&anchor, &steps)?;
 
     // The pre-state is read out of the same descent that inspected everything
     // else, so the recorded evidence describes what the attempt found rather
     // than a second, later look at the same name.
-    let pre_state = destination_state(&anchor, &descent, chain.len())
+    let pre_state = destination_state(&anchor, &descent, chain)
         .refused_at(destination)
         .map_err(PublishFailure::Destination)?;
 
@@ -832,6 +1290,8 @@ where
         mode: PublicationMode::Safe,
         outcome,
         authority,
+        preserved_pre_state: None,
+        merged_result: None,
     };
 
     record_attempt(record, content, registry)
@@ -855,12 +1315,36 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    match durably(&record, content, registry) {
+        Ok(finalized) => Ok(PublishOutcome { record, finalized }),
+        // The one place a storage failure stops being an ordinary storage
+        // failure. Whatever the destination reached, it reached; saying so is
+        // the difference between a recoverable ambiguity and a silent one.
+        Err(reason) if record.outcome.mutated() => Err(PublishFailure::Unrecorded {
+            outcome: Box::new(record.outcome),
+            reason: Box::new(reason),
+        }),
+        Err(reason) => Err(reason),
+    }
+}
+
+/// Preserves the body and admits the identity that names it, in that order.
+///
+/// What an interruption between the two leaves is unreferenced content in the
+/// store — never an authoritative attempt whose body cannot be read.
+fn durably<P, R>(
+    record: &PublishAttempt,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<Finalized, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
     let preserved = content.preserve(PublishAttempt::DOMAIN, &record.to_canonical_bytes()?)?;
     let mut transaction = registry.begin()?;
     transaction.admit(record.id(), preserved)?;
-    let finalized = transaction.finalize()?;
-
-    Ok(PublishOutcome { record, finalized })
+    Ok(transaction.finalize()?)
 }
 
 /// Publishes one immutable `file-content` value to exactly `destination` in
@@ -909,17 +1393,16 @@ where
     // because a bare file synthesizes no directories. That is what absorbs the
     // old separate `metadata(parent)` check-then-use — the descriptor this
     // descent ends on is the descriptor the creation writes through.
-    refuse_dot_segments(destination)?;
-    let ancestors = required_directories(destination);
-    let (anchor, anchored) = anchor_for(destination)
-        .refused_at(destination)
-        .map_err(PublishFailure::Destination)?;
-    let chain = &ancestors[anchored.min(ancestors.len())..];
-    let (parents, leaf) = chain.split_at(chain.len().saturating_sub(1));
-    let steps = plan_steps(destination, chain, &[]);
+    let Approach {
+        anchor,
+        steps,
+        chain,
+    } = approach(destination, &[])?;
+    let parents = chain.saturating_sub(1);
 
     let mut open: Vec<Option<Directory>> = steps.iter().map(|_| None).collect();
-    for (index, ancestor) in parents.iter().enumerate() {
+    for (index, step) in steps.iter().enumerate().take(parents) {
+        let ancestor = &step.recorded;
         let parent = descriptor(&anchor, &steps, &mut open, steps[index].parent, ancestor)
             .map_err(PublishFailure::Destination)?;
         let found = parent
@@ -940,18 +1423,12 @@ where
 
     // Observed first, so the recorded pre-state describes what the attempt
     // found rather than what it went on to create.
-    let (parent, name) = match leaf.first() {
-        Some(destination_path) => {
-            let index = steps.len() - 1;
-            let parent = descriptor(
-                &anchor,
-                &steps,
-                &mut open,
-                steps[index].parent,
-                destination_path,
-            )
-            .map_err(PublishFailure::Destination)?;
-            (parent, Some(steps[index].name.clone()))
+    let (parent, name) = match steps.last() {
+        Some(leaf) => {
+            let (above, recorded, name) = (leaf.parent, leaf.recorded.clone(), leaf.name.clone());
+            let parent = descriptor(&anchor, &steps, &mut open, above, &recorded)
+                .map_err(PublishFailure::Destination)?;
+            (parent, Some(name))
         }
         // The destination is the anchor itself — publishing to `/`. There is no
         // parent pre-flight to run and no name to create.
@@ -1002,6 +1479,499 @@ where
             mode: PublicationMode::Safe,
             outcome,
             authority,
+            preserved_pre_state: None,
+            merged_result: None,
+        },
+        content,
+        registry,
+    )
+}
+
+/// The flattened projection of the tree `digest` names, availability proven.
+///
+/// The one expansion every mode plans from: safe Publish reads it as an ordered
+/// creation list, and the displacing modes read it as a path-keyed state to
+/// merge and to reach.
+pub(crate) fn planned_tree<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    digest: &ContentDigest,
+) -> Result<Vec<(PathBuf, PlannedNode)>, PublishFailure> {
+    let mut plan = Vec::new();
+    plan_tree(content, digest, Path::new(""), &mut plan)?;
+    Ok(plan
+        .into_iter()
+        .map(|entry| (entry.path, entry.node))
+        .collect())
+}
+
+/// Publishes `source_tree` over `destination` in three-way merge mode against
+/// the explicit common `base`.
+///
+/// §13.2's ordering, in full and in this order: the destination's current state
+/// is preserved as immutable content **inside the transition**; the three-way
+/// resolution runs over the three immutable operands and nothing else; a
+/// conflict records [`PublishAttemptOutcome::MergeConflicted`] with the
+/// destination untouched; and a success becomes the immutable merged tree
+/// `R18`, preserved **before** the destination is mutated toward it.
+///
+/// The base is explicit because it has to be. There is no honest inference of
+/// "what both sides came from" available to the engine, and a merge run against
+/// a guessed base is a merge whose result nobody authorized.
+///
+/// Resolution is whole-file: a path only one side moved takes that side, and a
+/// path both sides moved differently is a conflict. GIWRI does not merge inside
+/// a file in V1.
+///
+/// # Errors
+///
+/// Returns [`PublishFailure::MissingBase`] when `displacement` states none —
+/// the common ancestor is never inferred — and otherwise the failures
+/// [`publish_safe`] returns, plus [`PublishFailure::Destination`] when the
+/// destination is, holds, or lies within the project's engine-private root,
+/// when it cannot be preserved, or when it is not a directory.
+pub fn publish_merge<P, R>(
+    displacement: Displacement<'_>,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    cache: &MaterializationCache,
+    registry: &R,
+) -> Result<PublishOutcome, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if displacement.base.is_none() {
+        return Err(PublishFailure::MissingBase);
+    }
+    displacing(
+        Displacing {
+            mode: PublicationMode::Merge,
+            displacement,
+        },
+        authority,
+        content,
+        cache,
+        registry,
+        &HostMutations,
+    )
+}
+
+/// Publishes `source_tree` over `destination` in force mode, applying it over
+/// conflicting managed state without reconciliation.
+///
+/// §13.3, and the sentence under it that is the whole point:
+///
+/// > **Force bypasses reconciliation. It does not bypass preservation.**
+///
+/// The destination's current state becomes immutable GIWRI content before one
+/// byte of it is displaced, so a forced choice that turns out to be wrong is
+/// undone by publishing the preserved pre-state back.
+///
+/// `base` is force's **deletion authority and nothing else** (§14). Without
+/// one, force replaces conflicting managed paths and deletes nothing at all:
+/// there is no recorded statement that any path was managed and is now gone, so
+/// inferring a deletion would be inventing one. With one, the managed
+/// transition set is the base's paths together with the target's, and a managed
+/// path the target no longer names may be removed. A destination-only file
+/// outside that set is never in the transition and always survives.
+///
+/// # Errors
+///
+/// The same failures as [`publish_merge`].
+pub fn publish_force<P, R>(
+    displacement: Displacement<'_>,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    cache: &MaterializationCache,
+    registry: &R,
+) -> Result<PublishOutcome, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    displacing(
+        Displacing {
+            mode: PublicationMode::Force,
+            displacement,
+        },
+        authority,
+        content,
+        cache,
+        registry,
+        &HostMutations,
+    )
+}
+
+/// What a displacing publication is asked to apply, and where.
+///
+/// One value rather than four arguments because the four are one statement:
+/// this immutable state, reconciled against that recorded base, over that
+/// destination, on behalf of that project — and reading any of them without the
+/// others answers nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct Displacement<'a> {
+    /// The immutable tree to apply.
+    pub source_tree: &'a ContentDigest,
+    /// The recorded state both sides came from. Required by merge, where it is
+    /// the common ancestor the resolution runs against; optional for force,
+    /// where it is the deletion authority and nothing else (§14).
+    pub base: Option<&'a ContentDigest>,
+    /// The external mutable destination.
+    pub destination: &'a Path,
+    /// The project on whose behalf this is published — the one whose
+    /// engine-private root is never a destination.
+    pub project_root: &'a Path,
+}
+
+/// One displacing publication's operands, with the mode this module chose.
+#[derive(Clone, Copy)]
+struct Displacing<'a> {
+    mode: PublicationMode,
+    displacement: Displacement<'a>,
+}
+
+/// The whole displacing transition, in the order §15 requires it.
+///
+/// `ops` is the rename/unlink seam. Every step that can leave the destination
+/// in a state the attempt has to describe honestly — a rollback restore refused
+/// by a concurrent writer, a rename refused by the operating system for a
+/// reason no permission bit can provoke — reaches the filesystem through it, so
+/// that those arms are exercised by substitution rather than left as prose.
+fn displacing<P, R>(
+    operands: Displacing<'_>,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    cache: &MaterializationCache,
+    registry: &R,
+    ops: &dyn Mutations,
+) -> Result<PublishOutcome, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let Displacing {
+        mode,
+        displacement:
+            Displacement {
+                source_tree,
+                base,
+                destination,
+                project_root,
+            },
+    } = operands;
+
+    let Reached {
+        root,
+        pre_state,
+        ancestors,
+        target,
+        based,
+        preserved,
+        current,
+    } = reach(
+        mode,
+        source_tree,
+        base,
+        destination,
+        project_root,
+        content,
+        cache,
+    )?;
+
+    // 4. Resolve, purely. A conflict mutates nothing.
+    let (transition, merged_result) =
+        match resolve(mode, &target, based.as_ref(), &current, content)? {
+            Resolution::Applicable(transition, merged) => (transition, merged),
+            Resolution::Conflicted(conflicts) => {
+                return record_displacing(
+                    Recorded {
+                        mode,
+                        source: *source_tree,
+                        destination,
+                        pre_state,
+                        preserved: Some(preserved),
+                        merged: None,
+                        outcome: PublishAttemptOutcome::MergeConflicted { conflicts },
+                    },
+                    authority,
+                    content,
+                    registry,
+                );
+            }
+        };
+
+    // 5. Apply, and 6. verify.
+    let residue = sweep(&root, destination, ops);
+    let mut apply = Apply::new(&root, destination);
+    let outcome = match apply.run(content, cache, &transition, &current, ops) {
+        Err(Halted::RolledBack(refusal)) => PublishAttemptOutcome::Reverted { refusal },
+        Err(Halted::Unestablished {
+            refusal,
+            rollback,
+            displaced,
+        }) => PublishAttemptOutcome::Ambiguous {
+            refusal,
+            unresolved: rollback,
+            displaced,
+        },
+        Ok(()) => {
+            let disagreements = apply.verify(&transition);
+            match disagreements.split_first() {
+                None => PublishAttemptOutcome::Applied {
+                    created: ancestors
+                        .into_iter()
+                        .chain(std::mem::take(&mut apply.created))
+                        .collect(),
+                    replaced: std::mem::take(&mut apply.replaced),
+                    removed: std::mem::take(&mut apply.removed),
+                    swept: residue,
+                },
+                Some((first, rest)) => PublishAttemptOutcome::Ambiguous {
+                    refusal: first.clone(),
+                    unresolved: rest.to_vec(),
+                    displaced: Vec::new(),
+                },
+            }
+        }
+    };
+
+    record_displacing(
+        Recorded {
+            mode,
+            source: *source_tree,
+            destination,
+            pre_state,
+            preserved: Some(preserved),
+            merged: merged_result,
+            outcome,
+        },
+        authority,
+        content,
+        registry,
+    )
+}
+
+/// What a resolution produced.
+enum Resolution {
+    /// A transition to apply, and the merged tree it produced when merging.
+    Applicable(Transition, Option<ContentDigest>),
+    /// Nothing to apply: the three operands disagree, and only a person can
+    /// say which reading was meant.
+    Conflicted(Vec<MergeConflict>),
+}
+
+/// The transition `mode` says to apply, and the merged tree it produced.
+///
+/// Merge resolves three ways and preserves its result as `R18` **before**
+/// returning, so the destination is only ever mutated toward a state that is
+/// already immutable GIWRI content (§13.2, §16). Force does not reconcile at
+/// all: it applies the target, and deletes only what an explicit base makes
+/// managed (§14).
+///
+/// # Errors
+///
+/// Returns [`PublishFailure::Storage`] when the merged result could not be
+/// made durable — in which case nothing is applied toward it, because there
+/// would be no recorded state to have applied.
+fn resolve<P: PhysicalObjectStore>(
+    mode: PublicationMode,
+    target: &Projection,
+    based: Option<&Projection>,
+    current: &Projection,
+    content: &ContentStore<P>,
+) -> Result<Resolution, PublishFailure> {
+    if mode != PublicationMode::Merge {
+        return Ok(Resolution::Applicable(
+            Transition::forced(target, based),
+            None,
+        ));
+    }
+    let empty = Projection::new();
+    let resolved = match three_way(based.unwrap_or(&empty), target, current) {
+        Ok(resolved) => resolved,
+        Err(conflicts) => return Ok(Resolution::Conflicted(conflicts)),
+    };
+    let merged = preserve_projection(content, &resolved).map_err(PublishFailure::Storage)?;
+    Ok(Resolution::Applicable(
+        Transition::merged(resolved, current),
+        Some(merged),
+    ))
+}
+
+/// Everything the transition needs before it can decide what to do, obtained
+/// in the one order §15 admits.
+struct Reached {
+    /// The destination directory, held open.
+    root: Directory,
+    /// What stood at the destination root before the attempt began.
+    pre_state: NodeState,
+    /// Ancestor directories this attempt created to reach the destination.
+    ancestors: Vec<PathBuf>,
+    /// The immutable state to apply.
+    target: Projection,
+    /// The recorded state both sides came from, when one was given.
+    based: Option<Projection>,
+    /// The destination's own current state, now immutable content.
+    preserved: ContentDigest,
+    /// And the same state, as a projection to plan against.
+    current: Projection,
+}
+
+/// Resolves the operands, refuses a destination that is engine state, reaches
+/// the destination, and preserves what is there — in that order, because each
+/// step's refusal has to arrive before the next step's reading.
+fn reach<P: PhysicalObjectStore>(
+    mode: PublicationMode,
+    source_tree: &ContentDigest,
+    base: Option<&ContentDigest>,
+    destination: &Path,
+    project_root: &Path,
+    content: &ContentStore<P>,
+    cache: &MaterializationCache,
+) -> Result<Reached, PublishFailure> {
+    // 1. The operands, proven available, before anything external is touched.
+    let target = projected(content, source_tree)?;
+    let based = base.map(|base| projected(content, base)).transpose()?;
+
+    // 2. The engine's own storage is not publishable destination state, and the
+    //    refusal is *here* — before preservation, because a preservation walk
+    //    over a destination containing the project would read the content store
+    //    into itself before anything got around to refusing.
+    let Approach {
+        anchor,
+        steps,
+        chain,
+    } = approach(destination, &[])?;
+    refuse_engine_root(destination, &project_root.join(ENGINE_ROOT))
+        .map_err(PublishFailure::Destination)?;
+
+    // The ancestor chain is reached create-only, exactly as safe Publish
+    // reaches it: creating a missing parent displaces nothing, so it owes no
+    // preservation and needs no separate walk.
+    let (descent, collisions) = preflight(&anchor, &steps)?;
+    let pre_state = destination_state(&anchor, &descent, chain)
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)?;
+    if let Some(collision) = collisions.first() {
+        return Err(PublishFailure::Destination(Refusal {
+            path: collision.path.clone(),
+            message: format!(
+                "a {} is here and a displacing Publish needs a directory",
+                collision.found
+            ),
+        }));
+    }
+    let mut ancestors = Vec::new();
+    place_all(content, cache, &anchor, &steps, descent, &mut ancestors)
+        .map_err(PublishFailure::Destination)?;
+    let root = open_destination(destination)?;
+
+    // 3. Preserve. The data-loss law is absolute and grant-independent: the
+    //    project's authored `[capture]` boundary governs what a Capture of the
+    //    project takes and has no authority to make somebody else's file
+    //    unrecoverable.
+    let preserved = preserve_destination(content, destination)
+        .map_err(|error| {
+            PublishFailure::Destination(Refusal::at(
+                destination.to_path_buf(),
+                format!(
+                    "its current state could not be preserved, so nothing was displaced: {error}"
+                ),
+            ))
+        })?
+        .digest();
+    let current = projected(content, &preserved)?;
+    let _ = mode;
+    Ok(Reached {
+        root,
+        pre_state,
+        ancestors,
+        target,
+        based,
+        preserved,
+        current,
+    })
+}
+
+/// The engine-private directory a project's own state lives in.
+const ENGINE_ROOT: &str = ".giwri";
+
+/// The destination directory itself, opened once.
+///
+/// This is the one path resolution the transition performs, and it is the same
+/// one `preserve_anchored` performs to read the destination at all: an anchor
+/// has to be opened by name before anything can be resolved against it.
+/// Everything beneath it — every observation, every creation, every rename,
+/// every rollback — goes through this descriptor or one descended from it, so
+/// no component below the root is ever resolved twice.
+fn open_destination(destination: &Path) -> Result<Directory, PublishFailure> {
+    Directory::open(destination)
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)
+}
+
+/// Removes abandoned staging residue from an earlier publish here, reporting
+/// what it removed.
+///
+/// Residue whose owning process is still alive belongs to a publication that is
+/// still running and is left strictly alone. Residue whose owner is gone held
+/// state that publication displaced, is already immutable in the CAS under that
+/// attempt's preserved pre-state, and explains nothing where it is.
+fn sweep(root: &Directory, destination: &Path, ops: &dyn Mutations) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    // Deliberately a fallback rather than a propagation, and reachable only if
+    // it were not: the destination has already been listed in full by the
+    // preservation that ran before this, so a directory this cannot enumerate
+    // is a directory the attempt was already refused at. What a fallback would
+    // mean here is "no residue was found", which sweeps nothing and reports
+    // nothing — and leaving residue alone is this function's own safe answer,
+    // the one it gives for every node whose owner may still be running.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+    for name in residue(root).unwrap_or_default() {
+        let is_directory = root
+            .observe(&name)
+            .is_ok_and(|state| state == NodeState::Directory);
+        if ops.remove(root, &name, is_directory).is_ok() {
+            removed.push(destination.join(&name));
+        }
+    }
+    removed
+}
+
+/// One displacing attempt, ready to be preserved and admitted.
+struct Recorded<'a> {
+    mode: PublicationMode,
+    source: ContentDigest,
+    destination: &'a Path,
+    pre_state: NodeState,
+    preserved: Option<ContentDigest>,
+    merged: Option<ContentDigest>,
+    outcome: PublishAttemptOutcome,
+}
+
+fn record_displacing<P, R>(
+    recorded: Recorded<'_>,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<PublishOutcome, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_attempt(
+        PublishAttempt {
+            attempt: PublishAttemptId::generate(),
+            source: recorded.source,
+            destination: DestinationEvidence {
+                root: recorded.destination.to_path_buf(),
+                pre_state: recorded.pre_state,
+            },
+            mode: recorded.mode,
+            outcome: recorded.outcome,
+            authority,
+            preserved_pre_state: recorded.preserved,
+            merged_result: recorded.merged,
         },
         content,
         registry,
@@ -1155,6 +2125,43 @@ struct Descent {
     /// What each step was observed to be, or `None` where an obstruction above
     /// it meant it was never inspected.
     found: Vec<Option<NodeState>>,
+}
+
+/// The destination chain, resolved from its anchor, as every mode reaches it.
+///
+/// The three publication entry points differ in what they do at a destination,
+/// not in how they *reach* one: the same refusal of `.`/`..` spelling, the same
+/// ancestor chain, the same anchor, and the same parents-before-children step
+/// list. Stating that once is what keeps a change to path handling reaching
+/// every mode rather than two of three.
+struct Approach {
+    /// Where descent starts: `/` for an absolute destination, the process
+    /// working directory for a relative one.
+    anchor: Directory,
+    /// The ancestor chain and the plan, parents before children.
+    steps: Vec<Step>,
+    /// How many leading steps are the ancestor chain rather than the plan.
+    chain: usize,
+}
+
+/// The destination `destination` names, and the steps `plan` needs beneath it.
+///
+/// # Errors
+///
+/// Returns [`PublishFailure::Destination`] for a `.`/`..` spelling, or when the
+/// anchor itself cannot be opened.
+fn approach(destination: &Path, plan: &[PlannedEntry]) -> Result<Approach, PublishFailure> {
+    refuse_dot_segments(destination)?;
+    let ancestors = required_directories(destination);
+    let (anchor, anchored) = anchor_for(destination)
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)?;
+    let chain = &ancestors[anchored.min(ancestors.len())..];
+    Ok(Approach {
+        anchor,
+        steps: plan_steps(destination, chain, plan),
+        chain: chain.len(),
+    })
 }
 
 /// The anchor a destination is resolved from, and how many of its ancestors the
@@ -2833,7 +3840,9 @@ mod tests {
     /// An attempt whose clock reading has no canonical spelling is refused
     /// before it can be recorded under a time it does not mean. The external
     /// effect already happened, which is exactly why the record must not be
-    /// written wrong.
+    /// written wrong — and exactly why the refusal has to say the effect
+    /// happened rather than reporting a bare encoding error a caller would read
+    /// as "nothing was written".
     #[test]
     fn an_unencodable_reading_is_refused_rather_than_recorded_as_something_else() {
         let store = store();
@@ -2858,7 +3867,18 @@ mod tests {
             &registry,
         )
         .expect_err("2^63-1 has no exact JCS number");
-        assert_eq!(failure(&refused), "encoding");
+        assert_eq!(failure(&refused), "unrecorded");
+        let (outcome, reason) = refused.unrecorded().expect("the shape was just asserted");
+        assert_eq!(failure(reason), "encoding");
+        assert!(outcome.mutated(), "the whole tree was created");
+        let wrote_the_readme = outcome
+            .created()
+            .iter()
+            .any(|path| path.ends_with("README.md"));
+        assert!(
+            wrote_the_readme,
+            "the unrecorded outcome names what it wrote: {outcome:?}"
+        );
         assert!(
             refused
                 .to_string()
@@ -2894,7 +3914,15 @@ mod tests {
             &interrupted,
         )
         .expect_err("the observer stops the admission at its barrier");
-        assert_eq!(failure(&refused), "storage");
+        // The destination already holds the whole tree, so the failure to make
+        // that observation durable is an unrecorded external effect rather than
+        // an ordinary storage error. Reporting it as the latter would let a
+        // caller read "no record" as "no effect".
+        assert_eq!(failure(&refused), "unrecorded");
+        let (outcome, reason) = refused.unrecorded().expect("the shape was just asserted");
+        assert_eq!(failure(reason), "storage");
+        assert_eq!(outcome.keyword(), "created");
+        assert!(std::error::Error::source(&refused).is_some());
         assert!(
             observer
                 .registry_reached()
@@ -2918,6 +3946,8 @@ mod tests {
             PublishFailure::Destination(_) => "destination",
             PublishFailure::Encoding(_) => "encoding",
             PublishFailure::Storage(_) => "storage",
+            PublishFailure::Unrecorded { .. } => "unrecorded",
+            PublishFailure::MissingBase => "missing_base",
         }
     }
 
@@ -3150,7 +4180,7 @@ mod tests {
             ),
             (
                 r#""mode":"safe""#.to_owned(),
-                r#""mode":"force""#.to_owned(),
+                r#""mode":"reckless""#.to_owned(),
             ),
             (
                 r#""kind":"created""#.to_owned(),
@@ -3233,6 +4263,1926 @@ mod tests {
             ["created", "partial", "refused_collision"],
             "every outcome the vocabulary admits has a row"
         );
+    }
+
+    /// Force preserves before it destroys, and the preservation is the whole
+    /// destination rather than whatever the project's `[capture]` grant would
+    /// have taken (D5): the data-loss law is not a grant, and a grant that
+    /// could make somebody's file unrecoverable would not be a boundary at all.
+    #[test]
+    fn force_preserves_the_whole_destination_before_it_replaces_anything() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("kept.txt", Laid::File(b"new\n"))]);
+        // `target/` and `node_modules/` are the kind of thing a project's
+        // Capture grant routinely excludes. Preservation takes them anyway.
+        let destination = bench.destination(
+            "out",
+            &[
+                ("kept.txt", Laid::File(b"old\n")),
+                ("target/artifact", Laid::File(b"excluded\n")),
+                ("node_modules/dep.js", Laid::File(b"also excluded\n")),
+            ],
+        );
+
+        let applied = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        assert_eq!(applied.outcome().keyword(), "applied");
+
+        let preserved = applied
+            .record()
+            .preserved_pre_state()
+            .expect("a displacing attempt records what it displaced");
+        let before = projected(&bench.store, &preserved).expect("the pre-state reads back");
+        for path in ["kept.txt", "target/artifact", "node_modules/dep.js"] {
+            assert!(
+                before.contains_key(Path::new(path)),
+                "preservation is grant-independent, so it holds {path}: {before:?}"
+            );
+        }
+
+        // And the preserved tree is the *prior* content, not the new one.
+        let restored = TempDir::new().expect("a temporary root");
+        publish_safe(
+            &preserved,
+            &restored.path().join("was"),
+            authority(),
+            &bench.store,
+            &bench.cache(),
+            &bench.registry,
+        )
+        .expect("the pre-state publishes back");
+        assert_eq!(
+            fs::read(restored.path().join("was/kept.txt")).expect("the restored file"),
+            b"old\n"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A preservation that cannot be made refuses the whole attempt with the
+    /// destination untouched. A fifo is the case: no tree can represent one, so
+    /// the pre-state cannot be made recoverable, so nothing may be displaced.
+    #[test]
+    fn a_destination_whose_pre_state_cannot_be_preserved_is_refused_unmutated() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"new\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"old\n"))]);
+        let fifo = destination.join("pipe");
+        posix::unistd::mkfifo(&fifo, posix::sys::stat::Mode::from_bits_truncate(0o644))
+            .expect("the fixture fifo");
+
+        let before = state(&destination);
+        let refused = bench
+            .force(&target, None, &destination)
+            .expect_err("an unrepresentable node refuses the transition");
+        assert_eq!(failure(&refused), "destination");
+        assert!(
+            refused.to_string().contains("could not be preserved"),
+            "{refused}"
+        );
+        assert_eq!(state(&destination), before, "nothing was displaced");
+        assert!(bench.registry.is_empty(), "no attempt was made");
+    }
+
+    /// §14, in both halves. Without a base, force has no recorded statement
+    /// that anything *was* managed, so it replaces and creates and deletes
+    /// nothing. With one, a managed path the target no longer names may go —
+    /// and a destination-only file that was never in the transition survives
+    /// either way.
+    #[test]
+    fn force_deletes_only_managed_paths_and_only_with_a_base() {
+        let bench = Bench::new();
+        let base = tree_of(
+            &bench.store,
+            &[
+                ("kept.txt", Laid::File(b"base\n")),
+                ("retired.txt", Laid::File(b"retired\n")),
+            ],
+        );
+        let target = tree_of(&bench.store, &[("kept.txt", Laid::File(b"target\n"))]);
+        let laid = [
+            ("kept.txt", Laid::File(b"local\n")),
+            ("retired.txt", Laid::File(b"retired\n")),
+            ("mine.txt", Laid::File(b"disjoint\n")),
+            // An empty destination-only directory: no recorded state names it,
+            // so no transition may reach it either.
+            ("mine", Laid::Directory),
+        ];
+
+        let unbased = bench.destination("unbased", &laid);
+        let applied = bench
+            .force(&target, None, &unbased)
+            .expect("the attempt completes");
+        let outcome = applied.outcome();
+        assert!(
+            outcome.removed().is_empty(),
+            "force without a base deletes nothing: {outcome:?}"
+        );
+        assert_eq!(fs::read(unbased.join("kept.txt")).unwrap(), b"target\n");
+        assert!(
+            unbased.join("retired.txt").exists(),
+            "a managed path with no base survives"
+        );
+        assert!(
+            unbased.join("mine.txt").exists(),
+            "a disjoint file survives"
+        );
+
+        let based = bench.destination("based", &laid);
+        let applied = bench
+            .force(&target, Some(&base), &based)
+            .expect("the attempt completes");
+        assert_eq!(
+            applied.outcome().removed(),
+            [based.join("retired.txt")],
+            "a managed path the target no longer names goes"
+        );
+        assert_eq!(applied.outcome().replaced(), [based.join("kept.txt")]);
+        assert!(!based.join("retired.txt").exists());
+        assert!(
+            based.join("mine.txt").exists(),
+            "a destination-only file outside the managed transition always survives (§14)"
+        );
+        assert!(
+            based.join("mine").is_dir(),
+            "directory or file, it is not managed"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// §2.4's table, row by row, over nodes that already exist. GIWRI owns the
+    /// bits its flags speak to and the host owns everything else — so a
+    /// narrower host declaration survives, a contradicted flag is corrected on
+    /// the governed bits alone, an existing directory is left exactly as found,
+    /// and a symbolic link carries no access state to merge at all.
+    #[test]
+    fn replacement_adjusts_only_the_access_bits_the_flags_govern() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("narrow-x", Laid::Executable(b"x\n")),
+                ("narrow-plain", Laid::File(b"plain\n")),
+                ("widen-x", Laid::Executable(b"x\n")),
+                ("dir/inside", Laid::File(b"inside\n")),
+                ("link", Laid::Link("narrow-plain")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("narrow-x", Laid::File(b"old\n")),
+                ("narrow-plain", Laid::File(b"old\n")),
+                ("widen-x", Laid::File(b"old\n")),
+                ("dir/inside", Laid::File(b"old\n")),
+                ("link", Laid::File(b"old\n")),
+            ],
+        );
+        for (name, mode) in [
+            ("narrow-x", 0o750),
+            ("narrow-plain", 0o750),
+            ("widen-x", 0o640),
+        ] {
+            fs::set_permissions(destination.join(name), fs::Permissions::from_mode(mode))
+                .expect("the host's own declaration");
+        }
+        fs::set_permissions(destination.join("dir"), fs::Permissions::from_mode(0o701))
+            .expect("the host's own directory mode");
+        let owner = fs::metadata(destination.join("narrow-x")).unwrap().uid();
+
+        bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+
+        let mode_of = |name: &str| {
+            fs::symlink_metadata(destination.join(name))
+                .expect("the node")
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        // Narrower than or equal to what the flag requires: preserved whole.
+        assert_eq!(mode_of("narrow-x"), 0o750, "0750 + executable stays 0750");
+        // Contradicted: corrected on the governed bits only.
+        assert_eq!(
+            mode_of("narrow-plain"),
+            0o640,
+            "0750 + non-executable becomes 0640"
+        );
+        assert_eq!(
+            mode_of("widen-x"),
+            0o740,
+            "0640 + executable corrects owner-execute and nothing else"
+        );
+        // A directory records no flag at all, so it is left as found.
+        assert_eq!(
+            mode_of("dir"),
+            0o701,
+            "an existing directory is left as found"
+        );
+        // A symbolic link carries no access state.
+        assert_eq!(
+            fs::read_link(destination.join("link")).expect("the link"),
+            Path::new("narrow-plain")
+        );
+        // Ownership is never touched.
+        assert_eq!(
+            fs::metadata(destination.join("narrow-x")).unwrap().uid(),
+            owner,
+            "the engine has no authority over ownership and never exercises one"
+        );
+    }
+
+    /// A node this process may not chmod is a recorded refusal rather than a
+    /// `chown`, and rather than a silent success over a mode that did not land.
+    #[test]
+    fn a_node_whose_access_state_cannot_be_read_is_a_refusal_and_never_a_chown() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("sealed/one.txt", Laid::File(b"new\n"))]);
+        let destination = bench.destination("out", &[("sealed/one.txt", Laid::File(b"old\n"))]);
+        let sealed = destination.join("sealed");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o500)).expect("sealed");
+
+        let outcome = bench.force(&target, None, &destination);
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+        let outcome = outcome.expect("a refusal inside the apply is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(
+            reported.keyword(),
+            "reverted",
+            "an unwritable node stops the apply and the rollback puts everything back: \
+             {reported:?}"
+        );
+        assert_eq!(
+            fs::read(sealed.join("one.txt")).expect("the node is still there"),
+            b"old\n",
+            "the destination holds exactly what it held"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The engine's own storage is never publishable destination state, and the
+    /// refusal is before preservation — a preservation walk over a destination
+    /// containing the project would read the content store into itself, and
+    /// force could then delete the engine out from under the attempt recording
+    /// the deletion.
+    #[test]
+    fn a_destination_that_is_holds_or_lies_in_the_engine_root_is_refused_before_preservation() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"new\n"))]);
+        let engine = bench.project().join(".giwri");
+        fs::create_dir_all(engine.join("objects")).expect("the fixture engine root");
+
+        for (destination, expected) in [
+            (engine.clone(), "is the project's engine-private root"),
+            (
+                engine.join("objects"),
+                "lies beneath the project's engine-private root",
+            ),
+            (
+                bench.project().to_path_buf(),
+                "contains the project's engine-private root",
+            ),
+        ] {
+            let refused = bench
+                .force(&target, None, &destination)
+                .expect_err("engine state is not a destination");
+            assert_eq!(failure(&refused), "destination");
+            assert!(refused.to_string().contains(expected), "{refused}");
+        }
+        assert!(bench.registry.is_empty(), "no attempt was made");
+        assert!(
+            engine.join("objects").exists(),
+            "the engine root is exactly as it was"
+        );
+    }
+
+    /// A destination that contains a whole *other* project is ordinary content
+    /// — except for that project's engine-private storage, which the
+    /// operator-anchored walk refuses at every depth rather than reading as
+    /// somebody else's files.
+    #[test]
+    fn a_destination_holding_another_project_never_reads_its_engine_state() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("marker.txt", Laid::File(b"new\n"))]);
+        let destination = bench.destination(
+            "out",
+            &[
+                ("marker.txt", Laid::File(b"old\n")),
+                ("nested/README.md", Laid::File(b"content\n")),
+                ("nested/.giwri/objects/x", Laid::File(b"engine private\n")),
+                ("nested/.git/HEAD", Laid::File(b"ref: refs/heads/main\n")),
+            ],
+        );
+
+        let applied = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        let before = projected(
+            &bench.store,
+            &applied.record().preserved_pre_state().expect("preserved"),
+        )
+        .expect("the pre-state reads back");
+        assert!(before.contains_key(Path::new("nested/README.md")));
+        for reserved in ["nested/.giwri", "nested/.git"] {
+            assert!(
+                before.keys().all(|path| !path.starts_with(reserved)),
+                "the operator-anchored walk never enters {reserved}: {before:?}"
+            );
+        }
+        // And nothing beneath them was touched either.
+        assert!(destination.join("nested/.giwri/objects/x").exists());
+        assert!(destination.join("nested/.git/HEAD").exists());
+    }
+
+    /// Three-way resolution, one assertion per row of §1.3, plus the kind
+    /// conflict and the structural one. The destination is untouched whenever
+    /// anything conflicts, and every operand stays preserved.
+    #[test]
+    fn merge_resolves_each_row_and_a_conflict_mutates_nothing() {
+        let bench = Bench::new();
+        let (base, target, laid) = merge_operands(&bench);
+        let conflicting = bench.destination("conflicting", &laid);
+        let before = state(&conflicting);
+        let outcome = bench
+            .merge(&target, &base, &conflicting)
+            .expect("a conflict is an outcome");
+        assert_eq!(outcome.outcome().keyword(), "merge_conflicted");
+        assert_eq!(
+            outcome
+                .outcome()
+                .conflicts()
+                .iter()
+                .map(|conflict| conflict.path().to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["both-moved.txt"],
+            "only the path both sides moved differently"
+        );
+        assert_eq!(state(&conflicting), before, "the destination is untouched");
+        assert!(
+            outcome.record().merged_result().is_none(),
+            "a conflict produces no merged tree"
+        );
+        assert!(
+            outcome.record().preserved_pre_state().is_some(),
+            "every operand is preserved, the destination's included"
+        );
+
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The same three operands with the one conflict resolved by hand, so every
+    /// resolvable row lands and the destination-only file still stands.
+    #[test]
+    fn merge_applies_every_resolvable_row_and_leaves_the_disjoint_file_alone() {
+        let bench = Bench::new();
+        let (base, target, laid) = merge_operands(&bench);
+        let resolvable = bench.destination(
+            "resolvable",
+            &laid
+                .iter()
+                .copied()
+                .map(|(path, laid)| {
+                    if path == "both-moved.txt" {
+                        (path, Laid::File(b"base\n"))
+                    } else {
+                        (path, laid)
+                    }
+                })
+                .collect::<Vec<_>>(),
+        );
+        let applied = bench
+            .merge(&target, &base, &resolvable)
+            .expect("the attempt completes");
+        assert_eq!(applied.outcome().keyword(), "applied");
+        let held = |name: &str| fs::read(resolvable.join(name)).ok();
+        assert_eq!(held("agreed.txt").as_deref(), Some(&b"same\n"[..]));
+        assert_eq!(
+            held("target-moved.txt").as_deref(),
+            Some(&b"target\n"[..]),
+            "changed on the target side alone"
+        );
+        assert_eq!(
+            held("destination-moved.txt").as_deref(),
+            Some(&b"destination\n"[..]),
+            "changed on the destination side alone"
+        );
+        assert_eq!(
+            held("both-moved.txt").as_deref(),
+            Some(&b"target\n"[..]),
+            "the destination is back at base, so the target's move lands"
+        );
+        assert_eq!(
+            held("new-from-target.txt").as_deref(),
+            Some(&b"target\n"[..])
+        );
+        assert_eq!(
+            held("target-removed.txt"),
+            None,
+            "removed on the target side alone"
+        );
+        assert_eq!(
+            held("mine.txt").as_deref(),
+            Some(&b"disjoint\n"[..]),
+            "a destination-only file is absent from both base and target, so it stands"
+        );
+        assert!(
+            applied.record().merged_result().is_some(),
+            "a resolution produces R18"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The merged tree `R18` is GIWRI state before the destination is mutated
+    /// toward it, and exists whatever becomes of that mutation (§13.2, §16).
+    #[test]
+    fn the_merged_result_is_immutable_before_the_destination_is_mutated() {
+        let bench = Bench::new();
+        let base = tree_of(&bench.store, &[("one.txt", Laid::File(b"base\n"))]);
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"base\n"))]);
+
+        // Every rename refused: the apply cannot begin, so anything durable
+        // after this was made durable strictly before the mutation.
+        let outcome = bench
+            .through(
+                PublicationMode::Merge,
+                &target,
+                Some(&base),
+                &destination,
+                &Scripted::refusing_every_rename(),
+            )
+            .expect("a stopped apply is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted");
+        let cross_device = reported
+            .refusal()
+            .is_some_and(|refusal| refusal.message().contains("Invalid cross-device link"));
+        assert!(
+            cross_device,
+            "the seam's own refusal is what stopped it: {reported:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"base\n",
+            "the destination is exactly as it was found"
+        );
+        let merged = outcome
+            .record()
+            .merged_result()
+            .expect("R18 was recorded before the mutation was attempted");
+        let projection = projected(&bench.store, &merged).expect("R18 is durable");
+        assert_eq!(
+            projection.keys().collect::<Vec<_>>(),
+            [Path::new("one.txt")],
+            "R18 exists independently of whether the mutation resolved"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// `EXDEV`, as the seam states it.
+    const EXDEV: i32 = 18;
+    /// `ENOTEMPTY`, likewise.
+    const ENOTEMPTY: i32 = 39;
+
+    /// What a scripted seam does to a rename once it has performed it.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum After {
+        /// Rewrite what landed, as an outside writer would.
+        Rewrite,
+        /// Set the execute bit on what landed.
+        MakeExecutable,
+        /// Put a file back at the name the rename vacated.
+        Refill,
+    }
+
+    /// A rename/unlink seam that can be told exactly where to fail, whether to
+    /// let a concurrent writer take a rollback path back, what to do to a node
+    /// once it has landed, and whether to refuse removals.
+    ///
+    /// None of it is reachable through permissions: every rename a displacing
+    /// publication performs is inside one directory on one filesystem, which is
+    /// the whole point of staging beside the destination. So the arms that
+    /// describe what happens when one of them fails anyway are exercised by
+    /// substitution.
+    struct Scripted {
+        seen: std::cell::Cell<usize>,
+        stop_at: Option<usize>,
+        after: Option<(usize, After)>,
+        errno: i32,
+        occupy_restores: std::cell::Cell<bool>,
+        refuse_removals: std::cell::Cell<bool>,
+        swap_at: std::cell::Cell<Option<(PathBuf, PathBuf)>>,
+    }
+
+    impl Scripted {
+        fn new() -> Self {
+            Self {
+                seen: std::cell::Cell::new(0),
+                stop_at: None,
+                after: None,
+                errno: ENOTEMPTY,
+                occupy_restores: std::cell::Cell::new(false),
+                refuse_removals: std::cell::Cell::new(false),
+                swap_at: std::cell::Cell::new(None),
+            }
+        }
+
+        fn stopping_at(index: usize) -> Self {
+            Self {
+                stop_at: Some(index),
+                ..Self::new()
+            }
+        }
+
+        /// A seam that refuses the very first rename, so the apply cannot
+        /// begin at all — which is what makes "`R18` is durable before the
+        /// destination is mutated" something a test can state rather than
+        /// assert about an ordering it cannot see. `EXDEV` is the refusal,
+        /// because a cross-device rename is exactly what staging beside the
+        /// destination exists to make impossible.
+        fn refusing_every_rename() -> Self {
+            Self {
+                stop_at: Some(0),
+                errno: EXDEV,
+                ..Self::new()
+            }
+        }
+
+        fn after(index: usize, what: After) -> Self {
+            Self {
+                after: Some((index, what)),
+                ..Self::new()
+            }
+        }
+    }
+
+    impl Mutations for Scripted {
+        fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            let index = self.seen.get();
+            self.seen.set(index + 1);
+            if let Some((path, elsewhere)) = self.swap_at.take() {
+                // A component the walk already descended, renamed away and
+                // replaced by a link to somewhere else entirely. The directory
+                // itself is still there under its new name — and still the one
+                // the apply is holding open, which is what the assertions are
+                // about.
+                let moved = path.with_extension("moved");
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = fs::rename(&path, &moved);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = std::os::unix::fs::symlink(&elsewhere, &path);
+            }
+            if self.stop_at == Some(index) {
+                self.occupy_restores.set(true);
+                return Err(io::Error::from_raw_os_error(self.errno));
+            }
+            if self.occupy_restores.get() {
+                // The concurrent writer: the rollback path is taken back
+                // between the failure and the restore, and the exclusive
+                // rename below is what refuses to write over it.
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.create_file(to, b"a racer's own file\n", 0o644);
+            }
+            directory.rename_within(from, to)?;
+            match self.after {
+                Some((at, what)) if at == index => outside_writer(directory, from, to, what),
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn remove(&self, directory: &Directory, name: &OsStr, is: bool) -> io::Result<()> {
+            if self.refuse_removals.get() {
+                return Err(io::Error::from_raw_os_error(ENOTEMPTY));
+            }
+            directory.remove(name, is)
+        }
+    }
+
+    /// What somebody who is not GIWRI does to a node the attempt just placed,
+    /// or to the name it just vacated.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+    fn outside_writer(directory: &Directory, from: &OsStr, to: &OsStr, what: After) {
+        match what {
+            After::Rewrite => {
+                let _ = directory.remove(to, false);
+                let _ = directory.create_file(to, b"tampered with\n", 0o644);
+            }
+            After::MakeExecutable => {
+                // This whole function is the outside writer, and an outside
+                // writer's own failures are its own business: every assertion
+                // that follows describes what the destination holds rather than
+                // what this managed to do to it.
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+                let bytes = directory.read_file(to).unwrap_or_default();
+                let _ = directory.remove(to, false);
+                let _ = directory.create_file(to, &bytes, 0o755);
+            }
+            After::Refill => {
+                let _ = directory.create_file(from, b"put back by somebody else\n", 0o644);
+            }
+        }
+    }
+
+    /// A rollback path a concurrent writer has taken back is never written
+    /// over. The attempt terminalizes ambiguous naming it, and the displaced
+    /// node stays intact beside it under its staging name.
+    #[test]
+    fn a_rollback_path_taken_back_by_a_racer_is_named_rather_than_overwritten() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("a.txt", Laid::File(b"target\n")),
+                ("b.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("a.txt", Laid::File(b"before\n")),
+                ("b.txt", Laid::File(b"before\n")),
+            ],
+        );
+
+        // Renames 0 and 1 replace `a.txt`; rename 2 displaces `b.txt` and is
+        // where the apply stops.
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::stopping_at(2),
+            )
+            .expect("an unestablishable rollback is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous");
+        assert_eq!(
+            reported.displaced(),
+            [destination.join("a.txt")],
+            "the path whose prior node could not be put back is named"
+        );
+        let seams_own = reported
+            .refusal()
+            .is_some_and(|refusal| refusal.message().contains("Directory not empty"));
+        assert!(
+            seams_own,
+            "the refusal that stopped it is the seam's own: {reported:?}"
+        );
+        assert!(
+            reported.created().is_empty()
+                && reported.replaced().is_empty()
+                && reported.removed().is_empty(),
+            "a rolled-back attempt claims no progress"
+        );
+
+        // The displaced node is intact beside its path, and nothing removed it.
+        let held = contents(&destination);
+        let displaced: Vec<_> = held
+            .iter()
+            .filter(|(path, _)| path.to_string_lossy().contains(".giwri-publish."))
+            .collect();
+        assert_eq!(
+            displaced.len(),
+            1,
+            "exactly one node stayed aside: {held:?}"
+        );
+        assert_eq!(displaced[0].1.2, b"before\n", "and it holds what it held");
+        assert_eq!(
+            safe_publish_disposition(outcome.outcome()),
+            Disposition::PublishAmbiguous
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The managed projection is re-observed after the apply, so a node
+    /// something else changed between the rename and the verification is caught
+    /// rather than reported as published (§15 property 5).
+    #[test]
+    fn a_node_changed_after_it_landed_is_caught_by_the_post_apply_verification() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"intended\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+
+        // Rename 0 displaces, rename 1 places — and the tamper follows it.
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::after(1, After::Rewrite),
+            )
+            .expect("a failed verification is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous");
+        let named = reported.refusal().is_some_and(|refusal| {
+            refusal.path() == destination.join("one.txt")
+                && refusal.message().contains("is there and a file holding")
+        });
+        assert!(
+            named,
+            "the verification names the path and what disagreed: {reported:?}"
+        );
+        assert!(
+            reported.displaced().is_empty(),
+            "the apply established; it is the projection that does not hold"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A component swapped for a symbolic link after the apply descended it
+    /// cannot redirect anything: every write goes through the held descriptor,
+    /// so what the link names is untouched and the node that was descended is
+    /// the node that receives the transition.
+    #[test]
+    fn a_component_swapped_after_descent_cannot_redirect_a_replacement() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("dir/one.txt", Laid::File(b"target\n")),
+                ("dir/two.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("dir/one.txt", Laid::File(b"before\n")),
+                ("dir/two.txt", Laid::File(b"before\n")),
+            ],
+        );
+        let outside = bench.workspace.path().join("elsewhere");
+        fs::create_dir(&outside).expect("the outside directory");
+        fs::write(outside.join("one.txt"), b"untouched\n").expect("the outside file");
+
+        let scripted = Scripted::new();
+        scripted
+            .swap_at
+            .set(Some((destination.join("dir"), outside.clone())));
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("the attempt completes");
+
+        // Two statements, and both matter. The apply wrote through the
+        // descriptor it was holding, so the link's target received nothing;
+        // and the verification then re-observed the managed projection and
+        // found that `dir` is no longer the directory that was published into,
+        // which is exactly what §15's fifth property is for.
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous");
+        let named = reported.refusal().is_some_and(|refusal| {
+            refusal.path() == destination.join("dir")
+                && refusal.message().contains("a symbolic link holding")
+                && refusal.message().contains("a directory was intended")
+        });
+        assert!(named, "the verification names what it found: {reported:?}");
+        assert!(
+            fs::symlink_metadata(destination.join("dir"))
+                .expect("the swapped node")
+                .is_symlink(),
+            "the swap really happened"
+        );
+        assert_eq!(
+            fs::read(outside.join("one.txt")).unwrap(),
+            b"untouched\n",
+            "and the link's target received nothing at all"
+        );
+        assert!(
+            !outside.join("two.txt").exists(),
+            "nothing was written through the link"
+        );
+        assert_eq!(
+            fs::read(destination.join("dir.moved/two.txt")).unwrap(),
+            b"target\n",
+            "the transition landed in the directory the apply was holding open"
+        );
+    }
+
+    /// Abandoned staging residue from a publication whose process is gone is
+    /// swept and reported. Residue whose owner is still alive belongs to a
+    /// publication that is still running and is left strictly alone.
+    #[test]
+    fn abandoned_staging_residue_is_swept_and_reported_while_live_residue_stands() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let mut dead = std::process::Command::new("true")
+            .spawn()
+            .expect("the fixture process");
+        let gone = dead.id();
+        dead.wait().expect("it exits");
+        let live = std::process::id();
+
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+        let abandoned = format!(".giwri-publish.{gone}.0.displaced.one.txt");
+        let running = format!(".giwri-publish.{live}.0.displaced.one.txt");
+        let unowned = ".giwri-publish.not-a-process.displaced.one.txt";
+        for name in [abandoned.as_str(), running.as_str(), unowned] {
+            fs::write(destination.join(name), b"residue\n").expect("the fixture residue");
+        }
+
+        let applied = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        let swept: Vec<_> = applied
+            .outcome()
+            .collisions()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(swept.is_empty(), "a sweep is not a collision");
+        let removed: Vec<_> = applied
+            .outcome()
+            .swept()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            removed.contains(&abandoned) && removed.contains(&unowned.to_owned()),
+            "residue with no living owner is swept and reported: {removed:?}"
+        );
+        assert!(
+            !removed.contains(&running),
+            "residue of a publication that is still running is left alone: {removed:?}"
+        );
+        assert!(destination.join(&running).exists(), "and it is still there");
+        assert!(!destination.join(&abandoned).exists());
+    }
+
+    /// Force with a base is convergent — applying it twice reaches the same
+    /// destination — and publishing the preserved pre-state back restores the
+    /// destination's content and executable bits. Trees record no more than
+    /// that, so the claim is scoped to exactly what a tree can say.
+    #[test]
+    fn force_converges_and_the_preserved_pre_state_restores_content_and_execute_bits() {
+        let bench = Bench::new();
+        let base = tree_of(
+            &bench.store,
+            &[
+                ("kept.sh", Laid::Executable(b"#!/bin/sh\nold\n")),
+                ("retired.txt", Laid::File(b"retired\n")),
+            ],
+        );
+        let target = tree_of(
+            &bench.store,
+            &[("kept.sh", Laid::Executable(b"#!/bin/sh\nnew\n"))],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("kept.sh", Laid::Executable(b"#!/bin/sh\nold\n")),
+                ("retired.txt", Laid::File(b"retired\n")),
+            ],
+        );
+
+        let first = bench
+            .force(&target, Some(&base), &destination)
+            .expect("the attempt completes");
+        let pre_state = first
+            .record()
+            .preserved_pre_state()
+            .expect("the prior state is recorded");
+        let after = state(&destination);
+
+        let again = bench
+            .force(&target, Some(&base), &destination)
+            .expect("the attempt completes");
+        let repeated = again.outcome();
+        assert_eq!(repeated.keyword(), "applied");
+        assert_eq!(
+            state(&destination),
+            after,
+            "force with a base converges: applying it twice reaches one state"
+        );
+        assert!(
+            repeated.replaced().is_empty() && repeated.removed().is_empty(),
+            "and the second application has nothing left to do: {repeated:?}"
+        );
+
+        // The forced choice, undone.
+        let restored = bench
+            .force(&pre_state, Some(&target), &destination)
+            .expect("the attempt completes");
+        assert_eq!(restored.outcome().keyword(), "applied");
+        assert_eq!(
+            fs::read(destination.join("kept.sh")).unwrap(),
+            b"#!/bin/sh\nold\n"
+        );
+        assert_eq!(
+            fs::read(destination.join("retired.txt")).unwrap(),
+            b"retired\n",
+            "and the deleted managed path is back"
+        );
+        assert!(
+            fs::metadata(destination.join("kept.sh")).unwrap().mode() & 0o100 != 0,
+            "the executable bit a tree records is restored with the content"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The two displacing modes' recorded bodies, pinned. The safe-mode pins
+    /// above are untouched: both new members are optional and a mode that has
+    /// nothing to say with them writes neither, so an existing body cannot move.
+    #[test]
+    fn a_displacing_attempt_body_is_pinned_to_exactly_these_bytes() {
+        let bench = Bench::new();
+        let base = tree_of(&bench.store, &[("only.txt", Laid::File(b"base\n"))]);
+        let target = tree_of(&bench.store, &[("only.txt", Laid::File(b"target\n"))]);
+        let envelope = concat!(
+            r#""authority":{"invocation":{"cause":"direct","interface":"cli"},"#,
+            r#""principal":{"assurance":"asserted","principal":{"kind":"unknown"},"#,
+            r#""selection_source":"unknown"},"#,
+            r#""timestamp":{"clock":"synchronized","utc_ms":1724700000000}}"#
+        );
+
+        let forced = bench.destination("forced", &[("only.txt", Laid::File(b"local\n"))]);
+        let applied = bench
+            .force(&target, None, &forced)
+            .expect("the attempt completes");
+        assert_eq!(
+            encoded(applied.record()),
+            format!(
+                concat!(
+                    "{{{envelope},",
+                    r#""destination":{{"pre_state":"directory","root":"{forced}"}},"#,
+                    r#""id":"{id}","mode":"force","#,
+                    r#""outcome":{{"created":[],"kind":"applied","removed":[],"#,
+                    r#""replaced":["{forced}/only.txt"],"swept":[]}},"#,
+                    r#""preserved_pre_state":"{preserved}","schema":1,"source":"{target}"}}"#
+                ),
+                envelope = envelope,
+                forced = forced.display(),
+                id = applied.record().id(),
+                preserved = applied.record().preserved_pre_state().expect("preserved"),
+                target = target,
+            )
+        );
+
+        let conflicting = bench.destination("conflicting", &[("only.txt", Laid::File(b"local\n"))]);
+        let conflicted = bench
+            .merge(&target, &base, &conflicting)
+            .expect("a conflict is an outcome");
+        assert_eq!(
+            encoded(conflicted.record()),
+            format!(
+                concat!(
+                    "{{{envelope},",
+                    r#""destination":{{"pre_state":"directory","root":"{conflicting}"}},"#,
+                    r#""id":"{id}","mode":"merge","#,
+                    r#""outcome":{{"conflicts":[{{"base":"file","destination":"file","#,
+                    r#""path":"only.txt","target":"file"}}],"kind":"merge_conflicted"}},"#,
+                    r#""preserved_pre_state":"{preserved}","schema":1,"source":"{target}"}}"#
+                ),
+                envelope = envelope,
+                conflicting = conflicting.display(),
+                id = conflicted.record().id(),
+                preserved = conflicted
+                    .record()
+                    .preserved_pre_state()
+                    .expect("preserved"),
+                target = target,
+            )
+        );
+
+        let resolvable = bench.destination("resolvable", &[("only.txt", Laid::File(b"base\n"))]);
+        let merged = bench
+            .merge(&target, &base, &resolvable)
+            .expect("the attempt completes");
+        assert_eq!(
+            encoded(merged.record()),
+            format!(
+                concat!(
+                    "{{{envelope},",
+                    r#""destination":{{"pre_state":"directory","root":"{resolvable}"}},"#,
+                    r#""id":"{id}","merged_result":"{merged_tree}","mode":"merge","#,
+                    r#""outcome":{{"created":[],"kind":"applied","removed":[],"#,
+                    r#""replaced":["{resolvable}/only.txt"],"swept":[]}},"#,
+                    r#""preserved_pre_state":"{preserved}","schema":1,"source":"{target}"}}"#
+                ),
+                envelope = envelope,
+                resolvable = resolvable.display(),
+                id = merged.record().id(),
+                merged_tree = merged.record().merged_result().expect("R18"),
+                preserved = merged.record().preserved_pre_state().expect("preserved"),
+                target = target,
+            )
+        );
+
+        assert_eq!(applied.record().mode(), PublicationMode::Force);
+        assert_eq!(merged.record().mode(), PublicationMode::Merge);
+        assert_eq!(PublicationMode::Force.to_string(), "force");
+        assert_eq!(PublicationMode::Merge.to_string(), "merge");
+        assert!(PublicationMode::Force.displaces() && PublicationMode::Merge.displaces());
+        assert!(!PublicationMode::Safe.displaces());
+        assert_eq!(PublicationMode::of_keyword("reckless"), None);
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// Every displacing outcome shape survives the round trip, and every one of
+    /// them maps to exactly one disposition. The mapping is exhaustive over the
+    /// whole vocabulary, which is what makes a future variant fail to compile
+    /// rather than inherit a meaning written for something else.
+    #[test]
+    fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
+        let refusal = || Refusal {
+            path: PathBuf::from("out/one"),
+            message: "refused".to_owned(),
+        };
+        let rows = [
+            (
+                PublishAttemptOutcome::Applied {
+                    created: vec![PathBuf::from("out/new")],
+                    replaced: vec![PathBuf::from("out/old")],
+                    removed: vec![PathBuf::from("out/gone")],
+                    swept: vec![PathBuf::from("out/.giwri-publish.1.0.displaced.x")],
+                },
+                Disposition::ContractFailed,
+                true,
+            ),
+            (
+                PublishAttemptOutcome::Applied {
+                    created: Vec::new(),
+                    replaced: Vec::new(),
+                    removed: Vec::new(),
+                    swept: Vec::new(),
+                },
+                Disposition::ContractFailed,
+                false,
+            ),
+            (
+                PublishAttemptOutcome::MergeConflicted {
+                    conflicts: vec![MergeConflict::restored(
+                        PathBuf::from("one.txt"),
+                        NodeState::File,
+                        NodeState::Directory,
+                        NodeState::Symlink,
+                    )],
+                },
+                Disposition::ContractFailed,
+                false,
+            ),
+            (
+                PublishAttemptOutcome::Reverted { refusal: refusal() },
+                Disposition::ContractFailed,
+                false,
+            ),
+            (
+                PublishAttemptOutcome::Ambiguous {
+                    refusal: refusal(),
+                    unresolved: vec![refusal()],
+                    displaced: vec![PathBuf::from("out/held")],
+                },
+                Disposition::PublishAmbiguous,
+                true,
+            ),
+        ];
+
+        let mut seen: Vec<&'static str> = Vec::new();
+        for (outcome, expected, mutated) in rows {
+            let shape = outcome.keyword();
+            assert_eq!(safe_publish_disposition(&outcome), expected, "for {shape}");
+            assert_eq!(outcome.mutated(), mutated, "for {shape}");
+            let record = PublishAttempt {
+                attempt: PublishAttemptId::generate(),
+                source: ContentDigest::compute(DigestDomain::Tree, b"source"),
+                destination: DestinationEvidence {
+                    root: PathBuf::from("out"),
+                    pre_state: NodeState::Directory,
+                },
+                mode: PublicationMode::Force,
+                outcome,
+                authority: authority(),
+                preserved_pre_state: Some(ContentDigest::compute(DigestDomain::Tree, b"before")),
+                merged_result: Some(ContentDigest::compute(DigestDomain::Tree, b"merged")),
+            };
+            let bytes = record.to_canonical_bytes().expect("encodes");
+            assert_eq!(
+                PublishAttempt::decode(&bytes).expect("decodes"),
+                record,
+                "the round trip is lossless for {shape}"
+            );
+            assert!(!record.outcome().to_string().is_empty());
+            seen.push(shape);
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(
+            seen,
+            ["ambiguous", "applied", "merge_conflicted", "reverted"],
+            "every displacing outcome the vocabulary admits has a row"
+        );
+    }
+
+    /// A recorded member that names something no build admits is refused
+    /// rather than read generously — the two optional digests included.
+    #[test]
+    fn a_displacing_body_naming_something_unadmitted_is_refused() {
+        let refusal = || Refusal {
+            path: PathBuf::from("out/one"),
+            message: "refused".to_owned(),
+        };
+
+        let record = PublishAttempt {
+            attempt: PublishAttemptId::generate(),
+            source: ContentDigest::compute(DigestDomain::Tree, b"source"),
+            destination: DestinationEvidence {
+                root: PathBuf::from("out"),
+                pre_state: NodeState::Directory,
+            },
+            mode: PublicationMode::Merge,
+            outcome: PublishAttemptOutcome::Reverted { refusal: refusal() },
+            authority: authority(),
+            preserved_pre_state: Some(ContentDigest::compute(DigestDomain::Tree, b"before")),
+            merged_result: None,
+        };
+        let text = String::from_utf8(record.to_canonical_bytes().expect("encodes")).expect("UTF-8");
+        for (from, to) in [
+            (r#""kind":"reverted""#, r#""kind":"undone""#),
+            (r#""mode":"merge""#, r#""mode":"reckless""#),
+        ] {
+            let corrupted = text.replace(from, to);
+            assert_ne!(corrupted, text, "the case rewrites something: {from}");
+            assert!(
+                PublishAttempt::decode(corrupted.as_bytes()).is_err(),
+                "{to}"
+            );
+        }
+        let unreadable = text.replace(
+            &format!(
+                r#""preserved_pre_state":"{}""#,
+                record.preserved_pre_state().unwrap()
+            ),
+            r#""preserved_pre_state":"not-a-digest""#,
+        );
+        assert!(PublishAttempt::decode(unreadable.as_bytes()).is_err());
+    }
+
+    /// A displacing publication builds the directories the target needs,
+    /// replaces a node of the wrong kind with one, and gives a file the tree
+    /// records as executable the executable mode.
+    #[test]
+    fn a_displacing_publication_makes_the_directories_the_target_needs() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("fresh/inner/run.sh", Laid::Executable(b"#!/bin/sh\n")),
+                ("fresh/inner/plain.txt", Laid::File(b"plain\n")),
+                ("was-a-file/inside.txt", Laid::File(b"inside\n")),
+                ("link", Laid::Link("fresh/inner/plain.txt")),
+            ],
+        );
+        let destination =
+            bench.destination("out", &[("was-a-file", Laid::File(b"a file stood here\n"))]);
+
+        let applied = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        let outcome = applied.outcome();
+        assert_eq!(outcome.keyword(), "applied", "{outcome:?}");
+        assert_eq!(
+            outcome.replaced(),
+            [destination.join("was-a-file")],
+            "the node of the wrong kind was replaced, not coexisted with"
+        );
+
+        let mode_of = |name: &str| {
+            fs::symlink_metadata(destination.join(name))
+                .expect("the node")
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        assert!(destination.join("fresh/inner").is_dir());
+        assert_eq!(
+            mode_of("fresh/inner/run.sh"),
+            0o755,
+            "a fresh node the tree records as executable is created executable"
+        );
+        assert_eq!(mode_of("fresh/inner/plain.txt"), 0o644);
+        assert!(destination.join("was-a-file").is_dir());
+        assert_eq!(
+            fs::read(destination.join("was-a-file/inside.txt")).unwrap(),
+            b"inside\n"
+        );
+        assert_eq!(
+            fs::read_link(destination.join("link")).unwrap(),
+            Path::new("fresh/inner/plain.txt")
+        );
+        // And the file that used to stand there is recoverable.
+        let preserved = applied.record().preserved_pre_state().expect("preserved");
+        let before = projected(&bench.store, &preserved).expect("the pre-state reads back");
+        assert!(before.contains_key(Path::new("was-a-file")));
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A managed directory the target no longer names goes, and everything
+    /// beneath it goes with it — after the whole apply established, and never
+    /// before the pre-state was preserved.
+    #[test]
+    fn a_managed_directory_the_target_no_longer_names_is_removed_whole() {
+        let bench = Bench::new();
+        let base = tree_of(
+            &bench.store,
+            &[
+                ("kept.txt", Laid::File(b"base\n")),
+                ("gone/one.txt", Laid::File(b"base\n")),
+                ("gone/deeper/two.txt", Laid::File(b"base\n")),
+            ],
+        );
+        let target = tree_of(&bench.store, &[("kept.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination(
+            "out",
+            &[
+                ("kept.txt", Laid::File(b"base\n")),
+                ("gone/one.txt", Laid::File(b"base\n")),
+                ("gone/deeper/two.txt", Laid::File(b"base\n")),
+            ],
+        );
+
+        let applied = bench
+            .force(&target, Some(&base), &destination)
+            .expect("the attempt completes");
+        let outcome = applied.outcome();
+        assert_eq!(outcome.keyword(), "applied", "{outcome:?}");
+        let removed: Vec<_> = outcome
+            .removed()
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&destination)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            removed,
+            ["gone/one.txt", "gone/deeper/two.txt", "gone/deeper", "gone"],
+            "children before parents, so nothing is removed out from under something"
+        );
+        assert!(!destination.join("gone").exists());
+        // And it is all still there, immutable, under the recorded pre-state.
+        let preserved = applied.record().preserved_pre_state().expect("preserved");
+        let before = projected(&bench.store, &preserved).expect("the pre-state reads back");
+        assert!(before.contains_key(Path::new("gone/deeper/two.txt")));
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A merged result holds every entry kind the tree vocabulary admits, so
+    /// `R18` is built from the whole shape rather than a flat list of files.
+    #[test]
+    fn a_merged_result_carries_directories_links_and_executable_files() {
+        let bench = Bench::new();
+        let shape = |run: &'static [u8]| {
+            vec![
+                ("dir/run.sh", Laid::Executable(run)),
+                ("dir/plain.txt", Laid::File(b"plain\n")),
+                ("link", Laid::Link("dir/plain.txt")),
+            ]
+        };
+        let base = tree_of(&bench.store, &shape(b"#!/bin/sh\nbase\n"));
+        let target = tree_of(&bench.store, &shape(b"#!/bin/sh\ntarget\n"));
+        let destination = bench.destination("out", &shape(b"#!/bin/sh\nbase\n"));
+
+        let merged = bench
+            .merge(&target, &base, &destination)
+            .expect("the attempt completes");
+        let outcome = merged.outcome();
+        assert_eq!(outcome.keyword(), "applied", "{outcome:?}");
+        let result = merged.record().merged_result().expect("R18");
+        let projection = projected(&bench.store, &result).expect("R18 is durable");
+        let mut kinds: Vec<_> = projection
+            .iter()
+            .map(|(path, node)| (path.to_string_lossy().into_owned(), node.needed().keyword()))
+            .collect();
+        kinds.sort_unstable();
+        assert_eq!(
+            kinds,
+            [
+                ("dir".to_owned(), "directory"),
+                ("dir/plain.txt".to_owned(), "file"),
+                ("dir/run.sh".to_owned(), "file"),
+                ("link".to_owned(), "symlink"),
+            ]
+        );
+        assert_eq!(
+            fs::read(destination.join("dir/run.sh")).unwrap(),
+            b"#!/bin/sh\ntarget\n"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The post-apply verification asks about removals too, and about the one
+    /// mode bit a tree records — so a path somebody put back after it was
+    /// removed, and a node somebody made executable after it landed, are both
+    /// caught rather than reported as published.
+    #[test]
+    fn the_verification_asks_about_removals_and_about_the_recorded_mode_bit() {
+        let bench = Bench::new();
+        let base = tree_of(
+            &bench.store,
+            &[
+                ("kept.txt", Laid::File(b"base\n")),
+                ("gone.txt", Laid::File(b"base\n")),
+            ],
+        );
+        let target = tree_of(&bench.store, &[("kept.txt", Laid::File(b"target\n"))]);
+        let laid = [
+            ("kept.txt", Laid::File(&b"base\n"[..])),
+            ("gone.txt", Laid::File(b"base\n")),
+        ];
+
+        // Renames 0 and 1 replace `kept.txt`; rename 2 renames `gone.txt`
+        // aside, and somebody puts a file back at the name it vacated.
+        let refilled = bench.destination("refilled", &laid);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                Some(&base),
+                &refilled,
+                &Scripted::after(2, After::Refill),
+            )
+            .expect("a failed verification is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        let refusal = reported.refusal().expect("the verification named one");
+        assert_eq!(refusal.path(), refilled.join("gone.txt"));
+        assert!(
+            refusal
+                .message()
+                .contains("it was to be removed and a file is there"),
+            "{refusal}"
+        );
+
+        // And the same for the executable bit, made after the node landed.
+        let flipped = bench.destination("flipped", &laid);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                Some(&base),
+                &flipped,
+                &Scripted::after(1, After::MakeExecutable),
+            )
+            .expect("a failed verification is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        let refusal = reported.refusal().expect("the verification named one");
+        assert!(
+            refusal.message().contains("an executable file holding")
+                && refusal.message().contains("and a file holding"),
+            "the disagreement names the one mode bit a tree records: {refusal}"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A rollback that cannot remove what the attempt placed is as
+    /// unestablishable as one that cannot put back what it displaced, and says
+    /// so at the path it could not clear.
+    #[test]
+    fn a_rollback_that_cannot_remove_what_it_placed_is_unestablishable() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("a.txt", Laid::File(b"target\n")),
+                ("made/b.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+
+        // `a.txt` is replaced (renames 0 and 1); `made/b.txt`'s own rename is where
+        // the apply stops — and every removal the rollback then attempts is
+        // refused, so what the attempt already placed cannot be taken back.
+        let scripted = Scripted::stopping_at(2);
+        scripted.refuse_removals.set(true);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an unestablishable rollback is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        let named = reported.unresolved().iter().any(|refusal| {
+            refusal
+                .message()
+                .contains("placed it and could not remove it")
+        });
+        assert!(
+            named,
+            "the rollback names what it could not clear: {reported:?}"
+        );
+    }
+
+    /// A destination path something else already occupies is a refusal before
+    /// anything is preserved: a displacing Publish reaches a directory, and a
+    /// file is not one.
+    #[test]
+    fn a_destination_that_is_not_a_directory_is_refused_before_preservation() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let occupied = bench.workspace.path().join("occupied");
+        fs::write(&occupied, b"a file stands here\n").expect("the fixture file");
+
+        let refused = bench
+            .force(&target, None, &occupied)
+            .expect_err("a file is not a destination directory");
+        assert_eq!(failure(&refused), "destination");
+        assert!(
+            refused
+                .to_string()
+                .contains("a file is here and a displacing Publish needs a directory"),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read(&occupied).unwrap(),
+            b"a file stands here\n",
+            "and it is untouched"
+        );
+        assert!(bench.registry.is_empty(), "no attempt was made");
+    }
+
+    /// A merge with no common base is refused before anything is resolved: the
+    /// ancestor is never inferred, because a merge run against a guessed one is
+    /// a merge nobody authorized.
+    #[test]
+    fn a_merge_with_no_base_is_refused_before_anything_is_resolved() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+
+        let refused = publish_merge(
+            bench.displacement(&target, None, &destination),
+            authority(),
+            &bench.store,
+            &bench.cache(),
+            &bench.registry,
+        )
+        .expect_err("the common state is never inferred");
+        assert_eq!(failure(&refused), "missing_base");
+        assert!(refused.to_string().contains("never inferred"), "{refused}");
+        assert!(std::error::Error::source(&refused).is_none());
+        assert!(
+            refused.unrecorded().is_none(),
+            "a refusal before the destination was touched reports no external effect: {refused}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"before\n",
+            "and the destination is untouched"
+        );
+        assert!(bench.registry.is_empty(), "no attempt was made");
+    }
+
+    /// A relative destination is resolved from the process working directory,
+    /// exactly as the operating system resolves one — for the containment
+    /// question as much as for the walk.
+    #[test]
+    fn a_relative_destination_is_resolved_from_the_working_directory() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let named = bench.destination("relative-out", &[("one.txt", Laid::File(b"before\n"))]);
+        let relative = named
+            .strip_prefix(std::env::current_dir().expect("a working directory"))
+            .map(Path::to_path_buf);
+
+        // The test process's working directory is the crate root, which is not
+        // an ancestor of a temporary workspace — so the relative spelling is
+        // exercised through the containment question, which is where a
+        // destination spelling first has to mean something.
+        assert!(
+            relative.is_err(),
+            "a temporary root is not beneath the crate"
+        );
+        refuse_engine_root(
+            Path::new("relative-out"),
+            &bench.project().join(ENGINE_ROOT),
+        )
+        .expect("an ordinary relative destination is not engine state");
+
+        let applied = bench
+            .force(&target, None, &named)
+            .expect("the attempt completes");
+        assert_eq!(applied.outcome().keyword(), "applied");
+    }
+
+    /// A value the expansion tier cannot produce stops the apply where it is
+    /// and the rollback puts the destination back. Nothing partial is claimed
+    /// and nothing is left behind.
+    #[test]
+    fn a_value_the_expansion_cannot_produce_stops_the_apply_and_rolls_it_back() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+        let sealed = bench.workspace.path().join("sealed");
+        fs::create_dir(&sealed).expect("the fixture directory");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).expect("sealed");
+
+        let outcome = publish_force(
+            bench.displacement(&target, None, &destination),
+            authority(),
+            &bench.store,
+            &MaterializationCache::under(&sealed),
+            &bench.registry,
+        );
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+        let outcome = outcome.expect("a stopped apply is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        let named = reported
+            .refusal()
+            .is_some_and(|refusal| refusal.path() == destination.join("one.txt"));
+        assert!(
+            named,
+            "the refusal names the path it was bound for: {reported:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"before\n",
+            "the destination holds exactly what it held"
+        );
+        let residue: Vec<_> = contents(&destination)
+            .into_keys()
+            .filter(|path| path.to_string_lossy().contains(".giwri-publish."))
+            .collect();
+        assert!(
+            residue.is_empty(),
+            "and nothing was left beside it: {residue:?}"
+        );
+    }
+
+    /// A node the attempt cannot even create beside its destination stops the
+    /// apply where it is. Nothing is displaced, because the staged node is
+    /// built before anything moves aside, and the rollback removes what the
+    /// attempt had already brought into being.
+    #[test]
+    fn a_staged_node_the_host_refuses_to_create_stops_the_apply() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("one.txt", Laid::File(b"target\n")),
+                ("sealed/new.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("one.txt", Laid::File(b"before\n")),
+                ("sealed", Laid::Directory),
+            ],
+        );
+        let sealed = destination.join("sealed");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).expect("sealed");
+
+        let outcome = bench.force(&target, None, &destination);
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+        let outcome = outcome.expect("a refused creation is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        let named = reported
+            .refusal()
+            .is_some_and(|refusal| refusal.path() == sealed.join("new.txt"));
+        assert!(
+            named,
+            "the refusal names the node it could not build: {reported:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"before\n",
+            "the replacement that had already landed was put back"
+        );
+        let residue: Vec<_> = contents(&destination)
+            .into_keys()
+            .filter(|path| path.to_string_lossy().contains(".giwri-publish."))
+            .collect();
+        assert!(
+            residue.is_empty(),
+            "and nothing was left beside it: {residue:?}"
+        );
+    }
+
+    /// Every accessor answers for every outcome the vocabulary admits, and
+    /// answers emptily for the ones that have nothing to say — so a caller
+    /// reading a `created` list off a refusal reads an absence rather than
+    /// somebody else's paths.
+    #[test]
+    fn every_outcome_answers_every_question_and_invents_nothing() {
+        let refusal = || Refusal {
+            path: PathBuf::from("out/one"),
+            message: "refused".to_owned(),
+        };
+        let one = |name: &str| vec![PathBuf::from(name)];
+        let shapes = [
+            PublishAttemptOutcome::Created {
+                created: one("out/a"),
+            },
+            PublishAttemptOutcome::RefusedCollision {
+                collisions: vec![Collision {
+                    path: PathBuf::from("out/a"),
+                    found: NodeState::File,
+                    needed: NodeState::Directory,
+                }],
+            },
+            PublishAttemptOutcome::Partial {
+                created: one("out/a"),
+                refusal: refusal(),
+            },
+            PublishAttemptOutcome::Applied {
+                created: one("out/a"),
+                replaced: one("out/b"),
+                removed: one("out/c"),
+                swept: one("out/d"),
+            },
+            PublishAttemptOutcome::MergeConflicted {
+                conflicts: vec![MergeConflict::restored(
+                    PathBuf::from("a"),
+                    NodeState::File,
+                    NodeState::File,
+                    NodeState::File,
+                )],
+            },
+            PublishAttemptOutcome::Reverted { refusal: refusal() },
+            PublishAttemptOutcome::Ambiguous {
+                refusal: refusal(),
+                unresolved: vec![refusal()],
+                displaced: one("out/e"),
+            },
+        ];
+        // One answer per outcome per question: how many paths (or conflicts,
+        // or refusals) it names. Everything else is empty, which is the claim.
+        let expected = [
+            [1, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 1, 0, 0],
+            [1, 0, 0, 0, 0, 0, 0],
+            [1, 1, 1, 1, 0, 0, 0],
+            [0, 0, 0, 0, 0, 1, 0],
+            [0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 1],
+        ];
+        for (outcome, expected) in shapes.iter().zip(expected) {
+            let shape = outcome.keyword();
+            let asked = [
+                outcome.created().len(),
+                outcome.replaced().len(),
+                outcome.removed().len(),
+                outcome.swept().len(),
+                outcome.collisions().len(),
+                outcome.conflicts().len(),
+                outcome.displaced().len(),
+            ];
+            assert_eq!(asked, expected, "for {shape}");
+            assert_eq!(
+                outcome.unresolved().len(),
+                usize::from(shape == "ambiguous"),
+                "for {shape}"
+            );
+        }
+    }
+
+    /// An attempt that reached a definite outcome without touching anything and
+    /// then could not be recorded is an ordinary failure, not an unrecorded
+    /// external effect: there is no effect to be uncertain about.
+    #[test]
+    fn a_refusal_that_wrote_nothing_and_cannot_be_recorded_is_an_ordinary_failure() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let tree = source(&store, root.path());
+        let destination = workspace.path().join("out");
+        fs::write(&destination, b"a file stands here\n").expect("the fixture file");
+        let impossible = AuthorityContext::new(
+            ObservationTimestamp::new(i64::MAX, ClockQuality::Unknown),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Direct {
+                interface: Interface::Cli,
+            },
+        );
+
+        let refused = publish_safe(
+            &tree,
+            &destination,
+            impossible,
+            &store,
+            &cache(workspace.path()),
+            &registry,
+        )
+        .expect_err("2^63-1 has no exact JCS number");
+        assert_eq!(
+            failure(&refused),
+            "encoding",
+            "the collision was established before anything was written, so nothing is ambiguous"
+        );
+        assert!(std::error::Error::source(&refused).is_some());
+        assert_eq!(
+            fs::read(&destination).unwrap(),
+            b"a file stands here\n",
+            "and the destination is exactly as it was"
+        );
+        assert!(registry.is_empty(), "nothing was recorded");
+    }
+
+    /// The three operands of the three-way table: one path per resolution row,
+    /// plus a destination-only file that is in neither recorded state.
+    fn merge_operands(bench: &Bench) -> (ContentDigest, ContentDigest, Vec<(&'static str, Laid)>) {
+        let base = tree_of(
+            &bench.store,
+            &[
+                ("agreed.txt", Laid::File(b"same\n")),
+                ("target-moved.txt", Laid::File(b"base\n")),
+                ("destination-moved.txt", Laid::File(b"base\n")),
+                ("both-moved.txt", Laid::File(b"base\n")),
+                ("target-removed.txt", Laid::File(b"base\n")),
+            ],
+        );
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("agreed.txt", Laid::File(b"same\n")),
+                ("target-moved.txt", Laid::File(b"target\n")),
+                ("destination-moved.txt", Laid::File(b"base\n")),
+                ("both-moved.txt", Laid::File(b"target\n")),
+                ("new-from-target.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let laid = vec![
+            ("agreed.txt", Laid::File(&b"same\n"[..])),
+            ("target-moved.txt", Laid::File(b"base\n")),
+            ("destination-moved.txt", Laid::File(b"destination\n")),
+            ("both-moved.txt", Laid::File(b"destination\n")),
+            ("target-removed.txt", Laid::File(b"base\n")),
+            ("mine.txt", Laid::File(b"disjoint\n")),
+        ];
+        (base, target, laid)
+    }
+
+    /// A temporary directory holding exactly `entries`, each a relative path
+    /// and the bytes (or link target) it holds — the readable way to say what
+    /// one operand of a three-way resolution is.
+    fn laid_out(entries: &[(&str, Laid)]) -> TempDir {
+        let root = TempDir::new().expect("a temporary root");
+        lay_out(root.path(), entries);
+        root
+    }
+
+    /// What one fixture path holds.
+    #[derive(Clone, Copy)]
+    enum Laid {
+        File(&'static [u8]),
+        Executable(&'static [u8]),
+        Link(&'static str),
+        Directory,
+    }
+
+    fn lay_out(root: &Path, entries: &[(&str, Laid)]) {
+        for (path, laid) in entries {
+            let at = root.join(path);
+            if let Some(parent) = at.parent() {
+                fs::create_dir_all(parent).expect("the fixture parents");
+            }
+            match laid {
+                Laid::Directory => fs::create_dir_all(&at).expect("the fixture directory"),
+                Laid::Link(target) => {
+                    std::os::unix::fs::symlink(target, &at).expect("the fixture link");
+                }
+                Laid::File(bytes) => fs::write(&at, bytes).expect("the fixture file"),
+                Laid::Executable(bytes) => {
+                    fs::write(&at, bytes).expect("the fixture file");
+                    fs::set_permissions(&at, fs::Permissions::from_mode(0o755))
+                        .expect("the fixture is executable");
+                }
+            }
+        }
+    }
+
+    /// The immutable tree one laid-out fixture preserves as.
+    fn tree_of(store: &Store, entries: &[(&str, Laid)]) -> ContentDigest {
+        let root = laid_out(entries);
+        source(store, root.path())
+    }
+
+    /// Every path beneath `root`, relative, with what it holds and its access
+    /// bits — the comparable form of "the destination holds exactly this".
+    fn state(root: &Path) -> BTreeMap<String, (NodeState, u32, Vec<u8>)> {
+        contents(root)
+            .into_iter()
+            .map(|(path, held)| (path.to_string_lossy().into_owned(), held))
+            .collect()
+    }
+
+    /// A destination and the project whose engine root the containment refusal
+    /// is asked about, ready for a displacing publication.
+    struct Bench {
+        store: Store,
+        registry: MemoryRecordRegistry,
+        workspace: TempDir,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            Self {
+                store: store(),
+                registry: MemoryRecordRegistry::new(),
+                workspace: TempDir::new().expect("a temporary workspace"),
+            }
+        }
+
+        fn project(&self) -> &Path {
+            self.workspace.path()
+        }
+
+        fn cache(&self) -> MaterializationCache {
+            cache(self.workspace.path())
+        }
+
+        /// A destination directory laid out exactly as `entries` says.
+        fn destination(&self, name: &str, entries: &[(&str, Laid)]) -> PathBuf {
+            let at = self.workspace.path().join(name);
+            fs::create_dir_all(&at).expect("the destination directory");
+            lay_out(&at, entries);
+            at
+        }
+
+        /// The four operands a displacing publication reads as one statement.
+        fn displacement<'a>(
+            &'a self,
+            target: &'a ContentDigest,
+            base: Option<&'a ContentDigest>,
+            destination: &'a Path,
+        ) -> Displacement<'a> {
+            Displacement {
+                source_tree: target,
+                base,
+                destination,
+                project_root: self.project(),
+            }
+        }
+
+        fn force(
+            &self,
+            target: &ContentDigest,
+            base: Option<&ContentDigest>,
+            destination: &Path,
+        ) -> Result<PublishOutcome, PublishFailure> {
+            publish_force(
+                self.displacement(target, base, destination),
+                authority(),
+                &self.store,
+                &self.cache(),
+                &self.registry,
+            )
+        }
+
+        fn merge(
+            &self,
+            target: &ContentDigest,
+            base: &ContentDigest,
+            destination: &Path,
+        ) -> Result<PublishOutcome, PublishFailure> {
+            publish_merge(
+                self.displacement(target, Some(base), destination),
+                authority(),
+                &self.store,
+                &self.cache(),
+                &self.registry,
+            )
+        }
+
+        /// A displacing publication through a substituted rename/unlink seam.
+        fn through(
+            &self,
+            mode: PublicationMode,
+            target: &ContentDigest,
+            base: Option<&ContentDigest>,
+            destination: &Path,
+            ops: &dyn Mutations,
+        ) -> Result<PublishOutcome, PublishFailure> {
+            displacing(
+                Displacing {
+                    mode,
+                    displacement: self.displacement(target, base, destination),
+                },
+                authority(),
+                &self.store,
+                &self.cache(),
+                &self.registry,
+                ops,
+            )
+        }
     }
 
     /// Every admitted identity of one record family.
