@@ -243,6 +243,34 @@ Likewise Interment may remove a lineage-derived preservation reason, but does no
 
 ## 7. Cremation and Reclaim are deliberately separate
 
+### 7.1 Record Reclaim and cache Reclaim are different operations wearing one word
+
+Everything this document says about Reclaim is about a **payload copy**: a stored representation of content some preservation root may still require. That is what §7.2 of [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md) defines, what conformance case 6 below gates on active preservation roots, and what law 14 protects the history of.
+
+GIWRI also holds physical state of a second kind: **engine-private provider cache residency** — a garbage-collection root into a package store GIWRI does not own, and a root filesystem materialized from verified layers. That is not a payload copy. No preservation root governs it, no `RetentionClaim` can name it, and no durable record depends on its presence: a result records the authored reference and the provider-native identity, both of which survive the content's release untouched.
+
+The two are therefore gated on different things, by owner decision (2026-09-03):
+
+| | **Record Reclaim** | **Cache Reclaim** |
+|---|---|---|
+| What goes | a stored payload copy | provider cache residency |
+| Gated on | all active preservation roots permitting it | structural safety plus an operator-stated idle threshold |
+| Reconstruction | none promised; a later rediscovery is a rediscovery | reference-level: the authored reference re-realizes |
+| Records touched | none | none |
+| Invoked by | retention administration | `giwri reclaim runtime-cache apply` |
+
+Both obey this document's central separation law without qualification:
+
+> **Release changes preservation obligation. Reclaim changes physical storage. Neither implies the other.**
+
+Cache Reclaim performs no Release. It relinquishes no preservation promise, changes no obligation, and writes nothing. And it obeys law 10 trivially rather than carefully: it removes no record, so the historical graph it leaves behind is byte-for-byte the one it found.
+
+What cache Reclaim adds, which record Reclaim does not have, is its own safety rule — because the content it releases may be under a *running process* rather than merely under a promise:
+
+> **Cache Reclaim is never silent, never automatic, and never able to unpin content a live Waking depends on.**
+
+
+
 After a successful converged Cremation leaves no active preservation roots, physical copies become **eligible for Reclaim**.
 
 Different stores may reclaim them at different times:

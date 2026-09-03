@@ -37,6 +37,19 @@ If the published tree is absent or no longer has the structural shape of a publi
 
 This trust boundary does not strengthen the recorded OCI identity. The strong realization identity remains the exact provider-native platform-manifest digest. Executor-local cache paths and publication state remain non-durable physical mechanism.
 
+## Releasing a published materialized root filesystem
+
+A published tree may be released by explicit operator action — `giwri reclaim runtime-cache apply` — when the recorded history says nothing is standing on it and its newest evidence is older than an operator-stated idle threshold. That release is consistent with everything above rather than an exception to it.
+
+The verification rule is unchanged: this document's split exists because a platform-manifest digest is not a byte digest of the extracted tree, and releasing a tree neither creates a digest of one nor asks for one. Local reuse still asks whether the published tree is present, and the answer after a release is simply "no" — the same answer an absent or malformed tree already gives, reaching the same behaviour: a new authoritative `RuntimeResolution`, never a silent substitution of host userspace.
+
+Two boundaries are drawn deliberately:
+
+- **`blobs/` is never released.** A durable result records the platform-manifest digest, not the layer digests beneath it, so nothing in recorded history can say which blobs a given realization needs. Releasing a tree therefore leaves every verified blob in place, and the next materialization rebuilds from bytes already verified here rather than re-fetching them. Blob reclamation waits on durable layer digests and is a `DEFERRED.md` entry.
+- **The trust boundary does not move.** Release is GIWRI removing its own published tree deliberately, under its own authority, with the registry handle held; it is not the out-of-band mutation the boundary above excludes, and it creates no mutable alias by which a Waking could reach a published realization.
+
+A release also does not strengthen or weaken the recorded OCI identity. The strong realization identity remains the exact provider-native platform-manifest digest, whether or not the tree it selected is still resident.
+
 ## Future hardening
 
 A future storage-hardening milestone may add a derived tree-integrity digest, filesystem-verification metadata, or immutable filesystem mechanisms if protection against arbitrary local cache tampering becomes a requirement. Such a digest would verify the executor-local materialization; it would not replace the provider-native OCI realization identity or change the per-Waking `RuntimeResolutionResult` provenance model.

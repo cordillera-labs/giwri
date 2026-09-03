@@ -282,11 +282,11 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 - [x] The public `giwri-exec` API of §1.5, the two sweeps, the verb, envelopes and error codes — to green, exactly as the tests state.
 
 ### Phase 6 — documentation and bookkeeping
-- [ ] Rewrite `FUTURE_SCALING_CONCERNS.md`'s roots entry per §1.1 (attributed), adding the scan-cost note and the per-project-cache-root completeness invariant.
-- [ ] Retention §7.3 revised (idle + structural safety supersedes reference-held for class `cache`, by owner decision); the cache-vs-record `Reclaim` distinction added to `docs/payload-release-and-cremation-semantics.md`; `docs/runtime-environment-and-secret-semantics.md` §3.1 and §4.1/§4.2 updated (the "never released in V1" sentences and the local-reuse law); `docs/oci-runtime-cache-integrity.md` reconciled.
-- [ ] Code prose updated where it states "never released": `hermetic_store_resolution.rs`'s module header and `NixRuntimeProvider`'s doc.
-- [ ] `DEFERRED.md`: roots entry narrowed to record retention; OCI cache entry updated; new entries for blob reclamation (needs durable layer digests) and orphan residue — naming the *producible* multi-output leak (`--out-link` writes `<root>-<outputname>` siblings before `sole_output` refuses; they never parse as record ids and are held forever until residue handling exists).
-- [ ] Operator docs incl. per-host threshold guidance.
+- [x] Rewrite `FUTURE_SCALING_CONCERNS.md`'s roots entry per §1.1 (attributed), adding the scan-cost note and the per-project-cache-root completeness invariant.
+- [x] Retention §7.3 revised (idle + structural safety supersedes reference-held for class `cache`, by owner decision); the cache-vs-record `Reclaim` distinction added to `docs/payload-release-and-cremation-semantics.md`; `docs/runtime-environment-and-secret-semantics.md` §3.1 and §4.1/§4.2 updated (the "never released in V1" sentences and the local-reuse law); `docs/oci-runtime-cache-integrity.md` reconciled.
+- [x] Code prose updated where it states "never released": `hermetic_store_resolution.rs`'s module header and `NixRuntimeProvider`'s doc.
+- [x] `DEFERRED.md`: roots entry narrowed to record retention; OCI cache entry updated; new entries for blob reclamation (needs durable layer digests) and orphan residue — naming the *producible* multi-output leak (`--out-link` writes `<root>-<outputname>` siblings before `sole_output` refuses; they never parse as record ids and are held forever until residue handling exists).
+- [x] Operator docs incl. per-host threshold guidance.
 
 ### Phase 7 — validation
 - [ ] `bash scripts/dylint.sh`; `bash scripts/check.sh` (architecture checks, duplication ≤ baseline+0.05, fmt, pedantic clippy `-D warnings`, full workspace tests, coverage 100% line/function, ≥99% region). Fix all failures.

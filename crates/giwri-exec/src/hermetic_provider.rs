@@ -533,11 +533,12 @@ pub(crate) const HELD_ROOTS: &str = "nix-held-roots";
 ///
 /// What it does own is one link per realization. A store path no root names is
 /// one the host's next collection may delete, so every realization is built
-/// with `--out-link` into [`Self::roots`] and stays rooted for as long as the
-/// durable result that explains it — see
-/// `crate::hermetic_store_resolution`'s "what holds the realization still"
-/// section. That is a *root*, not a cache: nothing is copied, nothing is
-/// looked up here, and the answer to reuse remains the store's.
+/// with `--out-link` into [`Self::roots`] and stays rooted until an operator
+/// explicitly releases it — see `crate::hermetic_store_resolution`'s "what
+/// holds the realization still" section, and
+/// `crate::runtime_cache_reclamation` for what releasing one means. That is a
+/// *root*, not a cache: nothing is copied, nothing is looked up here, and the
+/// answer to reuse remains the store's.
 #[derive(Debug)]
 pub(crate) struct NixRuntimeProvider {
     provider: Name,
