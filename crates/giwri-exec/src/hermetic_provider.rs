@@ -378,11 +378,11 @@ pub(crate) struct NixRealization {
     /// What [`NixRuntimeProvider::available`] asks the filesystem about, and
     /// the text the strong identity above carries.
     output: PathBuf,
-    /// Every member of the runtime closure Nix stated, in Nix's order. This is
-    /// N3's projection input — settled decision 2 binds each member read-only
-    /// at its native absolute path — and it is executor-local physical detail
-    /// that `RealizationFacts` cannot see: the durable result records the
-    /// closure's size and never its members.
+    /// Every member of the runtime closure Nix stated, in Nix's order. It is
+    /// what [`Self::userspace`] projects — settled decision 2 binds each
+    /// member read-only at its native absolute path — and it is executor-local
+    /// physical detail that `RealizationFacts` cannot see: the durable result
+    /// records the closure's size and never its members.
     closure: Vec<PathBuf>,
 }
 
@@ -401,11 +401,18 @@ impl NixRealization {
             identity: RealizationIdentity::Strong(stated_text(
                 &realized.output.display().to_string(),
             )),
-            // N3's work, stated as an absence rather than left to look like an
-            // oversight: projecting the closure is the next slice, and a
-            // projection this slice invented would be one no test could
-            // measure against a real store.
-            userspace: Vec::new(),
+            // Settled decision 2, and the whole of N3's physical answer: one
+            // read-only projection per closure member, each at the exact
+            // absolute path Nix named it by, because that is the path every
+            // binary in the closure was built to look for its neighbours at.
+            // Never one bind of the store — that would carry every unrelated
+            // package on this executor into every Waking, which is the ambient
+            // host state this milestone exists to expose rather than inherit.
+            // The store directory itself is therefore not a projection at all;
+            // the sandbox creates the intermediate `/nix/store` as an
+            // engine-owned skeleton so the members' paths resolve, and grants
+            // no write authority over it.
+            userspace: projected(&realized.closure),
             // N4's work, for the same reason: a `PATH` into a userspace
             // nothing has projected yet is not a contribution, it is a claim.
             environment: Vec::new(),
@@ -429,12 +436,36 @@ impl NixRealization {
         }
     }
 
-    /// The closure members N3 will project, read-only, at these exact absolute
-    /// paths. Executor-local, and unreachable from any durable record.
+    /// The closure members, as Nix stated them. [`Self::userspace`] is this
+    /// set, projected read-only at these exact absolute paths; nothing here is
+    /// reachable from any durable record.
     #[cfg(test)]
     pub(crate) fn closure(&self) -> &[PathBuf] {
         &self.closure
     }
+}
+
+/// One read-only projection per distinct closure member, at its own path.
+///
+/// Source and target are the same path, which is the point rather than a
+/// simplification: a store path *is* an absolute location, and moving one
+/// would break every reference the closure's own binaries carry.
+///
+/// Distinct because `nix-store --query --requisites` states a set and GIWRI
+/// projects a set. Nix's answer does not repeat a path, so the deduplication
+/// is not a shape being accommodated: it is the one misreading of that answer
+/// that would otherwise surface as a sandbox refusing to launch, long after
+/// the provider operation was recorded as a success.
+fn projected(closure: &[PathBuf]) -> Vec<UserspaceProjection> {
+    let mut projections: Vec<UserspaceProjection> = Vec::with_capacity(closure.len());
+    for member in closure {
+        let projection = UserspaceProjection::new(member.clone(), member.clone())
+            .expect("a Nix store path is absolute");
+        if !projections.contains(&projection) {
+            projections.push(projection);
+        }
+    }
+    projections
 }
 
 impl RuntimeRealization for NixRealization {

@@ -66,6 +66,35 @@
 //!   its own store-path hash and signature, so a hostile value can deny a
 //!   substitution but cannot change what one means.
 //!
+//! `PATH` is scrubbed with everything else, and the child is left with none
+//! at all. That is a measured decision rather than an oversight, because Nix
+//! does shell out for some inputs. Its fetchers divide in two, and the
+//! 2026-09-02 host measured both under `env -i`: `github:`, `path:`, and
+//! tarball inputs, and binary-cache substitution, are served in process — the
+//! canonical V1 case, a locked `path:` flake over a locked `github:` nixpkgs
+//! input, executed no program but `nix` itself, warm and into a fresh
+//! disposable store alike. A `git+https:` or `git+ssh:` input is the other
+//! kind: Nix spawns `git` for it, and `ssh` beneath that. V1's contract is
+//! the first kind, which is the whole of what N0 and N2 measured.
+//!
+//! An external-fetcher input is therefore outside the V1 contract rather than
+//! quietly broken by the scrub, and it fails the way a boundary should:
+//! `error: executing "git": No such file or directory`, then `error: Failed
+//! to fetch git repository '…'`, non-zero, in the evaluation phase before any
+//! realization exists. Nothing is realized from a half-fetched input and
+//! nothing durable claims one was. Admitting those inputs means passing a
+//! GIWRI-stated `PATH`, and that is not done before they are measured: a
+//! stated `PATH` is a second tool-resolution surface, and the section above
+//! is about not having one of those.
+//!
+//! An unset `PATH` is not an absent tool, and the same host measured that
+//! too: `execvp` falls back to a default search of `/bin` and `/usr/bin`, so
+//! a `git+https:` input still fetched on a host that keeps `git` there. That
+//! accident is exactly why the contract is stated here rather than inferred
+//! from whether a fetch happens to work. The traces behind all of this are in
+//! `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md`, "What N3 measured
+//! about the child's environment".
+//!
 //! `XDG_CONFIG_HOME` is scrubbed with the rest, which is the deliberate half
 //! of passing `HOME`: the configuration honoured is the invoking account's own
 //! `$HOME/.config/nix/`, together with the system-wide `/etc/nix/nix.conf`
@@ -815,6 +844,10 @@ mod tests {
             !ours.is_empty(),
             "this process must carry something for the scrub to be about"
         );
+        assert!(
+            ours.contains("PATH"),
+            "a test process carries PATH, so the scrub below is measured against it"
+        );
 
         let scrubbed = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()))
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
@@ -862,6 +895,12 @@ mod tests {
         assert!(
             NixEnvironment::passing(Vec::new()).names().is_empty(),
             "an environment passing nothing passes nothing"
+        );
+        assert!(
+            !PASSED_VARIABLES.contains(&"PATH"),
+            "the child runs with no PATH: V1's contract is the inputs Nix fetches in \
+             process, and a stated PATH would be a second tool-resolution surface — see \
+             this module's ambient-environment section"
         );
     }
 

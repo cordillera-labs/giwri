@@ -944,18 +944,27 @@ mod tests {
         );
 
         // The exemption is narrow by construction, not merely by the constant
-        // being short today: the adapter module genuinely contains the
-        // vocabulary this scan forbids everywhere else, so an exemption that
-        // silently stopped applying — a rename, a moved file — would make the
-        // assertion above fail loudly rather than the exemption quietly
-        // widening.
-        for adapter in PROVIDER_ADAPTER_FILES {
+        // being short today: each exempted module genuinely speaks the one
+        // ecosystem it is exempted for, named file by file rather than as a
+        // disjunction over both. A single ecosystem's vocabulary draining out
+        // of a file — a rename, a moved file, an adapter quietly turning
+        // generic — fails here loudly rather than being covered by whatever
+        // the other ecosystem happens to say in the same source.
+        //
+        // The expectation is checked against identifiers, not raw text: "oci"
+        // is a substring of "associated", so a text search would be satisfied
+        // by ordinary English and would assert nothing at all.
+        for (adapter, expected) in PROVIDER_ADAPTER_FILES {
             let adapter_text = std::fs::read_to_string(source.join(adapter))
                 .expect("every exempted provider adapter module exists in this crate's sources");
-            assert!(
-                adapter_text.contains("oci") || adapter_text.contains("nix"),
-                "the exemption is only interesting if {adapter} uses what it exempts"
-            );
+            let spoken: Vec<String> = adapter_text.lines().flat_map(identifier_segments).collect();
+            for keyword in expected {
+                assert!(
+                    spoken.iter().any(|segment| segment == keyword),
+                    "the exemption is only interesting if {adapter} names {keyword} in an \
+                     identifier"
+                );
+            }
         }
 
         // The scanner is the load-bearing half of this test, so it is aimed at
@@ -1024,20 +1033,25 @@ mod tests {
     /// oversight, and this constant is the one place that exemption is
     /// stated.
     ///
-    /// Every name here is checked below to genuinely contain the vocabulary it
-    /// exempts, so an exemption that silently stopped applying — a rename, a
-    /// moved file — fails this test loudly rather than widening quietly.
-    const PROVIDER_ADAPTER_FILES: [&str; 10] = [
-        "hermetic_blob_cache.rs",
-        "hermetic_conformance.rs",
-        "hermetic_least_authority_conformance.rs",
-        "hermetic_provider.rs",
-        "hermetic_registry_fixture.rs",
-        "hermetic_resolution.rs",
-        "hermetic_store_conformance.rs",
-        "hermetic_store_fixture.rs",
-        "hermetic_store_resolution.rs",
-        "hermetic_store_tooling.rs",
+    /// Each name carries the ecosystem vocabulary that file is exempted for,
+    /// and every one of those expectations is checked below against the file's
+    /// own identifiers. The expectation is per file rather than a disjunction
+    /// over both ecosystems on purpose: an OCI adapter that stopped naming OCI
+    /// must fail here, and a stray mention of the other ecosystem must not
+    /// rescue it. `hermetic_provider.rs` is the one module that legitimately
+    /// speaks both, because selecting among providers by name is exactly what
+    /// it does, so it states both and must keep both.
+    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 10] = [
+        ("hermetic_blob_cache.rs", &["oci"]),
+        ("hermetic_conformance.rs", &["oci"]),
+        ("hermetic_least_authority_conformance.rs", &["oci"]),
+        ("hermetic_provider.rs", &["oci", "nix"]),
+        ("hermetic_registry_fixture.rs", &["oci"]),
+        ("hermetic_resolution.rs", &["oci"]),
+        ("hermetic_store_conformance.rs", &["nix"]),
+        ("hermetic_store_fixture.rs", &["nix"]),
+        ("hermetic_store_resolution.rs", &["nix"]),
+        ("hermetic_store_tooling.rs", &["nix"]),
     ];
 
     /// Every identifier under `root` that names one provider ecosystem's
@@ -1067,7 +1081,11 @@ mod tests {
                 if path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| PROVIDER_ADAPTER_FILES.contains(&name))
+                    .is_some_and(|name| {
+                        PROVIDER_ADAPTER_FILES
+                            .iter()
+                            .any(|(adapter, _)| *adapter == name)
+                    })
                 {
                     continue;
                 }

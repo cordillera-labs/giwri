@@ -70,12 +70,14 @@
 //!
 //! # What this slice deliberately does not do
 //!
-//! N2 realizes and records. It does not project: binding each closure member
-//! read-only at its native absolute path is N3, and settled decision 2 fixes
-//! that shape (per member, never a whole-store bind). So
-//! [`RealizedEnvironment::closure`] exists and is shaped for that consumer,
-//! and it is executor-local physical input rather than durable identity — the
-//! durable result records its *size*, never its members. Environment
+//! N2 realizes and records; it does not project. Binding each closure member
+//! read-only at its native absolute path is N3's, it happens where every other
+//! realization's userspace is stated — `hermetic_provider`'s
+//! `RuntimeRealization::userspace` — and settled decision 2 fixes its shape
+//! (per member, never a whole-store bind). So [`RealizedEnvironment::closure`]
+//! is shaped for that consumer and stays executor-local physical input rather
+//! than durable identity: the durable result records its *size*, never its
+//! members. Environment
 //! composition and network/secret conformance are N4's for the same reason:
 //! contributing a `PATH` into a userspace nothing has projected yet would be a
 //! statement this slice cannot make truthfully.
