@@ -463,7 +463,7 @@ where
     let git = observe_git(root);
     let tree = preserve_subtree(
         content,
-        &root.join(selection.source.path().as_str()),
+        root,
         &selection.source,
         RefinedBoundary::new(&config.capture, &selected),
         ReservedNamePolicy::FirstSegment,
@@ -843,7 +843,7 @@ mod tests {
 
         let preserved = crate::preserve_subtree(
             &store,
-            &root.path().join("src"),
+            root.path(),
             &pattern("src"),
             crate::RefinedBoundary::new(&config.capture, &selection),
             ReservedNamePolicy::FirstSegment,
@@ -852,6 +852,47 @@ mod tests {
 
         assert!(store.contains(&preserved.digest()).expect("reads"));
         assert!(registry.is_empty(), "no observation was recorded");
+    }
+
+    /// A selection source that is a symlink — or crosses one — is refused
+    /// against live filesystem state rather than followed: the subtree is
+    /// reached by descending from the project root's own descriptor with the
+    /// no-follow walk, so an alias cannot turn path spelling into authority
+    /// over content outside the project.
+    #[test]
+    fn a_symlinked_source_is_refused_rather_than_followed_outside() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let outside = TempDir::new().expect("a directory outside the project");
+        fs::write(outside.path().join("secret"), b"not project state\n")
+            .expect("the outside fixture");
+        std::os::unix::fs::symlink(outside.path(), root.path().join("linked"))
+            .expect("the fixture link");
+
+        let refused = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("linked"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("a symlinked source is an execution refusal");
+        assert!(
+            refused.to_string().contains("linked"),
+            "the refusal names the alias: {refused}"
+        );
+        assert!(registry.is_empty(), "nothing was recorded");
+        assert!(
+            !refused.to_string().contains("secret"),
+            "and nothing outside the project was observed"
+        );
     }
 
     /// Invariant 4 under interruption: the observation is admitted only after

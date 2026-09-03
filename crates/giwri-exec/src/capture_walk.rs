@@ -333,14 +333,20 @@ pub fn preserve_root<P: PhysicalObjectStore, B: Boundary + Copy>(
     .map(|subtree| subtree.preserved)
 }
 
-/// Walks the subtree at `anchor`, whose project-relative node is `prefix`,
-/// preserving every observed value bottom-up.
+/// Walks the subtree at `prefix` beneath `root`, preserving every observed
+/// value bottom-up.
 ///
 /// This is [`preserve_root`] with the walk anchored below the project root
 /// while the boundary is still asked in project-relative terms — the seeded
 /// prefix is what keeps an authored `include`/`exclude` meaning the same thing
 /// here as it does in a whole-project Capture, with no pattern re-based onto
 /// the subtree and no spelling invented for the subtree's own root.
+///
+/// The subtree is reached by descending each component of `prefix` from the
+/// root's own held descriptor with the ordinary no-follow walk. A component
+/// that is a symbolic link — wherever it points — is therefore a refusal, not
+/// a traversal: path spelling inside the project must not become authority
+/// over whatever filesystem state an alias names.
 ///
 /// It preserves and returns; it records nothing. A caller that wants a durable
 /// Capture observation of a subtree wants [`crate::capture_within`], which has
@@ -355,21 +361,20 @@ pub fn preserve_root<P: PhysicalObjectStore, B: Boundary + Copy>(
 /// The same refusals [`preserve_root`] returns, over the subtree.
 pub fn preserve_subtree<P: PhysicalObjectStore, B: Boundary + Copy>(
     store: &ContentStore<P>,
-    anchor: &Path,
+    root: &Path,
     prefix: &CapturePattern,
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
-    let held = Directory::open(anchor).map_err(unreadable(anchor))?;
-    preserve_directory(
-        store,
-        &held,
-        anchor,
-        prefix.path().as_str(),
-        boundary,
-        policy,
-    )
-    .map(|subtree| subtree.preserved)
+    let mut held = Directory::open(root).map_err(unreadable(root))?;
+    let mut at = root.to_path_buf();
+    for component in Path::new(prefix.path().as_str()).components() {
+        let name = component.as_os_str();
+        at.push(name);
+        held = held.descend(name).map_err(unreadable(&at))?;
+    }
+    preserve_directory(store, &held, &at, prefix.path().as_str(), boundary, policy)
+        .map(|subtree| subtree.preserved)
 }
 
 /// Preserves the directory `host` holds open, whose project-relative node is
@@ -749,15 +754,9 @@ mod tests {
         boundary: RefinedBoundary<'_>,
         policy: ReservedNamePolicy,
     ) -> giwri_core::ContentDigest {
-        preserve_subtree(
-            store,
-            &root.join(source),
-            &pattern(source),
-            boundary,
-            policy,
-        )
-        .expect("the subtree walks")
-        .digest()
+        preserve_subtree(store, root, &pattern(source), boundary, policy)
+            .expect("the subtree walks")
+            .digest()
     }
 
     /// Decision 5, pinned: a subtree-anchored walk observes exactly what the
@@ -970,7 +969,7 @@ mod tests {
         };
         let refused = preserve_subtree(
             &store,
-            &root.path().join("absent"),
+            root.path(),
             &pattern("absent"),
             RefinedBoundary::new(&grant.capture, &selection),
             ReservedNamePolicy::FirstSegment,
