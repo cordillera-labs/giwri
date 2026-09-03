@@ -124,6 +124,20 @@ A Capture Summon:
 - may be an entry or may occur later in the graph after ordinary control dependencies;
 - resolves `resolved` when the Capture observation is durably recorded, or `execution_failed` when the source cannot be observed/imported under the declared authority.
 
+### 4.1 What a source names, and what it preserves
+
+A Capture source is a project-relative node, and that spelling encodes no kind: `results/` and `results/report.json` are equally ordinary sources. The engine resolves the source's own final component against the held descriptor of its parent rather than descending it, and preserves accordingly:
+
+```text
+directory source -> the subtree beneath it, under the effective boundary
+file source      -> the single-entry tree holding exactly that node
+anything else    -> refused by kind, before a byte of it is read
+```
+
+A file-valued source is observed by the same walk that would have observed it as an entry of its parent — same closed kind vocabulary, same owner-execute bit, same refusals — so the two agree on identity and only the tree that names it differs.
+
+Anything else is a refusal. A symbolic link, a socket, a fifo, and a device node have no `tree` or `file` value for the slot to match, and honouring an alias would be worse than an omission: it would let path spelling, rather than the project grant, decide which content leaves the project. That is the same live-state refusal §3 states for an alias discovered against the filesystem rather than against the authored text.
+
 Two separate Capture Activations may converge on the same content identity when the observed bytes are equal while retaining distinct Capture observation identities.
 
 This role is intentionally different from the instance-admission Capture: the latter establishes one stable initial project fact for the whole GraphInstance, while an explicit Capture Summon deliberately asks for a later observation at a particular causal position.

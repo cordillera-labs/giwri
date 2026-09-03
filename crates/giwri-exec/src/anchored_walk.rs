@@ -562,6 +562,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
     use tempfile::TempDir;
 
     /// The inspect-to-read race, staged at its seam: what `inspect` classified
@@ -901,32 +902,69 @@ mod tests {
     /// pins that it decides the same way the kernel's own beneath-and-no-links
     /// resolver does.
     ///
-    /// `openat2` is deliberately *not* production code: one resolver with one
-    /// behavior everywhere is worth more than a fallback matrix nobody can hold
-    /// in their head. It is used here, and only here, as an independent witness
-    /// — so this check skips cleanly rather than failing where the kernel has
-    /// no `openat2` to ask.
+    /// Where the kernel has no usable `openat2` there is no witness to ask, so
+    /// the check states its skip and stops rather than comparing a refusal
+    /// with a refusal and reporting that as agreement.
     #[test]
     fn the_component_walk_agrees_with_the_kernels_own_beneath_resolver() {
-        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
-        use posix::sys::stat::Mode;
-
         let root = TempDir::new().expect("a temporary root");
         fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
         std::os::unix::fs::symlink("real", root.path().join("aimed")).expect("the fixture link");
         std::os::unix::fs::symlink("/etc", root.path().join("outward")).expect("the fixture link");
-        let anchor = Directory::open(root.path()).expect("the anchor opens");
 
+        // The probe is the witness's own baseline: a kernel that admits the
+        // plainest possible descent has a usable `openat2` to be compared
+        // against, and one that refuses it has none.
+        let witnessed = openat2_admits(root.path(), "real");
+        assert_eq!(
+            compare_with_openat2(root.path(), witnessed),
+            witnessed,
+            "the comparison runs exactly where there is a witness to run it against"
+        );
+        // And the skip itself is walked on every host, witness or not, so the
+        // arm that carries this test through a kernel without `openat2` cannot
+        // rot unnoticed on the hosts that do have one.
+        assert!(
+            !compare_with_openat2(root.path(), false),
+            "an unwitnessed run compares nothing and says so"
+        );
+    }
+
+    /// Whether the kernel's own beneath-and-no-links resolver admits `path`
+    /// from an anchor at `root`.
+    ///
+    /// `openat2` is deliberately *not* production code: one resolver with one
+    /// behavior everywhere is worth more than a fallback matrix nobody can
+    /// hold in their head. It is used here, and only here, as an independent
+    /// witness.
+    fn openat2_admits(root: &Path, path: &str) -> bool {
+        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
+        use posix::sys::stat::Mode;
+
+        let anchor = Directory::open(root).expect("the anchor opens");
         let how = OpenHow::new()
             .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
             .mode(Mode::empty())
             .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
-        let kernel_admits = |path: &str| openat2(anchor.fd(), path, how).is_ok();
-        // Where the kernel has no usable `openat2` there is no witness to
-        // disagree with, and every comparison below degrades to `false ==
-        // false` rather than to a skipped test that reads as a pass.
-        let witnessed = kernel_admits("real");
+        openat2(anchor.fd(), path, how).is_ok()
+    }
 
+    /// Compares the per-component descent against the witness at every fixture
+    /// path, and reports whether it compared anything at all.
+    ///
+    /// Returning that is what keeps the skip honest. Where there is no witness
+    /// there is nothing to disagree with, and folding the missing witness into
+    /// the assertion — `walked && witnessed == admitted && witnessed` — makes
+    /// both sides `false` and reports a pass nobody checked. The comparison is
+    /// asserted directly instead, and the absence of a witness leaves through
+    /// its own stated exit.
+    fn compare_with_openat2(root: &Path, witnessed: bool) -> bool {
+        if !witnessed {
+            println!(
+                "SKIPPED the openat2 agreement: this kernel has no usable openat2 to witness with"
+            );
+            return false;
+        }
         for (path, components) in [
             ("real", vec!["real"]),
             ("real/deep", vec!["real", "deep"]),
@@ -934,16 +972,17 @@ mod tests {
             ("aimed/deep", vec!["aimed", "deep"]),
             ("outward", vec!["outward"]),
         ] {
-            let mut cursor = Some(Directory::open(root.path()).expect("the anchor opens"));
+            let mut cursor = Some(Directory::open(root).expect("the anchor opens"));
             for component in components {
                 cursor = cursor.and_then(|held| held.descend(OsStr::new(component)).ok());
             }
             assert_eq!(
-                cursor.is_some() && witnessed,
-                kernel_admits(path) && witnessed,
+                cursor.is_some(),
+                openat2_admits(root, path),
                 "{path}: the component walk and openat2 disagree"
             );
         }
+        true
     }
 
     #[test]

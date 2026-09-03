@@ -304,7 +304,13 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
-pub use anchored_walk::{Created, Directory, FileCreation, Node, NodeState, ReservedNamePolicy};
+// Only what this crate's own public contract carries: `NodeState` is the
+// vocabulary a recorded collision and a destination pre-state are stated in,
+// and `ReservedNamePolicy` is an argument of `preserve_subtree`. The rest of
+// the descriptor walk — the held anchor, its inspection result, and the two
+// creation outcomes — is mechanism no signature exposes, so it stays inside
+// the crate where it can be reshaped without breaking anybody.
+pub use anchored_walk::{NodeState, ReservedNamePolicy};
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };

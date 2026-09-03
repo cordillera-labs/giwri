@@ -404,9 +404,14 @@ where
     )
 }
 
-/// Captures the subtree `selection` names beneath the mutable project state at
+/// Captures the node `selection` names beneath the mutable project state at
 /// `root`, under the project grant refined by that selection, and records one
 /// ordinary observation of it.
+///
+/// The source names a node without saying which kind it is: a directory source
+/// observes its subtree, and a file source observes the single-entry tree
+/// holding exactly that file. §4.1 of the boundary semantics fixes both, and
+/// [`crate::preserve_subtree`] is where the distinction is drawn.
 ///
 /// This is the engine-side half of an explicit Capture boundary Summon, and it
 /// is [`capture`] with a narrower boundary rather than a second Capture. The
@@ -1166,5 +1171,42 @@ mod tests {
         assert_eq!(wrapped.to_string(), error.to_string());
         assert!(std::error::Error::source(&wrapped).is_some());
         assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+
+    /// The subtree seam takes a file-valued source too, and records the
+    /// ordinary observation of it: the tree the record names is the one entry
+    /// the source selects, so an author who wants one file back needs no
+    /// directory spelling for it.
+    #[test]
+    fn capture_within_records_a_file_valued_source_as_the_tree_it_selects() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the file-valued Capture completes");
+
+        let tree = store.load_tree(&within.tree()).expect("loads");
+        assert_eq!(
+            tree.entries().len(),
+            1,
+            "exactly the node that was asked for"
+        );
+        let entry = tree.lookup("README.md").expect("the source is that entry");
+        assert_eq!(store.load(entry.child()).expect("loads"), b"readme\n");
+        assert_eq!(registry.len(), 1, "one ordinary observation");
+        assert!(verify(&store, &registry).is_clean());
     }
 }
