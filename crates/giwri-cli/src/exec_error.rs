@@ -35,6 +35,23 @@ pub enum ExecErrorKind {
     /// A `collection` slot was routed into a downstream input. This slice
     /// resolves `file`/`tree` dataflow only.
     UnsupportedCollectionInput { producer: String, slot: String },
+    /// A consumer was activated for a value its producer never produced.
+    ///
+    /// Static validation proves a `from` names a declared Summon and a declared
+    /// slot; it does not — and cannot — prove that the producer *resolved*. A
+    /// routing policy may activate a successor for any disposition its producer
+    /// reaches, `execution_failed` included, so a graph is free to route a
+    /// failed producer into a consumer that wants its value. The value is not
+    /// there, and that is a truthful runtime outcome of this Activation rather
+    /// than a contradiction in the definition.
+    UnavailableSourceValue {
+        /// The producer whose value was wanted.
+        producer: String,
+        /// The slot of it that was wanted.
+        slot: String,
+        /// What the producer did instead of producing it.
+        instead: String,
+    },
     /// The `GraphInstance`'s admission Capture could not be completed and
     /// recorded, so graph execution never began. This is an instance-admission
     /// failure, not a failed Activation and not a Waking outcome.
@@ -91,6 +108,14 @@ pub enum ExecErrorKind {
     PublishEncoding(String),
     /// A Publish attempt could not become durable or authoritative.
     PublishStorage(String),
+    /// A Publish changed the destination and then could not record the attempt
+    /// that describes the change.
+    ///
+    /// Distinct from [`Self::PublishStorage`] on purpose. Safe Publish never
+    /// rolls back, so this is not "the operation failed" — it is "the operation
+    /// happened and history does not know". An operator reading the two the same
+    /// way would go looking for an untouched destination and find files there.
+    PublishUnrecorded(String),
     /// `publish` was asked to apply preserved content of a kind it does not
     /// publish. Safe Publish consumes one immutable file or tree; the refusal
     /// lands before any destination mutation and names the kind that was
@@ -201,6 +226,15 @@ impl fmt::Display for ExecErrorKind {
                 "'{producer}.{slot}' is a collection slot, which this slice does not route into \
                  a downstream input"
             ),
+            Self::UnavailableSourceValue {
+                producer,
+                slot,
+                instead,
+            } => write!(
+                f,
+                "'{producer}.{slot}' has no value to route: '{producer}' {instead} rather than \
+                 producing one"
+            ),
             Self::GraphInstanceAdmission(message) => write!(
                 f,
                 "the GraphInstance's admission Capture did not complete, so no entry ran: \
@@ -249,6 +283,7 @@ impl fmt::Display for ExecErrorKind {
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
             | Self::PublishStorage(message)
+            | Self::PublishUnrecorded(message)
             // Both reclamation refusals below are the library's own already
             // -explanatory prose, so they render the same way for the same
             // reason: this module adds nothing beyond `ExecError`'s location.
@@ -487,6 +522,16 @@ mod tests {
             (ExecErrorKind::PublishDestination("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishStorage("bad".to_owned()), "bad"),
+            (ExecErrorKind::PublishUnrecorded("bad".to_owned()), "bad"),
+            (
+                ExecErrorKind::UnavailableSourceValue {
+                    producer: "build".to_owned(),
+                    slot: "artifacts".to_owned(),
+                    instead: "did not resolve".to_owned(),
+                },
+                "'build.artifacts' has no value to route: 'build' did not resolve rather than \
+                 producing one",
+            ),
             (
                 ExecErrorKind::UnpublishableContentKind(
                     "'aa' resolved to record content".to_owned(),

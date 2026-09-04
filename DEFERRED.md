@@ -391,3 +391,19 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **The producible case, named:** `nix build --out-link <root>` writes `<root>-<outputname>` siblings when an installable realizes several outputs, and GIWRI's `sole_output` then refuses the resolution. Those siblings are real symlinks into the store, they are not `.partial.` residue, their names never parse as record identities, and nothing removes them. An installable with several outputs therefore leaks one held root per output per attempt, and this is reproducible today rather than hypothetical.
 - **Until then:** The residue is bounded by attempts against multi-output installables and by histories that lost records, the report names every instance, and an operator may remove the entries by hand.
 - **Status:** Pending
+
+## Decomposition of the awaken orchestration module (2026-09-04)
+- **Deferred from:** PR #65's round-3 review finding BSC-M1; full context in `agent-plans/2026-09-04-pr65-residual-review-fixes.md`.
+- **What was decided:** `crates/giwri-cli/src/awaken_command.rs` stays one module for now. Its production half combines sandbox selection, project admission, traversal orchestration, boundary Capture and Publish dispatch, event serialization, error mapping, and report rendering; its `#[cfg(test)]` half holds the whole scenario suite, and `run_observed` takes nine positional parameters.
+- **What remains:** Splitting the production responsibilities into modules of their own, moving focused scenarios beside what they exercise, and replacing the long positional seam with an options struct that names the observation and workspace controls.
+- **Why deferred:** It is a maintainability cost with no demonstrated runtime defect, and the module is the single place the boundary-execution slice's behaviour is currently specified end to end. Splitting it while the boundary semantics are still settling would move the tests that hold that behaviour still at exactly the moment they are load-bearing — and every review round in this train has landed changes inside it. The decomposition wants to happen once, against a settled shape, rather than in front of each wave of fixes.
+- **Prerequisite:** The boundary-summon execution surface settled through review, so the split is a rearrangement rather than a moving target.
+- **Status:** Pending
+
+## Per-question readers for recorded execution history (2026-09-04)
+- **Deferred from:** PR #65's round-3 review finding BSC-M2; full context in `agent-plans/2026-09-04-pr65-residual-review-fixes.md`.
+- **What was decided:** `why_execution_command::Recorded::read` keeps loading every record family — Waking, WakingResult, ActivationResolution, InputConflict, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Capture, PublishAttempt, TerminalDisposition, BoundaryFailure — and reconstructing the frontier, before it dispatches to the question actually asked. A decode failure in any family therefore refuses every question.
+- **What remains:** Query-specific read models, so `why activation` is not blocked by an unrelated family this build cannot decode, and so the aggregate stops growing with every new record family.
+- **Why deferred:** The whole-history read is deliberate rather than accidental: a `why` answer is a statement about history, and answering one question out of a history that does not decode whole would present a partial reading as an authoritative one. Narrowing that has to decide which questions may be answered from an unverified history and which may not, which is a semantic decision about what a recorded explanation asserts — not a refactor. Making it now would settle that question by implementation convenience.
+- **Prerequisite:** A stated rule for which recorded-history answers survive an undecodable neighbouring family, in `docs/` rather than in the reader.
+- **Status:** Pending

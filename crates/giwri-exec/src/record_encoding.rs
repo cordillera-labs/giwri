@@ -34,7 +34,7 @@
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
-use giwri_core::{ClockQuality, ObservationTimestamp};
+use giwri_core::{ClockQuality, ObservationTimestamp, RecordId, RecordKind};
 use giwri_definition::{
     CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader,
 };
@@ -436,6 +436,29 @@ impl EnvelopeReader for BodyReader<'_> {
             value: detail,
         }
     }
+}
+
+/// One record body's own identity, refused when it names another family.
+///
+/// Every record family writes its `id`, and every one of them parses it back —
+/// but a [`RecordId`] carries its family in the identity itself, so parsing it
+/// without asking which family it belongs to reads a body of one family as
+/// though it were another. That is not a hypothetical: the registry is
+/// content-opaque by contract and admits whatever identity a caller hands it
+/// beside whatever bytes, so the decoder is where a body and the name it was
+/// admitted under are held to being the same family at all.
+///
+/// It is one function rather than the same three lines in a dozen decoders
+/// because that is what the repository's own DRY law asks of a fundamental
+/// identity check: one canonical implementation every caller composes, so a
+/// family cannot quietly acquire a weaker check than its siblings.
+pub(crate) fn record_identity(
+    reader: &BodyReader<'_>,
+    family: RecordKind,
+) -> Result<RecordId, RecordDecodeError> {
+    reader.named("id", |id| {
+        id.parse().ok().filter(|id: &RecordId| id.kind() == family)
+    })
 }
 
 /// The one place bytes become a record body value.

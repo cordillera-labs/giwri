@@ -78,7 +78,8 @@
 
 use crate::instance_recovery::{RecoveryFailure, recorded_family, tolerantly_recorded_family};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, timestamp_value,
+    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, record_identity,
+    timestamp_value,
 };
 use crate::runtime_realization::{
     ProviderAuthority, ProviderRefusal, RealizationFacts, RuntimeProvider, RuntimeRealization,
@@ -258,7 +259,7 @@ impl RuntimeResolution {
         let body = parsed(bytes)?;
         BodyReader::of_record(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::RuntimeResolution)?,
                 runtime: reader.named("runtime", |runtime| Name::new(runtime).ok())?,
                 definition: reader.named("runtime_definition", |digest| digest.parse().ok())?,
                 provider: reader.named("provider", |provider| Name::new(provider).ok())?,
@@ -412,7 +413,7 @@ impl RuntimeResolutionResult {
                 }
             };
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::RuntimeResolutionResult)?,
                 resolution: reader.named("resolution", |id| id.parse().ok())?,
                 outcome,
                 observed_at: reader.object("observed_at", decode_timestamp)?,

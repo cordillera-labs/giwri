@@ -420,6 +420,34 @@ pub fn preserve_subtree<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
+    let anchor = Directory::open(root).map_err(unreadable(root))?;
+    preserve_subtree_at(store, &anchor, root, prefix, boundary, policy)
+}
+
+/// [`preserve_subtree`] against an anchor the caller already holds.
+///
+/// The subtree walk stands to [`preserve_subtree`] exactly as
+/// [`preserve_root_at`] stands to [`preserve_root`], and for the same reason: a
+/// refined Capture reads the project's configuration and takes its Git
+/// provenance before it walks anything, and those stages are only one
+/// observation of one project if they are all bound to one held root. Opening
+/// the root again here would put a second resolution of the same pathname in the
+/// middle of that sequence, which is the whole seam the anchor exists to close.
+/// `at` names the anchor for diagnostics only and is never resolved.
+///
+/// # Errors
+///
+/// The refusals [`preserve_subtree`] returns, less the one for a root that
+/// cannot be opened: the caller already holds it open.
+pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    anchor: &Directory,
+    at: &Path,
+    prefix: &CapturePattern,
+    boundary: B,
+    policy: ReservedNamePolicy,
+) -> Result<Preserved, CaptureError> {
+    let root = at;
     let node = prefix.path().as_str();
     // The source's own final component is held back from the descent. Every
     // component above it must be a directory to reach the next one, so
@@ -428,13 +456,22 @@ pub fn preserve_subtree<P: PhysicalObjectStore, B: Boundary + Copy>(
     // which kind that is.
     let (parents, name) = node.rsplit_once('/').unwrap_or(("", node));
 
-    let mut held = Directory::open(root).map_err(unreadable(root))?;
+    // The descent starts from the descriptor the caller is holding, so the
+    // project root is never resolved twice: every component below it is the
+    // ordinary no-follow step, and the root itself was resolved once, by
+    // whoever opened the anchor. The chain is kept rather than replaced because
+    // the anchor is borrowed and the descended directories are owned; the last
+    // one held — the anchor itself when the source is a direct entry — is what
+    // the source is then asked of.
     let mut at = root.to_path_buf();
+    let mut descended: Vec<Directory> = Vec::new();
     for parent in parents.split('/').filter(|segment| !segment.is_empty()) {
         let segment = OsStr::new(parent);
         at.push(segment);
-        held = held.descend(segment).map_err(unreadable(&at))?;
+        let from = descended.last().unwrap_or(anchor);
+        descended.push(from.descend(segment).map_err(unreadable(&at))?);
     }
+    let held = descended.last().unwrap_or(anchor);
 
     let entry_name = OsStr::new(name);
     at.push(entry_name);
@@ -457,7 +494,7 @@ pub fn preserve_subtree<P: PhysicalObjectStore, B: Boundary + Copy>(
         NodeState::File => {
             let observed = observe(
                 store,
-                &held,
+                held,
                 &at,
                 name,
                 node,

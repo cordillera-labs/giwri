@@ -80,15 +80,14 @@
 use crate::anchored_walk::{Created, Directory, FileCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, path_array, paths,
+    BodyReader, RecordDecodeError, body, member, parsed, path_array, paths, record_identity,
 };
 use giwri_core::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
 };
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope,
-    read_authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -556,11 +555,7 @@ impl PublishAttempt {
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
         BodyReader::of_record(&parsed_body, |reader| {
-            let id: RecordId = reader.named("id", |id| {
-                id.parse()
-                    .ok()
-                    .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
-            })?;
+            let id: RecordId = record_identity(reader, RecordKind::PublishAttempt)?;
             Ok(Self {
                 attempt: PublishAttemptId::from_uuid(id.as_uuid())
                     .expect("a record identity is already a version 7 UUID"),
@@ -672,6 +667,27 @@ pub enum PublishFailure {
     Encoding(AuthorityEnvelopeError),
     /// The attempt could not become durable or authoritative.
     Storage(StoreError),
+    /// The destination was already changed, and the attempt describing that
+    /// change could not be made durable.
+    ///
+    /// `docs/boundary-summon-semantics.md` §6 is emphatic that a Publish never
+    /// rolls back: undoing would mean deleting, and safe Publish may never
+    /// delete. So a persistence failure *after* the destination has been
+    /// touched is categorically different from one before it — the external
+    /// effect stands, and the only untrue thing left to do would be to report a
+    /// plain failure and discard the outcome that actually happened.
+    ///
+    /// The outcome travels with the refusal precisely so it is not discarded: it
+    /// names every path the attempt brought into existence, which are the §6
+    /// progress facts an operator routes diagnosis on. A caller that finds
+    /// established paths here is looking at an uncertain external effect with no
+    /// durable record of it, which is what `publish_ambiguous` exists to say.
+    Unrecorded {
+        /// What the attempt actually did at the destination.
+        outcome: PublishAttemptOutcome,
+        /// Why it could not be made durable, in the ordinary taxonomy.
+        reason: Box<PublishFailure>,
+    },
 }
 
 impl fmt::Display for PublishFailure {
@@ -685,6 +701,15 @@ impl fmt::Display for PublishFailure {
                 "{source} names {} content and this Publish applies {needed} content",
                 source.domain()
             ),
+            Self::Unrecorded { outcome, reason } => write!(
+                f,
+                "the destination was already {} and the attempt describing it could not be \
+                 recorded: {reason}",
+                match outcome.created() {
+                    [] => "inspected".to_owned(),
+                    created => format!("changed at {} path(s)", created.len()),
+                }
+            ),
         }
     }
 }
@@ -695,6 +720,7 @@ impl std::error::Error for PublishFailure {
             Self::Source(error) | Self::Storage(error) => Some(error),
             Self::Destination(_) | Self::SourceKind { .. } => None,
             Self::Encoding(error) => Some(error),
+            Self::Unrecorded { reason, .. } => Some(reason.as_ref()),
         }
     }
 }
@@ -836,12 +862,45 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    // Every refusal [`admit_attempt`] can return is a refusal *after* the
+    // attempt reached its outcome, and the destination is whatever that outcome
+    // says it is. Safe Publish never rolls back, so none of them can be reported
+    // as a plain failure without discarding an external effect that already
+    // happened and that nothing is going to undo. The outcome is carried out
+    // with the refusal instead — every path it established included — so the
+    // caller can say what is true: the effect stands and the record of it does
+    // not.
+    //
+    // The wrapping is done once, here, rather than at each fallible step, so
+    // there is no step whose refusal can be added later and quietly escape as a
+    // plain failure.
+    match admit_attempt(&record, content, registry) {
+        Ok(finalized) => Ok(PublishOutcome { record, finalized }),
+        Err(reason) => Err(PublishFailure::Unrecorded {
+            outcome: record.outcome,
+            reason: Box::new(reason),
+        }),
+    }
+}
+
+/// Preserves one attempt's body and admits its identity, in that order.
+///
+/// Split out from [`record_attempt`] so the persistence sequence is one
+/// expression whose every refusal has the same meaning to its caller: the
+/// destination has already been changed and this record did not happen.
+fn admit_attempt<P, R>(
+    record: &PublishAttempt,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<Finalized, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
     let preserved = content.preserve(PublishAttempt::DOMAIN, &record.to_canonical_bytes()?)?;
     let mut transaction = registry.begin()?;
     transaction.admit(record.id(), preserved)?;
-    let finalized = transaction.finalize()?;
-
-    Ok(PublishOutcome { record, finalized })
+    Ok(transaction.finalize()?)
 }
 
 /// Publishes one immutable `file-content` value to exactly `destination` in
@@ -2867,7 +2926,9 @@ mod tests {
     /// An attempt whose clock reading has no canonical spelling is refused
     /// before it can be recorded under a time it does not mean. The external
     /// effect already happened, which is exactly why the record must not be
-    /// written wrong.
+    /// written wrong — and exactly why the refusal has to carry the effect out
+    /// with it rather than reporting a bare encoding fault that reads as
+    /// "nothing happened".
     #[test]
     fn an_unencodable_reading_is_refused_rather_than_recorded_as_something_else() {
         let store = store();
@@ -2892,12 +2953,32 @@ mod tests {
             &registry,
         )
         .expect_err("2^63-1 has no exact JCS number");
-        assert_eq!(failure(&refused), "encoding");
+        assert_eq!(failure(&refused), "unrecorded");
+        let (outcome, reason) =
+            unrecorded(&refused).expect("a post-mutation refusal carries its outcome");
+        assert_eq!(failure(reason), "encoding");
+        assert!(
+            unrecorded(reason).is_none(),
+            "the reason is the plain fault"
+        );
+        assert!(
+            std::error::Error::source(reason).is_some(),
+            "the plain fault carries its own cause"
+        );
+        assert!(
+            !outcome.created().is_empty(),
+            "the destination was created and the refusal must say so"
+        );
+        assert!(
+            workspace.path().join("out/README.md").exists(),
+            "the external effect had already happened; only the record did not"
+        );
         assert!(
             refused
                 .to_string()
                 .contains(&format!("the reading {} has no exact", i64::MAX))
         );
+        assert!(refused.to_string().contains("could not be recorded"));
         assert!(std::error::Error::source(&refused).is_some());
         assert!(registry.is_empty(), "nothing was recorded");
     }
@@ -2928,7 +3009,25 @@ mod tests {
             &interrupted,
         )
         .expect_err("the observer stops the admission at its barrier");
-        assert_eq!(failure(&refused), "storage");
+        // Not "storage". A storage refusal says the operation did not happen,
+        // and this one happened: `README.md` is at the destination below, and
+        // safe Publish will not delete it. The refusal carries the outcome so
+        // the caller can route the uncertainty it actually has.
+        assert_eq!(failure(&refused), "unrecorded");
+        let (outcome, reason) =
+            unrecorded(&refused).expect("a post-mutation refusal carries its outcome");
+        assert_eq!(failure(reason), "storage");
+        assert!(
+            std::error::Error::source(&refused).is_some(),
+            "the underlying fault is reachable through the wrapper"
+        );
+        assert!(
+            outcome
+                .created()
+                .iter()
+                .any(|path| path.ends_with("README.md")),
+            "the established progress facts travel with the refusal"
+        );
         assert!(
             observer
                 .registry_reached()
@@ -2943,7 +3042,24 @@ mod tests {
         );
     }
 
-    /// Which of the five ways an attempt can fail to reach an outcome this is,
+    /// The outcome and the underlying refusal an unrecorded attempt carries, or
+    /// `None` for a refusal that reached the destination's state unchanged.
+    ///
+    /// Asked as a question rather than destructured at each site, so a test that
+    /// expects one kind of refusal and gets another says so instead of failing
+    /// an irrefutable pattern.
+    fn unrecorded(error: &PublishFailure) -> Option<(&PublishAttemptOutcome, &PublishFailure)> {
+        match error {
+            PublishFailure::Unrecorded { outcome, reason } => Some((outcome, reason)),
+            PublishFailure::Source(_)
+            | PublishFailure::SourceKind { .. }
+            | PublishFailure::Destination(_)
+            | PublishFailure::Encoding(_)
+            | PublishFailure::Storage(_) => None,
+        }
+    }
+
+    /// Which of the six ways an attempt can fail to reach an outcome this is,
     /// as one comparable value so a mismatch says what actually happened.
     fn failure(error: &PublishFailure) -> &'static str {
         match error {
@@ -2952,6 +3068,7 @@ mod tests {
             PublishFailure::Destination(_) => "destination",
             PublishFailure::Encoding(_) => "encoding",
             PublishFailure::Storage(_) => "storage",
+            PublishFailure::Unrecorded { .. } => "unrecorded",
         }
     }
 

@@ -320,12 +320,12 @@ pub use boundary_failure::{
     record_boundary_terminal,
 };
 pub use capture::{
-    CaptureFailure, CaptureOutcome, CaptureRecord, ProjectAnchor, SourceRootEvidence, capture,
-    capture_at, capture_within,
+    CaptureFailure, CaptureOutcome, CaptureRecord, ProjectAnchor, SelectionEvidence,
+    SourceRootEvidence, capture, capture_at, capture_within, capture_within_at,
 };
 pub use capture_walk::{
     Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_root,
-    preserve_subtree,
+    preserve_subtree, preserve_subtree_at,
 };
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,

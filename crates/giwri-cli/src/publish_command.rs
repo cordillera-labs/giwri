@@ -76,6 +76,11 @@ fn publish_failure(location: &str, error: PublishFailure) -> GiwriError {
         PublishFailure::Destination(error) => ExecErrorKind::PublishDestination(error.to_string()),
         PublishFailure::Encoding(error) => ExecErrorKind::PublishEncoding(error.to_string()),
         PublishFailure::Storage(error) => ExecErrorKind::PublishStorage(error.to_string()),
+        // Reported under its own code, because it is the one refusal whose
+        // destination is not the way the operator left it: the attempt applied
+        // and only the record of it did not, and safe Publish never undoes what
+        // it created.
+        PublishFailure::Unrecorded { .. } => ExecErrorKind::PublishUnrecorded(error.to_string()),
     };
     GiwriError::from(ExecError::new(location.to_owned(), kind))
 }
@@ -274,6 +279,31 @@ mod tests {
             GiwriError::Exec(ref inner)
                 if matches!(inner.kind(), ExecErrorKind::UnpublishableContentKind(_))
         ));
+
+        // The one refusal whose destination is not the way the operator left
+        // it: the attempt applied and only the record of it did not, and safe
+        // Publish never undoes what it created. It gets its own code so an
+        // operator does not read it as "nothing happened" and go looking for an
+        // untouched destination.
+        let unrecorded = PublishFailure::Unrecorded {
+            outcome: giwri_exec::PublishAttemptOutcome::Created {
+                created: vec![std::path::PathBuf::from("dest/README.md")],
+            },
+            reason: Box::new(PublishFailure::Storage(giwri_store::StoreError::new(
+                "somewhere",
+                giwri_store::StoreErrorKind::MissingContent,
+            ))),
+        };
+        let error = publish_failure("dest", unrecorded);
+        assert!(matches!(
+            error,
+            GiwriError::Exec(ref inner)
+                if matches!(inner.kind(), ExecErrorKind::PublishUnrecorded(_))
+        ));
+        assert!(
+            error.to_string().contains("could not be recorded"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -195,6 +195,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
+        ExecErrorKind::UnavailableSourceValue { .. } => "unavailable_source_value",
         ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
@@ -215,6 +216,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
+        ExecErrorKind::PublishUnrecorded(_) => "publish_unrecorded",
         ExecErrorKind::UnpublishableContentKind(_) => "unpublishable_content_kind",
         ExecErrorKind::MalformedContentRef(_) => "malformed_content_ref",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
@@ -982,6 +984,14 @@ mod tests {
                 "unsupported_collection_input",
             ),
             (
+                ExecErrorKind::UnavailableSourceValue {
+                    producer: String::new(),
+                    slot: String::new(),
+                    instead: String::new(),
+                },
+                "unavailable_source_value",
+            ),
+            (
                 ExecErrorKind::GraphInstanceAdmission(String::new()),
                 "graph_instance_admission",
             ),
@@ -1068,6 +1078,10 @@ mod tests {
             (
                 ExecErrorKind::PublishStorage(String::new()),
                 "publish_storage_failed",
+            ),
+            (
+                ExecErrorKind::PublishUnrecorded(String::new()),
+                "publish_unrecorded",
             ),
             (
                 ExecErrorKind::UnpublishableContentKind(String::new()),

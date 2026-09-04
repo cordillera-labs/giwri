@@ -39,7 +39,9 @@
 //! belong here, because a full decoder that tolerates unclaimed members is a
 //! decoder that answers confidently about a record it only partly understands.
 
-use giwri_core::{ActivationId, AuthorityContext, DigestDomain, RecordId, RecordKind};
+use giwri_core::{
+    ActivationId, AuthorityContext, DigestDomain, InvocationCause, RecordId, RecordKind,
+};
 use giwri_definition::{
     AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
 };
@@ -50,7 +52,7 @@ use std::path::PathBuf;
 use crate::input_conflict::{TerminalDisposition, record_disposition};
 use crate::input_resolution::InputResolutionError;
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, path_array, paths,
+    BodyReader, RecordDecodeError, body, member, parsed, path_array, paths, record_identity,
 };
 
 /// Which of the two boundary crossings failed.
@@ -222,13 +224,9 @@ impl BoundaryFailure {
     /// record family included — or is a member this family never wrote.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
-        BodyReader::of_record(&parsed_body, |reader| {
+        let decoded = BodyReader::of_record(&parsed_body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| {
-                    id.parse()
-                        .ok()
-                        .filter(|id: &RecordId| id.kind() == RecordKind::BoundaryFailure)
-                })?,
+                id: record_identity(reader, RecordKind::BoundaryFailure)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 crossing: reader.named("kind", BoundaryCrossing::from_key)?,
                 location: reader.text("location")?.to_owned(),
@@ -236,7 +234,14 @@ impl BoundaryFailure {
                 established: path_array(reader, "established")?,
                 authority: read_authority_envelope(reader, "authority")?,
             })
-        })
+        })?;
+        // The same refusal the recorder applies, applied to history. A body
+        // written before that refusal existed is exactly as untruthful as one
+        // written now, and reading it as authority would let the recorder's own
+        // invariant be defeated by nothing more than age.
+        states_itself_truthfully(&decoded)
+            .map_err(|error| RecordDecodeError::Malformed(error.to_string()))?;
+        Ok(decoded)
     }
 }
 
@@ -294,6 +299,44 @@ impl From<BoundaryPairError> for BoundaryFailureError {
 /// [`crate::record_input_conflict`] refuses its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryPairError {
+    /// The detail's own identity belongs to another record family.
+    ///
+    /// The registry is content-opaque by contract: it admits whatever identity
+    /// a caller hands it beside whatever bytes, and the body is always preserved
+    /// under [`BoundaryFailure::DOMAIN`]. So an identity minted for another
+    /// family would key a boundary-failure body under a name that family's
+    /// decoder cannot read and this family's readers never look for — durable
+    /// history that is authoritative and unreachable at once. [`Self::decode`]
+    /// already refuses such an `id` on the way *out*; refusing it on the way in
+    /// is what keeps it from being written.
+    ///
+    /// [`Self::decode`]: BoundaryFailure::decode
+    ForeignFamily {
+        /// The family the identity actually belongs to.
+        found: RecordKind,
+    },
+    /// The detail's provenance does not say it came from a boundary crossing.
+    ///
+    /// `docs/principal-and-invocation-provenance.md` gives an engine-side
+    /// boundary Activation exactly one cause, and it is the cause every reader
+    /// locates a boundary detail by. A detail carrying a `direct` or `workflow`
+    /// cause is therefore invisible to the diagnosis it exists for, however
+    /// truthful the rest of it is.
+    NonBoundaryProvenance,
+    /// The detail's provenance names a different Activation than the detail
+    /// does.
+    ///
+    /// The two are written independently — the top-level `activation` and the
+    /// one inside the authority envelope — and `why boundary` reads the second
+    /// while every pairing check reads the first. A detail that disagrees with
+    /// itself is durable, silently absent from the terminal it belongs to, and
+    /// silently attached to an Activation it has nothing to do with.
+    DivergentProvenance {
+        /// The Activation the failure detail describes.
+        detail: ActivationId,
+        /// The Activation its own authority envelope names.
+        provenance: ActivationId,
+    },
     /// The detail and the disposition terminalize different Activations.
     DivergentActivation {
         /// The Activation the failure detail describes.
@@ -318,6 +361,20 @@ pub enum BoundaryPairError {
 impl fmt::Display for BoundaryPairError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ForeignFamily { found } => write!(
+                f,
+                "a boundary failure detail cannot be identified by a {found} record identity"
+            ),
+            Self::NonBoundaryProvenance => f.write_str(
+                "a boundary failure detail's authority must state the boundary crossing it came                  from, and this one states another cause entirely",
+            ),
+            Self::DivergentProvenance {
+                detail,
+                provenance,
+            } => write!(
+                f,
+                "the failure detail describes {detail} but its own authority names {provenance}"
+            ),
             Self::DivergentActivation {
                 detail,
                 disposition,
@@ -404,6 +461,7 @@ where
     let evidence = match failure {
         None => None,
         Some(failure) => {
+            states_itself_truthfully(failure)?;
             pairs_truthfully(failure, disposition)?;
             Some((
                 failure.id(),
@@ -418,6 +476,41 @@ where
         evidence.as_ref(),
         disposition,
     )?)
+}
+
+/// Whether `failure` states one boundary crossing truthfully about itself.
+///
+/// This is [`pairs_truthfully`]'s question asked of the detail alone, and it is
+/// asked first because a detail that contradicts *itself* cannot pair truthfully
+/// with anything. Both constructors are public and neither type constrains the
+/// other, so a caller can mint an identity of another family, or an authority
+/// whose cause is not a boundary crossing at all, or one whose boundary cause
+/// names a different Activation than the detail's own field. Every one of those
+/// is durable history that reads as authoritative and is either unreachable
+/// under the family it belongs to or attached to an Activation it never
+/// described, so the recorder refuses them before anything is preserved.
+///
+/// The same three checks are enforced by [`BoundaryFailure::decode`], because a
+/// historical body written before this refusal existed is exactly as untruthful
+/// as a fresh one and must not be read as authority either.
+fn states_itself_truthfully(failure: &BoundaryFailure) -> Result<(), BoundaryPairError> {
+    if failure.id().kind() != RecordKind::BoundaryFailure {
+        return Err(BoundaryPairError::ForeignFamily {
+            found: failure.id().kind(),
+        });
+    }
+    match failure.authority().invocation() {
+        InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => {
+            Err(BoundaryPairError::NonBoundaryProvenance)
+        }
+        InvocationCause::Boundary { activation, .. } if *activation != failure.activation() => {
+            Err(BoundaryPairError::DivergentProvenance {
+                detail: failure.activation(),
+                provenance: *activation,
+            })
+        }
+        InvocationCause::Boundary { .. } => Ok(()),
+    }
 }
 
 /// Whether `failure` and `disposition` describe one boundary outcome.
@@ -827,11 +920,16 @@ mod tests {
             "src",
             "refused",
             Vec::new(),
+            // A truthful boundary provenance carrying an untruthful reading:
+            // the encoding refusal is the one this test is about, and it must
+            // not be reached through a detail the recorder would have refused
+            // for a different reason first.
             AuthorityContext::new(
                 ObservationTimestamp::new(i64::MAX, ClockQuality::Unknown),
                 PrincipalCandidates::none().select(),
-                InvocationCause::Direct {
-                    interface: Interface::Cli,
+                InvocationCause::Boundary {
+                    continuation: ExecutionContinuationId::generate(),
+                    activation: id,
                 },
             ),
         );
@@ -866,5 +964,138 @@ mod tests {
         assert!(matches!(resolution, BoundaryFailureError::Resolution(_)));
         assert!(resolution.to_string().contains("objects/aa"));
         assert!(std::error::Error::source(&resolution).is_some());
+    }
+
+    /// A detail that contradicts itself never becomes durable history, and is
+    /// never read back as authority if one already did.
+    ///
+    /// Three ways to write one, and all three are ways a *caller* — not a
+    /// corrupted store — composes an untruthful record out of two public
+    /// constructors: an identity minted for another family, an authority whose
+    /// cause is not a boundary crossing at all, and a boundary cause naming a
+    /// different Activation than the detail's own field. Each is durable and
+    /// authoritative once admitted, and each is either unreachable under the
+    /// family it belongs to or attached to an Activation it never described.
+    ///
+    /// The decoder is held to exactly the same three, because a body written
+    /// before this refusal existed is no more truthful for being older.
+    #[test]
+    fn a_detail_that_contradicts_itself_is_refused_by_the_recorder_and_the_decoder() {
+        let root = TempDir::new().expect("a temporary root");
+        let store =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+        let registry = MemoryRecordRegistry::new();
+
+        let crossing = activation();
+        let elsewhere = activation();
+        let terminal = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            crossing,
+            Disposition::ExecutionFailed,
+        );
+
+        let untruthful = |id: RecordId, authority: AuthorityContext| {
+            BoundaryFailure::new(
+                id,
+                crossing,
+                BoundaryCrossing::Publish,
+                "out/report",
+                "the destination is already occupied",
+                Vec::new(),
+                authority,
+            )
+        };
+        let cause = |invocation: InvocationCause| {
+            AuthorityContext::new(
+                ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+                PrincipalCandidates::none().select(),
+                invocation,
+            )
+            .with_executor(Some(ExecutorInstanceId::generate()))
+        };
+
+        let foreign = untruthful(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            authority(crossing),
+        );
+        let direct = untruthful(
+            RecordId::generate(RecordKind::BoundaryFailure),
+            cause(InvocationCause::Direct {
+                interface: Interface::Cli,
+            }),
+        );
+        let workflow = untruthful(
+            RecordId::generate(RecordKind::BoundaryFailure),
+            cause(InvocationCause::Workflow {
+                graph_instance: giwri_core::GraphInstanceId::generate(),
+                activation: crossing,
+                waking: giwri_core::WakingId::generate(),
+            }),
+        );
+        let divergent = untruthful(
+            RecordId::generate(RecordKind::BoundaryFailure),
+            authority(elsewhere),
+        );
+
+        for (detail, expected) in [
+            (
+                &foreign,
+                BoundaryPairError::ForeignFamily {
+                    found: RecordKind::TerminalDisposition,
+                },
+            ),
+            (&direct, BoundaryPairError::NonBoundaryProvenance),
+            (&workflow, BoundaryPairError::NonBoundaryProvenance),
+            (
+                &divergent,
+                BoundaryPairError::DivergentProvenance {
+                    detail: crossing,
+                    provenance: elsewhere,
+                },
+            ),
+        ] {
+            let refused = record_boundary_terminal(&store, &registry, Some(detail), &terminal)
+                .expect_err("a detail that contradicts itself is not recorded");
+            assert!(
+                matches!(refused, BoundaryFailureError::Pairing(actual) if actual == expected),
+                "{refused} was not the refusal {expected} names"
+            );
+            assert!(!refused.to_string().is_empty());
+            assert!(
+                registry
+                    .enumerate(None)
+                    .expect("an enumerable registry")
+                    .is_empty(),
+                "a refused detail left residue behind"
+            );
+
+            // The same invariant, asked of history. The bytes encode — nothing
+            // about them is unspellable — so only the decoder's own check stands
+            // between an untruthful body and being read as authority.
+            //
+            // The foreign identity is caught by the shared family check as it is
+            // read, and so reports the member it could not read; the two
+            // provenance contradictions are only visible once the whole body is
+            // in hand, and report the invariant they broke.
+            let bytes = detail
+                .to_canonical_bytes()
+                .expect("an ordinary reading encodes");
+            assert!(matches!(
+                BoundaryFailure::decode(&bytes)
+                    .expect_err("history is held to the recorder's own invariant"),
+                RecordDecodeError::Malformed(_) | RecordDecodeError::UnreadableValue { .. }
+            ));
+        }
+
+        // And the truthful one, through both, so the refusals are not a decoder
+        // that refuses everything.
+        let truthful = failure(crossing, Vec::new());
+        record_boundary_terminal(&store, &registry, Some(&truthful), &terminal)
+            .expect("a truthful detail records");
+        let bytes = truthful.to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            BoundaryFailure::decode(&bytes).expect("a truthful body decodes"),
+            truthful
+        );
     }
 }

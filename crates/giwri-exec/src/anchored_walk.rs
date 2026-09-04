@@ -74,9 +74,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::io::{Read as _, Write as _};
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The flags every descent shares: a directory, opened for reading, never
 /// through a link, and never inherited across an exec.
@@ -328,6 +328,32 @@ impl Directory {
         self.held.as_fd()
     }
 
+    /// The kernel's own name for this very descriptor, for handing to something
+    /// that takes a pathname and nothing else.
+    ///
+    /// Some interfaces cannot be given a descriptor at all — an external program
+    /// that takes a directory argument is the standing example — and handing one
+    /// the *pathname the anchor was opened by* re-resolves it, which is the
+    /// whole seam this module exists to close: the program would look up the
+    /// name afresh, and a rename in between makes it read somewhere else.
+    ///
+    /// `/proc/self/fd/<n>` is not a second name for that lookup. Resolving it is
+    /// the kernel handing back the object the descriptor already holds, so a
+    /// `chdir` through it is `fchdir` written as a path — nothing about it can
+    /// be renamed out from under the caller, because there is no directory entry
+    /// in it to rename.
+    ///
+    /// `self` is what makes it safe to hand out: the name is only meaningful
+    /// while this descriptor is open, and the borrow says so. A child process is
+    /// the intended consumer, and it reads the name after `fork` and before
+    /// `exec` — the descriptor is inherited across the first and `FD_CLOEXEC`
+    /// only acts on the second, so the name still resolves at the moment the
+    /// child uses it however the descriptor is flagged.
+    #[must_use]
+    pub fn descriptor_path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.held.as_raw_fd()))
+    }
+
     /// What is at `name` inside this directory, without following a link there.
     ///
     /// Absence is an answer rather than a refusal: a boundary crossing that
@@ -546,6 +572,32 @@ impl Directory {
     /// It is a point-in-time check and it says so: it closes the window between
     /// stages, not the instant inside a stage that resolves the path itself.
     /// A crossing that can hold the descriptor instead should hold it.
+    ///
+    /// # What device and inode do not prove
+    ///
+    /// The comparison is [`Self::identity`]'s pair and nothing more, so it is
+    /// not proof of sameness: a filesystem is free to hand a freshly created
+    /// directory the inode a removed one has just released, and a replacement
+    /// that wins that reuse answers this check as the original. Nothing short of
+    /// a stronger identity would close that, and the obvious candidate — the
+    /// change time — is not one this can adopt. A directory's change time moves
+    /// whenever an entry inside it is created or removed, which is *ordinary*
+    /// activity in a project root somebody is working in, so folding it in would
+    /// turn a rare adversarial substitution into a routine refusal of honest
+    /// Captures. Trading a real false refusal for a theoretical false
+    /// confirmation is a bad trade when the confirmation is not what the
+    /// operation rests on.
+    ///
+    /// And it is not what the operation rests on. Every stage that reads or
+    /// writes content resolves through the held descriptor, and the one stage
+    /// that used to hand a pathname to an external program — Git provenance —
+    /// now runs the program *inside* that descriptor instead
+    /// ([`Self::descriptor_path`]). What is left for this to state is narrower
+    /// and weaker on purpose: that the pathname a record is about to *name* as
+    /// its root still means the directory the record describes. That is a claim
+    /// about a name, it is defence in depth behind the descriptor rather than
+    /// the binding itself, and an inode-reused replacement defeating it does not
+    /// reach the content.
     #[must_use]
     pub fn still_names(&self, path: &Path) -> bool {
         let held = self.identity();

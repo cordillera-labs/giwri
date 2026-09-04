@@ -119,7 +119,7 @@ A Capture Summon:
 - is distinguished from a command or Publish Summon by a mutually exclusive `capture` key;
 - executes in the engine, under the invoking host credentials, with no Runtime, sandbox, Waking, filesystem binding, timeout, `ambiguous_retry`, or reuse substitution;
 - performs a fresh Capture for every Activation because observing current mutable state is the operation's purpose;
-- in 0.3.0 produces exactly one immutable `tree` slot for the implemented tree path; a file-valued slot/source remains authored-valid but is refused at execution and deferred;
+- produces exactly one immutable `tree` slot, whatever kind the source names: a directory source produces the tree beneath it, and a file source produces the single-entry tree holding exactly that file (§4.1). A source that is neither — a symbolic link above all — is refused at execution by kind, before a byte of it is read;
 - records a real `CaptureRecord` caused by the boundary Activation;
 - may be an entry or may occur later in the graph after ordinary control dependencies;
 - resolves `resolved` when the Capture observation is durably recorded, or `execution_failed` when the source cannot be observed/imported under the declared authority.
