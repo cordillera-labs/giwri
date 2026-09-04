@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import os
 import re
 import sys
@@ -57,88 +58,168 @@ NOISE_FLOOR = 0.05
 # either way, so it is not one.
 CFG_ATTRIBUTE = re.compile(r"#\[\s*cfg\s*\(")
 STRING_LITERAL = re.compile(r'"[^"]*"')
-BARE_TEST_TOKEN = re.compile(r"\btest\b")
-NEGATION = re.compile(r"\bnot\s*\(")
 INLINE_MODULE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
 MODULE_DECLARATION = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 SKIPPABLE_BEFORE_ITEM = re.compile(r"^\s*(//|#\[|#!\[|$)")
 
 
-def without_negations(predicate: str) -> str:
-    """The predicate with every balanced `not(...)` group removed.
+def cfg_predicate(line: str) -> str | None:
+    """The text inside a line's `#[cfg(...)]`, or None when there is no gate.
 
-    `#[cfg(not(test))]` reads as a test gate to anything that merely looks for
-    the word: the token is right there. It is the opposite of one — the item
-    exists in production builds and vanishes under `cargo test` — so treating it
-    as test code takes real production code out of both the denominator and the
-    ratchet, which is a hole in the guard rather than a rounding error.
-
-    Removing the whole group is deliberately blunt and deliberately
-    conservative: `not(not(test))` really is a test gate and is dropped anyway,
-    so such an item is counted as production. Over-counting production is the
-    safe direction for a duplication ceiling; under-counting it is the one that
-    lets duplication through.
+    Balanced on the line it starts on. A predicate that runs past the end of its
+    line leaves no honest reading here, and the answer to that is `None`: an
+    unreadable gate must not be reported as a proven one, because the whole
+    point of the evaluation below is that only *proof* of absence from
+    production builds reclassifies code.
     """
-    while True:
-        found = NEGATION.search(predicate)
-        if not found:
-            return predicate
-        depth = 0
-        closed = None
-        for index in range(found.end() - 1, len(predicate)):
-            if predicate[index] == "(":
-                depth += 1
-            elif predicate[index] == ")":
-                depth -= 1
-                if depth == 0:
-                    closed = index
-                    break
-        if closed is None:
-            # Unbalanced on this line, so nothing after the `not(` can be
-            # honestly read as outside it.
-            return predicate[: found.start()]
-        predicate = predicate[: found.start()] + predicate[closed + 1 :]
+    found = CFG_ATTRIBUTE.search(line)
+    if not found:
+        return None
+    depth = 0
+    for index in range(found.end() - 1, len(line)):
+        if line[index] == "(":
+            depth += 1
+        elif line[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return line[found.end():index]
+    return None
+
+
+def split_arguments(predicate: str) -> list[str]:
+    """The comma-separated arguments of one `any`/`all` list, respecting nesting."""
+    arguments: list[str] = []
+    depth = 0
+    current = ""
+    for character in predicate:
+        if character == "," and depth == 0:
+            arguments.append(current)
+            current = ""
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        current += character
+    if current.strip():
+        arguments.append(current)
+    return arguments
+
+
+def evaluate_cfg(predicate: str) -> bool | None:
+    """What the predicate is worth in a build where `test` is false.
+
+    Three-valued on purpose. `True` and `False` are answers about every build
+    that is not a test build; `None` is "this depends on something the judge
+    cannot see" — a feature, a target, an arbitrary `cfg` flag — and that is not
+    the same as either. Only a predicate that evaluates to `False` is proof that
+    the item it gates cannot exist in a production build, and only proof
+    reclassifies production code as test code.
+
+    So `any(test, feature = "x")` is `None`, not `False`: the feature build
+    compiles it, and calling it test-only would take real duplicated production
+    code out of both the numerator and the denominator. `all(test, feature =
+    "x")` *is* `False`, because no production build reaches it whatever the
+    feature says. `any(test, not(test))` is `True`, which is the tautology it
+    looks like.
+    """
+    predicate = STRING_LITERAL.sub('""', predicate).strip()
+    if not predicate:
+        return None
+    for name, combine in (("all", _all_of), ("any", _any_of)):
+        if predicate.startswith(name) and predicate[len(name):].lstrip().startswith("("):
+            inner = predicate[predicate.index("(") + 1: predicate.rindex(")")]
+            return combine([evaluate_cfg(part) for part in split_arguments(inner)])
+    if predicate.startswith("not") and predicate[3:].lstrip().startswith("("):
+        inner = predicate[predicate.index("(") + 1: predicate.rindex(")")]
+        answer = evaluate_cfg(inner)
+        return None if answer is None else not answer
+    # A bare atom. `test` is the one this judge knows the value of; every other
+    # name — a feature, a target predicate, a `key = "value"` pair — is a
+    # condition it cannot evaluate and must not guess at.
+    return False if predicate == "test" else None
+
+
+def _all_of(answers: list[bool | None]) -> bool | None:
+    if any(answer is False for answer in answers):
+        return False
+    return None if any(answer is None for answer in answers) else True
+
+
+def _any_of(answers: list[bool | None]) -> bool | None:
+    if any(answer is True for answer in answers):
+        return True
+    return None if any(answer is None for answer in answers) else False
 
 
 def is_test_gate(line: str) -> bool:
-    """A `#[cfg(...)]` whose predicate carries a bare, unnegated `test` token.
+    """A `#[cfg(...)]` whose predicate is provably false outside a test build.
 
-    String literals leave the predicate first, so `#[cfg(feature = "test-x")]`
-    is not a gate while `#[cfg(all(test, target_os = "linux"))]` is. Negated
-    groups leave it too, so `#[cfg(not(test))]` is not one either.
+    Asked as a boolean evaluation rather than as a search for the word `test`,
+    because the word is not the question. `#[cfg(not(test))]` carries it and
+    gates production code; `#[cfg(any(test, feature = "x"))]` carries it and
+    compiles in a feature build; `#[cfg(feature = "test-x")]` carries it only
+    inside a string. What makes an item test code is that no build without
+    `test` can contain it, and that is exactly what [`evaluate_cfg`] answers.
     """
-    if not CFG_ATTRIBUTE.search(line):
-        return False
-    predicate = without_negations(STRING_LITERAL.sub('""', line))
-    return bool(BARE_TEST_TOKEN.search(predicate))
+    predicate = cfg_predicate(line)
+    return predicate is not None and evaluate_cfg(predicate) is False
 
 
-def test_extent(lines: list[str]) -> int | None:
-    """The line at which a file's test extent opens, or None if it has none.
+def scope_end(lines: list[str], opens_at: int) -> int:
+    """The index of the line closing the brace opened at or after `opens_at`.
 
-    The extent opens at the gate attached to the file's test module — the
-    attribute line, not the module line. A test-gated *item* earlier in the file
-    (a fixture constructor, a `#[cfg(test)] impl` block) does not reclassify the
-    production code that follows it, which is the distinction a
-    first-`#[cfg(test)]`-in-the-file rule gets wrong in both directions.
+    Counted over braces rather than assumed, and `len(lines) - 1` when the file
+    ends before the scope does — an unbalanced file is one this judge reads
+    conservatively rather than one it guesses about.
     """
+    depth = 0
+    seen = False
+    for index in range(opens_at, len(lines)):
+        for character in lines[index]:
+            if character == "{":
+                depth += 1
+                seen = True
+            elif character == "}":
+                depth -= 1
+                if seen and depth == 0:
+                    return index
+    return len(lines) - 1
+
+
+def test_regions(lines: list[str]) -> list[tuple[int, int]]:
+    """The 1-based, inclusive line spans of a file that are test code.
+
+    A test-gated inline module is test code for the length of its own braces and
+    no further. That bound is the whole of the fix: a file whose `#[cfg(test)]
+    mod fixtures { ... }` sits above production items is not a file that stops
+    being production at `fixtures`, and treating it as one takes every clone
+    below out of the ceiling and the ratchet both.
+
+    The conventional trailing `mod tests` is the same rule arriving at the same
+    place it always did — its braces close at the end of the file — so nothing
+    about the ordinary shape changes.
+
+    A test-gated *item* that is not a module (a fixture constructor, an `impl`
+    block) contributes no region: its extent is one item, this judge does not
+    parse items, and over-counting production is the safe direction.
+    """
+    regions: list[tuple[int, int]] = []
     for index, line in enumerate(lines):
         if not is_test_gate(line):
             continue
-        if INLINE_MODULE.search(line):
-            return index + 1
-        for following in lines[index + 1:]:
-            if SKIPPABLE_BEFORE_ITEM.match(following):
-                continue
-            if INLINE_MODULE.search(following):
-                return index + 1
-            # Some other gated item — a fixture constructor, an `impl` block.
-            # It says nothing about the rest of the file, so the scan carries on
-            # to the next gate rather than concluding the file has no test
-            # extent at all: the `mod tests` that opens one is very often
-            # further down, after exactly such an item.
-            break
-    return None
+        opens = index if INLINE_MODULE.search(line) else None
+        if opens is None:
+            for offset, following in enumerate(lines[index + 1:], start=index + 1):
+                if SKIPPABLE_BEFORE_ITEM.match(following):
+                    continue
+                if INLINE_MODULE.search(following):
+                    opens = offset
+                break
+        if opens is None:
+            continue
+        regions.append((index + 1, scope_end(lines, opens) + 1))
+    return regions
 
 
 def gated_module_declarations(lines: list[str], gated_only: bool) -> list[str]:
@@ -187,8 +268,8 @@ class SourceTree:
                 # could not look.
                 self.unreadable.add(name)
         self.whole_file_test = self._whole_file_test()
-        self.extent = {
-            name: test_extent(content)
+        self.regions = {
+            name: test_regions(content)
             for name, content in self.lines.items()
             if name not in self.whole_file_test
         }
@@ -265,8 +346,9 @@ class SourceTree:
             return False
         if name in self.whole_file_test:
             return True
-        opens_at = self.extent.get(name)
-        return opens_at is not None and start >= opens_at
+        return any(
+            opens <= start <= closes for opens, closes in self.regions.get(name, [])
+        )
 
     def production_denominator(self) -> int:
         """Production (non-test) lines across the scanned tree.
@@ -289,8 +371,11 @@ class SourceTree:
         for name, content in self.lines.items():
             if name in self.whole_file_test:
                 continue
-            opens_at = self.extent.get(name)
-            total += len(content) if opens_at is None else opens_at - 1
+            gated = sum(
+                min(closes, len(content)) - opens + 1
+                for opens, closes in self.regions.get(name, [])
+            )
+            total += len(content) - gated
         return total
 
 
@@ -425,10 +510,20 @@ def read_baseline(path: str) -> tuple[dict | None, str | None]:
     except (OSError, json.JSONDecodeError) as error:
         return None, f"the baseline at {visible(path)} could not be read: {error}"
     try:
-        return {
-            "production_percentage": float(baseline["production_percentage"]),
-            "production_lines": int(baseline["production_lines"]),
-        }, None
+        percentage = float(baseline["production_percentage"])
+        lines = int(baseline["production_lines"])
+        # Python's JSON parser accepts NaN and Infinity, and a NaN baseline is
+        # the quietest possible way to turn this ratchet off: every comparison
+        # against it is false, so the verdict is "steady" whatever the
+        # percentage did, in a run that reports success. A baseline that cannot
+        # be compared against is not a baseline, and it goes down the same
+        # present-but-unreadable path as a truncated one.
+        if not math.isfinite(percentage) or percentage < 0 or lines < 0:
+            raise ValueError(
+                f"production_percentage {percentage} and production_lines {lines} must be "
+                "finite and not negative"
+            )
+        return {"production_percentage": percentage, "production_lines": lines}, None
     except (KeyError, TypeError, ValueError) as error:
         return None, (
             f"the baseline at {visible(path)} is not one this check can read ({error}). "

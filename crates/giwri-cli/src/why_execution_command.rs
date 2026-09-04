@@ -5059,6 +5059,7 @@ mod tests {
             residue: vec!["/p/out/.giwri-publish.1.0.displaced.x".to_owned()],
             conflicts: vec!["/p/out/both: both moved".to_owned()],
             displaced: vec!["/p/out/held".to_owned()],
+            unresolved: vec!["/p/out/other: a file is there".to_owned()],
             preserved_pre_state: Some("tree:blake3:aa".to_owned()),
             merged_result: Some("tree:blake3:bb".to_owned()),
         };

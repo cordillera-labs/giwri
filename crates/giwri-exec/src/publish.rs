@@ -1,5 +1,5 @@
 //! Publish: the ordinary egress from immutable GIWRI state to an external
-//! mutable filesystem, in the one mode that can never destroy anything.
+//! mutable filesystem, in all three of the modes §13 defines.
 //!
 //! `docs/state-transition-and-dataflow-semantics.md` §13.1:
 //!
@@ -11,12 +11,27 @@
 //!
 //! [`publish_safe`] is that operation over one immutable tree, and
 //! [`publish_safe_file`] is the same operation over one immutable file-content
-//! value; together they are the whole of this module.
-//! `--merge` (§13.2) and `--force` (§13.3) are the two modes that displace
-//! existing destination state, and displacement is exactly the machinery §15
-//! surrounds with preservation-first obligations. Neither is implemented here,
-//! and [`PublicationMode`] names only the mode that exists, so nothing in this
-//! slice can accidentally publish through a path that has not been built.
+//! value. Safe publication is create-only: it never displaces, never removes,
+//! and never rolls back, because undoing would mean deleting.
+//!
+//! `--merge` (§13.2) and `--force` (§13.3) are the two modes that *do* displace
+//! existing destination state, and both are implemented here:
+//! [`publish_merge`] reconciles three states — a stated common base, the source
+//! tree, and what the destination actually holds — and refuses whole when the
+//! three cannot settle a path between them; [`publish_force`] takes the source
+//! as the answer and displaces whatever disagrees. [`PublicationMode`] names
+//! all three, and [`safe_publish_disposition`] maps each outcome onto the
+//! boundary vocabulary a graph reads.
+//!
+//! Displacement is the machinery §15 surrounds with preservation-first
+//! obligations, and it does not live here: `publish_mutation` owns the
+//! displacement lifecycle — the plan, the staged move aside, the ledger of what
+//! was done, the rollback that reads it backwards, the settlement that removes
+//! only what it can still prove is its own, and the independent verification
+//! that follows. This module builds the transition, hands it to that lifecycle,
+//! and turns what comes back into a recorded attempt. A reader after the
+//! *semantics* of a displacing publication wants `publish_mutation`; a reader
+//! after what is recorded about one wants [`PublishAttempt`] below.
 //!
 //! # Four rules, in the order they apply
 //!
@@ -77,7 +92,7 @@
 //! than paths. There is no link, no shared inode, and no route from a published
 //! file back into engine-authoritative storage.
 
-use crate::anchored_walk::{Created, Directory, FileCreation, NodeState, ReservedNamePolicy};
+use crate::anchored_walk::{Created, Directory, NodeCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::publish_mutation::{
     Apply, Halted, HostMutations, MergeConflict, Mutations, Projection, Transition,
@@ -251,7 +266,14 @@ impl Refusal {
     /// One constructor for every mode, so a located refusal is spelled once
     /// however it was reached — a failed creation, a refused rename, a
     /// rollback that could not restore, or a verification that disagreed.
-    pub(crate) fn at(path: PathBuf, message: String) -> Self {
+    ///
+    /// Public so that a surface which *renders* refusals can be exercised
+    /// against the values it will actually meet. Nothing outside this crate
+    /// produces one in earnest: a located refusal is a statement the engine
+    /// makes about a destination, and there is no path by which a caller's own
+    /// composition of one becomes durable.
+    #[must_use]
+    pub fn at(path: PathBuf, message: String) -> Self {
         Self { path, message }
     }
 
@@ -305,8 +327,8 @@ impl<T> Refused<T> for io::Result<T> {
     }
 }
 
-impl Refused<()> for Result<(), FileCreation> {
-    fn refused_at(self, path: &Path) -> Result<(), Refusal> {
+impl<T> Refused<T> for Result<T, NodeCreation> {
+    fn refused_at(self, path: &Path) -> Result<T, Refusal> {
         self.map_err(|refusal| Refusal {
             path: path.to_path_buf(),
             message: refusal.error().to_string(),
@@ -2606,12 +2628,24 @@ fn place_all<P: PhysicalObjectStore>(
         let parent = descriptor(anchor, steps, open, step.parent, &step.recorded)?;
         match &step.node {
             PlannedNode::Directory => {
-                if parent
-                    .create_directory(&step.name)
-                    .refused_at(&step.recorded)?
-                    == Created::Fresh
-                {
+                // A directory whose `mkdirat` succeeded and whose mode or proof
+                // then did not is a destination that *exists* — and the path
+                // has to enter `created` before the refusal leaves, or the
+                // partial outcome reports no progress for an attempt that made
+                // a directory. That is the difference between an
+                // `execution_failed` a recovery can retry cleanly and a
+                // `publish_ambiguous` naming what it established.
+                let made = parent.create_directory(&step.name);
+                // A directory already there was not brought into existence by
+                // this attempt and is not its progress to claim; one this
+                // attempt made is, whether or not the mode that follows landed.
+                let established = made
+                    .as_ref()
+                    .map_or_else(NodeCreation::created, |made| *made == Created::Fresh);
+                if established {
                     created.push(step.recorded.clone());
+                }
+                if made.refused_at(&step.recorded)? == Created::Fresh {
                     fresh.push(index);
                 }
                 // Held now, because whatever the tree puts beneath it is
@@ -2657,7 +2691,7 @@ fn place_file_bytes(
     created: &mut Vec<PathBuf>,
 ) -> Result<(), Refusal> {
     let placed = parent.create_file(name, bytes, mode);
-    if placed.as_ref().err().is_none_or(FileCreation::created) {
+    if placed.as_ref().err().is_none_or(NodeCreation::created) {
         created.push(recorded.to_path_buf());
     }
     placed.map_err(|refusal| Refusal {
@@ -3795,6 +3829,7 @@ mod tests {
             anchor
                 .create_directory(OsStr::new("aimed"))
                 .expect_err("a link is not a directory to coexist with")
+                .error()
                 .kind(),
             io::ErrorKind::AlreadyExists
         );
@@ -3870,6 +3905,7 @@ mod tests {
             anchor
                 .create_directory(OsStr::new("occupied"))
                 .expect_err("a file is not a directory to coexist with")
+                .error()
                 .kind(),
             io::ErrorKind::AlreadyExists
         );
@@ -5072,6 +5108,29 @@ mod tests {
         tamper_displaced_before: std::cell::Cell<Option<usize>>,
         swap_at: std::cell::Cell<Option<(PathBuf, PathBuf)>>,
         swap_before_displace: std::cell::Cell<Option<usize>>,
+        /// Reports every atomic exchange as unavailable, so the fallback half
+        /// of the acquire protocol can be driven on a filesystem that has the
+        /// operation. A `RENAME_EXCHANGE` a test cannot take away is a fallback
+        /// path nothing ever runs.
+        without_exchange: bool,
+        /// Replaces this attempt's own placeholder just before it is cleared —
+        /// the one window the acquire protocol cannot make atomic.
+        swap_before_vacating: std::cell::Cell<bool>,
+        /// A scripted outside write held over until the destination name it
+        /// acts on has actually been freed. A displacement frees that name at
+        /// its end rather than at its move, so a writer scripted to put
+        /// something back there has to arrive then.
+        held_over: std::cell::Cell<Option<After>>,
+        /// How many exchanges are left before the operation reports itself
+        /// absent — a filesystem that loses its exchange between an acquire and
+        /// the restore that relies on it, which is the one way that reliance
+        /// can be put to the test.
+        exchanges_left: std::cell::Cell<Option<usize>>,
+        /// A directory this attempt created, removed and remade by somebody
+        /// else before the next move — a different object standing at the same
+        /// name, empty and therefore removable, which is the whole of the
+        /// danger a directory with no identity proof was in.
+        recreated_at: std::cell::Cell<Option<PathBuf>>,
     }
 
     impl Scripted {
@@ -5088,6 +5147,75 @@ mod tests {
                 tamper_displaced_before: std::cell::Cell::new(None),
                 swap_at: std::cell::Cell::new(None),
                 swap_before_displace: std::cell::Cell::new(None),
+                without_exchange: false,
+                swap_before_vacating: std::cell::Cell::new(false),
+                held_over: std::cell::Cell::new(None),
+                recreated_at: std::cell::Cell::new(None),
+                exchanges_left: std::cell::Cell::new(None),
+            }
+        }
+
+        /// Whether the script stops the move numbered `index`, and the
+        /// bookkeeping that goes with stopping it.
+        fn stops(&self, index: usize) -> bool {
+            if self.stop_at != Some(index) {
+                return false;
+            }
+            if self.occupy_on_stop {
+                self.occupy_restores.set(true);
+            }
+            true
+        }
+
+        /// Takes this move's turn in the script and runs whatever the script
+        /// stages before a move of that number.
+        ///
+        /// Shared by both primitives that move a name, so a script written in
+        /// move numbers means the same thing whichever one the protocol
+        /// reaches for.
+        fn claim(&self, directory: &Directory) -> usize {
+            let index = self.seen.get();
+            self.seen.set(index + 1);
+            if self.tamper_displaced_before.get() == Some(index) {
+                self.tamper_displaced_before.set(None);
+                let displaced = directory.entry_names().ok().and_then(|names| {
+                    names
+                        .into_iter()
+                        .find(|name| name.to_string_lossy().contains(".displaced."))
+                });
+                if let Some(name) = displaced {
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                    let _ = directory.remove(&name, false);
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                    let _ = directory.create_file(&name, b"a stranger's node\n", 0o644);
+                }
+            }
+            if let Some(path) = self.recreated_at.take() {
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = fs::remove_dir_all(&path);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = fs::create_dir(&path);
+            }
+            if let Some((path, elsewhere)) = self.swap_at.take() {
+                // A component the walk already descended, renamed away and
+                // replaced by a link to somewhere else entirely. The directory
+                // itself is still there under its new name — and still the one
+                // the apply is holding open, which is what the assertions are
+                // about.
+                let moved = path.with_extension("moved");
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = fs::rename(&path, &moved);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = std::os::unix::fs::symlink(&elsewhere, &path);
+            }
+            index
+        }
+
+        /// The same script on a filesystem with no atomic exchange.
+        fn without_exchange(self) -> Self {
+            Self {
+                without_exchange: true,
+                ..self
             }
         }
 
@@ -5138,6 +5266,66 @@ mod tests {
     }
 
     impl Mutations for Scripted {
+        fn exchange(
+            &self,
+            directory: &Directory,
+            a: &OsStr,
+            b: &OsStr,
+        ) -> io::Result<crate::anchored_walk::Exchanged> {
+            let spent = match self.exchanges_left.get() {
+                Some(0) => true,
+                Some(left) => {
+                    self.exchanges_left.set(Some(left - 1));
+                    false
+                }
+                None => false,
+            };
+            if self.without_exchange || spent {
+                // No bookkeeping: the fallback the caller takes from here does
+                // its own move through `rename`, which counts it.
+                return Ok(crate::anchored_walk::Exchanged::Unsupported);
+            }
+            // An exchange *is* a move, and every script here is written in
+            // moves — so it takes its turn in the same sequence renames do, or
+            // a script that stops the third move would stop a different third
+            // move depending on which primitive the protocol reached for.
+            let index = self.claim(directory);
+            if self.stops(index) {
+                return Err(io::Error::from_raw_os_error(self.errno));
+            }
+            let done = directory.exchange_within(a, b)?;
+            match self.after {
+                // A writer that acts on the name being vacated waits until it
+                // really is vacated: this attempt's placeholder stands there
+                // until the displacement finishes.
+                Some((at, After::Refill)) if at == index => {
+                    self.held_over.set(Some(After::Refill));
+                }
+                Some((at, what)) if at == index => outside_writer(directory, a, b, what),
+                _ => {}
+            }
+            Ok(done)
+        }
+
+        fn after_displacing(&self, directory: &Directory, name: &OsStr) {
+            if let Some(what) = self.held_over.take() {
+                outside_writer(directory, name, name, what);
+            }
+        }
+
+        fn before_vacating(&self, directory: &Directory, name: &OsStr) {
+            if self.swap_before_vacating.take() {
+                // A directory, so the replacement differs from this attempt's
+                // placeholder by kind and not only by inode: an inode the
+                // kernel hands straight back within one clock tick would
+                // otherwise make the swap invisible now and then.
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.remove(name, false);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.create_directory(name);
+            }
+        }
+
         fn before_displace(&self, directory: &Directory, name: &OsStr) {
             if self.swap_before_displace.get() == Some(self.seen.get()) {
                 self.swap_before_displace.set(None);
@@ -5146,38 +5334,8 @@ mod tests {
         }
 
         fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            let index = self.seen.get();
-            self.seen.set(index + 1);
-            if self.tamper_displaced_before.get() == Some(index) {
-                self.tamper_displaced_before.set(None);
-                let displaced = directory.entry_names().ok().and_then(|names| {
-                    names
-                        .into_iter()
-                        .find(|name| name.to_string_lossy().contains(".displaced."))
-                });
-                if let Some(name) = displaced {
-                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                    let _ = directory.remove(&name, false);
-                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                    let _ = directory.create_file(&name, b"a stranger's node\n", 0o644);
-                }
-            }
-            if let Some((path, elsewhere)) = self.swap_at.take() {
-                // A component the walk already descended, renamed away and
-                // replaced by a link to somewhere else entirely. The directory
-                // itself is still there under its new name — and still the one
-                // the apply is holding open, which is what the assertions are
-                // about.
-                let moved = path.with_extension("moved");
-                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                let _ = fs::rename(&path, &moved);
-                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                let _ = std::os::unix::fs::symlink(&elsewhere, &path);
-            }
-            if self.stop_at == Some(index) {
-                if self.occupy_on_stop {
-                    self.occupy_restores.set(true);
-                }
+            let index = self.claim(directory);
+            if self.stops(index) {
                 return Err(io::Error::from_raw_os_error(self.errno));
             }
             if self.occupy_restores.get() {
@@ -6533,9 +6691,18 @@ mod tests {
         assert_eq!(fs::read(destination.join("one.txt")).unwrap(), b"target\n");
     }
 
-    /// A displaced node that vanishes between its rename and its proof is a
-    /// refusal naming the disappearance, and the attempt rolls back rather
-    /// than pressing on over an unproved displacement.
+    /// A displaced node that vanishes between its move and its proof is a
+    /// refusal naming the disappearance — and an *ambiguous* one, because the
+    /// move happened.
+    ///
+    /// The move is written into the ledger the instant it completes, before
+    /// anything is read back, and that is the whole of the difference. A
+    /// verification failure used to leave the completed move unrecorded, so the
+    /// rollback had nothing to restore, found nothing wrong, and the attempt
+    /// reported `reverted` — whose contract is that the destination is exactly
+    /// as it was found. It was not: the node the attempt moved aside is gone
+    /// from its path. Recording first means the rollback tries the restore,
+    /// cannot make it, and says so.
     #[test]
     fn a_displaced_node_that_vanishes_before_proof_is_a_named_refusal() {
         let bench = Bench::new();
@@ -6551,16 +6718,25 @@ mod tests {
             )
             .expect("a reverted attempt is still an outcome");
         let reported = outcome.outcome();
-        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
         assert!(
-            reported.refusal().is_some_and(|refusal| refusal
-                .message()
-                .contains("disappeared before it could be proved")),
+            reported
+                .refusal()
+                .is_some_and(|refusal| refusal.message().contains("No such file or directory")),
             "{reported:?}"
+        );
+        assert_eq!(
+            reported.displaced(),
+            [destination.join("a.txt")],
+            "the path whose displacement could not be undone is named: {reported:?}"
         );
         assert!(
             destination.join("a.txt").symlink_metadata().is_err(),
             "what the vanisher removed stays removed by the vanisher"
+        );
+        assert!(
+            contents(&destination).is_empty(),
+            "and nothing of this attempt's own is left standing beside it"
         );
     }
 
@@ -6638,6 +6814,47 @@ mod tests {
         assert_eq!(fs::read(destination.join("z.txt")).unwrap(), b"before\n");
     }
 
+    /// A directory this attempt created and somebody else replaced is left
+    /// standing, and the rollback says it could not establish the prior state.
+    ///
+    /// A directory carries no content witness, so its rollback used to prove
+    /// nothing at all: the non-recursive remove was taken as its own proof, on
+    /// the reasoning that anything a stranger put inside would refuse it. An
+    /// *empty* replacement refuses nothing, so the rollback deleted a directory
+    /// this attempt never made — permissions, ownership and all — and reported
+    /// an exact restoration. The identity read at creation is what a directory
+    /// can be held to instead.
+    #[test]
+    fn a_placed_directory_replaced_before_rollback_is_left_standing() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("made/b.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("keep.txt", Laid::File(b"before\n"))]);
+        let scripted = Scripted::stopping_at(0);
+        scripted.recreated_at.set(Some(destination.join("made")));
+
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an unestablished attempt is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        assert!(
+            reported.unresolved().iter().any(|refusal| refusal
+                .message()
+                .contains("placed was replaced before rollback; it was left in place")),
+            "{reported:?}"
+        );
+        assert!(
+            destination.join("made").is_dir(),
+            "the stranger's directory is still there"
+        );
+    }
+
     /// The projection preserved before mutation is the only occupant GIWRI may
     /// displace. A replacement at the seam remains untouched and makes the
     /// attempt ambiguous rather than reclassifying another writer's node.
@@ -6667,6 +6884,232 @@ mod tests {
                 .unwrap()
                 .message()
                 .contains("preserved occupant")
+        );
+    }
+
+    /// The occupant proved is the occupant moved, because the proof happens
+    /// after the move and under a name nothing else is racing for.
+    ///
+    /// A replacement swapped in at the seam is taken aside, found not to be
+    /// what the transition planned against, and put back exactly where it was —
+    /// so the racer's file is at its own path, under its own name, with the
+    /// staging names the attempt minted all cleared away. The old shape read
+    /// the name and then renamed the name, which moved the replacement aside
+    /// and recorded it as this attempt's displaced node.
+    #[test]
+    fn a_replacement_taken_by_the_acquire_is_put_back_under_its_own_name() {
+        for (shape, ops) in [
+            ("exchanged", Scripted::swapping_before_displace(0)),
+            (
+                "no exchange available",
+                Scripted::swapping_before_displace(0).without_exchange(),
+            ),
+        ] {
+            let bench = Bench::new();
+            let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+            let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+            let outcome = bench
+                .through(PublicationMode::Force, &target, None, &destination, &ops)
+                .expect("an ambiguous attempt is recorded");
+            assert_eq!(outcome.outcome().keyword(), "ambiguous", "{shape}");
+            assert_eq!(
+                fs::read(destination.join("a.txt")).unwrap(),
+                b"tampered with\n",
+                "{shape}: the racer's own file is back at the racer's own name"
+            );
+            let held = contents(&destination);
+            assert!(
+                !held
+                    .iter()
+                    .any(|(path, _)| path.to_string_lossy().contains(".giwri-publish.")),
+                "{shape}: no staging name of this attempt's is left standing: {held:?}"
+            );
+        }
+    }
+
+    /// A restore that cannot be made says so, and the entry it could not put
+    /// back is named rather than quietly abandoned.
+    ///
+    /// Three refusals stacked on one attempt, because they stack in reality:
+    /// the occupant is replaced before the displacement, the atomic exchange
+    /// the restore relies on is gone by the time the restore needs it, and the
+    /// placeholder the protocol would otherwise clear has been replaced too. A
+    /// degraded protocol may report less certainty than a whole one; what it
+    /// may never do is report more, so every one of the three ends up in the
+    /// refusal an operator reads.
+    #[test]
+    fn a_restore_the_filesystem_can_no_longer_make_is_named_in_the_refusal() {
+        for swaps_the_placeholder in [false, true] {
+            let bench = Bench::new();
+            let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+            let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+            let scripted = Scripted::swapping_before_displace(0);
+            // The acquire gets its exchange; the restore that follows does not.
+            scripted.exchanges_left.set(Some(1));
+            scripted.swap_before_vacating.set(swaps_the_placeholder);
+
+            let outcome = bench
+                .through(
+                    PublicationMode::Force,
+                    &target,
+                    None,
+                    &destination,
+                    &scripted,
+                )
+                .expect("an ambiguous attempt is still an outcome");
+            let reported = outcome.outcome();
+            assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+            let refusal = reported.refusal().expect("the displacement named one");
+            assert!(
+                refusal
+                    .message()
+                    .contains("preserved occupant was replaced"),
+                "{refusal}"
+            );
+            assert!(
+                refusal.message().contains("could not be put back"),
+                "the restore that could not be made is named: {refusal}"
+            );
+            assert_eq!(
+                refusal
+                    .message()
+                    .contains("still holds this attempt's placeholder"),
+                swaps_the_placeholder,
+                "the name is reported as holding the placeholder exactly when it does: {refusal}"
+            );
+        }
+    }
+
+    /// A staged node that disappears from under the settlement's own hands is
+    /// not proved, and nothing is removed on its behalf.
+    #[test]
+    fn a_staged_node_that_vanishes_during_settlement_is_not_proved() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+        // Move 0 displaces, move 1 places, move 2 is settlement acquiring the
+        // staged node — and the vanisher takes it out of the private name the
+        // acquire put it under.
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::after(2, After::Vanish),
+            )
+            .expect("an unsettleable attempt is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "applied", "{reported:?}");
+        assert_eq!(
+            fs::read(destination.join("a.txt")).unwrap(),
+            b"target\n",
+            "the destination still reached the intended state"
+        );
+    }
+
+    /// The fallback protocol establishes the same transition as the exchange
+    /// one, and leaves nothing of its own behind.
+    ///
+    /// Where a host has no atomic exchange, every acquire is a plain no-replace
+    /// move aside and every restore is the move back. That is a weaker
+    /// protocol — a restore can be refused by a name a racer has retaken, which
+    /// the exchange path cannot be — but it is not a *different* transition,
+    /// and a destination published to on such a filesystem holds exactly what
+    /// one published to on any other holds.
+    #[test]
+    fn a_host_without_an_atomic_exchange_reaches_the_same_destination() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("a.txt", Laid::File(b"target\n")),
+                ("made/b.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("a.txt", Laid::File(&b"before\n"[..])),
+                ("kept.txt", Laid::File(b"kept\n")),
+            ],
+        );
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::new().without_exchange(),
+            )
+            .expect("the fallback publishes");
+        assert_eq!(outcome.outcome().keyword(), "applied");
+        assert_eq!(fs::read(destination.join("a.txt")).unwrap(), b"target\n");
+        assert_eq!(
+            fs::read(destination.join("made/b.txt")).unwrap(),
+            b"target\n"
+        );
+        assert_eq!(
+            fs::read(destination.join("kept.txt")).unwrap(),
+            b"kept\n",
+            "an unmanaged path is untouched by either protocol"
+        );
+        let residue: Vec<_> = contents(&destination)
+            .into_keys()
+            .filter(|path| path.to_string_lossy().contains(".giwri-publish."))
+            .collect();
+        assert!(
+            residue.is_empty(),
+            "the fallback cleared its own staging: {residue:?}"
+        );
+    }
+
+    /// Settlement's proof and its removal address different names, so a
+    /// replacement made between them is not the thing that gets unlinked.
+    ///
+    /// The proof clears the staged node, the racer swaps its own in, and the
+    /// removal — which now addresses the private name the settlement acquired
+    /// the entry under — finds the racer's node there instead. It is put back
+    /// and reported, and the racer's bytes are still on disk.
+    #[test]
+    fn a_replacement_made_after_settlements_proof_is_not_the_node_it_removes() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+        let scripted = Scripted::new();
+        // Move 0 displaces `a.txt`, move 1 places the incoming file, and move 2
+        // is settlement taking the staged node aside to remove it. The racer
+        // arrives immediately before that third move — after the proof.
+        scripted.tamper_displaced_before.set(Some(2));
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an unsettleable attempt is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        assert!(
+            reported.refusal().is_some_and(|refusal| refusal
+                .message()
+                .contains("replaced before settlement; it was left in place")),
+            "{reported:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("a.txt")).unwrap(),
+            b"target\n",
+            "the destination still reached the intended state"
+        );
+        let held = contents(&destination);
+        assert!(
+            held.iter().any(
+                |(path, entry)| path.to_string_lossy().contains(".displaced.")
+                    && entry.2 == b"a stranger's node\n"
+            ),
+            "the stranger's node is back under the name it was swapped into: {held:?}"
         );
     }
 
@@ -6975,6 +7418,75 @@ mod tests {
                 "for {shape}"
             );
         }
+    }
+
+    /// A directory whose creation succeeded and whose mode then did not is a
+    /// destination that exists, and the attempt says so.
+    ///
+    /// `mkdirat` returns no descriptor, so the walk has to look the name up
+    /// again to apply the published mode — and a directory swapped in during
+    /// that window does not get it. The creation is refused, and the refusal
+    /// carries the fact that the path is now occupied by something this attempt
+    /// brought about. Reporting it as a plain failure with no established path
+    /// would tell a recovery the destination was untouched, and it would then
+    /// collide with the very directory this attempt made.
+    #[test]
+    fn a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_established() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let tree = source(&store, root.path());
+        let destination = workspace.path().join("out");
+
+        // The nested `src` directory, and only it: the destination root is
+        // created ordinarily, so the attempt reaches the tree walk and the
+        // refusal lands where a partially applied publication accounts for its
+        // progress. The replacement is a directory this process owns on the
+        // same filesystem which is not empty — the one thing a directory
+        // `mkdirat` just returned from cannot be.
+        crate::anchored_walk::AFTER_MKDIR.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|within: &Directory, name: &OsStr| {
+                if name != OsStr::new("src") {
+                    return;
+                }
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = within.remove(name, true);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = std::fs::create_dir(within.descriptor_path().join(name));
+                if let Ok(theirs) = within.descend(name) {
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                    let _ = theirs.create_file(OsStr::new("theirs"), b"mine\n", 0o600);
+                }
+            }));
+        });
+        let outcome = publish_safe(
+            &tree,
+            &destination,
+            authority(),
+            &store,
+            &cache(workspace.path()),
+            &registry,
+        );
+        crate::anchored_walk::AFTER_MKDIR.with(|slot| *slot.borrow_mut() = None);
+
+        let outcome = outcome.expect("a partial attempt is still a recorded outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "partial", "{reported:?}");
+        assert!(
+            reported.created().contains(&destination.join("src")),
+            "the directory this attempt brought about is established: {reported:?}"
+        );
+        assert!(
+            destination.join("src").is_dir(),
+            "and it really is there, which is why saying so matters"
+        );
+        assert!(
+            reported
+                .refusal()
+                .is_some_and(|refusal| refusal.message().contains("left exactly as it is")),
+            "{reported:?}"
+        );
     }
 
     /// An attempt that reached a definite outcome without touching anything and

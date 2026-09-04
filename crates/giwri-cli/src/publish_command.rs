@@ -64,6 +64,16 @@ pub struct PublishTransition {
     /// something to put it back.
     #[serde(default)]
     pub displaced: Vec<String>,
+    /// Everything an ambiguous attempt could not establish beyond the first
+    /// disagreement.
+    ///
+    /// The first one is the outcome's `refusal` and is rendered on its own; the
+    /// rest were being dropped here, which left the operator reading one path
+    /// out of a set the durable record already held whole. An ambiguous
+    /// destination is diagnosed by the *set* of paths that disagree, so a
+    /// projection that shows one of them is showing the wrong thing.
+    #[serde(default)]
+    pub unresolved: Vec<String>,
     /// The immutable tree holding exactly what the destination held before the
     /// attempt. Publishing it back is how a forced choice is undone.
     #[serde(default)]
@@ -89,6 +99,11 @@ impl PublishTransition {
                 .map(ToString::to_string)
                 .collect(),
             displaced: rendered(outcome.displaced()),
+            unresolved: outcome
+                .unresolved()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
             preserved_pre_state: attempt.preserved_pre_state().map(|tree| tree.to_string()),
             merged_result: attempt.merged_result().map(|tree| tree.to_string()),
         }
@@ -104,6 +119,7 @@ impl PublishTransition {
             && self.residue.is_empty()
             && self.conflicts.is_empty()
             && self.displaced.is_empty()
+            && self.unresolved.is_empty()
             && self.preserved_pre_state.is_none()
             && self.merged_result.is_none()
     }
@@ -142,56 +158,68 @@ fn attempt_payload(attempt: &giwri_exec::PublishAttempt) -> PublishPayload {
     }
 }
 
-fn summary_line(payload: &PublishPayload) -> String {
+/// The one-line human rendering of one attempt's outcome.
+///
+/// Matched on the typed outcome rather than on the keyword it records as. The
+/// keyword still travels in the payload, because that is the machine surface;
+/// what it may not do is decide the rendering, because a keyword match needs a
+/// fallback arm and a fallback arm is where a newly added outcome silently
+/// becomes whatever the fallback says. Here a new variant stops the build.
+fn summary_line(outcome: &PublishAttemptOutcome, payload: &PublishPayload) -> String {
     let refusal = || payload.refusal.clone().unwrap_or_default();
-    match payload.outcome.as_str() {
-        "created" => format!(
+    match outcome {
+        PublishAttemptOutcome::Created { .. } => format!(
             "published: created {} path(s)",
             payload.transition.created.len()
         ),
-        "refused_collision" => format!(
+        PublishAttemptOutcome::RefusedCollision { .. } => format!(
             "refused: {} collision(s):\n{}",
             payload.collisions.len(),
             indented(&payload.collisions)
         ),
-        "applied" => format!(
+        PublishAttemptOutcome::Applied { .. } => format!(
             "published: created {}, replaced {}, removed {} path(s){}",
             payload.transition.created.len(),
             payload.transition.replaced.len(),
             payload.transition.removed.len(),
             preserved_note(payload)
         ),
-        "merge_conflicted" => format!(
+        PublishAttemptOutcome::MergeConflicted { .. } => format!(
             "conflicted: {} path(s) neither side can settle, and the destination was not \
              touched:\n{}",
             payload.transition.conflicts.len(),
             indented(&payload.transition.conflicts)
         ),
-        "reverted" => format!(
+        PublishAttemptOutcome::Reverted { .. } => format!(
             "reverted: the destination holds exactly what it held before, and nothing was \
              published: {}",
             refusal()
         ),
-        "ambiguous" => format!(
-            "ambiguous: {}{}\nNothing is retried automatically. The destination's prior state \
+        PublishAttemptOutcome::Ambiguous { .. } => format!(
+            "ambiguous: {}{}{}\nNothing is retried automatically. The destination's prior state \
              is recoverable by publishing the preserved pre-state back{}.",
             refusal(),
-            if payload.transition.displaced.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "\nStill intact beside their paths under a staging name:\n{}",
-                    indented(&payload.transition.displaced)
-                )
-            },
+            listed("Also unestablished", &payload.transition.unresolved),
+            listed(
+                "Still intact beside their paths under a staging name",
+                &payload.transition.displaced
+            ),
             preserved_note(payload)
         ),
-        _ => format!(
+        PublishAttemptOutcome::Partial { .. } => format!(
             "partial after {} path(s): {}",
             payload.transition.created.len(),
             refusal()
         ),
     }
+}
+
+/// One optional titled block of paths, or nothing at all when there are none.
+fn listed(title: &str, entries: &[String]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    format!("\n{title}:\n{}", indented(entries))
 }
 
 /// The recoverable pre-state, named where a reader needs it and nowhere else.
@@ -242,10 +270,18 @@ enum Publishable {
     File,
 }
 
-/// Whether an attempt reached the one outcome that publishes: a completed
-/// `Created`. Matched on the enum while it is still in scope, so a variant
-/// rename or restructure breaks this check at compile time instead of
-/// letting a stringly comparison drift from the keyword rendering.
+/// Whether an attempt completed its publication.
+///
+/// Two outcomes do: `Created`, which is safe publication having brought the
+/// whole source into existence, and `Applied`, which is a displacing mode
+/// having established its whole transition. Every other outcome — a refused
+/// collision, an unsettled merge, a reverted or ambiguous apply, a partial
+/// creation — left the destination somewhere other than where the caller asked
+/// for it, and this is the CLI's exit status.
+///
+/// Matched on the enum while it is still in scope, so a variant rename or
+/// restructure breaks this check at compile time instead of letting a stringly
+/// comparison drift from the keyword rendering.
 fn is_sound(outcome: &PublishAttemptOutcome) -> bool {
     matches!(
         outcome,
@@ -452,10 +488,11 @@ pub fn run(
     .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
 
     let rendered_payload = attempt_payload(outcome.record());
+    let reached = outcome.outcome().clone();
     let sound = is_sound(outcome.outcome());
     Ok((
         crate::execute::render_success(json, Vec::new(), rendered_payload.clone(), |_| {
-            summary_line(&rendered_payload)
+            summary_line(&reached, &rendered_payload)
         }),
         sound,
     ))
@@ -927,8 +964,12 @@ mod tests {
 
     /// Every summary the renderer can produce says something, including the
     /// two the ordinary filesystem cannot be made to produce here.
+    ///
+    /// Driven from the typed outcomes rather than from their keywords, so the
+    /// day a variant is added this list stops compiling instead of quietly
+    /// gaining a seventh entry that renders as the sixth.
     #[test]
-    fn every_outcome_keyword_renders_a_summary_that_says_what_happened() {
+    fn every_outcome_renders_a_summary_that_says_what_happened() {
         let base = PublishPayload {
             outcome: String::new(),
             collisions: vec!["out/a: occupied".to_owned()],
@@ -942,36 +983,95 @@ mod tests {
                 ..PublishTransition::default()
             },
         };
-        for (keyword, expected) in [
-            ("created", "published: created 1 path(s)"),
-            ("refused_collision", "refused: 1 collision(s)"),
-            ("applied", "published: created 1, replaced 1, removed 1"),
-            ("merge_conflicted", "conflicted: 1 path(s)"),
-            ("reverted", "reverted: the destination holds exactly"),
-            ("ambiguous", "ambiguous: out/a: refused"),
-            ("partial", "partial after 1 path(s)"),
+        let refusal =
+            giwri_exec::Refusal::at(std::path::PathBuf::from("out/a"), "refused".to_owned());
+        for (outcome, expected) in [
+            (
+                PublishAttemptOutcome::Created {
+                    created: vec![std::path::PathBuf::from("out/a")],
+                },
+                "published: created 1 path(s)",
+            ),
+            (
+                PublishAttemptOutcome::RefusedCollision {
+                    collisions: Vec::new(),
+                },
+                "refused: 1 collision(s)",
+            ),
+            (
+                PublishAttemptOutcome::Applied {
+                    created: Vec::new(),
+                    replaced: Vec::new(),
+                    removed: Vec::new(),
+                    residue: Vec::new(),
+                },
+                "published: created 1, replaced 1, removed 1",
+            ),
+            (
+                PublishAttemptOutcome::MergeConflicted {
+                    conflicts: Vec::new(),
+                },
+                "conflicted: 1 path(s)",
+            ),
+            (
+                PublishAttemptOutcome::Reverted {
+                    refusal: refusal.clone(),
+                },
+                "reverted: the destination holds exactly",
+            ),
+            (
+                PublishAttemptOutcome::Ambiguous {
+                    refusal: refusal.clone(),
+                    unresolved: Vec::new(),
+                    displaced: Vec::new(),
+                },
+                "ambiguous: out/a: refused",
+            ),
+            (
+                PublishAttemptOutcome::Partial {
+                    created: Vec::new(),
+                    refusal: refusal.clone(),
+                },
+                "partial after 1 path(s)",
+            ),
         ] {
+            let keyword = outcome.keyword();
             let payload = PublishPayload {
                 outcome: keyword.to_owned(),
                 ..base.clone()
             };
-            let line = summary_line(&payload);
+            let line = summary_line(&outcome, &payload);
             assert!(line.starts_with(expected), "for {keyword}: {line}");
         }
 
-        // An ambiguous outcome that stranded a displaced node names it and
-        // says how the prior state is recovered.
+        // An ambiguous outcome that stranded a displaced node names it, names
+        // every path it could not establish beyond the first, and says how the
+        // prior state is recovered.
         let stranded = PublishPayload {
             outcome: "ambiguous".to_owned(),
             transition: PublishTransition {
                 displaced: vec!["out/e".to_owned()],
+                unresolved: vec![
+                    "out/f: a file is there and a directory was intended".to_owned(),
+                    "out/g: it was to be removed and a file is there".to_owned(),
+                ],
                 preserved_pre_state: Some("tree:blake3:ab".to_owned()),
                 ..base.transition.clone()
             },
             ..base
         };
-        let line = summary_line(&stranded);
+        let line = summary_line(
+            &PublishAttemptOutcome::Ambiguous {
+                refusal,
+                unresolved: Vec::new(),
+                displaced: Vec::new(),
+            },
+            &stranded,
+        );
         assert!(line.contains("Still intact beside their paths"), "{line}");
+        assert!(line.contains("Also unestablished"), "{line}");
+        assert!(line.contains("out/f: a file is there"), "{line}");
+        assert!(line.contains("out/g: it was to be removed"), "{line}");
         assert!(line.contains("Nothing is retried automatically"), "{line}");
         assert!(line.contains("preserved as tree:blake3:ab"), "{line}");
     }
