@@ -42,6 +42,7 @@
 //! kernel-gated suites in `crates/giwri-sandbox/tests` for a store-shaped
 //! realization on a real Nix host.
 
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::hermetic_blob_cache::sha256_of;
 use crate::hermetic_provider::{NixRuntimeProvider, OciRuntimeProvider};
 use crate::hermetic_registry_fixture::{FixtureRegistry, layer};
@@ -236,7 +237,7 @@ fn oci_workload(
     let graph = authored(&format!("{{ oci = \"{}\" }}", registry.reference("v1")));
     (
         registry,
-        OciRuntimeProvider::plainly_under(cache.clone()),
+        OciRuntimeProvider::plainly_under(EnginePrivateLocation::named(cache.clone())),
         graph,
         cache,
     )
@@ -251,7 +252,8 @@ fn nix_workload(ground: &Path) -> (Arc<ScriptedNix>, NixRuntimeProvider, Validat
     let provider = NixRuntimeProvider::composing(
         Box::new(Arc::clone(&nix)),
         nix.store().to_path_buf(),
-        nix.roots().to_path_buf(),
+        EnginePrivateLocation::named(nix.roots()),
+        nix.configuration().to_path_buf(),
     );
     (nix, provider, graph)
 }

@@ -91,7 +91,7 @@ use crate::activation::{ActivationPlan, plan_reuse};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeSummary, EvidenceRetention,
     ExecutionRecordError, HarvestEvidenceError, HarvestedValue, ObtainedRuntimeReference, Waking,
-    WakingResult, harvest_evidence, record_terminal, record_waking,
+    WakingAdmissions, WakingResult, harvest_evidence, record_terminal, record_waking,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
@@ -260,6 +260,10 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     clock: ClockQuality,
     secrets: Option<&'engine dyn SecretSource>,
     ephemeral_root: Option<PathBuf>,
+    /// What this executor admitted, so that recording a terminal fact does not
+    /// re-read the project's whole `Waking` history to find an authorization it
+    /// wrote itself. See [`WakingAdmissions`].
+    admissions: WakingAdmissions,
 }
 
 impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'engine, P, R, S> {
@@ -288,6 +292,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             clock: ClockQuality::Unknown,
             secrets: None,
             ephemeral_root: None,
+            admissions: WakingAdmissions::new(),
         }
     }
 
@@ -429,7 +434,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         // The launch-authorization boundary. Everything above this line is
         // engine staging; nothing below it may happen if this does not return.
-        let admitted = match record_waking(self.content, self.registry, &waking) {
+        let admitted = match record_waking(self.content, self.registry, &self.admissions, &waking) {
             Ok(admitted) => admitted,
             Err(cause) => {
                 drop(view.discard());
@@ -783,7 +788,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         );
 
         let fate = Self::fate(plan, waking, &classification, &result);
-        record_terminal(self.content, self.registry, &result, fate.as_ref())?;
+        record_terminal(
+            self.content,
+            self.registry,
+            &self.admissions,
+            &result,
+            fate.as_ref(),
+        )?;
         Ok(Attempt {
             waking: waking.clone(),
             result,

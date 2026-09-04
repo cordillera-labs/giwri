@@ -185,6 +185,30 @@
 //! the process group by the same path and for the same reason the deadline
 //! does.
 //!
+//! # And a stream can outlive the tool that opened it
+//!
+//! Both ceilings watch a running tool, and neither watches a stream. The
+//! invocation is given a process group of its own, so everything the tool
+//! shells out to inherits the write end of the pipe this side reads, and a
+//! descendant outliving its parent keeps that end open after the tool has
+//! exited and been reaped. The read would then end when that descendant ends
+//! and not before: the wall-clock ceiling stopped watching at the tool's exit,
+//! and the byte ceiling cannot fire on a stream that has stopped arriving. A
+//! transport bounded twice would be unbounded exactly where nobody was
+//! looking.
+//!
+//! So an invocation is over when the *stream* is over, not merely when the
+//! child is. A tool that has ended with the read unfinished is given
+//! [`SAID_FLUSH_GRACE`] — a descendant part-way through saying something is
+//! ordinary, and cutting it off would lose what it had left to say — and the
+//! group is ended after it, by the same path both ceilings use.
+//!
+//! Ending it says nothing about the tool. The child exited on its own before
+//! any of this, so its status is the answer; a group GIWRI decided to end
+//! afterwards is GIWRI's decision, and reporting it as the tool's failure
+//! would attribute this transport's housekeeping to the thing it was keeping
+//! house for.
+//!
 //! The kill is addressed to the process group rather than to the child,
 //! because `nix` shells out — that is `giwri_sandbox`'s `Supervised`'s reason
 //! too, and the idiom is deliberately the same one. The supervision itself is
@@ -613,6 +637,23 @@ const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
 /// own transport is an authored surface.
 const SAID_CEILING: usize = 64 * 1024 * 1024;
 
+/// How long anything the tool started may keep the standard output open after
+/// the tool itself has ended.
+///
+/// A tool's exit is not its stream's end. The invocation runs in a process
+/// group of its own, so everything the tool forked inherited the write end of
+/// the pipe this side reads, and a descendant still holding it keeps the read
+/// unfinished after the child is reaped — with neither ceiling watching, since
+/// the wall-clock one stops at the child's exit and the byte one only fires on
+/// a stream that keeps arriving. A descendant part-way through flushing what
+/// it has to say is ordinary and deserves to be waited for; one that will hold
+/// the pipe for as long as it lives is indistinguishable from it after a
+/// moment, and this is that moment. Seconds rather than milliseconds because a
+/// flush is scheduling, not work, and far short of either ceiling because
+/// waiting longer than this would be waiting on a tool that has already
+/// finished speaking.
+const SAID_FLUSH_GRACE: Duration = Duration::from_secs(5);
+
 /// How often the transport asks whether the tool has ended.
 ///
 /// A realization is measured in seconds at its very fastest, so a poll this
@@ -825,10 +866,14 @@ impl LocatedNix for HostInstallation<'_> {
             said
         });
 
-        let ended = self.wait(&mut child, &breached);
+        let ended = self.wait(&mut child, &breached, &reading);
         // The tool and everything it started are gone by now in the overdue
-        // and oversaid cases, and ended on their own in every other, so the
-        // write end of the pipe is closed and this read has reached its end.
+        // and oversaid cases; in every other the tool ended on its own and the
+        // wait then made sure of the stream too, ending the group if anything
+        // the tool started was still holding the write end past the grace. So
+        // the write end is closed either way and this read has reached its
+        // end, which is the whole reason this join is not the wait it looks
+        // like.
         let said = reading.join().unwrap_or_default();
         // A breach outranks whatever the wait saw. The group was killed for
         // it, so the exit status is this transport's own doing rather than
@@ -860,16 +905,24 @@ impl HostInstallation<'_> {
     /// otherwise block on a full pipe until the wall-clock ceiling — an hour
     /// spent on a process already known to be unusable.
     ///
+    /// `reading` is the thread draining the tool's standard output, and it is
+    /// consulted here rather than merely joined afterwards: the tool's exit
+    /// ends neither the group nor the stream, so a child that has ended while
+    /// the read has not is [`Self::settle`]'s case rather than an answer
+    /// already.
+    ///
     /// A wait that cannot be answered is read as "not yet", so a ceiling
     /// remains the one thing that always ends this loop.
     fn wait(
         &self,
         child: &mut Child,
         breached: &std::sync::atomic::AtomicBool,
+        reading: &std::thread::JoinHandle<Vec<u8>>,
     ) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + self.ceiling;
         loop {
             if let Some(ended) = child.try_wait().ok().flatten() {
+                Self::settle(child, reading);
                 return Some(ended);
             }
             if breached.load(std::sync::atomic::Ordering::SeqCst) || Instant::now() >= deadline {
@@ -878,6 +931,33 @@ impl HostInstallation<'_> {
                 // the rest of its group is already unreachable from here.
                 drop(child.wait());
                 return None;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    /// Ends the group when the tool's stream outlives the tool.
+    ///
+    /// The child has ended, and if the read ended with it there is nothing to
+    /// do: the group emptied itself, and this returns having signalled
+    /// nothing, which is what an ordinary invocation does. What this is for is
+    /// the other case — a descendant still holding the write end the tool
+    /// passed it — where the caller's join would otherwise wait out that
+    /// descendant's whole life with neither ceiling watching. So the flush is
+    /// waited for, and then at [`SAID_FLUSH_GRACE`] the group is ended, the
+    /// write end closes with it, and the read reaches its end.
+    ///
+    /// The kill is this transport's decision rather than the tool's, so it
+    /// changes nothing about how the invocation is reported: a breach still
+    /// outranks, and a child that exited cleanly before its descendants were
+    /// ended is still an invocation that exited cleanly. What was read is
+    /// judged on its shape downstream either way.
+    fn settle(child: &Child, reading: &std::thread::JoinHandle<Vec<u8>>) {
+        let grace = Instant::now() + SAID_FLUSH_GRACE;
+        while !reading.is_finished() {
+            if Instant::now() >= grace {
+                terminate_group(child);
+                return;
             }
             std::thread::sleep(POLL_INTERVAL);
         }
@@ -1390,6 +1470,67 @@ mod tests {
             fs::read(&beats).expect("the file outlives the group").len(),
             at_kill,
             "the whole process group stops dead at the byte ceiling too"
+        );
+    }
+
+    /// A tool that ends while something it started still holds the standard
+    /// output open does not hold the transport open with it.
+    ///
+    /// A direct child's exit is not the end of its stream: the invocation runs
+    /// in a process group of its own, and anything the tool forked inherited
+    /// the write end of the pipe this side reads. Waiting on the child alone
+    /// would hand the length of the read to a descendant's lifetime, past both
+    /// ceilings — the wall-clock one stops watching at the child's exit, and
+    /// the byte one never fires on a stream that has stopped arriving. So the
+    /// group is ended once the grace has passed, and the answer is still the
+    /// child's own: a group this transport ended after a clean exit is GIWRI's
+    /// doing and is never attributed to the tool.
+    #[test]
+    fn a_descendant_that_outlives_the_tool_never_holds_the_transport_open() {
+        let root = temporary();
+        let beats = root.path().join("beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "echo early\n( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) &\nexit 0",
+                beats = beats.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(600));
+
+        let began = Instant::now();
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        let took = began.elapsed();
+
+        assert_eq!(
+            answered.status(),
+            NixStatus::Succeeded,
+            "the tool exited cleanly, and a group this transport ended afterwards is its own \
+             doing rather than a failure the tool decided"
+        );
+        assert_eq!(
+            answered.stdout().trim(),
+            "early",
+            "what the tool said before it ended is read"
+        );
+        assert!(
+            took < SAID_FLUSH_GRACE * 4,
+            "a descendant holding the stream open bounds the wait at the grace rather than at \
+             the wall-clock ceiling: {took:?}"
+        );
+
+        let at_kill = fs::read(&beats).expect("the fork really ran").len();
+        assert!(at_kill > 0, "the forked child must have been running");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            fs::read(&beats).expect("the file outlives the group").len(),
+            at_kill,
+            "the group ends with the stream rather than merely with the tool"
         );
     }
 

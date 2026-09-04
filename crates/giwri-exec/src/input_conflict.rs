@@ -55,7 +55,9 @@ use std::fmt;
 
 use crate::input_resolution::{InputResolutionError, ResolvedInput};
 use crate::projection::Overlap;
-use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+};
 
 /// One contradiction, and the two declared inputs that could not both hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,7 +274,7 @@ impl InputConflictFact {
         let body = parsed(bytes)?;
         BodyReader::of_record(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::InputConflict)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
             })
@@ -312,7 +314,7 @@ impl InputConflictFacts {
         let body = parsed(bytes)?;
         BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::InputConflict)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
             })
         })
@@ -420,7 +422,7 @@ impl TerminalDisposition {
         let body = parsed(bytes)?;
         BodyReader::of_record(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::TerminalDisposition)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
             })

@@ -60,7 +60,7 @@ use crate::input_conflict::TerminalDisposition;
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, body_with_schema, decode_timestamp, member, parsed,
-    timestamp_value,
+    record_identity, timestamp_value,
 };
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
@@ -551,7 +551,7 @@ impl Waking {
                 }
             };
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::Waking)?,
                 attempt: reader.named("waking", |id| id.parse().ok())?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 continuation: reader.named("continuation", |id| id.parse().ok())?,
@@ -728,6 +728,62 @@ impl HarvestedValue {
     }
 }
 
+impl HarvestedValue {
+    /// States that one recorded `harvested` item is a shape this encoder writes.
+    ///
+    /// The optional members are optional in exactly one direction: `kind` is
+    /// written when — and only when — the change added or modified something,
+    /// and `value` when that something had preserved content. A body that states
+    /// either for a removal is one this encoder never wrote, and reading past it
+    /// would be reading a change GIWRI did not record.
+    fn validate(value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+        BodyReader::item("harvested", value, |item| {
+            let removed = item.named("change", |change| match change {
+                "added" | "modified" => Some(false),
+                "removed" => Some(true),
+                _ => None,
+            })?;
+            for spelled in ["path", "scope"] {
+                ViewPath::new(item.text(spelled)?).map_err(|error| {
+                    RecordDecodeError::Malformed(format!("harvested {spelled}: {error}"))
+                })?;
+            }
+            let kind = item.optional_text("kind")?;
+            let preserved = item.optional_text("value")?;
+            if removed {
+                return match (kind, preserved) {
+                    (None, None) => Ok(()),
+                    _ => Err(RecordDecodeError::Malformed(
+                        "a removed harvested entry states a kind or a value".to_owned(),
+                    )),
+                };
+            }
+            let stated = kind.ok_or_else(|| {
+                RecordDecodeError::Malformed(
+                    "an added or modified harvested entry states no kind".to_owned(),
+                )
+            })?;
+            if TreeEntryKind::of_str(stated).is_none() {
+                return Err(RecordDecodeError::UnreadableValue {
+                    member: "kind".to_owned(),
+                    value: stated.to_owned(),
+                });
+            }
+            // A directory has no preserved content of its own, so an absent
+            // value is an ordinary reading rather than an omission.
+            match preserved {
+                None => Ok(()),
+                Some(digest) => digest.parse::<ContentDigest>().map(|_| ()).map_err(|_| {
+                    RecordDecodeError::UnreadableValue {
+                        member: "value".to_owned(),
+                        value: digest.to_owned(),
+                    }
+                }),
+            }
+        })
+    }
+}
+
 /// Which terminal outcomes retain eligible writable state as evidence.
 ///
 /// `docs/storage-and-execution-view-semantics.md` §13 splits harvesting into
@@ -765,6 +821,14 @@ impl EvidenceRetention {
             Self::Always => "always",
             Self::OnlyWhenResolved => "only_when_resolved",
         }
+    }
+
+    /// The policy one recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        [Self::Always, Self::OnlyWhenResolved]
+            .into_iter()
+            .find(|policy| policy.keyword() == value)
     }
 }
 
@@ -1095,6 +1159,72 @@ impl WakingResult {
         candidates.chain(harvested).collect()
     }
 
+    /// States that one recorded body is a whole, well-formed `WakingResult`.
+    ///
+    /// # Why this exists beside the projections
+    ///
+    /// [`WakingResultFacts`] and [`WakingResultEvidence`] are *projections*:
+    /// they read the members their own caller routes on and, by construction,
+    /// do not close the body. That is the right shape for a reader that needs
+    /// three fields and has no business refusing a body over a fourth — but it
+    /// is the wrong shape for the moment history is first trusted. A projection
+    /// asked to be the only check accepts a body with arbitrary extra top-level
+    /// members, and accepts a `disposition_detail` whose `terminal_evidence` is
+    /// anything at all, because it claims that member only so the nested object
+    /// reads completely and never looks at what is in it.
+    ///
+    /// So this is the full pass, run *before* the projections are believed:
+    /// every member [`Self::to_canonical_bytes`] writes is claimed and shaped,
+    /// the nested evidence is decoded with the codec that owns it, and the body
+    /// is closed — so a member this build has never heard of is a refusal rather
+    /// than something quietly rendered around.
+    ///
+    /// It validates rather than decodes because a `WakingResult` cannot be
+    /// honestly reconstructed: [`AttemptOutcome::NeverLaunched`] records the
+    /// sandbox's own rendered prose, and turning that back into the refusal it
+    /// came from would mean fabricating one. Every member is still checked; what
+    /// is not done is inventing a value out of a rendering.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing, is
+    /// the wrong shape, names nothing this build admits — an `id` of another
+    /// record family included — or is a member this family never wrote.
+    pub fn validate_body(bytes: &[u8]) -> Result<(), RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        BodyReader::of_record(&parsed_body, |reader| {
+            record_identity(reader, RecordKind::WakingResult)?;
+            reader.named("waking", |id| id.parse::<WakingId>().ok())?;
+            reader.named("activation", |id| id.parse::<ActivationId>().ok())?;
+            // Claims `disposition` and `disposition_detail` together, and reads
+            // the nested evidence against the shape its code registers — the
+            // exact pair the projection leaves unpoliced.
+            TerminalClassification::decode(reader)?;
+            AttemptOutcome::validate("outcome", reader.required_member("outcome")?)?;
+            reader.object("candidate", |candidates| {
+                candidates
+                    .entries()
+                    .iter()
+                    .map(|(name, value)| RecordedSlot::decode(name, value).map(|_| ()))
+                    .collect::<Result<Vec<_>, _>>()
+            })?;
+            reader.named("retention", |keyword| {
+                EvidenceRetention::of_keyword(keyword)
+            })?;
+            for harvested in reader.array("harvested")? {
+                HarvestedValue::validate(harvested)?;
+            }
+            reader.object("cleanup", CleanupOutcome::decode)?;
+            reader.object(
+                "secret_delivery",
+                crate::secret_resolution::RecordedSecretDelivery::decode,
+            )?;
+            reader.object("observed_at", decode_timestamp)?;
+            reader.count("elapsed_ms")?;
+            Ok(())
+        })
+    }
+
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
@@ -1174,7 +1304,7 @@ impl WakingResultFacts {
         let body = parsed(bytes)?;
         BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::WakingResult)?,
                 waking: reader.named("waking", |id| id.parse().ok())?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
@@ -1315,7 +1445,7 @@ impl WakingResultEvidence {
                 })?)
             };
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::WakingResult)?,
                 waking: reader.named("waking", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
                 detail,
@@ -1416,7 +1546,7 @@ impl ActivationResolutionFacts {
         let body = parsed(bytes)?;
         BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::ActivationResolution)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 basis: reader.named("basis", |id| id.parse().ok())?,
             })
@@ -1749,6 +1879,68 @@ impl From<TerminalGroupError> for ExecutionRecordError {
     }
 }
 
+/// Which admitted `Waking` record authorized which attempt, remembered for as
+/// long as the executor that admitted it runs.
+///
+/// # Why an index, and why only in memory
+///
+/// A terminal fact may not precede the Waking it is the outcome of, and
+/// [`record_terminal`] proves that by reading the registry. The registry is
+/// keyed by the *record's* identity while the result names the *attempt's*, so
+/// the only way to find the admission from the result alone is to enumerate the
+/// whole `Waking` family, load each body, and decode it. That is linear in the
+/// project's history per terminal and quadratic across a run's attempts, on the
+/// completion path of every Waking — history a long-lived project accumulates
+/// forever, re-read to answer a question this process already knows the answer
+/// to.
+///
+/// So the executor remembers what it admitted. `record_waking` records the
+/// attempt and the record that authorized it here; `record_terminal` asks here
+/// first and, on a hit, loads and validates *that one* body through exactly the
+/// checks the enumeration applies to every body — the same trusted CAS read
+/// against the identity that named it, the same decoder, the same refusal of a
+/// body stating an identity other than the key it was admitted under. An index
+/// entry is a shortcut to a body, never a substitute for reading one.
+///
+/// A miss falls back to the enumeration, and a miss is the ordinary case for
+/// anything this process did not itself admit: a restarted engine, a recovery,
+/// a second executor finishing an attempt a first one authorized. That is why
+/// nothing durable is added. The index is a cache of a question storage can
+/// always answer, so losing it costs a scan and never an answer — and a new
+/// durable record family would have to be frozen, migrated, and verified for a
+/// fact that is already recorded.
+#[derive(Debug, Default)]
+pub struct WakingAdmissions {
+    /// Interior mutability because admitting is not conceptually a mutation of
+    /// the executor: an executor that records a Waking is doing the same thing
+    /// to itself as one that does not, and threading `&mut` through the launch
+    /// path to hold a cache would say otherwise.
+    admitted: std::sync::Mutex<std::collections::HashMap<WakingId, RecordId>>,
+}
+
+impl WakingAdmissions {
+    /// The index an executor starts with: empty, and answering nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Remembers that `record` admitted `attempt`.
+    fn remember(&self, attempt: WakingId, record: RecordId) {
+        if let Ok(mut admitted) = self.admitted.lock() {
+            admitted.insert(attempt, record);
+        }
+    }
+
+    /// Which record admitted `attempt`, when this index saw it happen.
+    ///
+    /// A poisoned lock answers `None`, which is the fallback answer: a
+    /// panicking writer is a reason to re-read storage, not to refuse.
+    fn record_for(&self, attempt: WakingId) -> Option<RecordId> {
+        self.admitted.lock().ok()?.get(&attempt).copied()
+    }
+}
+
 /// Makes one Waking authoritative, which is what authorizes user code to run.
 ///
 /// The body is preserved and the identity admitted, alone, in its own
@@ -1764,6 +1956,7 @@ impl From<TerminalGroupError> for ExecutionRecordError {
 pub fn record_waking<P, R>(
     content: &ContentStore<P>,
     registry: &R,
+    admissions: &WakingAdmissions,
     waking: &Waking,
 ) -> Result<Finalized, ExecutionRecordError>
 where
@@ -1773,7 +1966,12 @@ where
     let preserved = content.preserve(Waking::DOMAIN, &waking.to_canonical_bytes())?;
     let mut transaction = registry.begin()?;
     transaction.admit(waking.id(), preserved)?;
-    Ok(transaction.finalize()?)
+    let finalized = transaction.finalize()?;
+    // Only after the admission is durable. An index entry naming a record the
+    // registry never accepted would send `record_terminal` to a digest that is
+    // not there, and its fallback would find the same absence more slowly.
+    admissions.remember(waking.waking(), waking.id());
+    Ok(finalized)
 }
 
 /// Records the terminal fact of one attempt and, when that attempt determines
@@ -1792,6 +1990,7 @@ where
 pub fn record_terminal<P, R>(
     content: &ContentStore<P>,
     registry: &R,
+    admissions: &WakingAdmissions,
     result: &WakingResult,
     fate: Option<&ActivationFate>,
 ) -> Result<Finalized, ExecutionRecordError>
@@ -1809,7 +2008,7 @@ where
     // Waking is admitted before its result on the executor recording both — so
     // it needs no distributed coordination, only that the authorization it
     // names is present here and for the Activation it claims.
-    authorize_attempt(content, registry, result)?;
+    authorize_attempt(content, registry, admissions, result)?;
 
     // Every referenced value first — the result's and, when the attempt
     // settles the Activation, the resolution's. `Preserved` is unforgeable, so
@@ -1849,56 +2048,94 @@ where
 /// Refuses a terminal fact whose attempt no admitted `Waking` authorizes, or
 /// whose Activation the authorizing Waking disagrees with.
 ///
-/// Composed from the ordinary trusted reads: [`RecordRegistry::enumerate`]
-/// lists the `Waking` family and each body is loaded through the CAS read that
-/// verifies it against the identity that named it, then decoded through the one
-/// decoder. There is no parallel index and nothing is written.
+/// Composed from the ordinary trusted reads: a body is loaded through the CAS
+/// read that verifies it against the identity that named it, then decoded
+/// through the one decoder. Nothing is written.
+///
+/// *Which* bodies are read is the only thing [`WakingAdmissions`] changes. On a
+/// hit it names the one record to read and the checks below run against that
+/// body exactly as they run against an enumerated one; on a miss —
+/// or on an entry storage no longer agrees with, which is a stale index and not
+/// a refusal — [`RecordRegistry::enumerate`] lists the whole `Waking` family
+/// and every body is read in turn, which is the answer that never depends on
+/// what this process happens to remember.
 fn authorize_attempt<P, R>(
     content: &ContentStore<P>,
     registry: &R,
+    admissions: &WakingAdmissions,
     result: &WakingResult,
 ) -> Result<(), ExecutionRecordError>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    if let Some(record) = admissions.record_for(result.waking())
+        && let Some(registered) = registry.lookup(record)?
+        && let Some(answer) = authorized_by(content, &registered, result)?
+    {
+        return answer;
+    }
     for registered in registry.enumerate(Some(RecordKind::Waking))? {
-        let bytes = content.load(&registered.digest())?;
-        let waking = Waking::decode(&bytes).map_err(|error| {
-            ExecutionRecordError::Storage(StoreError::new(
-                registered.id().to_string(),
-                giwri_store::StoreErrorKind::MalformedTreeRecord(error.to_string()),
-            ))
-        })?;
-        // A Waking authorizes only under the identity its own body states:
-        // `record_waking` admits the body under `Waking::id`, so a registry
-        // key pointing at a body stating another identity is corrupted or
-        // forged authority, refused rather than read past.
-        if waking.id() != registered.id() {
-            return Err(ExecutionRecordError::Storage(misadmitted(
-                registered.id(),
-                waking.id(),
-            )));
+        if let Some(answer) = authorized_by(content, &registered, result)? {
+            return answer;
         }
-        if waking.waking() != result.waking() {
-            continue;
-        }
-        if waking.activation() != result.activation() {
-            return Err(ExecutionRecordError::Group(
-                TerminalGroupError::MisauthorizedActivation {
-                    attempt: result.waking(),
-                    authorized: waking.activation(),
-                    claimed: result.activation(),
-                },
-            ));
-        }
-        return Ok(());
     }
     Err(ExecutionRecordError::Group(
         TerminalGroupError::UnauthorizedAttempt {
             attempt: result.waking(),
         },
     ))
+}
+
+/// Whether `registered` is the admission that authorized `result`.
+///
+/// `None` means it is some other attempt's Waking and the caller should keep
+/// looking. `Some` is the whole answer: the authorization, or the refusal of a
+/// terminal whose Waking names a different Activation.
+///
+/// One function, so that the indexed read and the enumerated read cannot apply
+/// different checks to the same body. Every check here is about *this* body: it
+/// is loaded through the CAS read that verifies it against the digest the
+/// registry named, decoded through the one decoder, and refused if it states an
+/// identity other than the key it was admitted under.
+fn authorized_by<P>(
+    content: &ContentStore<P>,
+    registered: &giwri_store::RegisteredRecord,
+    result: &WakingResult,
+) -> Result<Option<Result<(), ExecutionRecordError>>, ExecutionRecordError>
+where
+    P: PhysicalObjectStore,
+{
+    let bytes = content.load(&registered.digest())?;
+    let waking = Waking::decode(&bytes).map_err(|error| {
+        ExecutionRecordError::Storage(StoreError::new(
+            registered.id().to_string(),
+            giwri_store::StoreErrorKind::MalformedTreeRecord(error.to_string()),
+        ))
+    })?;
+    // A Waking authorizes only under the identity its own body states:
+    // `record_waking` admits the body under `Waking::id`, so a registry key
+    // pointing at a body stating another identity is corrupted or forged
+    // authority, refused rather than read past.
+    if waking.id() != registered.id() {
+        return Ok(Some(Err(ExecutionRecordError::Storage(misadmitted(
+            registered.id(),
+            waking.id(),
+        )))));
+    }
+    if waking.waking() != result.waking() {
+        return Ok(None);
+    }
+    if waking.activation() != result.activation() {
+        return Ok(Some(Err(ExecutionRecordError::Group(
+            TerminalGroupError::MisauthorizedActivation {
+                attempt: result.waking(),
+                authorized: waking.activation(),
+                claimed: result.activation(),
+            },
+        ))));
+    }
+    Ok(Some(Ok(())))
 }
 
 /// The located storage rejection for a record admitted under one identity
@@ -2945,7 +3182,8 @@ mod tests {
         let plan = planned();
         let waking = waking_of(&plan, WakingId::generate());
 
-        let finalized = record_waking(&store, &registry, &waking).unwrap();
+        let finalized =
+            record_waking(&store, &registry, &WakingAdmissions::new(), &waking).unwrap();
         assert_eq!(finalized.len(), 1);
         assert_eq!(finalized.admitted()[0].id(), waking.id());
         assert_eq!(
@@ -2957,6 +3195,78 @@ mod tests {
         assert!(registry.lookup(waking.id()).unwrap().is_some());
     }
 
+    /// The index answers for what one executor admitted, the scan answers for
+    /// everything else, and both answer the same.
+    ///
+    /// The index is a cache of a question storage can always answer, so the
+    /// specimen is that the two paths agree — an attempt admitted through a
+    /// shared index authorizes its terminal, and the identical attempt with a
+    /// fresh index authorizes it too, through the enumeration.
+    #[test]
+    fn a_terminal_is_authorized_from_the_index_and_from_the_scan_alike() {
+        for admissions in [WakingAdmissions::new(), WakingAdmissions::new()] {
+            let store = store();
+            let registry = MemoryRecordRegistry::new();
+            let plan = planned();
+            let waking_id = WakingId::generate();
+            record_waking(&store, &registry, &admissions, &waking_of(&plan, waking_id))
+                .expect("the Waking is authorized");
+
+            // The second pass asks with an index that never saw the admission,
+            // which is what a restarted engine has.
+            let asking = WakingAdmissions::new();
+            let result = result_of(
+                &plan,
+                waking_id,
+                TerminalClassification::resolved(),
+                Vec::new(),
+            );
+            record_terminal(&store, &registry, &asking, &result, None)
+                .expect("the scan finds what the index did not remember");
+
+            let again = result_of(
+                &plan,
+                WakingId::generate(),
+                TerminalClassification::resolved(),
+                Vec::new(),
+            );
+            record_terminal(&store, &registry, &admissions, &again, None)
+                .expect_err("an attempt nothing admitted is refused, index or no index");
+        }
+    }
+
+    /// An index entry naming a record the registry no longer has is a stale
+    /// shortcut, not an answer: the enumeration runs and finds the truth.
+    ///
+    /// It cannot be reached by removing a record — nothing removes one — so it
+    /// is reached the only way it can be, by remembering an identity that was
+    /// never admitted at all.
+    #[test]
+    fn an_index_entry_storage_does_not_know_falls_back_to_the_scan() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let waking = waking_of(&plan, waking_id);
+
+        let admissions = WakingAdmissions::new();
+        admissions.remember(waking_id, RecordId::generate(RecordKind::Waking));
+        record_waking(&store, &registry, &WakingAdmissions::new(), &waking)
+            .expect("the Waking is authorized");
+        // The stale entry stands, because `record_waking` was given another
+        // index and overwrote nothing.
+        assert_ne!(admissions.record_for(waking_id), Some(waking.id()));
+
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        record_terminal(&store, &registry, &admissions, &result, None)
+            .expect("a stale shortcut costs a scan and never an answer");
+    }
+
     /// The three groups the lifecycle can record, and the distinction that
     /// makes them three rather than one.
     #[test]
@@ -2965,8 +3275,9 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let plan = planned();
         let waking_id = WakingId::generate();
+        let admissions = WakingAdmissions::new();
         store.preserve(DigestDomain::FileContent, b"tree").unwrap();
-        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(&store, &registry, &admissions, &waking_of(&plan, waking_id)).unwrap();
 
         let resolved = result_of(
             &plan,
@@ -2980,7 +3291,8 @@ mod tests {
             waking_id,
             resolved.candidates(),
         ));
-        let finalized = record_terminal(&store, &registry, &resolved, Some(&fate)).unwrap();
+        let finalized =
+            record_terminal(&store, &registry, &admissions, &resolved, Some(&fate)).unwrap();
         assert_eq!(finalized.len(), 2);
         assert_eq!(fate.disposition(), Disposition::Resolved);
         assert_eq!(fate.activation(), plan.activation());
@@ -2997,7 +3309,13 @@ mod tests {
         // disposition instead, which carries no semantic value.
         let failed_plan = planned();
         let failed_waking = WakingId::generate();
-        record_waking(&store, &registry, &waking_of(&failed_plan, failed_waking)).unwrap();
+        record_waking(
+            &store,
+            &registry,
+            &admissions,
+            &waking_of(&failed_plan, failed_waking),
+        )
+        .unwrap();
         let failed = result_of(
             &failed_plan,
             failed_waking,
@@ -3010,7 +3328,7 @@ mod tests {
             Disposition::ExecutionFailed,
         ));
         assert_eq!(
-            record_terminal(&store, &registry, &failed, Some(&terminal))
+            record_terminal(&store, &registry, &admissions, &failed, Some(&terminal))
                 .unwrap()
                 .len(),
             2
@@ -3033,6 +3351,7 @@ mod tests {
         record_waking(
             &store,
             &registry,
+            &admissions,
             &waking_of(&retryable_plan, retryable_waking),
         )
         .unwrap();
@@ -3042,7 +3361,7 @@ mod tests {
             TerminalClassification::detailed(DispositionDetail::spawn_failed()),
             Vec::new(),
         );
-        let alone = record_terminal(&store, &registry, &retryable, None).unwrap();
+        let alone = record_terminal(&store, &registry, &admissions, &retryable, None).unwrap();
         assert_eq!(alone.len(), 1);
         assert_eq!(alone.admitted()[0].id(), retryable.id());
         assert!(
@@ -3110,8 +3429,14 @@ mod tests {
         ];
 
         for (fate, expected) in cases {
-            let error = record_terminal(&store, &registry, &result, Some(&fate))
-                .expect_err("the records do not describe one fact");
+            let error = record_terminal(
+                &store,
+                &registry,
+                &WakingAdmissions::new(),
+                &result,
+                Some(&fate),
+            )
+            .expect_err("the records do not describe one fact");
             assert!(
                 matches!(&error, ExecutionRecordError::Group(group) if group == &expected),
                 "a disagreement is not a storage failure: {error}"
@@ -3137,8 +3462,9 @@ mod tests {
         let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer));
         let plan = planned();
         let waking_id = WakingId::generate();
+        let admissions = WakingAdmissions::new();
         store.preserve(DigestDomain::FileContent, b"tree").unwrap();
-        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(&store, &registry, &admissions, &waking_of(&plan, waking_id)).unwrap();
 
         let result = result_of(
             &plan,
@@ -3153,8 +3479,14 @@ mod tests {
             result.candidates(),
         ));
 
-        let interrupted = record_terminal(&store, &registry, &result, Some(&fate))
-            .expect_err("the transaction was stopped before its barrier");
+        let interrupted = record_terminal(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &result,
+            Some(&fate),
+        )
+        .expect_err("the transaction was stopped before its barrier");
         assert!(matches!(interrupted, ExecutionRecordError::Storage(_)));
 
         assert!(registry.lookup(result.id()).unwrap().is_none());
@@ -3172,9 +3504,15 @@ mod tests {
         // and the same group succeeds whole once the interruption is spent.
         assert!(store.contains(&digest(b"tree")).unwrap());
         assert_eq!(
-            record_terminal(&store, &registry, &result, Some(&fate))
-                .unwrap()
-                .len(),
+            record_terminal(
+                &store,
+                &registry,
+                &WakingAdmissions::new(),
+                &result,
+                Some(&fate)
+            )
+            .unwrap()
+            .len(),
             2
         );
         assert!(registry.lookup(result.id()).unwrap().is_some());
@@ -3199,7 +3537,7 @@ mod tests {
             TerminalClassification::resolved(),
             Vec::new(),
         );
-        let refused = record_terminal(&store, &registry, &orphan, None)
+        let refused = record_terminal(&store, &registry, &WakingAdmissions::new(), &orphan, None)
             .expect_err("no admitted Waking authorizes this attempt");
         assert!(matches!(
             refused,
@@ -3215,7 +3553,13 @@ mod tests {
 
         // A Waking is admitted for this attempt, but for a different
         // Activation than the result attributes it to: misattribution.
-        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &waking_of(&plan, waking_id),
+        )
+        .unwrap();
         let other_activation = planned();
         let misattributed = result_of(
             &other_activation,
@@ -3223,8 +3567,14 @@ mod tests {
             TerminalClassification::resolved(),
             Vec::new(),
         );
-        let refused = record_terminal(&store, &registry, &misattributed, None)
-            .expect_err("the authorizing Waking is for another Activation");
+        let refused = record_terminal(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &misattributed,
+            None,
+        )
+        .expect_err("the authorizing Waking is for another Activation");
         assert!(matches!(
             refused,
             ExecutionRecordError::Group(TerminalGroupError::MisauthorizedActivation {
@@ -3244,7 +3594,16 @@ mod tests {
             TerminalClassification::resolved(),
             Vec::new(),
         );
-        assert!(record_terminal(&store, &registry, &authorized, None).is_ok());
+        assert!(
+            record_terminal(
+                &store,
+                &registry,
+                &WakingAdmissions::new(),
+                &authorized,
+                None
+            )
+            .is_ok()
+        );
     }
 
     /// A `Waking` record whose body will not decode stops the authorization
@@ -3273,7 +3632,7 @@ mod tests {
             TerminalClassification::resolved(),
             Vec::new(),
         );
-        let refused = record_terminal(&store, &registry, &result, None)
+        let refused = record_terminal(&store, &registry, &WakingAdmissions::new(), &result, None)
             .expect_err("an unreadable Waking record cannot be read past");
         assert!(matches!(refused, ExecutionRecordError::Storage(_)));
         assert!(std::error::Error::source(&refused).is_some());
@@ -3308,7 +3667,7 @@ mod tests {
             TerminalClassification::resolved(),
             Vec::new(),
         );
-        let refused = record_terminal(&store, &registry, &result, None)
+        let refused = record_terminal(&store, &registry, &WakingAdmissions::new(), &result, None)
             .expect_err("a misadmitted Waking body authorizes nothing");
         assert!(matches!(
             &refused,
@@ -3325,8 +3684,8 @@ mod tests {
         // The honest admission — the same body under the identity it states —
         // still authorizes the same terminal fact.
         let honest = MemoryRecordRegistry::new();
-        record_waking(&store, &honest, &waking).unwrap();
-        assert!(record_terminal(&store, &honest, &result, None).is_ok());
+        record_waking(&store, &honest, &WakingAdmissions::new(), &waking).unwrap();
+        assert!(record_terminal(&store, &honest, &WakingAdmissions::new(), &result, None).is_ok());
     }
 
     /// The containment law covers the fate too: a hand-built resolution naming
@@ -3338,7 +3697,13 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let plan = planned();
         let waking_id = WakingId::generate();
-        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &waking_of(&plan, waking_id),
+        )
+        .unwrap();
 
         let result = result_of(
             &plan,
@@ -3357,8 +3722,14 @@ mod tests {
             )],
         ));
 
-        let error = record_terminal(&store, &registry, &result, Some(&fate))
-            .expect_err("the resolution names a value the store cannot provide");
+        let error = record_terminal(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &result,
+            Some(&fate),
+        )
+        .expect_err("the resolution names a value the store cannot provide");
         assert!(matches!(
             &error,
             ExecutionRecordError::Storage(storage)
@@ -3374,7 +3745,16 @@ mod tests {
         store
             .preserve(DigestDomain::FileContent, b"never preserved")
             .unwrap();
-        assert!(record_terminal(&store, &registry, &result, Some(&fate)).is_ok());
+        assert!(
+            record_terminal(
+                &store,
+                &registry,
+                &WakingAdmissions::new(),
+                &result,
+                Some(&fate)
+            )
+            .is_ok()
+        );
     }
 
     /// A body may never become authoritative naming content the store cannot
@@ -3386,7 +3766,13 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let plan = planned();
         let waking_id = WakingId::generate();
-        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &waking_of(&plan, waking_id),
+        )
+        .unwrap();
         let result = result_of(
             &plan,
             waking_id,
@@ -3394,7 +3780,7 @@ mod tests {
             vec![candidate("workspace", b"never preserved")],
         );
 
-        let error = record_terminal(&store, &registry, &result, None)
+        let error = record_terminal(&store, &registry, &WakingAdmissions::new(), &result, None)
             .expect_err("the referenced value was never preserved");
         assert!(matches!(error, ExecutionRecordError::Storage(_)));
         assert!(
@@ -3412,7 +3798,9 @@ mod tests {
         store
             .preserve(DigestDomain::FileContent, b"never preserved")
             .unwrap();
-        assert!(record_terminal(&store, &registry, &result, None).is_ok());
+        assert!(
+            record_terminal(&store, &registry, &WakingAdmissions::new(), &result, None).is_ok()
+        );
     }
 
     /// A Waking whose authorization did not finalize is not authoritative, and
@@ -3425,7 +3813,7 @@ mod tests {
         let plan = planned();
         let waking = waking_of(&plan, WakingId::generate());
 
-        let error = record_waking(&store, &registry, &waking)
+        let error = record_waking(&store, &registry, &WakingAdmissions::new(), &waking)
             .expect_err("the admission was stopped mid transaction");
         assert!(matches!(error, ExecutionRecordError::Storage(_)));
         assert!(registry.lookup(waking.id()).unwrap().is_none());
@@ -3946,5 +4334,294 @@ mod tests {
         assert_eq!(recorded.target(), "AGENT_API_KEY");
         assert_eq!(recorded.source(), "invocation-environment");
         assert!(!recorded.resolved());
+    }
+
+    /// A history read validates the whole body before it believes a projection
+    /// of it.
+    ///
+    /// Three bodies the projections accept and the family never wrote: one
+    /// carrying a top-level member this build has never heard of, one whose
+    /// `terminal_evidence` is not the shape its code registers, and one whose
+    /// identity belongs to another family. A projection does not close the body
+    /// and does not look inside the evidence, so each of them renders as
+    /// authoritative history with the offending part silently dropped — which is
+    /// exactly the failure a full pass in front of it removes.
+    #[test]
+    fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
+        let plan = planned();
+        let truthful = WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            WakingId::generate(),
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(4),
+        );
+        let written = String::from_utf8(truthful.to_canonical_bytes()).expect("canonical UTF-8");
+        WakingResult::validate_body(written.as_bytes()).expect("what was written validates");
+
+        let unheard_of = written.replacen('{', r#"{"invented":"member","#, 1);
+        let misshapen = written.replace(
+            r#""terminal_evidence":{"exit_code":3}"#,
+            r#""terminal_evidence":{"signal":9}"#,
+        );
+        let foreign = written.replace(
+            &truthful.id().to_string(),
+            &RecordId::generate(RecordKind::Waking).to_string(),
+        );
+        let mismatched = written.replace(
+            r#""disposition":"execution_failed""#,
+            r#""disposition":"skipped""#,
+        );
+
+        for (why, body) in [
+            ("an unclaimed top-level member", &unheard_of),
+            ("evidence of the wrong registered shape", &misshapen),
+            ("an identity of another family", &foreign),
+            (
+                "a code that does not belong to the disposition",
+                &mismatched,
+            ),
+        ] {
+            assert!(
+                WakingResult::validate_body(body.as_bytes()).is_err(),
+                "{why} was admitted as a whole WakingResult"
+            );
+        }
+
+        // And the projections, unchanged, still read what they read — the fix is
+        // that a history read runs the full pass in front of them, not that the
+        // projections stopped being projections.
+        assert!(WakingResultEvidence::decode(unheard_of.as_bytes()).is_ok());
+        assert!(WakingResultFacts::decode(unheard_of.as_bytes()).is_ok());
+    }
+
+    /// The full pass covers the whole evidence vocabulary and both harvested
+    /// shapes, not the one code that happened to be written first.
+    ///
+    /// Each registered [`DetailCode`] carries an evidence shape the registry
+    /// assigns it, and a body whose `terminal_evidence` is a different shape is
+    /// one this engine never wrote — including the two directions that are easy
+    /// to get wrong in opposite ways: a value where the code carries none, and
+    /// none where the code carries one.
+    #[test]
+    fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registers() {
+        let plan = planned();
+        let truthful = WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            WakingId::generate(),
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(4),
+        );
+        WakingResult::validate_body(&truthful.to_canonical_bytes())
+            .expect("the shape this test varies from is itself valid");
+
+        // Every registered evidence shape, through the same pass: the check is
+        // the whole vocabulary's, not one code's.
+        for detail in [
+            DispositionDetail::nonzero_exit(7),
+            DispositionDetail::signalled(9),
+            DispositionDetail::timeout(),
+            DispositionDetail::slot_missing(name("report")),
+            DispositionDetail::input_conflicted(vec![crate::ConflictBinding::new(
+                "build.artifacts",
+                "/in",
+            )]),
+        ] {
+            let shaped = WakingResult::new(
+                plan.mint_record(RecordKind::WakingResult),
+                WakingId::generate(),
+                plan.activation(),
+                TerminalClassification::detailed(detail),
+                // The prose branch of the outcome vocabulary: validated for shape
+                // and deliberately never reconstructed.
+                AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
+                    reference: name("agent-api"),
+                    detail: "no source offered it".to_owned(),
+                }),
+                Vec::new(),
+                EvidenceRetention::OnlyWhenResolved,
+                vec![
+                    HarvestedValue {
+                        scope: view_path("/dist"),
+                        path: view_path("/dist/one.txt"),
+                        change: HarvestedChange::Added {
+                            kind: TreeEntryKind::File,
+                            value: Some(digest(b"one")),
+                        },
+                    },
+                    HarvestedValue {
+                        scope: view_path("/dist"),
+                        path: view_path("/dist/gone.txt"),
+                        change: HarvestedChange::Removed,
+                    },
+                    HarvestedValue {
+                        scope: view_path("/dist"),
+                        path: view_path("/dist/inner"),
+                        change: HarvestedChange::Modified {
+                            kind: TreeEntryKind::Directory,
+                            value: None,
+                        },
+                    },
+                ],
+                CleanupOutcome::Removed,
+                SecretDeliveryProvenance::default(),
+                ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
+                ObservationDuration::from_millis(9),
+            );
+            let bytes = shaped.to_canonical_bytes();
+            WakingResult::validate_body(&bytes).expect("every registered shape validates");
+
+            // And each one refused when its evidence is not the shape its own
+            // code registers: a value where the code carries none, and none
+            // where the code carries one.
+            let written = String::from_utf8(bytes).expect("canonical UTF-8");
+            let swapped = if written.contains(r#""terminal_evidence":null"#) {
+                written.replace(
+                    r#""terminal_evidence":null"#,
+                    r#""terminal_evidence":{"exit_code":1}"#,
+                )
+            } else {
+                let opened = written
+                    .find(r#""terminal_evidence":"#)
+                    .expect("the member is written");
+                let closed = written[opened..].find('}').expect("its object closes") + opened + 1;
+                format!(
+                    "{}\"terminal_evidence\":null{}",
+                    &written[..opened],
+                    &written[closed..]
+                )
+            };
+            assert!(
+                WakingResult::validate_body(swapped.as_bytes()).is_err(),
+                "evidence of the wrong registered shape was admitted: {swapped}"
+            );
+        }
+    }
+
+    /// A harvested entry is held to the shape its own change registers.
+    ///
+    /// `kind` and `value` are written when — and only when — the change added or
+    /// modified something, so a body stating either for a removal, or omitting
+    /// the kind for an addition, is one the encoder has no way to produce.
+    #[test]
+    fn a_harvested_entry_states_only_what_its_own_change_can_carry() {
+        let plan = planned();
+        let written = String::from_utf8(
+            WakingResult::new(
+                plan.mint_record(RecordKind::WakingResult),
+                WakingId::generate(),
+                plan.activation(),
+                TerminalClassification::resolved(),
+                AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+                Vec::new(),
+                EvidenceRetention::Always,
+                Vec::new(),
+                CleanupOutcome::Removed,
+                SecretDeliveryProvenance::default(),
+                ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+                ObservationDuration::from_millis(4),
+            )
+            .to_canonical_bytes(),
+        )
+        .expect("canonical UTF-8");
+
+        // A removal that states a kind it cannot have, and an addition that
+        // states none: both are shapes the encoder has no way to write.
+        let harvested = |body: &str| {
+            let removal = written.replace(r#""harvested":[]"#, &format!(r#""harvested":[{body}]"#));
+            WakingResult::validate_body(removal.as_bytes()).is_err()
+        };
+        assert!(harvested(
+            r#"{"change":"removed","kind":"file","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","kind":"invented","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","kind":"file","path":"not-a-view-path","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","kind":"file","path":"/d/x","scope":"/d","value":"nonsense"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"invented","kind":"file","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(!harvested(
+            r#"{"change":"removed","path":"/d/x","scope":"/d"}"#
+        ));
+    }
+
+    /// The two remaining ways a body can state something this encoder cannot
+    /// write: an evidence number outside the range a canonical integer holds,
+    /// and an attempt outcome of a kind this build never emits.
+    #[test]
+    fn a_body_stating_what_the_encoder_cannot_write_is_refused() {
+        let plan = planned();
+        let written = String::from_utf8(
+            WakingResult::new(
+                plan.mint_record(RecordKind::WakingResult),
+                WakingId::generate(),
+                plan.activation(),
+                TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+                AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+                vec![candidate("workspace", b"tree")],
+                EvidenceRetention::Always,
+                Vec::new(),
+                CleanupOutcome::Removed,
+                SecretDeliveryProvenance::default(),
+                ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+                ObservationDuration::from_millis(4),
+            )
+            .to_canonical_bytes(),
+        )
+        .expect("canonical UTF-8");
+        WakingResult::validate_body(written.as_bytes()).expect("the shape it varies from is valid");
+
+        let wide = written.replace(r#""exit_code":3"#, r#""exit_code":2147483648"#);
+        assert!(
+            WakingResult::validate_body(wide.as_bytes()).is_err(),
+            "an exit code wider than the encoder can write was admitted"
+        );
+
+        let invented = written.replace(r#""kind":"exited""#, r#""kind":"invented""#);
+        assert!(
+            WakingResult::validate_body(invented.as_bytes()).is_err(),
+            "an attempt outcome of a kind this build never writes was admitted"
+        );
+
+        // And the nested members read by the codecs that own them: a
+        // `secret_delivery` envelope that is not the shape its own decoder
+        // writes is refused here rather than skipped past.
+        let opened = written
+            .find(r#""secret_delivery":"#)
+            .expect("the member is written");
+        let closed = written[opened..].find('}').expect("its object closes") + opened + 1;
+        let hollow = format!(
+            "{}\"secret_delivery\":{{}}{}",
+            &written[..opened],
+            &written[closed..]
+        );
+        assert!(
+            WakingResult::validate_body(hollow.as_bytes()).is_err(),
+            "a secret-delivery envelope of the wrong shape was admitted"
+        );
     }
 }

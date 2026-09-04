@@ -190,6 +190,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
+        ExecErrorKind::UnavailableSourceValue { .. } => "unavailable_source_value",
         ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
@@ -978,6 +979,14 @@ mod tests {
                     slot: String::new(),
                 },
                 "unsupported_collection_input",
+            ),
+            (
+                ExecErrorKind::UnavailableSourceValue {
+                    producer: String::new(),
+                    slot: String::new(),
+                    instead: String::new(),
+                },
+                "unavailable_source_value",
             ),
             (
                 ExecErrorKind::GraphInstanceAdmission(String::new()),

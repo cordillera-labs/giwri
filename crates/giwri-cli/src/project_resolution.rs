@@ -23,6 +23,9 @@
 //! relative path.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::exec_error::{ExecError, ExecErrorKind};
+use giwri_definition::ProjectConfig;
+use giwri_exec::{CaptureFailure, ProjectAnchor};
 use std::path::{Path, PathBuf};
 
 /// The file whose presence marks an initialized project root.
@@ -76,6 +79,85 @@ pub(crate) fn nearest_root(start: &Path) -> Option<PathBuf> {
         .ancestors()
         .find(|candidate| candidate.join(PROJECT_MARKER).is_file())
         .map(Path::to_path_buf)
+}
+
+/// Opens the project root once and holds it, for every stage that would
+/// otherwise resolve its pathname again.
+///
+/// A command that touches project state has several stages that each take a
+/// *pathname*: reading the configuration that says what may be observed,
+/// opening the substrate the observation is written to, and walking the bytes.
+/// A component of the path renamed or replaced between any two of them makes
+/// those stages describe different directories, and the result is not an
+/// abstract hazard — it is a Capture whose recorded boundary and provenance
+/// belong to one project and whose content belongs to another, written into a
+/// third project's store. The anchor is the one resolution they all share.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the root cannot be opened as a directory.
+pub(crate) fn anchor_project(project_root: &Path) -> Result<ProjectAnchor, GiwriError> {
+    ProjectAnchor::open(project_root).map_err(|source| {
+        GiwriError::from(CliError::new(
+            project_root.display().to_string(),
+            CliErrorKind::UnreadableFile(source.to_string()),
+        ))
+    })
+}
+
+/// Reads and parses `giwri.toml` *through* the held root.
+///
+/// The project's own statement of what may be observed has to come from the
+/// project that is about to be observed. Reading it by pathname would let the
+/// authority and the content come from two different directories, which is the
+/// same seam [`anchor_project`] exists to close and would reopen at the one
+/// stage that decides what the rest of the invocation is allowed to do.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the marker cannot be read through the anchor, is
+/// not text, or is not a project document.
+pub(crate) fn read_anchored_project(anchored: &ProjectAnchor) -> Result<ProjectConfig, GiwriError> {
+    let located = anchored.path().join(PROJECT_MARKER);
+    let unreadable = |source: &dyn std::fmt::Display| {
+        GiwriError::from(CliError::new(
+            located.display().to_string(),
+            CliErrorKind::UnreadableFile(source.to_string()),
+        ))
+    };
+    let bytes = anchored
+        .read(PROJECT_MARKER)
+        .map_err(|source| unreadable(&source))?;
+    let text = String::from_utf8(bytes).map_err(|source| unreadable(&source))?;
+    Ok(ProjectConfig::parse(&text)?)
+}
+
+/// States that the pathname still names the held root, or refuses.
+///
+/// One spelling for every stage that has to hand a pathname out, because a
+/// check whose ends refused differently would be two answers to one question.
+///
+/// # Errors
+///
+/// Returns the located [`CaptureFailure::Displaced`] refusal when the pathname
+/// has come to mean a different directory.
+pub(crate) fn still_anchored(anchored: &ProjectAnchor) -> Result<(), GiwriError> {
+    anchored
+        .confirm()
+        .map_err(|error| capture_failure(anchored.path(), error))
+}
+
+/// One Capture refusal as the located machine code an operator sees.
+pub(crate) fn capture_failure(root: &Path, error: CaptureFailure) -> GiwriError {
+    let location = root.display().to_string();
+    let kind = match error {
+        CaptureFailure::Refinement(error) => ExecErrorKind::CaptureRefinement(error.to_string()),
+        CaptureFailure::Observation(error) => ExecErrorKind::CaptureObservation(error.to_string()),
+        CaptureFailure::Encoding(error) => ExecErrorKind::CaptureEncoding(error.to_string()),
+        CaptureFailure::Storage(error) => ExecErrorKind::CaptureStorage(error.to_string()),
+        CaptureFailure::Displaced { .. } => ExecErrorKind::CaptureDisplacedRoot(error.to_string()),
+    };
+    GiwriError::from(ExecError::new(location, kind))
 }
 
 #[cfg(test)]

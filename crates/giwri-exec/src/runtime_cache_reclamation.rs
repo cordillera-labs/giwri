@@ -113,20 +113,25 @@
 //! Undecodable evidence and recordless entries are reported and held; handling
 //! them is `DEFERRED.md`'s, not this module's.
 
-use crate::anchored_walk::{AnchoredDirectory, NodeIdentity, NodeState};
+use crate::anchored_walk::{
+    AnchoredDirectory, Directory, EnginePrivateLocation, NodeIdentity, NodeState,
+};
 use crate::exec_records::{Waking, WakingResultFacts};
 use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
 use crate::instance_recovery::{RecoveryFailure, tolerantly_recorded_family, unreported_wakings};
+use crate::name_acquisition::{HostMutations, Mutations, acquire, release, vacate};
 use crate::runtime_realization::{RealizationFacts, RealizationIdentity};
 use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_operations};
 use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
 use giwri_definition::{OciImmutability, OciReference};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
+use posix::fcntl::Flock;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -204,14 +209,23 @@ pub const ENTRY_REPLACED: &str = "entry_replaced";
 /// on this directory sitting beside the one per-project registry that explains
 /// it: a scan that read some other project's cache would hold or release
 /// against the wrong history.
+///
+/// The answer is a *split* rather than a joined pathname, because the two
+/// halves carry different authority: `project_root` is the operator's own claim
+/// and is resolved the ordinary way, while `.giwri/runtime` is composed here out
+/// of this crate's constants and may not pass through a symbolic link at any
+/// component. See [`EnginePrivateLocation`].
 #[must_use]
-pub fn provider_cache_root(project_root: &Path) -> PathBuf {
-    provider_cache_beneath(&project_root.join(EnginePrivateRoot::giwri_state().location().as_str()))
+pub fn provider_cache_root(project_root: &Path) -> EnginePrivateLocation {
+    EnginePrivateLocation::beneath(
+        project_root,
+        Path::new(EnginePrivateRoot::giwri_state().location().as_str()).join(RUNTIME_DIRECTORY),
+    )
 }
 
 /// The same location, beneath an engine-private root the caller already holds.
-pub(crate) fn provider_cache_beneath(engine_root: &Path) -> PathBuf {
-    engine_root.join(RUNTIME_DIRECTORY)
+pub(crate) fn provider_cache_beneath(engine_root: &Path) -> EnginePrivateLocation {
+    EnginePrivateLocation::beneath(engine_root, RUNTIME_DIRECTORY)
 }
 
 /// How long an entry's newest evidence must be, before an operator is willing
@@ -565,6 +579,16 @@ impl From<RecoveryFailure> for ReclamationError {
 pub struct StagedReclamation {
     report: ReclamationReport,
     staged: Vec<StagedRemoval>,
+    /// The exclusive hold taken before the assessment, carried here so it
+    /// outlives the registry handle the caller drops before
+    /// [`Self::remove`] — see [`RECLAMATION_LOCK`]. Absent only where the cache
+    /// could not be opened at all, which is also the case where nothing was
+    /// staged.
+    #[expect(
+        dead_code,
+        reason = "the hold is the value; dropping it at the end of the removal is its whole use"
+    )]
+    held: Option<Flock<File>>,
 }
 
 /// One renamed entry, and the report entry that will say what became of it.
@@ -590,9 +614,15 @@ impl StagedReclamation {
     /// keeps its engine-private name, holds nothing, and the next invocation
     /// removes it.
     #[must_use]
-    pub fn remove(mut self) -> ReclamationReport {
+    pub fn remove(self) -> ReclamationReport {
+        self.removing(&HostMutations)
+    }
+
+    /// The same removal over a stated seam, which is how the tests reach the
+    /// refusals no permission they can set would provoke.
+    fn removing(mut self, ops: &dyn Mutations) -> ReclamationReport {
         for removal in &self.staged {
-            let removed = removal.entry_name.remove();
+            let removed = removal.entry_name.remove(ops);
             if let (Err(error), Some(entry)) = (
                 removed,
                 removal
@@ -629,7 +659,7 @@ impl StagedReclamation {
 pub fn plan_reclamation<P, R>(
     content: &ContentStore<P>,
     registry: &R,
-    cache_root: &Path,
+    cache_root: &EnginePrivateLocation,
     threshold: IdleThreshold,
     now: ObservationTimestamp,
 ) -> Result<ReclamationReport, ReclamationError>
@@ -658,7 +688,7 @@ where
 pub fn stage_reclamation<P, R>(
     content: &ContentStore<P>,
     registry: &R,
-    cache_root: &Path,
+    cache_root: &EnginePrivateLocation,
     threshold: IdleThreshold,
     now: ObservationTimestamp,
 ) -> Result<StagedReclamation, ReclamationError>
@@ -666,27 +696,97 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    // Taken before the assessment and carried through the removal: everything
+    // between reading what stands in the cache and deleting it is one stretch
+    // no other GIWRI process may write into. A cache that cannot be opened at
+    // all is a project holding nothing, and holds no lock either.
+    let held = cache_root
+        .create()
+        .and_then(|cache| cache.lock(OsStr::new(RECLAMATION_LOCK), true))
+        .ok();
     let (assessed, abandoned) = assess_cache(content, registry, cache_root, threshold, now)?;
-    Ok(stage(assessed, abandoned, threshold, &|entry, from, to| {
-        entry.directory.rename_within(from, to)
-    }))
+    Ok(stage(assessed, abandoned, threshold, held, &HostMutations))
 }
 
 /// The staging itself, over an already-assessed cache.
 ///
-/// `rename` is the move aside, and the move back: a group only partly moved
-/// aside is restored through the same operation that moved it. It is a
-/// parameter because the invariant this function protects most loudly — a
-/// group frees nothing until it frees everything — is reachable only when one
-/// sibling of a group moves and another does not, and every link of one group
-/// shares a directory, so no permission this test suite can set refuses one
-/// rename without refusing them all. The production caller uses the held
-/// directory descriptor; only tests inject another outcome.
+/// `ops` is the seam every move and unlink of the staging goes through. It is a
+/// parameter because the invariant this function protects most loudly — a group
+/// frees nothing until it frees everything — is reachable only when one sibling
+/// of a group moves and another does not, and every link of one group shares a
+/// directory, so no permission this test suite can set refuses one move without
+/// refusing them all. The production caller passes
+/// [`crate::name_acquisition::HostMutations`] and nothing else does.
+/// Takes every link of one group aside, and says which refusal — if any —
+/// stopped it.
+///
+/// Answers the first refusal and everything that did move, because the group is
+/// the unit: a group frees nothing until it frees everything, so what moved
+/// under a refusal is what the caller has to move back.
+fn take_the_group<'a>(
+    paths: &'a [HeldEntry],
+    ops: &dyn Mutations,
+) -> (Option<HoldReason>, Vec<(&'a HeldEntry, OsString)>) {
+    let mut refused: Option<HoldReason> = None;
+    let mut renamed: Vec<(&HeldEntry, OsString)> = Vec::with_capacity(paths.len());
+    for path in paths {
+        // The name is minted once and used twice: renaming to one name and
+        // then deleting another would leave every release half-done.
+        let staging = staging_beside();
+        // The identity is confirmed here rather than at assessment time only,
+        // because the whole window this closes opens after the assessment: a
+        // name decided releasable and then replaced would otherwise be renamed
+        // into the staging name and recursively removed as though the decision
+        // had been about the replacement. The confirmation alone does not close
+        // it — the take does, by re-proving under a name nothing is racing for
+        // — and this reading is what gives that proof something to compare to.
+        let moved = path
+            .confirm_identity()
+            .map_err(|error| replaced(path, &format!(": {error}")))
+            .and_then(|assessed| match path.take(assessed, &staging, ops) {
+                // Taken and proved under the staging name: the entry that
+                // moved is the entry the decision was about.
+                Ok(true) => Ok(()),
+                // Taken, not ours, and put back exactly where it was found.
+                Ok(false) => Err(replaced(path, "")),
+                Err(error) => Err(HoldReason::new(
+                    GROUP_INCOMPLETE,
+                    format!(
+                        "{} could not be moved aside, so nothing this entry holds is released \
+                         and the next invocation retries it: {error}",
+                        path.display()
+                    ),
+                )),
+            });
+        match moved {
+            Ok(()) => renamed.push((path, staging)),
+            Err(reason) => {
+                refused.get_or_insert(reason);
+            }
+        }
+    }
+    (refused, renamed)
+}
+
+/// The one wording for an entry that is no longer what was assessed, `said`
+/// carrying whatever the operating system added.
+fn replaced(path: &HeldEntry, said: &str) -> HoldReason {
+    HoldReason::new(
+        ENTRY_REPLACED,
+        format!(
+            "{} is no longer the entry that was assessed, so nothing this entry holds is \
+             released and the next invocation assesses what stands there now{said}",
+            path.display()
+        ),
+    )
+}
+
 fn stage(
     assessed: Vec<Assessed>,
     abandoned: Vec<HeldEntry>,
     threshold: IdleThreshold,
-    rename: &dyn Fn(&HeldEntry, &OsStr, &OsStr) -> std::io::Result<()>,
+    held: Option<Flock<File>>,
+    ops: &dyn Mutations,
 ) -> StagedReclamation {
     // An entry an earlier invocation renamed and could not delete holds
     // nothing and explains nothing. It goes, whoever staged it.
@@ -708,49 +808,7 @@ fn stage(
             continue;
         }
 
-        let mut refused: Option<HoldReason> = None;
-        let mut renamed: Vec<(&HeldEntry, OsString)> = Vec::with_capacity(paths.len());
-        for path in &paths {
-            // The name is minted once and used twice: renaming to one name and
-            // then deleting another would leave every release half-done.
-            let staging = staging_beside(&path.name);
-            // The identity is confirmed here rather than at assessment time
-            // only, because the whole window this closes opens after the
-            // assessment: a name decided releasable and then replaced would
-            // otherwise be renamed into the staging name and recursively
-            // removed as though the decision had been about the replacement.
-            let moved = path
-                .confirm_identity()
-                .map_err(|error| {
-                    HoldReason::new(
-                        ENTRY_REPLACED,
-                        format!(
-                            "{} is no longer the entry that was assessed, so nothing this entry \
-                             holds is released and the next invocation assesses what stands \
-                             there now: {error}",
-                            path.display()
-                        ),
-                    )
-                })
-                .and_then(|()| {
-                    rename(path, &path.name, &staging).map_err(|error| {
-                        HoldReason::new(
-                            GROUP_INCOMPLETE,
-                            format!(
-                                "{} could not be moved aside, so nothing this entry holds is \
-                                 released and the next invocation retries it: {error}",
-                                path.display()
-                            ),
-                        )
-                    })
-                });
-            match moved {
-                Ok(()) => renamed.push((path, staging)),
-                Err(reason) => {
-                    refused.get_or_insert(reason);
-                }
-            }
-        }
+        let (refused, renamed) = take_the_group(&paths, ops);
 
         if let Some(reason) = refused {
             // The group frees nothing, so nothing of it is removed and nothing
@@ -762,7 +820,11 @@ fn stage(
             entry.disposition = Disposition::Retained;
             entry.reasons.push(reason);
             for (path, staging) in renamed {
-                if let Err(error) = rename(path, &staging, &path.name) {
+                let restored = path
+                    .directory
+                    .proven()
+                    .and_then(|held| ops.rename(held, &staging, &path.name));
+                if let Err(error) = restored {
                     entry.reasons.push(HoldReason::new(
                         RESTORE_REFUSED,
                         format!(
@@ -794,13 +856,64 @@ fn stage(
             entries,
         },
         staged,
+        held,
     }
+}
+
+/// The name of the lock that serializes GIWRI's own writers with GIWRI's own
+/// reclamation, beside the two provider directories rather than inside either.
+///
+/// # What this lock is, and what it is not
+///
+/// It is an advisory `flock` between cooperating GIWRI processes, and that is
+/// the whole of its claim. Reclamation takes it exclusively for the entire
+/// staging *and* removal — including the stretch after the project's registry
+/// handle is deliberately dropped, which is precisely the stretch the handle
+/// stopped covering — and every provider write beneath the cache takes it
+/// shared, so many realizations proceed together and none of them proceeds
+/// while an eligible entry is being moved aside and deleted.
+///
+/// It is not a defence against an adversary. `docs/execution-sandbox-isolation.md`
+/// states the threat model, and a same-user actor is outside it: such an actor
+/// need not ask for the lock, and nothing here pretends otherwise. What is
+/// closed is the ordinary race this engine can actually create — its own
+/// concurrent invocations — which is the race the identity proofs alone could
+/// only detect after the fact.
+pub(crate) const RECLAMATION_LOCK: &str = ".giwri-reclamation.lock";
+
+/// The shared hold a provider takes while it writes beneath the cache.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal of the anchored open or of the lock.
+pub(crate) fn hold_for_provider_write(
+    cache_root: &EnginePrivateLocation,
+) -> std::io::Result<Flock<File>> {
+    cache_root
+        .create()?
+        .lock(OsStr::new(RECLAMATION_LOCK), false)
+}
+
+/// Whether the object now under `staging` is the one that was assessed.
+///
+/// Compared without the change time, and only here: the caller's own acquire
+/// has just renamed the object, and a rename moves the change time by
+/// definition — requiring it to match would be requiring the caller not to have
+/// done what it just did. The change time still does its full work in
+/// [`HeldEntry::confirm_identity`]'s reading taken before the move, which this
+/// one stands beside rather than replaces. `assessed` comes from that reading,
+/// so there is no case here where nothing was assessed at all.
+fn moved_is(held: &Directory, staging: &OsStr, assessed: NodeIdentity) -> bool {
+    held.entry_identity(staging)
+        .ok()
+        .flatten()
+        .is_some_and(|moved| moved.same_object(&assessed))
 }
 
 /// The engine-private name one entry wears between being decided releasable and
 /// being gone. No adapter writes or reads it, and no two writes anywhere share
 /// one.
-fn staging_beside(_name: &OsStr) -> OsString {
+fn staging_beside() -> OsString {
     OsString::from(format!(
         "{RELEASING}{}.{}",
         std::process::id(),
@@ -857,7 +970,7 @@ impl HeldEntry {
     /// in [`NodeIdentity::still_the_same`] rather than here, so that the
     /// reclamation guard and the walk's own pre-removal guard cannot drift
     /// apart.
-    fn confirm_identity(&self) -> std::io::Result<()> {
+    fn confirm_identity(&self) -> std::io::Result<NodeIdentity> {
         let Some(assessed) = self.identity else {
             return Err(std::io::Error::other(
                 "this entry was never observed, so nothing proves what stands here now",
@@ -872,12 +985,72 @@ impl HeldEntry {
                 "this entry is no longer the object that was assessed",
             ));
         }
-        Ok(())
+        Ok(assessed)
     }
 
-    fn remove(&self) -> std::io::Result<()> {
-        self.confirm_identity()?;
-        self.directory.remove_tree(&self.name)
+    /// Takes this entry under `staging`, proving through the acquired name
+    /// that what moved is the object that was assessed.
+    ///
+    /// The confirmation and the move used to be two operations addressing the
+    /// same name, and a name is what a concurrent writer controls: a
+    /// replacement swapped in between them would have been renamed into the
+    /// staging name and recursively removed as though the decision had been
+    /// about it. The exchange takes the name atomically and the proof is then
+    /// taken under a name nothing else is racing for — see
+    /// [`crate::name_acquisition`].
+    ///
+    /// Answers `Ok(false)` when what stood there was not the assessed object
+    /// and has been put back exactly where it was found.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of the acquisition, of the proof,
+    /// or of putting a stranger back.
+    fn take(
+        &self,
+        assessed: NodeIdentity,
+        staging: &OsStr,
+        ops: &dyn Mutations,
+    ) -> std::io::Result<bool> {
+        let held = self.directory.proven()?;
+        let acquired = acquire(held, &self.name, staging, ops)?;
+        if !moved_is(held, staging, assessed) {
+            release(held, &self.name, staging, acquired, ops)?;
+            return Ok(false);
+        }
+        vacate(held, &self.name, acquired, ops)?;
+        Ok(true)
+    }
+
+    /// Removes this entry, proving it under a private name first.
+    ///
+    /// The staging name an earlier stage minted is engine-private, but it is
+    /// still a name, and the removal is still recursive. Acquiring first means
+    /// the unlink addresses a name only this invocation knows, so a node that
+    /// appeared at the staging name after the proof cannot be deleted on the
+    /// strength of it.
+    fn remove(&self, ops: &dyn Mutations) -> std::io::Result<()> {
+        let assessed = self.confirm_identity()?;
+        let held = self.directory.proven()?;
+        let private = staging_beside();
+        let acquired = acquire(held, &self.name, &private, ops)?;
+        // One outcome, two ways to fail it, and one way back: whatever this
+        // attempt took and did not remove goes back exactly where it was found,
+        // whether it turned out not to be ours or the removal itself was
+        // refused. Reporting the refusal from a name only this process knows
+        // would leave residue nothing else can even name.
+        let removed = if moved_is(held, &private, assessed) {
+            self.directory.remove_tree(&private)
+        } else {
+            Err(std::io::Error::other(
+                "this entry is no longer the object that was assessed",
+            ))
+        };
+        if removed.is_err() {
+            release(held, &self.name, &private, acquired, ops)?;
+            return removed;
+        }
+        vacate(held, &self.name, acquired, ops)
     }
 
     fn display(&self) -> String {
@@ -1184,7 +1357,7 @@ fn idle_since(now: ObservationTimestamp, evidence: ObservationTimestamp) -> Opti
 fn assess_cache<P, R>(
     content: &ContentStore<P>,
     registry: &R,
-    cache_root: &Path,
+    cache_root: &EnginePrivateLocation,
     threshold: IdleThreshold,
     now: ObservationTimestamp,
 ) -> Result<(Vec<Assessed>, Vec<HeldEntry>), ReclamationError>
@@ -1200,8 +1373,11 @@ where
     // end of it must be the directory GIWRI put there rather than whatever a
     // symbolic link substituted for it. Every guard below this line contains
     // the renames and the recursive removals *within* the anchor, which is no
-    // protection at all if the anchor itself was chosen by somebody else.
-    let Ok(cache) = AnchoredDirectory::open_engine_private(cache_root) else {
+    // protection at all if the anchor itself was chosen by somebody else — and
+    // "the end of it" is every component of the remainder, not merely the last:
+    // a link standing at `.giwri` redirects `runtime` and everything under it
+    // before the last component is ever reached.
+    let Ok(cache) = cache_root.open() else {
         return Ok((Vec::new(), abandoned));
     };
     let held = cache.descend(OsStr::new(HELD_ROOTS)).ok().map(Arc::new);
@@ -1669,22 +1845,22 @@ mod tests {
             project
         }
 
-        fn cache(&self) -> PathBuf {
+        fn cache(&self) -> EnginePrivateLocation {
             provider_cache_root(self.root.path())
         }
 
-        fn nix(&self) -> PathBuf {
-            self.cache().join(HELD_ROOTS)
+        fn nix(&self) -> std::path::PathBuf {
+            self.cache().path().join(HELD_ROOTS)
         }
 
-        fn oci(&self) -> PathBuf {
-            self.cache().join(ROOTS)
+        fn oci(&self) -> std::path::PathBuf {
+            self.cache().path().join(ROOTS)
         }
 
         /// A store this project's links may point into. Not a real Nix store —
         /// what the sweep reads is the link's own target text, and whether the
         /// target exists is the only thing existence changes.
-        fn output(&self, named: &str) -> PathBuf {
+        fn output(&self, named: &str) -> std::path::PathBuf {
             let output = self.root.path().join("store").join(named);
             std::fs::create_dir_all(&output).expect("a writable store");
             output
@@ -1860,21 +2036,103 @@ mod tests {
         resolution
     }
 
-    /// The move-aside `apply` itself performs, as a named function rather than
-    /// a closure per specimen: a specimen whose entries are all refused before
-    /// the rename never calls it, and a closure nobody calls is a hole in the
-    /// coverage of the specimens that do.
-    fn real_rename(entry: &HeldEntry, from: &OsStr, to: &OsStr) -> std::io::Result<()> {
-        entry.directory.rename_within(from, to)
+    /// A seam that performs the ordinary operation except at the nth call of
+    /// one of them, which it refuses.
+    ///
+    /// The invariant these specimens are about — a group frees nothing until it
+    /// frees everything, and a group only partly moved is moved back — is
+    /// reachable only when one sibling of a group moves and another does not.
+    /// Every link of one group shares a directory and a filesystem, so no
+    /// permission this suite can set refuses one move without refusing them
+    /// all; the seam is how the refusal is reached at all.
+    struct RefusingAt {
+        /// Which acquisition to refuse, counting from one.
+        exchange: u32,
+        /// Whether every restoring rename is refused as well, which is how the
+        /// specimen about a restoration the filesystem also refuses is reached.
+        every_rename: bool,
+        seen: std::cell::Cell<u32>,
     }
 
-    /// The same staging `apply` performs, over a `rename` that refuses what
-    /// no permission this suite can set would refuse: one link of a group and
-    /// not its sibling, which share a directory.
-    fn staged_with(
-        project: &Project,
-        rename: &dyn Fn(&HeldEntry, &OsStr, &OsStr) -> std::io::Result<()>,
-    ) -> StagedReclamation {
+    impl RefusingAt {
+        fn exchange_number(exchange: u32) -> Self {
+            Self {
+                exchange,
+                every_rename: false,
+                seen: std::cell::Cell::new(0),
+            }
+        }
+
+        fn exchange_number_and_every_restore(exchange: u32) -> Self {
+            Self {
+                exchange,
+                every_rename: true,
+                seen: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl Mutations for RefusingAt {
+        fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> std::io::Result<()> {
+            if self.every_rename {
+                return Err(std::io::Error::other("this link is not moving"));
+            }
+            directory.rename_within(from, to)
+        }
+
+        fn exchange(
+            &self,
+            directory: &Directory,
+            a: &OsStr,
+            b: &OsStr,
+        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+            self.seen.set(self.seen.get() + 1);
+            if self.seen.get() == self.exchange {
+                return Err(std::io::Error::other("this link is not moving"));
+            }
+            directory.exchange_within(a, b)
+        }
+    }
+
+    /// A seam that performs every operation and, once the first acquisition has
+    /// completed, swaps the sweep parent for a link — the one shape that proves
+    /// the chain is re-verified between staging and removal.
+    struct SwappingTheParentAfterStaging<'a> {
+        project: &'a Project,
+        displaced: std::path::PathBuf,
+        elsewhere: std::path::PathBuf,
+        swapped: std::cell::Cell<bool>,
+    }
+
+    impl Mutations for SwappingTheParentAfterStaging<'_> {
+        fn exchange(
+            &self,
+            directory: &Directory,
+            a: &OsStr,
+            b: &OsStr,
+        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+            let exchanged = directory.exchange_within(a, b)?;
+            if !self.swapped.replace(true) {
+                std::fs::rename(self.project.nix(), &self.displaced).expect("a writable cache");
+                std::os::unix::fs::symlink(&self.elsewhere, self.project.nix())
+                    .expect("a writable cache");
+            }
+            Ok(exchanged)
+        }
+    }
+
+    /// The whole of `apply` — staging and removal both — over one stated seam.
+    ///
+    /// Both halves, because the window the acquisition closes opens twice: once
+    /// when an assessed entry is moved aside, and once when what was moved
+    /// aside is deleted. A seam that saw only the first could not reach the
+    /// second at all.
+    fn staged_and_removed(project: &Project, ops: &dyn Mutations) -> ReclamationReport {
+        staged_with(project, ops).removing(ops)
+    }
+
+    /// The staging `apply` performs, over a stated seam.
+    fn staged_with(project: &Project, ops: &dyn Mutations) -> StagedReclamation {
         let (assessed, abandoned) = assess_cache(
             &project.content,
             &project.registry,
@@ -1883,7 +2141,7 @@ mod tests {
             now(),
         )
         .expect("the history reads");
-        stage(assessed, abandoned, week(), rename)
+        stage(assessed, abandoned, week(), None, ops)
     }
 
     // ---- Nix -------------------------------------------------------------
@@ -2349,15 +2607,7 @@ mod tests {
         settled(&project, &output, 90);
         settled(&project, &output, 60);
 
-        let attempts = std::cell::Cell::new(0_u32);
-        let report = staged_with(&project, &|entry, from, to| {
-            attempts.set(attempts.get() + 1);
-            if attempts.get() == 2 {
-                return Err(std::io::Error::other("this link is not moving"));
-            }
-            entry.directory.rename_within(from, to)
-        })
-        .remove();
+        let report = staged_and_removed(&project, &RefusingAt::exchange_number(2));
 
         let entry = report
             .entry(&output.display().to_string())
@@ -2392,15 +2642,11 @@ mod tests {
         settled(&project, &output, 90);
         settled(&project, &output, 60);
 
-        let attempts = std::cell::Cell::new(0_u32);
-        let report = staged_with(&project, &|entry, from, to| {
-            attempts.set(attempts.get() + 1);
-            if attempts.get() == 1 {
-                return entry.directory.rename_within(from, to);
-            }
-            Err(std::io::Error::other("this link is not moving"))
-        })
-        .remove();
+        // The first sibling is taken; the second's exchange is refused, so the
+        // group is restored — and the restoring rename of the first is refused
+        // too, which is the state this specimen is about.
+        let report =
+            staged_and_removed(&project, &RefusingAt::exchange_number_and_every_restore(2));
 
         let entry = report
             .entry(&output.display().to_string())
@@ -2446,7 +2692,7 @@ mod tests {
         let project = Project::new();
         let output = project.output("aaa-env");
         settled(&project, &output, 90);
-        let neighbour = project.cache().join("not-a-root-directory");
+        let neighbour = project.cache().join("not-a-root-directory").path();
         std::fs::create_dir_all(&neighbour).expect("a writable cache");
         std::fs::write(neighbour.join("kept"), b"kept").expect("a writable cache");
 
@@ -2492,7 +2738,7 @@ mod tests {
 
     /// The materialized tree one manifest names, and a way to record a holder
     /// of it.
-    fn materialized(project: &Project, manifest: &str) -> PathBuf {
+    fn materialized(project: &Project, manifest: &str) -> std::path::PathBuf {
         let root = project.oci().join(flattened_name(manifest));
         std::fs::create_dir_all(root.join("bin")).expect("a writable cache");
         root
@@ -2533,7 +2779,7 @@ mod tests {
         let root = materialized(&project, MANIFEST);
         oci_holder(&project, MANIFEST, "example.test/base:3", 90);
         oci_holder(&project, MANIFEST, "example.test/base:3", 60);
-        let blobs = project.cache().join(BLOBS);
+        let blobs = project.cache().join(BLOBS).path();
         std::fs::create_dir_all(&blobs).expect("a writable cache");
         std::fs::write(blobs.join("sha256-0f"), b"layer").expect("a writable cache");
 
@@ -2673,7 +2919,7 @@ mod tests {
         let project = Project::new();
         materialized(&project, MANIFEST);
         oci_holder(&project, MANIFEST, "example.test/base:3", 90);
-        let blobs = project.cache().join(BLOBS);
+        let blobs = project.cache().join(BLOBS).path();
         std::fs::create_dir_all(&blobs).expect("a writable cache");
         std::fs::write(blobs.join("sha256-0f"), b"layer").expect("a writable cache");
 
@@ -2732,7 +2978,7 @@ mod tests {
         assert!(report.entries().is_empty());
         assert_eq!(report.form(), ReclamationForm::Plan);
         assert_eq!(report.idle_days(), 7);
-        assert!(!provider_cache_root(root.path()).exists());
+        assert!(!provider_cache_root(root.path()).path().exists());
     }
 
     /// A plan's own report is available before anything is deleted, which is
@@ -2774,12 +3020,15 @@ mod tests {
         std::fs::write(&sentinel, b"outside the cache").expect("a sentinel");
         let displaced = project.root.path().join("displaced-held-roots");
 
-        let staged = staged_with(&project, &|entry, from, to| {
-            entry.directory.rename_within(from, to)?;
-            std::fs::rename(project.nix(), &displaced)?;
-            std::os::unix::fs::symlink(outside.path(), project.nix())?;
-            Ok(())
-        });
+        let staged = staged_with(
+            &project,
+            &SwappingTheParentAfterStaging {
+                project: &project,
+                displaced: displaced.clone(),
+                elsewhere: outside.path().to_path_buf(),
+                swapped: std::cell::Cell::new(false),
+            },
+        );
         assert_eq!(staged.decided().counted(Disposition::Released), 1);
 
         let report = staged.remove();
@@ -2894,8 +3143,14 @@ mod tests {
             )
             .expect("the store is ours");
 
-            let refused = plan_reclamation(&content, &registry, Path::new(""), week(), now())
-                .expect_err("the family cannot be read");
+            let refused = plan_reclamation(
+                &content,
+                &registry,
+                &EnginePrivateLocation::named(""),
+                week(),
+                now(),
+            )
+            .expect_err("the family cannot be read");
             assert!(
                 matches!(refused, ReclamationError::Unreadable(_)),
                 "{family:?}: {refused}"
@@ -3085,13 +3340,48 @@ mod tests {
         let bait = victim.join(HELD_ROOTS).join("releasing.1.0");
         std::fs::write(&bait, b"somebody else's data").expect("a writable victim");
 
-        std::fs::remove_dir_all(project.cache()).expect("a removable cache");
-        std::os::unix::fs::symlink(&victim, project.cache()).expect("a writable project");
+        std::fs::remove_dir_all(project.cache().path()).expect("a removable cache");
+        std::os::unix::fs::symlink(&victim, project.cache().path()).expect("a writable project");
 
         let planned = project.plan(week());
         assert!(
             planned.entries().is_empty(),
             "a link is not the engine's own cache: {planned:?}"
+        );
+        let applied = project.apply(week());
+        assert!(applied.entries().is_empty(), "{applied:?}");
+        assert!(
+            bait.exists(),
+            "the directory the link chose is not the directory reclamation may empty"
+        );
+    }
+
+    /// The case the final-component test cannot reach, and the one the earlier
+    /// anchor followed without a word: a link standing at the project's
+    /// *engine-state* directory redirects the whole of `.giwri/runtime` before
+    /// the last component is ever resolved, and every rename and recursive
+    /// removal below it then runs inside a directory somebody else chose.
+    #[test]
+    fn a_symlinked_engine_state_parent_reclaims_nothing() {
+        let project = Project::new();
+        let victim = project.root.path().join("victim");
+        let redirected = victim.join(RUNTIME_DIRECTORY);
+        std::fs::create_dir_all(redirected.join(HELD_ROOTS)).expect("a writable victim");
+        std::fs::create_dir_all(redirected.join(ROOTS)).expect("a writable victim");
+        let bait = redirected.join(HELD_ROOTS).join("releasing.1.0");
+        std::fs::write(&bait, b"somebody else's data").expect("a writable victim");
+
+        let engine_state = project
+            .root
+            .path()
+            .join(EnginePrivateRoot::giwri_state().location().as_str());
+        std::fs::remove_dir_all(&engine_state).expect("a removable engine state");
+        std::os::unix::fs::symlink(&victim, &engine_state).expect("a writable project");
+
+        let planned = project.plan(week());
+        assert!(
+            planned.entries().is_empty(),
+            "a link at the engine-state parent is not the engine's own cache: {planned:?}"
         );
         let applied = project.apply(week());
         assert!(applied.entries().is_empty(), "{applied:?}");
@@ -3125,7 +3415,7 @@ mod tests {
         std::fs::remove_file(&name).expect("a writable cache");
         std::os::unix::fs::symlink(project.output("bbb-env"), &name).expect("a writable cache");
 
-        let report = stage(assessed, abandoned, week(), &real_rename).remove();
+        let report = stage(assessed, abandoned, week(), None, &HostMutations).remove();
 
         let entry = report
             .entry(&output.display().to_string())
@@ -3135,6 +3425,213 @@ mod tests {
         assert!(
             std::fs::symlink_metadata(&name).is_ok(),
             "the replacement is somebody else's and stays"
+        );
+    }
+
+    /// A seam that replaces the contested name in the instant *between* the
+    /// identity confirmation and the move — the window a confirm-then-rename
+    /// staging left open, and the one the acquisition closes.
+    ///
+    /// The replacement is staged inside `exchange`, immediately before the
+    /// kernel operation that takes the name, which is as close to the race as a
+    /// single-threaded specimen can get and closer than any real writer would
+    /// manage.
+    struct ReplacingBeforeTheExchange {
+        /// Which acquisition to race, counting from one. The staging of one
+        /// entry is the first; its removal is the second.
+        at: u32,
+        seen: std::cell::Cell<u32>,
+    }
+
+    impl ReplacingBeforeTheExchange {
+        fn acquisition(at: u32) -> Self {
+            Self {
+                at,
+                seen: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl Mutations for ReplacingBeforeTheExchange {
+        fn exchange(
+            &self,
+            directory: &Directory,
+            a: &OsStr,
+            b: &OsStr,
+        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+            self.seen.set(self.seen.get() + 1);
+            if self.seen.get() == self.at {
+                // Through the held directory rather than by pathname, so the
+                // racer needs to know nothing about where the cache is — only
+                // that this is the name the protocol is about to take.
+                directory.remove(a, false).expect("a writable cache");
+                directory
+                    .create_file(a, b"somebody else's data", 0o600)
+                    .expect("a writable cache");
+            }
+            directory.exchange_within(a, b)
+        }
+    }
+
+    /// The window the acquisition closes, and the one the identity confirmation
+    /// alone could not: a replacement swapped in *after* the confirmation
+    /// returned and before the move.
+    ///
+    /// Confirm-then-rename would have moved that replacement into the staging
+    /// name and deleted it, on the strength of a proof about the object it
+    /// displaced. Taking the name atomically and re-proving what moved under a
+    /// name nothing else is racing for refuses instead, and puts the stranger
+    /// back exactly where it was found.
+    #[test]
+    fn a_leaf_replaced_after_the_confirmation_is_put_back_and_reported() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = settled(&project, &output, 90);
+        let name = project.nix().join(resolution.to_string());
+
+        let report = staged_and_removed(&project, &ReplacingBeforeTheExchange::acquisition(1));
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(ENTRY_REPLACED), "{entry:?}");
+        assert_eq!(
+            std::fs::read(&name).expect("the replacement is still standing"),
+            b"somebody else's data",
+            "the replacement is somebody else's and is exactly where it was found"
+        );
+    }
+
+    /// The same window, one stage later: an entry proved and moved aside, and
+    /// then replaced under its staging name before the removal takes it.
+    ///
+    /// The staging name is engine-private and minted per process, so nothing
+    /// ordinary writes it — but the removal is recursive, and a recursive
+    /// unlink is not something to run on the strength of a proof about an
+    /// object that is no longer there. It is taken and re-proved the same way,
+    /// so the replacement survives and the report says the entry was retained.
+    #[test]
+    fn a_staged_entry_replaced_before_its_removal_is_put_back_and_reported() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+
+        let report = staged_and_removed(&project, &ReplacingBeforeTheExchange::acquisition(2));
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(
+            entry.disposition(),
+            Disposition::Retained,
+            "a removal that could not be proved downgrades the release: {entry:?}"
+        );
+        assert!(entry.held_for(REMOVAL_REFUSED), "{entry:?}");
+        let standing: Vec<_> = std::fs::read_dir(project.nix())
+            .expect("a readable cache")
+            .flatten()
+            .map(|entry| std::fs::read(entry.path()).expect("a readable cache"))
+            .collect();
+        assert_eq!(
+            standing,
+            vec![b"somebody else's data".to_vec()],
+            "the replacement is somebody else's and was neither moved nor deleted"
+        );
+    }
+
+    /// A seam standing in for a filesystem with no atomic exchange, which is
+    /// what the protocol's fallback exists for and what no filesystem this
+    /// suite can mount would give it.
+    struct WithoutAnExchange;
+
+    impl Mutations for WithoutAnExchange {
+        fn exchange(
+            &self,
+            _directory: &Directory,
+            _a: &OsStr,
+            _b: &OsStr,
+        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+            Ok(crate::anchored_walk::Exchanged::Unsupported)
+        }
+    }
+
+    /// A filesystem with no `RENAME_EXCHANGE` still releases: the protocol
+    /// falls back to a no-replace rename aside, which is equally atomic in the
+    /// move, and the entry is proved under the staging name exactly as it would
+    /// have been.
+    #[test]
+    fn a_filesystem_without_an_exchange_still_releases_through_the_fallback() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+
+        let report = staged_and_removed(&project, &WithoutAnExchange);
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Released, "{entry:?}");
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("a readable cache")
+                .count(),
+            0,
+            "the link is gone, however the name was taken"
+        );
+    }
+
+    /// The lock stands beside the two provider directories, excludes a second
+    /// reclamation, and admits a second provider write.
+    ///
+    /// Every hold is taken non-blocking here, because a specimen that waited on
+    /// a lock it also holds would not fail — it would hang.
+    #[test]
+    fn the_reclamation_lock_excludes_reclamation_and_admits_provider_writes() {
+        use posix::fcntl::FlockArg;
+
+        let project = Project::new();
+        let lock_file = project.cache().path().join(RECLAMATION_LOCK);
+
+        let taken = |argument| {
+            Flock::lock(
+                std::fs::File::open(&lock_file).expect("the lock file stands"),
+                argument,
+            )
+            .is_ok()
+        };
+
+        // A provider write is holding it shared.
+        let shared = hold_for_provider_write(&project.cache()).expect("a provider hold");
+        assert!(lock_file.exists(), "the lock stands beside the sweeps");
+        assert!(
+            taken(FlockArg::LockSharedNonblock),
+            "a second provider write proceeds beside the first"
+        );
+        assert!(
+            !taken(FlockArg::LockExclusiveNonblock),
+            "a reclamation does not stage while a provider is writing"
+        );
+        drop(shared);
+
+        // Reclamation is holding it exclusively, from the assessment through
+        // the removal — including after the registry handle is dropped.
+        let staged = stage_reclamation(
+            &project.content,
+            &project.registry,
+            &project.cache(),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+        assert!(
+            !taken(FlockArg::LockSharedNonblock),
+            "no provider writes while an entry is being moved aside and deleted"
+        );
+        drop(staged.remove());
+        assert!(
+            taken(FlockArg::LockExclusiveNonblock),
+            "and the hold is released with the staging it covered"
         );
     }
 
@@ -3165,7 +3662,7 @@ mod tests {
         std::fs::remove_file(&abandoned_name).expect("a writable cache");
         std::fs::write(&abandoned_name, b"somebody else's data").expect("a writable cache");
 
-        let report = stage(assessed, abandoned, week(), &real_rename).remove();
+        let report = stage(assessed, abandoned, week(), None, &HostMutations).remove();
 
         assert_eq!(
             report
@@ -3189,8 +3686,7 @@ mod tests {
         let project = Project::new();
         let stray = project.nix().join("stray");
         std::fs::write(&stray, b"unassessed").expect("a writable cache");
-        let cache =
-            AnchoredDirectory::open_engine_private(&project.cache()).expect("the cache anchors");
+        let cache = project.cache().open().expect("the cache anchors");
         let directory = Arc::new(
             cache
                 .descend(OsStr::new(HELD_ROOTS))
@@ -3203,7 +3699,9 @@ mod tests {
             identity: None,
         };
 
-        let refused = entry.remove().expect_err("nothing describes this name");
+        let refused = entry
+            .remove(&HostMutations)
+            .expect_err("nothing describes this name");
         assert!(refused.to_string().contains("never observed"), "{refused}");
         assert!(stray.exists());
     }
