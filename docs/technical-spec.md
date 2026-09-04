@@ -18,7 +18,7 @@ The generic substrate is intentionally mundane: shell commands connected by a de
 
 GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
 
-GIWRI is equally opaque to semantic identity **inside** arbitrary artifacts. It does not define a generic “same meaningful sub-artifact” relation for source spans, symbols, mesh regions, image regions, model components, or binary structure. Domain analyzers such as a future Woundkeeping source-correspondence tool may derive those relations and emit ordinary immutable artifacts; GIWRI preserves, routes, and records provenance for those outputs without turning their ontology into an execution primitive.
+GIWRI is equally opaque to semantic identity **inside** arbitrary artifacts. It does not define a generic “same meaningful sub-artifact” relation for source spans, symbols, mesh regions, image regions, model components, or binary structure. Domain analyzers such as a future Woundkeeping source-correspondence tool may derive those relations and emit ordinary immutable artifacts; GIWRI preserves, routes, and records provenance for those outputs without turning their ontology into an execution primitive. Preserve itself does not invoke such analyzers or perform hidden domain-specific post-processing: if a Ritual wants derived interpretation, that interpretation is explicit workflow computation over immutable values.
 
 GIWRI governs declared inputs, outputs, private filesystem bindings, resources, external-effect authority, reuse, scheduling, gates, attention, and provenance.
 
@@ -136,7 +136,7 @@ The filesystem binding algebra is defined by both origin and lifecycle:
 
 `create` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
 
-Effects are not filesystem bindings. The closed filesystem algebra above describes only the Waking's private view. Waking external-effect authority is modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md); persistent host-filesystem mutation uses engine-side Capture/Publish rather than a writable host alias.
+Effects are not filesystem bindings. The closed filesystem algebra above describes only the Waking's private view. Waking external-effect authority is modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md); persistent host-filesystem mutation uses engine-side Capture/Publish rather than a writable host alias. The current Runtime `network` capability is a coarse implementation point, not the final semantic granularity: future network authority is intended to admit narrower declared extents such as destination/domain/address, transport protocol, and port or port range, with the effective extent retained as part of the Waking's execution contract.
 
 ### Filesystem path scopes
 

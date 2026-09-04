@@ -100,6 +100,19 @@ A Runtime declares ambient process authority once; a Summon selects that Runtime
 
 Current V1 effective Waking effect authority is therefore derived from the effect-capable capabilities of the resolved Runtime definition.
 
+The current `network` capability is deliberately coarse bootstrap semantics, not the intended final granularity of network authority. A later graduated network grant should be able to describe a narrower effective extent across independently meaningful dimensions such as:
+
+- destination identity, including domain names and/or address/CIDR sets where the mechanism can enforce them truthfully;
+- transport/protocol such as TCP or UDP;
+- destination port or port range;
+- resolver/DNS policy where name-based authority requires it.
+
+The exact authored surface, normalization rules, and enforcement mechanism are not frozen here. In particular, a domain-name grant must not be silently reduced to whatever address happened to resolve once if that would weaken the declared authority; DNS changes, rebinding, shared addresses, redirects, proxies, and similar cases need their own mechanism evidence before name-level semantics are claimed. Address/protocol/port filtering and name-level policy may therefore use different enforcement mechanisms while remaining one semantic network-authority extent.
+
+> **Network authority is granted only to its declared extent; the current all-or-nothing `network` capability is an implementation limitation, not the final authority model.**
+
+The complete effective network extent used by a Waking is behavior-affecting authority and therefore belongs in the effective Waking execution envelope and retained non-secret provenance.
+
 Future effect mechanisms should be added only when their actual semantics are known. Some may fit the Runtime capability vocabulary; others may require a more specific typed interface with identity and parameters of its own. GIWRI should not invent a generic string/path `effect` surface merely to reserve syntax.
 
 A future typed effect interface must state at least:
@@ -157,7 +170,7 @@ This is separate from engine-side Publish or RuntimeResolution ambiguity. Those 
 
 A Waking's durable envelope should retain the non-secret semantic authority that could have affected its behavior, not incidental POSIX representation details.
 
-For a Runtime capability such as network, record the effective capability and the enforcement strength required by its owning semantics. For a future typed device/socket/channel interface, record the stable interface identity and behaviorally relevant parameters necessary to compare or explain Wakings.
+For the current coarse Runtime capability `network`, record that effective capability and the enforcement strength required by its owning semantics. When graduated network authority lands, record its complete effective destination/name/address, protocol, port, and resolver policy to the extent those dimensions are part of the accepted semantic contract. For a future typed device/socket/channel interface, record the stable interface identity and behaviorally relevant parameters necessary to compare or explain Wakings.
 
 Do not record a host pathname merely because the Linux implementation used one unless that pathname itself is semantically observable and behaviorally relevant under the typed interface contract.
 

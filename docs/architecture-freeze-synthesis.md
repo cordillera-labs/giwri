@@ -704,7 +704,9 @@ The following should be treated as settled unless implementation reveals a contr
 18. Views are projections over authoritative immutable history; materialized trees, mutable project roots, indexes, caches, operator views, analytics, and physical whole/chunked representations do not become state authority merely because they are convenient projections.
 19. Requests for additional authority, budget, review, clarification, or other judgment are ordinary typed workflow values and output-policy branches. GIWRI has no generic escalation operation; a Vigil selects among declared continuations and never widens an already-authorized Waking.
 20. Semantic correspondence inside arbitrary artifacts is a domain-analysis concern, not a GIWRI identity primitive. Source-span/symbol continuity for Woundkeeping may be emitted as ordinary derived artifacts with GIWRI provenance.
-21. Filesystem authorization must remain attached to the filesystem object actually authorized across check/use boundaries. A pathname inspected as one object and later re-resolved to bind another violates the frozen execution-view contract.
+21. Preserve has no hidden domain-specific semantic post-processing hook. Derived interpretation is explicit workflow computation over immutable values; storage-only representation/indexing work may remain transparent only when it does not manufacture new domain semantics.
+22. Network authority is semantic extent, not a Boolean forever. The current all-or-nothing `network` capability is a coarse implementation point; future graduated authority may refine destination/domain/address, protocol, port/range, and resolver policy, with the complete effective extent retained in the Waking execution contract. Exact syntax and enforcement remain evidence-gated.
+23. Filesystem authorization must remain attached to the filesystem object actually authorized across check/use boundaries. A pathname inspected as one object and later re-resolved to bind another violates the frozen execution-view contract.
 
 ---
 
@@ -728,7 +730,9 @@ The architecture review identified the following required refinements. The seman
 14. generalize the state-view law from documents/files to all GIWRI-controlled projections — **reconciled in `technical-spec.md`, `storage-and-execution-view-semantics.md`, `state-transition-and-dataflow-semantics.md`, and README**;
 15. remove the proposed generic escalation primitive and express petitions through typed result values, output policy, and Vigils — **reconciled in `technical-spec.md`, `control-execution-semantics.md`, and `roadmap.md`; persistence explicitly reserves no escalation record family**;
 16. keep stable semantic sub-artifact correspondence out of the kernel — **reconciled as a genericity boundary; Woundkeeping may consume/produce correspondence artifacts as an ordinary tool**;
-17. treat SHI-S2 as an implementation wound to be measured before repair — **reconciled in `execution-sandbox-isolation.md`, `architecture-test-contract-assessment.md`, `DEFERRED.md`, and the exploit/hardening plan**.
+17. keep Preserve free of hidden/domain-specific post-processing — **reconciled in `storage-and-execution-view-semantics.md` and `technical-spec.md`; derived analysis is explicit workflow computation**;
+18. reserve graduated network authority as a structured future effect extent rather than treating today's Boolean `network` capability as final semantics — **reconciled in `effect-authority-semantics.md`, `technical-spec.md`, and `DEFERRED.md`; exact syntax/mechanism remain open**;
+19. treat SHI-S2 as an implementation wound to be measured before repair — **reconciled in `execution-sandbox-isolation.md`, `architecture-test-contract-assessment.md`, `DEFERRED.md`, and the exploit/hardening plan**.
 
 ---
 
