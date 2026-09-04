@@ -288,10 +288,10 @@ fn vacated(
     }
     Err(match ops.rename(held, private, contested) {
         Ok(()) => io::Error::other(
-            "the entry at the contested name was replaced between observing it and taking it              aside, so what moved was not what was observed and it was put back",
+            "the entry at the contested name was replaced between observing it and taking it aside, so what moved was not what was observed and it was put back",
         ),
         Err(refused) => io::Error::other(format!(
-            "the entry at the contested name was replaced between observing it and taking it              aside, and the replacement could not be put back, so it is retained at {}: {refused}",
+            "the entry at the contested name was replaced between observing it and taking it aside, and the replacement could not be put back, so it is retained at {}: {refused}",
             private.to_string_lossy()
         )),
     })

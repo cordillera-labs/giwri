@@ -1751,13 +1751,6 @@ fn run_observed(
     Ok((rendered_payload, sound))
 }
 
-/// The effective entry selection a completed traversal ran with, in
-/// canonical name order: the deduplicated selected set when one was given,
-/// and otherwise the declared set — which a traversal that has already
-/// succeeded without a selection guarantees is the sole, auto-selected
-/// entry, by `giwri-exec`'s own selection rule. The terminal payload
-/// reports this rather than echoing the raw `--entry` argv, so an implicit
-/// selection and a repeated flag both read as what actually executed.
 /// Whether this invocation can put an ordinary command in front of the engine,
 /// and therefore needs a sandbox to run it in.
 ///
@@ -1788,6 +1781,13 @@ fn launches_a_payload(
         .any(|(name, summon)| summon.boundary.is_none() && reachable.contains(name))
 }
 
+/// The effective entry selection a completed traversal ran with, in
+/// canonical name order: the deduplicated selected set when one was given,
+/// and otherwise the declared set — which a traversal that has already
+/// succeeded without a selection guarantees is the sole, auto-selected
+/// entry, by `giwri-exec`'s own selection rule. The terminal payload
+/// reports this rather than echoing the raw `--entry` argv, so an implicit
+/// selection and a repeated flag both read as what actually executed.
 fn effective_entries(
     graph: &ValidatedRitual,
     selected: &std::collections::BTreeSet<Name>,

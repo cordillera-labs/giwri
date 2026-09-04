@@ -587,7 +587,7 @@ A user may later Publish `RW` again if the forced choice was wrong. The `Publish
 
 Force's deletion authority is `--base` and nothing else (§14). Without one, force replaces conflicting managed paths and deletes **nothing**: there is no recorded statement that any path was managed and is now gone, so inferring a deletion would be inventing one. With one, the managed transition set is the base's paths together with the target's.
 
-Future merge/force Publish remains engine-side and therefore does not itself reopen Waking filesystem authority or Waking supplementary-group/credential provenance.
+Merge/force Publish remains engine-side and therefore does not itself reopen Waking filesystem authority or Waking supplementary-group/credential provenance.
 
 ---
 

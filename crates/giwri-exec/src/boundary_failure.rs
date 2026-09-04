@@ -366,7 +366,7 @@ impl fmt::Display for BoundaryPairError {
                 "a boundary failure detail cannot be identified by a {found} record identity"
             ),
             Self::NonBoundaryProvenance => f.write_str(
-                "a boundary failure detail's authority must state the boundary crossing it came                  from, and this one states another cause entirely",
+                "a boundary failure detail's authority must state the boundary crossing it came from, and this one states another cause entirely",
             ),
             Self::DivergentProvenance {
                 detail,

@@ -1246,6 +1246,23 @@ impl Apply<'_> {
         // displaced, because after the rename there is nothing left to read.
         // §2.4's read half; the reapply half is the mode the staged node is
         // built with, below.
+        //
+        // This pair is what makes the swap an edit. Preservation-first
+        // replacement stages a new node and renames it over the destination
+        // even when the operator is merely updating an existing file's
+        // contents, so without read-and-reapply every update would silently
+        // drop access state the host declared and GIWRI has no flag for.
+        //
+        // `access_bits` masks ACCESS_BITS (0o7777), so setuid/setgid/sticky
+        // ride along, and deliberately. Stripping them on substitution has
+        // been proposed in review and is wrong twice over: it would disarm a
+        // setuid binary on every content update, and it would single out the
+        // one case where the new bytes are the operator's own published
+        // content. Nothing GAINS such a bit here — `found` that is not a file
+        // takes `fresh_mode` below, which never sets them. What the reapply
+        // cannot carry is ownership: the replacement belongs to the publishing
+        // process, so a preserved setuid bit elevates to the publisher, not to
+        // the former owner. §2.4 records that asymmetry.
         let host = match found {
             Some(PlannedNode::File { .. }) => Some(
                 self.open(&directory)?
@@ -1463,11 +1480,11 @@ impl Apply<'_> {
 
         // Proved first, all of it, before anything is removed. Ownership is a
         // question about the state this attempt left behind, and the answer has
-        // to be taken from that state rather than from one settlement's own
-        // removals have already begun changing: emptying a displaced directory
-        // of the staging inside it moves that directory's own change time, and
-        // a proof taken afterwards would read this attempt's tidying as a
-        // stranger's tampering.
+        // to be taken from that state rather than from a filesystem this
+        // settlement's own removals have already begun changing: emptying a
+        // displaced directory of the staging inside it moves that directory's
+        // own change time, and a proof taken afterwards would read this
+        // attempt's tidying as a stranger's tampering.
         let mut proved: Vec<Proved> = Vec::new();
         for step in std::mem::take(&mut self.done).into_iter().rev() {
             if let Step::Displaced {
