@@ -40,7 +40,8 @@ use giwri_definition::{
 };
 use std::cell::RefCell;
 use std::fmt;
-use std::path::PathBuf;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 
 /// One named member of a canonical record body.
 pub(crate) fn member(name: &str, value: CanonicalJson) -> (String, CanonicalJson) {
@@ -442,6 +443,16 @@ pub(crate) fn parsed(bytes: &[u8]) -> Result<CanonicalJson, RecordDecodeError> {
     Ok(CanonicalJson::parse(bytes)?)
 }
 
+/// The one character a recorded path spelling gives up to escaping.
+///
+/// Chosen because it is vanishingly rare in real path names and because the
+/// escape it introduces is the one every reader already knows how to read.
+const ESCAPE: char = '%';
+
+/// The digits an escaped byte is spelled with, upper-case so that one byte has
+/// one spelling rather than two.
+const HEX: [u8; 16] = *b"0123456789ABCDEF";
+
 /// A list of filesystem paths, as a canonical array of strings.
 ///
 /// More than one family states paths it touched — what a Publish attempt
@@ -449,12 +460,92 @@ pub(crate) fn parsed(bytes: &[u8]) -> Result<CanonicalJson, RecordDecodeError> {
 /// they must spell them identically: two encodings of one list would be two
 /// answers to "which paths", differing on the first non-UTF-8 name either of
 /// them met.
+///
+/// # Why the bytes and not the display form
+///
+/// A Unix path is a byte string, and the paths these families carry are read
+/// out of live destination state rather than authored: a displaced name, a
+/// residue name, a collision name. Nothing narrows them to valid UTF-8, so a
+/// display form — which replaces every invalid sequence with U+FFFD — is not a
+/// representation of the path but a picture of one. Two different names collapse
+/// onto one picture, and no reader can get either name back. These records exist
+/// to be durable evidence of exactly which external paths a crossing touched, so
+/// what they state has to be reversible.
+///
+/// # One spelling per path
+///
+/// The canonical-JSON law is that one value has one encoding, so it is not
+/// enough for the spelling to be reversible; it must also be the *only* valid
+/// spelling of that path. The rule is therefore total and byte-exact: a byte
+/// that is part of a valid UTF-8 sequence is written as itself, except
+/// [`ESCAPE`], which is always written as its own escape; every other byte is
+/// written as [`ESCAPE`] followed by two upper-case hexadecimal digits. An
+/// ordinary path is therefore still recorded as itself and stays readable, and a
+/// name with raw bytes in it is recorded exactly and gets them back.
+///
+/// [`path_array`] closes the law from the other side: it re-spells whatever it
+/// decoded and refuses a body whose text is not the spelling this function would
+/// have produced, so `%41` is not a second way of writing `A`.
 pub(crate) fn paths(paths: &[PathBuf]) -> CanonicalJson {
-    CanonicalJson::array(
-        paths
-            .iter()
-            .map(|path| CanonicalJson::string(path.to_string_lossy())),
-    )
+    CanonicalJson::array(paths.iter().map(|path| path_value(path)))
+}
+
+/// One filesystem path, as the single canonical string [`paths`] would spell it
+/// inside its array.
+///
+/// A record member naming *one* path — a collision's path, a refusal's path, a
+/// destination's root — is the same question as a member naming several, asked
+/// once. Spelling it here rather than beside each family is what keeps the
+/// answer one answer: a second `to_string_lossy` beside a single-path member
+/// would be a second, lossy encoding of the very same durable evidence, and it
+/// would disagree with the array form on the first non-UTF-8 name either met.
+pub(crate) fn path_value(path: &Path) -> CanonicalJson {
+    CanonicalJson::string(spell(path))
+}
+
+/// One path's canonical recorded spelling.
+fn spell(path: &Path) -> String {
+    let mut spelled = String::new();
+    for chunk in path.as_os_str().as_bytes().utf8_chunks() {
+        for character in chunk.valid().chars() {
+            if character == ESCAPE {
+                spelled.push_str("%25");
+            } else {
+                spelled.push(character);
+            }
+        }
+        for byte in chunk.invalid() {
+            spelled.push(ESCAPE);
+            spelled.push(char::from(HEX[usize::from(byte >> 4)]));
+            spelled.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    spelled
+}
+
+/// The path one canonical spelling names, or `None` when the text is not the
+/// canonical spelling of any path.
+fn spelled(text: &str) -> Option<PathBuf> {
+    let bytes = text.as_bytes();
+    let mut raw = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(byte) = bytes.get(index).copied() {
+        if byte == ESCAPE as u8 {
+            let digits = text.get(index + 1..index + 3)?;
+            raw.push(u8::from_str_radix(digits, 16).ok()?);
+            index += 3;
+        } else {
+            raw.push(byte);
+            index += 1;
+        }
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(raw));
+    // The one-spelling law, enforced rather than assumed: a lower-case escape,
+    // an escape of a byte that needed none, or a truncated one all decode to
+    // *some* path, and admitting them would make a recorded path's encoding a
+    // choice rather than a fact. The encoder is the authority on what that
+    // fact is, so it is asked.
+    (spell(&path) == text).then_some(path)
 }
 
 /// The list of filesystem paths one member states, inverting [`paths`].
@@ -466,15 +557,35 @@ pub(crate) fn path_array(
         .array(member)?
         .iter()
         .map(|entry| {
-            entry
-                .text()
-                .map(PathBuf::from)
-                .ok_or(RecordDecodeError::UnexpectedShape {
-                    member: member.to_owned(),
-                    expected: "an array of strings",
-                })
+            let text = entry.text().ok_or(RecordDecodeError::UnexpectedShape {
+                member: member.to_owned(),
+                expected: "an array of strings",
+            })?;
+            read_spelling(member, text)
         })
         .collect()
+}
+
+/// The single filesystem path one member states, inverting [`path_value`].
+///
+/// # Errors
+///
+/// Returns [`RecordDecodeError`] when the member is absent, is not a string, or
+/// is not the canonical spelling of any path.
+pub(crate) fn path_member(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<PathBuf, RecordDecodeError> {
+    read_spelling(member, reader.text(member)?)
+}
+
+/// The one place a recorded spelling becomes a path, however many of them the
+/// member carries.
+fn read_spelling(member: &'static str, text: &str) -> Result<PathBuf, RecordDecodeError> {
+    spelled(text).ok_or_else(|| RecordDecodeError::UnreadableValue {
+        member: member.to_owned(),
+        value: text.to_owned(),
+    })
 }
 
 /// A wall-clock observation as the timing model states it.
@@ -585,6 +696,86 @@ mod tests {
             Some(RecordDecodeError::UnsupportedSchema(1)),
             "a superseded layout is refused rather than migrated"
         );
+    }
+
+    /// A recorded path is the bytes the filesystem gave, not a picture of
+    /// them: the two names a display form would collapse onto one U+FFFD
+    /// spelling come back distinct and byte-exact.
+    #[test]
+    fn a_recorded_path_round_trips_the_raw_bytes_a_display_form_would_collapse() {
+        // Two distinct names differing only in an invalid byte. Both render as
+        // the same U+FFFD picture, which is exactly what makes a display form
+        // unusable as evidence.
+        let first = PathBuf::from(std::ffi::OsString::from_vec(b"out/\xffname".to_vec()));
+        let second = PathBuf::from(std::ffi::OsString::from_vec(b"out/\xfename".to_vec()));
+        assert_eq!(
+            first.to_string_lossy(),
+            second.to_string_lossy(),
+            "the display forms are the same picture of two different names"
+        );
+
+        // A plain name, one carrying the escape character itself, and a name
+        // that is valid UTF-8 but not ASCII: all three stay readable.
+        let ordinary = PathBuf::from("out/report.txt");
+        let escaped = PathBuf::from("out/100%/done");
+        let wide = PathBuf::from("out/reporté");
+        let written = vec![
+            first.clone(),
+            second.clone(),
+            ordinary.clone(),
+            escaped.clone(),
+            wide.clone(),
+        ];
+
+        let encoded = body(vec![member("established", paths(&written))]);
+        let rendered = String::from_utf8(encoded.clone()).expect("canonical bytes are UTF-8");
+        assert!(
+            rendered.contains(r#""out/%FFname","out/%FEname""#),
+            "each raw byte is one upper-case escape and the two names stay distinct: {rendered}"
+        );
+        assert!(
+            rendered.contains("out/report.txt") && rendered.contains(r"out/100%25/done"),
+            "an ordinary name is recorded as itself and only the escape is escaped: {rendered}"
+        );
+
+        let parsed_body = parsed(&encoded).expect("the frame writes canonical JSON");
+        let read = BodyReader::of_record(&parsed_body, |reader| path_array(reader, "established"))
+            .expect("the paths read back");
+        assert_eq!(read, written, "every name comes back exactly as it went in");
+    }
+
+    /// One path has exactly one recorded spelling. A body offering a second
+    /// spelling of a path is refused rather than accepted as a synonym, because
+    /// two encodings of one value are two answers to what the record states.
+    #[test]
+    fn a_non_canonical_path_spelling_is_refused_rather_than_read_as_a_synonym() {
+        for offered in [
+            r#""%41""#,    // an escape of a byte that needed none
+            r#""%ff""#,    // lower-case hexadecimal
+            r#""out/%""#,  // an escape with nothing behind it
+            r#""%C3%A9""#, // an escape of bytes that spell a character
+        ] {
+            let encoded = format!(r#"{{"established":[{offered}],"schema":1}}"#).into_bytes();
+            let parsed_body = parsed(&encoded).expect("the fixture is canonical JSON");
+            let refused =
+                BodyReader::of_record(&parsed_body, |reader| path_array(reader, "established"))
+                    .expect_err("a second spelling of a path is not a path");
+            assert!(
+                matches!(&refused, RecordDecodeError::UnreadableValue { member, .. }
+                    if member == "established"),
+                "{offered}: {refused:?}"
+            );
+        }
+
+        // A member that is not an array of strings at all is still the shape
+        // refusal it always was.
+        let encoded = br#"{"established":[7],"schema":1}"#.to_vec();
+        let parsed_body = parsed(&encoded).expect("the fixture is canonical JSON");
+        assert!(matches!(
+            BodyReader::of_record(&parsed_body, |reader| path_array(reader, "established"))
+                .expect_err("a number is not a path"),
+            RecordDecodeError::UnexpectedShape { .. }
+        ));
     }
 
     /// A recorded timestamp carries the clock's self-reported quality beside

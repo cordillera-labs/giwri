@@ -327,6 +327,51 @@ fn record_activations<'graph>(
     }
 }
 
+/// Every Summon an invocation from `selected` could visit, as a set of names.
+///
+/// This is the static reach of a selection: the resolved entries plus the
+/// transitive closure of the declared edges beneath them. It is deliberately an
+/// over-approximation of what [`traverse`] will actually attempt, because which
+/// successors a policy routes is not known until each Activation has reached a
+/// disposition — so the only honest answer available *before* the traversal is
+/// "every Summon this selection could put in front of the engine".
+///
+/// It exists for the one question a caller has to answer before traversing:
+/// what capabilities must be in place for this invocation. Answering it from
+/// every declared Summon instead makes an unrelated branch's requirements the
+/// selection's own — a Ritual holding both a boundary entry and an ordinary
+/// command entry would demand a payload sandbox to perform a Capture that never
+/// launches anything. The selection is resolved here by the traversal's own
+/// rule rather than a second copy of it, so "which entries did this invocation
+/// choose" has one answer everywhere.
+///
+/// An unresolvable selection reaches nothing: the traversal that follows is
+/// about to refuse it by name, and pre-flighting capabilities for an invocation
+/// that will not run would be arranging for a refusal.
+#[must_use]
+pub fn reachable_from<'graph>(
+    graph: &'graph ValidatedRitual,
+    selected: &BTreeSet<Name>,
+) -> BTreeSet<&'graph Name> {
+    let Ok(entries) = resolve_selection::<()>(graph, selected) else {
+        return BTreeSet::new();
+    };
+    let mut reached = entries;
+    loop {
+        let widened: BTreeSet<&Name> = graph
+            .edges()
+            .iter()
+            .filter(|edge| reached.contains(&edge.producer))
+            .map(|edge| &edge.consumer)
+            .filter(|consumer| !reached.contains(*consumer))
+            .collect();
+        if widened.is_empty() {
+            return reached;
+        }
+        reached.extend(widened);
+    }
+}
+
 /// The entries this invocation activates.
 fn resolve_selection<'graph, E>(
     graph: &'graph ValidatedRitual,
@@ -512,6 +557,53 @@ mod tests {
         "input = [{ from = \"build.out\", target = \"/app\", access = \"read\" }]\n\n",
         "[ritual.summon.report]\ncommand = [\"report\"]\nafter = [\"test\"]\n",
     );
+
+    /// What an invocation must have in place is decided by what it can reach,
+    /// and an unselected branch is not reachable.
+    ///
+    /// The reach is the selection plus the declared edges beneath it, taken
+    /// without regard to which successors a policy would route: what a
+    /// disposition will be is not known before the traversal, and the caller
+    /// asking this is asking *before* it.
+    #[test]
+    fn the_reach_of_a_selection_stops_at_the_branches_it_did_not_choose() {
+        let forked = concat!(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"forked\"\nentries = [\"observe\", \"build\"]\n\n",
+            "[ritual.summon.observe]\ncommand = [\"look\"]\n",
+            "slots.out = { path = \"/o\", kind = \"tree\" }\n\n",
+            "[ritual.summon.build]\ncommand = [\"make\"]\n",
+            "slots.out = { path = \"/b\", kind = \"tree\" }\n\n",
+            "[ritual.summon.package]\ncommand = [\"pack\"]\n",
+            "input = [{ from = \"build.out\", target = \"/b\", access = \"read\" }]\n",
+        );
+        let built = graph(forked);
+
+        assert_eq!(
+            reachable_from(&built, &BTreeSet::from([name("observe")])),
+            BTreeSet::from([&name("observe")]),
+            "a selection reaches its own entry and nothing the other branch declares"
+        );
+        assert_eq!(
+            reachable_from(&built, &BTreeSet::from([name("build")])),
+            BTreeSet::from([&name("build"), &name("package")]),
+            "and everything the declared edges put beneath it, however it resolves"
+        );
+
+        // A single-entry Ritual needs no selection, exactly as the traversal
+        // needs none, because the reach is resolved by the traversal's own rule.
+        assert_eq!(
+            reachable_from(&graph(CHAIN), &BTreeSet::new()),
+            BTreeSet::from([&name("build"), &name("test"), &name("report")])
+        );
+
+        // A selection this Ritual does not offer, and an absent selection where
+        // one is mandatory, both reach nothing: the traversal that follows is
+        // about to refuse the invocation by name, and arranging capabilities
+        // for it would be arranging for a refusal.
+        assert!(reachable_from(&built, &BTreeSet::from([name("absent")])).is_empty());
+        assert!(reachable_from(&built, &BTreeSet::new()).is_empty());
+    }
 
     #[test]
     fn a_chain_is_walked_in_dependency_order_one_activation_at_a_time() {

@@ -253,16 +253,19 @@ fn report_awaken(
     let render_json = json || events;
     let mut warnings = Vec::new();
     // For the execution surface `--project` is the project root, not a
-    // configuration file — and a root only reaches here after resolution by
-    // its `giwri.toml` marker, so that file is read unconditionally: one
-    // that will not load fails the invocation exactly as `capture` refuses
-    // it, before any execution begins. The authored-narrowing warnings are
-    // owned by admission inside [`crate::awaken_command::run`], which appends
-    // each one exactly once; seeding them here as well would report them
-    // twice.
-    if let Err(error) = load_project(&project_root.join("giwri.toml")) {
-        return report_error(&error, render_json, warnings, out, err);
-    }
+    // configuration file — and a root only reaches here after resolution by its
+    // `giwri.toml` marker, so that file is read unconditionally, and one that
+    // will not load fails the invocation exactly as `capture` refuses it,
+    // before any execution begins.
+    //
+    // That read is not repeated here. [`crate::awaken_command::run`] takes it
+    // as its first act, keeps the parsed configuration, and hands it to
+    // admission, so the invocation runs on one reading of one file: a
+    // pre-flight here would be a second read of a file that can change between
+    // the two, and would leave admission free to run under an authority nobody
+    // checked. It also owns the authored-narrowing warnings, seeded from that
+    // same reading before anything can fail, so each is reported exactly once
+    // and none is lost to a failure earlier than admission.
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let result = crate::awaken_command::run(
         project_root,

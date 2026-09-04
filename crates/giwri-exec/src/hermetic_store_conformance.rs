@@ -297,7 +297,8 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
         asked,
         vec![
             format!(
-                "nix build --out-link {} --print-out-paths --no-write-lock-file -- {INSTALLABLE}",
+                "nix build --out-link {} --print-out-paths --no-write-lock-file --option sandbox true \
+                 -- {INSTALLABLE}",
                 held_root.display()
             ),
             format!("nix-store --query --requisites {}", output.display()),
@@ -314,13 +315,30 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
         "--update-input",
         "--refresh",
         "--substituters",
-        "--option",
     ] {
         assert!(
             !asked.iter().any(|line| line.contains(refused)),
             "{refused} reached a Nix invocation"
         );
     }
+    // `--option` is a general settings channel: it spells a credential
+    // channel, a substituter, or a store location as readily as it spells the
+    // build isolation this engine forces. So the surface admits exactly one
+    // use of it, and this says which — a second override anywhere fails here.
+    assert_eq!(
+        asked
+            .iter()
+            .map(|line| line.matches("--option").count())
+            .sum::<usize>(),
+        1,
+        "the frozen surface states exactly one option override"
+    );
+    assert!(
+        asked
+            .iter()
+            .any(|line| line.contains("--option sandbox true")),
+        "and it is the build isolation the account configuration must not decide"
+    );
 }
 
 /// Every way a provider operation can fail records a failed result and

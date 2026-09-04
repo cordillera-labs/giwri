@@ -710,7 +710,8 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     let refused = format!("{failure:?}");
     assert!(
         refused.contains("nix build --out-link ")
-            && refused.contains(" --print-out-paths --no-write-lock-file -- ")
+            && refused
+                .contains(" --print-out-paths --no-write-lock-file --option sandbox true -- ")
             && refused.contains(INSTALLABLE)
             && refused.contains("exited 1"),
         "a refusal states the invocation GIWRI built and the status it read: {refused}"
@@ -841,14 +842,29 @@ const NEEDLES: [&str; 7] = [
 /// Every entry below happens to sit directly beneath `src/`, so every path is
 /// a bare file name today and the distinction costs nothing until it matters.
 ///
-/// Every entry names a *conformance* statement rather than an adapter usage:
-/// a needle written in order to prove it never reaches Nix, or a host
+/// Every entry but one names a *conformance* statement rather than an adapter
+/// usage: a needle written in order to prove it never reaches Nix, or a host
 /// configuration a specimen writes so that a real child has something to read.
+/// The exception is the resolution module's single forced setting, and it is
+/// an exception the scan cannot express: this is a substring scan, so it
+/// cannot tell an override that weakens the boundary from the one that holds
+/// it open. What can tell them apart is the command surface itself, and
+/// `hermetic_store_conformance`'s frozen-surface specimen does: it asserts
+/// that exactly one `--option` reaches any invocation and that it is the
+/// isolation setting, so a second override — a credential channel, a
+/// substituter, anything — fails there rather than passing unnoticed here.
 /// No entry may exist without the reason beside it, and
 /// [`every_exemption_still_names_something_real`] fails an entry that has
 /// stopped matching, so a stale exemption cannot quietly widen the scan's
 /// blind spot.
-const EXEMPTED: [(&str, &str, &str); 3] = [
+const EXEMPTED: [(&str, &str, &str); 4] = [
+    (
+        "hermetic_store_resolution.rs",
+        "\"--option\"",
+        "states the one setting GIWRI forces rather than inherits — the build isolation the \
+         account's own configuration must not be able to turn off; the frozen-surface specimen \
+         proves no second override joins it",
+    ),
     (
         "hermetic_store_conformance.rs",
         "\"--option\"",

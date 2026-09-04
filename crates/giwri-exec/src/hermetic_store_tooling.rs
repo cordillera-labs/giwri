@@ -57,7 +57,16 @@
 //!   build` run without `HOME` refuses there outright — the flake enablement
 //!   the frozen vector deliberately does not spell arrives through the
 //!   account's configuration, not through an option GIWRI passes. `HOME` is
-//!   also where the evaluation and fetch caches live.
+//!   also where the evaluation and fetch caches live. What passing it does
+//!   *not* extend to is the setting that decides whether a realization is
+//!   isolated at all: an account configuration this process does not own would
+//!   otherwise be able to turn the build boundary off while every record still
+//!   described an isolated realization. That one setting is stated on the
+//!   realization command line, which the provider applies after every
+//!   configuration file — `crate::hermetic_store_resolution`'s
+//!   `BUILD_ISOLATION_SETTING` carries the argument and its cost. The rest of
+//!   what the account file says is still trusted, deliberately, and this list
+//!   is the statement of that trust rather than an oversight in it.
 //! - **`NIX_SSL_CERT_FILE`**, because it names the certificate bundle
 //!   substitution's transport trusts. The measured host resolves a bundle
 //!   without it, but an installation whose only bundle is the one Nix itself

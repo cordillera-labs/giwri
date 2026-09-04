@@ -18,13 +18,20 @@
 //!
 //! # Absence is never a failure
 //!
-//! There are three ordinary ways for provenance to be absent, and none of them
+//! There are four ordinary ways for provenance to be absent, and none of them
 //! is an error: the project is not Git-backed, the `git` program is not
-//! installed, or the repository is present but cannot answer (a fresh
-//! repository with nothing recorded yet still answers about its ref, so that
-//! case is partial rather than absent). GIWRI must work with no Git anywhere,
-//! so [`observe_git`] returns [`Option`] rather than [`Result`]: there is no
-//! provenance failure to report, only provenance that does not exist.
+//! installed, the repository is present but cannot answer (a fresh repository
+//! with nothing recorded yet still answers about its ref, so that case is
+//! partial rather than absent), or the installed `git` is too old to be asked
+//! safely — see [`sanitized_configuration`]. GIWRI must work with no Git
+//! anywhere, so [`observe_git`] returns [`Option`] rather than [`Result`]:
+//! there is no provenance failure to report, only provenance that does not
+//! exist.
+//!
+//! That last one is a deliberate refusal rather than a degradation. Asking an
+//! old program anyway would mean taking the observation with the repository's
+//! own attributes — and therefore its own filter programs — in force, and an
+//! annotation is never worth executing a program the observed project chose.
 //!
 //! # Why the program rather than the metadata
 //!
@@ -37,7 +44,9 @@
 //! wholly absent rather than a mixture of Git's answer and GIWRI's guess.
 //!
 //! Nothing here mutates the repository. Capture observes the mutable root and
-//! does not write to it, and that includes not writing to Git.
+//! does not write to it, and that includes not writing to Git: the one question
+//! that would otherwise refresh and rewrite the index is asked with optional
+//! locks disabled, so the refresh informs the answer and is then discarded.
 
 use crate::record_encoding::{BodyReader, RecordDecodeError};
 use giwri_definition::CanonicalJson;
@@ -47,29 +56,69 @@ use std::process::{Command, Stdio};
 /// The program that answers for a Git-backed project.
 const GIT: &str = "git";
 
+/// The first Git release that honours a configured attribute source.
+///
+/// `attr.tree` arrived in Git 2.40. Below it the setting is an unknown key that
+/// Git silently ignores — which is exactly the failure mode that must not be
+/// silent here, because ignoring it means the repository's own attributes, and
+/// therefore its own filter programs, are back in force. An older program is
+/// therefore treated as one that cannot answer this question safely, and
+/// provenance is simply absent.
+const ATTRIBUTE_SOURCE_SINCE: (u32, u32) = (2, 40);
+
 /// Configuration this build overrides on every Git question it asks.
 ///
 /// A Capture observes a project directory that GIWRI does not own, and a Git
-/// repository carries its own configuration inside the very directory being
-/// observed. `core.fsmonitor` names a *program* Git spawns before it answers an
-/// ordinary read question, so a repository handed to GIWRI could otherwise
-/// choose what runs merely by being Captured. The setting is forced off for the
-/// duration of each question rather than read and refused, because a Capture of
+/// repository carries its own configuration — and its own attributes — inside
+/// the very directory being observed. Several of those settings name *programs*
+/// Git will spawn, so a repository handed to GIWRI could otherwise choose what
+/// this process runs merely by being Captured. Each is forced off for the
+/// duration of a question rather than read and refused, because a Capture of
 /// such a project is still an ordinary Capture: the observation is taken
-/// without the repository's program, not abandoned because of it.
+/// without the repository's programs, not abandoned because of it.
 ///
-/// `core.pager` is forced to a program that cannot be a pager's worth of
-/// trouble for the same reason. Git already declines to page when its output is
-/// a pipe, as it always is here, so this closes a door that is currently shut
-/// rather than one standing open.
+/// `core.fsmonitor` names a program Git spawns before it answers an ordinary
+/// read question. `core.pager` is forced to something that cannot be a pager's
+/// worth of trouble; Git already declines to page when its output is a pipe, as
+/// it always is here, so that one closes a door already shut.
 ///
-/// What this does *not* close: `git status` may run a `filter.<driver>.clean`
-/// program for a path whose gitattributes ask for one, and no single setting
-/// turns filters off. That residue is bounded by the same trust the surrounding
-/// Capture already extends to the directory's contents, and closing it would
-/// mean answering the dirty-state question without Git — the reimplementation
-/// this module exists to avoid.
-const SANITIZED_CONFIGURATION: [&str; 2] = ["core.fsmonitor=false", "core.pager=cat"];
+/// # The filters, and why the attributes rather than the drivers
+///
+/// `git status` refreshes the index, and refreshing it re-hashes every worktree
+/// file whose stat data moved — *through the clean filter that path's
+/// attributes select*. A repository that carries a `.gitattributes` naming a
+/// filter driver, and defines that driver in its own `.git/config` or
+/// `.git/info/attributes`, therefore chooses a program this process executes.
+/// That is arbitrary code execution at the Capture trust boundary, and it is
+/// closed here.
+///
+/// It is closed at the *attributes*, not at the drivers. Neutralizing drivers
+/// would mean enumerating whatever `filter.*` the repository happens to define
+/// and overriding each one — a second Git question whose answer the repository
+/// also writes, a window between reading that answer and using it, and no
+/// harmless override at all for a long-running `filter.<driver>.process`.
+/// Pointing the attribute source at an empty tree instead means *no path
+/// acquires a filter attribute in the first place*, so no driver is selected,
+/// whatever the repository defines and wherever it defines it. One setting,
+/// no enumeration, no window.
+///
+/// The empty tree has to be the repository's own: its name depends on the
+/// repository's object format, and an attribute source that does not resolve
+/// falls back to the working tree — open, not closed. [`empty_tree`] asks the
+/// repository for it, and provenance is refused outright when it cannot answer.
+///
+/// What this costs: a path whose content Git would have cleaned before
+/// comparing it — an LFS pointer, most visibly — is compared as it stands on
+/// disk, so the dirty summary can count it as changed. That is a count in an
+/// annotation, and the annotation is explicitly not identity; a program of the
+/// repository's choosing running inside a Capture is not a tradeoff at all.
+fn sanitized_configuration(empty_tree: &str) -> [String; 3] {
+    [
+        "core.fsmonitor=false".to_owned(),
+        "core.pager=cat".to_owned(),
+        format!("attr.tree={empty_tree}"),
+    ]
+}
 
 /// Where the repository's HEAD is, as a closed vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,39 +304,109 @@ fn observe_using(program: &str, root: &Path) -> Option<GitProvenance> {
     if !root.join(".git").exists() {
         return None;
     }
+    // Established before any question that could run a repository-chosen
+    // program: without both of these there is no way to ask Git anything
+    // without the observed repository deciding what executes, and provenance
+    // that cannot be taken safely is provenance that does not exist.
+    if !honours_an_attribute_source(program) {
+        return None;
+    }
+    let sanitized = sanitized_configuration(&empty_tree(program, root)?);
     // The status question is asked first because it is also the one that
     // establishes there is a repository here at all: a directory merely *named*
     // `.git`, a foreign one, or a missing program all fail it, so provenance is
     // refused whole rather than half way through the answers.
+    //
+    // `--no-optional-locks` keeps the refresh it performs from being written
+    // back: this module observes the repository and does not write to it, and
+    // an index rewritten under a project GIWRI does not own would be exactly
+    // the mutation the Capture contract forbids.
     let status = ask(
         program,
+        &sanitized,
         root,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+        ],
     )?;
-    let head = match ask(program, root, &["symbolic-ref", "--quiet", "HEAD"]) {
+    let head = match ask(
+        program,
+        &sanitized,
+        root,
+        &["symbolic-ref", "--quiet", "HEAD"],
+    ) {
         Some(name) => HeadState::Ref(name),
         None => HeadState::Detached,
     };
     Some(GitProvenance {
-        revision: ask(program, root, &["rev-parse", "HEAD"]),
+        revision: ask(program, &sanitized, root, &["rev-parse", "HEAD"]),
         head,
         dirty: summarize(&status),
     })
 }
 
+/// Whether `program` is a Git new enough to honour a configured attribute
+/// source.
+///
+/// Asked of the program rather than assumed, and asked before the repository is
+/// touched: `--version` reads no repository configuration, so this one question
+/// is safe to put first. An answer that cannot be parsed is treated exactly as
+/// one that is too old — this decides whether a protection is in force, and
+/// "probably" is not an answer that closes anything.
+fn honours_an_attribute_source(program: &str) -> bool {
+    let Some(reported) = ask(program, &[], Path::new("."), &["--version"]) else {
+        return false;
+    };
+    let Some(version) = reported.split_whitespace().nth(2) else {
+        return false;
+    };
+    let mut parts = version.split('.');
+    let parsed = |part: Option<&str>| part.and_then(|value| value.parse::<u32>().ok());
+    match (parsed(parts.next()), parsed(parts.next())) {
+        (Some(major), Some(minor)) => (major, minor) >= ATTRIBUTE_SOURCE_SINCE,
+        _ => false,
+    }
+}
+
+/// The name of `root`'s own empty tree.
+///
+/// Asked of the repository because the name depends on its object format, and
+/// hashing nothing is a pure computation: no path is named, so no attribute
+/// applies and no filter can be selected by it. `None` when the repository
+/// will not answer, which refuses the provenance rather than proceeding with an
+/// attribute source that would not resolve.
+fn empty_tree(program: &str, root: &Path) -> Option<String> {
+    ask(
+        program,
+        &[
+            "core.fsmonitor=false".to_owned(),
+            "core.pager=cat".to_owned(),
+        ],
+        root,
+        &["hash-object", "-t", "tree", "/dev/null"],
+    )
+    .filter(|name| !name.is_empty())
+}
+
 /// Runs one Git question against `root`, or `None` when the program is absent,
 /// could not run, or answered with a failure.
 ///
-/// Every question is asked with [`SANITIZED_CONFIGURATION`] forced on, so the
-/// repository being observed cannot decide what this process runs.
+/// Every question is asked with `sanitized` forced on, so the repository being
+/// observed cannot decide what this process runs. The settings are given as
+/// `-c` arguments, which Git applies after the repository's own configuration,
+/// so what is forced here is what stands however the repository spells it.
 ///
 /// The answer is read leniently: Git renders paths in the encoding the
 /// filesystem gave it, and a summary that could not be counted because one
 /// entry's name was not UTF-8 would be worse annotation than one that counts it
 /// under a replacement character. Nothing here becomes an identity.
-fn ask(program: &str, root: &Path, arguments: &[&str]) -> Option<String> {
+fn ask(program: &str, sanitized: &[String], root: &Path, arguments: &[&str]) -> Option<String> {
     let mut command = Command::new(program);
-    for setting in SANITIZED_CONFIGURATION {
+    for setting in sanitized {
         command.arg("-c").arg(setting);
     }
     let output = command
@@ -510,6 +629,108 @@ mod tests {
             None,
             "an absent program is an absent observation, not a failure"
         );
+    }
+
+    /// A repository cannot choose what runs inside a Capture.
+    ///
+    /// The attack is entirely ordinary Git: a `.gitattributes` selects a filter
+    /// driver for a tracked path, the driver's `clean` program is defined in the
+    /// repository's own configuration, and any command that refreshes the index
+    /// runs it. Nothing about it requires the operator's cooperation — cloning a
+    /// repository and Capturing the project is enough — so the observation has
+    /// to be taken with no path able to acquire a filter attribute at all.
+    ///
+    /// The sentinel is the whole assertion: if the driver ran, the file it
+    /// writes is there.
+    #[test]
+    fn a_repository_configured_filter_never_runs_during_an_observation() {
+        for attributes in [".gitattributes", ".git/info/attributes"] {
+            let root = repository();
+            let evidence = TempDir::new().expect("a directory for the sentinel");
+            let sentinel = evidence.path().join("filter-ran");
+
+            let rule = root.path().join(attributes);
+            fs::create_dir_all(rule.parent().expect("a parent")).expect("the attributes directory");
+            fs::write(&rule, b"* filter=chosen\n").expect("the attributes rule");
+            if attributes == ".gitattributes" {
+                run(root.path(), &["add", ".gitattributes"]);
+                run(
+                    root.path(),
+                    &[
+                        &record_subcommand(),
+                        "--quiet",
+                        "--no-verify",
+                        "-m",
+                        "attributes",
+                    ],
+                );
+            }
+            run(
+                root.path(),
+                &[
+                    "config",
+                    "filter.chosen.clean",
+                    &format!("sh -c 'touch {}; cat'", sentinel.display()),
+                ],
+            );
+            run(root.path(), &["config", "filter.chosen.required", "false"]);
+
+            // The tracked file's stat data has to have moved, or Git has no
+            // reason to re-hash it and the filter would not run even unguarded.
+            fs::write(root.path().join("README.md"), b"readme, edited\n")
+                .expect("the fixture moves");
+
+            let observed = observe_git(root.path()).expect("the repository still answers");
+            assert!(
+                !observed.dirty().is_clean(),
+                "{attributes}: the observation is a real one, not an empty answer"
+            );
+            assert!(
+                !sentinel.exists(),
+                "{attributes}: a program the observed repository chose was executed"
+            );
+        }
+    }
+
+    /// A Git that cannot be told where attributes come from cannot be asked
+    /// anything safely, so it answers nothing.
+    ///
+    /// The setting that closes the filter door is ignored — not rejected — by a
+    /// Git older than the release that introduced it, so trusting the version
+    /// report is the only thing standing between an old program and an
+    /// unguarded observation. An unreadable report is treated as an old one:
+    /// this decides whether a protection is in force, and there is no safe way
+    /// to guess.
+    #[test]
+    fn a_git_that_cannot_be_told_where_attributes_come_from_answers_nothing() {
+        let real = repository();
+        let bin = TempDir::new().expect("a directory for the stand-in");
+
+        for (name, reported) in [
+            ("older", "git version 2.39.5\n"),
+            ("unnumbered", "git version next\n"),
+            ("terse", "git\n"),
+        ] {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let program = bin.path().join(name);
+            fs::write(
+                &program,
+                format!("#!/bin/sh\nprintf '%s' '{reported}'\nexit 0\n"),
+            )
+            .expect("the stand-in is written");
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+                .expect("the stand-in runs");
+
+            assert_eq!(
+                observe_using(program.to_str().expect("a UTF-8 fixture path"), real.path()),
+                None,
+                "{name}: an observation that cannot be taken safely is not taken"
+            );
+        }
+
+        // And the real program, which does honour it, still answers.
+        assert!(observe_using(GIT, real.path()).is_some());
     }
 
     /// A repository is observed, and what is observed stays annotation: the

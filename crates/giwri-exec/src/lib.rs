@@ -306,17 +306,23 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
-/// Public boundary vocabulary; descriptor capabilities are crate-private so
-/// every filesystem mutation retains the anchored-walk invariant.
+// Only what this crate's own public contract carries: `NodeState` is the
+// vocabulary a recorded collision and a destination pre-state are stated in,
+// and `ReservedNamePolicy` is an argument of `preserve_subtree`. The rest of
+// the descriptor walk — the held anchor, its inspection result, and the two
+// creation outcomes — is mechanism no signature exposes, so it stays inside
+// the crate where it can be reshaped without breaking anybody.
 pub use anchored_walk::{NodeState, ReservedNamePolicy};
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
 pub use boundary_failure::{
-    BoundaryCrossing, BoundaryFailure, BoundaryFailureError, record_boundary_terminal,
+    BoundaryCrossing, BoundaryFailure, BoundaryFailureError, BoundaryPairError,
+    record_boundary_terminal,
 };
 pub use capture::{
-    CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture, capture_within,
+    CaptureFailure, CaptureOutcome, CaptureRecord, ProjectAnchor, SourceRootEvidence, capture,
+    capture_at, capture_within,
 };
 pub use capture_walk::{
     Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_anchored,
@@ -389,7 +395,9 @@ pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
     relation_keyword,
 };
-pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use scheduler::{
+    ActivationDecider, Traversal, TraversalError, Visit, reachable_from, traverse,
+};
 pub use secret_placement::{
     EphemeralSecretDirectory, PlacementBoundary, PlacementError, PlacementRefusal,
     SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE, sandbox_facility_placement,
