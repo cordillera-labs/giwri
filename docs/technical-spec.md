@@ -40,7 +40,7 @@ It should **not** contain the analytical meaning later derived from those facts.
 
 The kernel records facts. Higher layers interpret them.
 
-That means the kernel may record detailed immutable or append-only evidence such as:
+That means the kernel may record detailed immutable typed evidence such as:
 
 - exact workflow-definition revision and canonical elaborated graph identity;
 - normalized effective non-secret configuration and execution/treatment configuration;
@@ -82,6 +82,25 @@ A later system may use historical evidence to propose a new Ritual revision, ret
 This separation is the primary defense against integration coupling as GIWRI grows into richer graph measurement, longitudinal analysis, fault campaigns, workflow-definition lineage, and simulation tooling.
 
 Detailed evidence does not mean indiscriminate environment capture. Secrets and credentials must be referenced, redacted, or omitted rather than immortalized in provenance, and incidental host state should only be recorded where it is declared, observable, and useful to execution explanation or later analysis.
+
+## Causal fact history and replica convergence
+
+GIWRI's durable authority is an **immutable causal fact graph**, not one mutable current-state database and not one globally ordered event log.
+
+The cross-cutting distributed-history laws are:
+
+- **explicit happens-before:** causal order is the transitive closure of recorded ancestry, dataflow, continuation, observed-frontier, and other domain-owned causal relationships;
+- **no order-by-recency shortcut:** wall-clock timestamps, UUIDv7 order, scheduler sequence, database insertion order, and merge direction do not create causal order;
+- **identity-compatible convergence:** copied observations preserve identity and compatible histories converge by identity-preserving union; the fact-layer join is commutative, associative, and idempotent;
+- **concurrency survives:** causally incomparable legitimate observations remain concurrent rather than collapsing through last-writer-wins;
+- **integrity failure is not concurrency:** one observation identity naming two different canonical bodies fails closed;
+- **facts are monotone; projections may not be:** more converged history may change a derived answer from resolved to diverged/ambiguous without retracting any prior fact;
+- **non-monotone choices are explicit authority:** Promotion, reconciliation, Vigil decisions, and similar selection operations add new facts rather than rewriting the evidence they resolve;
+- **views are rebuildable:** runnable frontiers, lineage state, `--why`, indexes, materializations, and EAGE analyses are projections over authoritative history.
+
+This gives GIWRI CRDT-like convergence at the compatible immutable-fact substrate without claiming that the whole engine is one CRDT or that every projection is monotone. CALM-style monotonicity is a useful design test, not yet a formal theorem claim for the implementation.
+
+The normative synthesis and its algebraic/model-checking obligations live in [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md).
 
 ## Workflow authoring is history-aware; execution is revision-pinned
 
@@ -655,7 +674,7 @@ A future **Manual Gate** durably suspends workflow progress until structured hum
 
 The **Bell Tower** is a separate future attention system:
 
-- event log: what happened;
+- causal history/event view: what happened;
 - Bell Tower: what deserves attention;
 - request value + Vigil: what human judgment or material input is requested; any later authority comes from that continuation's declared execution contract.
 

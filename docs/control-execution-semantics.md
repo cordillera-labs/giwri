@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -27,6 +27,8 @@ Where practical, a graph instance and its activation/attempt history should reta
 - control-edge traversal and reason.
 
 > **Preserve observations; recompute interpretations.**
+
+The authoritative execution facts recorded here participate in GIWRI's causal partial order. Their causal relationships come from explicit dataflow, continuation, expansion, attempt/result, and control provenance—not timestamp, UUID, scheduler, insertion, or merge order. Compatible replicas converge those facts by identity-preserving union as specified in `causal-history-and-convergence-semantics.md`.
 
 Detailed provenance must not become indiscriminate environment capture. Secrets and credentials remain outside retained plaintext snapshots.
 
