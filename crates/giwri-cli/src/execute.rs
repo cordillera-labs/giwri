@@ -241,7 +241,7 @@ enum DocumentCommand<'a> {
 )]
 fn report_awaken(
     json: bool,
-    project_root: &Path,
+    anchored: &giwri_exec::ProjectAnchor,
     path: &Path,
     entry: &[String],
     events: bool,
@@ -267,8 +267,8 @@ fn report_awaken(
     // same reading before anything can fail, so each is reported exactly once
     // and none is lost to a failure earlier than admission.
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
-    let result = crate::awaken_command::run(
-        project_root,
+    let result = crate::awaken_command::run_anchored(
+        anchored,
         path,
         entry,
         unsandboxed,
@@ -318,8 +318,11 @@ fn dispatch_init(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCod
 
 /// Preserves the mutable project root and reports it.
 fn dispatch_capture(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    match crate::project_resolution::resolve_project(cli.project.as_deref()) {
-        Ok(root) => report_capture(cli.json, &root, out, err),
+    // The project is resolved *and held* once, here, and the anchor is what
+    // every stage below receives. See
+    // [`crate::project_resolution::resolve_anchored_project`].
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_capture(cli.json, &anchored, out, err),
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
     }
 }
@@ -392,9 +395,9 @@ fn dispatch_reclaim(
     err: &mut dyn Write,
 ) -> ExitCode {
     let (asked, idle_days) = form.asked();
-    match crate::project_resolution::resolve_project(cli.project.as_deref()) {
-        Ok(root) => report_rendered(
-            crate::reclaim_command::run(cli.json, &root, asked, idle_days),
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_rendered(
+            crate::reclaim_command::run_anchored(cli.json, &anchored, asked, idle_days),
             cli.json,
             out,
             err,
@@ -442,12 +445,12 @@ fn render_awaken_result(
 /// envelope's as much as the success envelope's — under `--json`.
 fn report_capture(
     json: bool,
-    project_root: &Path,
+    anchored: &giwri_exec::ProjectAnchor,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
     let mut warnings = Vec::new();
-    let result = crate::capture_command::run(json, project_root, &mut warnings);
+    let result = crate::capture_command::run_anchored(json, anchored, &mut warnings);
     if !json {
         for warning in &warnings {
             let _ = writeln!(err, "{}", warning_line(warning));
@@ -469,13 +472,13 @@ fn report_capture(
 /// engine substrate lives beneath rather than as that file.
 fn report_recorded_why(
     json: bool,
-    project_root: &Path,
+    anchored: &giwri_exec::ProjectAnchor,
     question: crate::why_execution_command::RecordedQuestion,
     id: &str,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    match crate::why_execution_command::run(json, project_root, question, id) {
+    match crate::why_execution_command::run_anchored(json, anchored, question, id) {
         Ok(rendered) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(EXIT_SUCCESS)
@@ -543,7 +546,14 @@ fn dispatch_publish(
         Ok(root) => root,
         Err(reported) => return reported,
     };
-    match crate::publish_command::run(cli.json, &project_root, content_ref, to, mode.into(), base) {
+    match crate::publish_command::run_anchored(
+        cli.json,
+        &project_root,
+        content_ref,
+        to,
+        mode.into(),
+        base,
+    ) {
         Ok((rendered, sound)) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
@@ -558,8 +568,8 @@ fn resolved_project(
     cli: &Cli,
     out: &mut dyn Write,
     err: &mut dyn Write,
-) -> Result<PathBuf, ExitCode> {
-    crate::project_resolution::resolve_project(cli.project.as_deref())
+) -> Result<giwri_exec::ProjectAnchor, ExitCode> {
+    crate::project_resolution::resolve_anchored_project(cli.project.as_deref())
         .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
 }
 

@@ -41,7 +41,7 @@
 //! not a failed hidden Activation and not a Waking outcome.
 
 use crate::cli_error::GiwriError;
-use crate::content_substrate::open_content_substrate;
+use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
 use giwri_core::{
@@ -1110,6 +1110,30 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
     }
 
+    /// The crossing a Publish becomes when the project root has stopped naming
+    /// the directory this invocation is holding, or `None` when it still does.
+    ///
+    /// Stated as its own step because it is its own decision: nothing has been
+    /// attempted, nothing was established, and the honest disposition is the
+    /// ordinary one a graph routes on rather than any kind of ambiguity.
+    fn displaced_before_crossing(&mut self, name: &Name, aimed: &str) -> Option<Crossed> {
+        let displaced = self.anchor.confirm().err()?;
+        let reason = displaced.to_string();
+        self.diagnostics.insert(name.clone(), reason.clone());
+        Some(Crossed {
+            disposition: Disposition::ExecutionFailed,
+            progress: BoundaryProgress {
+                created: 0,
+                ambiguous: false,
+            },
+            failure: Some(CrossingFailure {
+                location: aimed.to_owned(),
+                refusal: reason,
+                established: Vec::new(),
+            }),
+        })
+    }
+
     /// Performs one Publish Summon's safe, create-only application of an
     /// immutable value to the mutable project destination.
     fn cross_publish(
@@ -1149,6 +1173,33 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             }
         };
 
+        // The destination is *project-relative*: the authored path names a place
+        // inside the project this invocation is holding. Composing it from the
+        // pathname reopens the seam the anchor closes everywhere else — a
+        // component renamed here publishes an immutable value into a directory
+        // that stopped being this project — so the crossing is bracketed by the
+        // anchor on both sides of it.
+        //
+        // Confirmed rather than resolved through the held descriptor, and the
+        // reason is what the destination *becomes*. A Publish records the
+        // destination it acted on as durable evidence, and a `/proc/self/fd/<n>`
+        // name is evidence of nothing: the descriptor it refers to belongs to a
+        // process that has since exited, so an operator reading the record back
+        // learns where nothing is. The recorded destination therefore stays the
+        // pathname a person can look up.
+        //
+        // One confirmation rather than two, and the crossing itself is why. A
+        // Publish resolves its destination pathname exactly once, at the start,
+        // and everything after — the pre-flight, the preservation, the
+        // creations, the verification and the rollback — goes through the
+        // descriptor that resolution produced or one descended from it. So the
+        // only unproven moment in the whole crossing is the pathname it begins
+        // with, and that is the moment this states. A second confirmation
+        // afterwards would be asking about an interval nothing resolves a name
+        // in.
+        if let Some(refused) = self.displaced_before_crossing(name, &aimed) {
+            return refused;
+        }
         let destination = self.project_root.join(publish.destination.path().as_str());
         let authority = crate::provenance::boundary_authority(
             self.continuation,
@@ -1389,6 +1440,17 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
 /// invocation would run under is unavailable, an NDJSON event cannot be
 /// written to the requested stream, or the engine infrastructure itself
 /// fails.
+///
+/// # The pathname form, and why it is a test seam
+///
+/// The command surface no longer calls this. A project is resolved *and held*
+/// once, at dispatch, and the anchor is what every stage receives — so a second
+/// entry point taking a pathname would be a second resolution of the name the
+/// anchor exists to settle. What it is still good for is a test that starts
+/// from a fixture directory rather than from a parsed command line: it opens
+/// the anchor the same way dispatch does and delegates, so the behaviour under
+/// test is the behaviour that ships.
+#[cfg(test)]
 pub fn run(
     project_root: &Path,
     ritual_path: &Path,
@@ -1398,8 +1460,38 @@ pub fn run(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_anchored(
+        &crate::project_resolution::anchor_project(project_root)?,
+        ritual_path,
+        entry,
+        unsandboxed,
+        secret,
+        events_out,
+        warnings,
+    )
+}
+
+/// The same invocation, against a project the caller already holds.
+///
+/// This is what the command dispatch calls, so the root that passed the
+/// marker check is the root the engine runs against. See
+/// [`crate::project_resolution::resolve_anchored_project`].
+///
+/// # Errors
+///
+/// As [`run`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_anchored(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    unsandboxed: bool,
+    secret: &[String],
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     run_observed(
-        project_root,
+        anchored,
         ritual_path,
         entry,
         unsandboxed,
@@ -1504,7 +1596,7 @@ fn default_workspace_root() -> std::path::PathBuf {
 /// every concurrently running `awaken` invocation) also uses.
 #[allow(clippy::too_many_arguments)]
 fn run_observed(
-    project_root: &Path,
+    anchored: &ProjectAnchor,
     ritual_path: &Path,
     entry: &[String],
     unsandboxed: bool,
@@ -1540,8 +1632,8 @@ fn run_observed(
     // renamed or replaced between any two of them lets the grant come from one
     // directory and the content from another. The anchor is the single
     // resolution they all share, and it is held for the lifetime of the engine.
-    let anchored = crate::project_resolution::anchor_project(project_root)?;
-    let config = crate::project_resolution::read_anchored_project(&anchored)?;
+    let project_root = anchored.path();
+    let config = crate::project_resolution::read_anchored_project(anchored)?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
     let loaded = crate::document_loading::load(ritual_path)?;
 
@@ -1591,15 +1683,15 @@ fn run_observed(
     // bracket `giwri capture` puts around its own substrate opening, and for
     // the same reason: engine-private state written beneath a directory that
     // stopped being this project is state written into somebody else's project.
-    crate::project_resolution::still_anchored(&anchored)?;
-    let (content, index) = open_content_substrate(project_root, &observation)?;
+    crate::project_resolution::still_anchored(anchored)?;
+    let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
         index.as_ref(),
     );
-    let cache = MaterializationCache::under(project_root);
-    crate::project_resolution::still_anchored(&anchored)?;
+    let cache = MaterializationCache::under_anchored(anchored);
+    crate::project_resolution::still_anchored(anchored)?;
     let sandbox = if launches_a_payload(&loaded.graph, &selected) {
         select_sandbox(unsandboxed, &workspace, warnings)?
     } else {
@@ -1620,7 +1712,7 @@ fn run_observed(
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
-    let admission = admit_graph_instance(&anchored, &config, content.as_ref(), &registry)?;
+    let admission = admit_graph_instance(anchored, &config, content.as_ref(), &registry)?;
 
     let mut engine = Engine {
         graph: &loaded.graph,
@@ -1631,7 +1723,7 @@ fn run_observed(
         content: content.as_ref(),
         registry: &registry,
         project_root,
-        anchor: &anchored,
+        anchor: anchored,
         config: &config,
         cache: &cache,
         executor_instance,
@@ -1720,6 +1812,17 @@ pub fn render_summary(payload: &AwakenPayload) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_substrate::open_content_substrate;
+
+    /// The project root, opened and held, for the tests that call the anchored
+    /// entry points directly.
+    ///
+    /// Production opens this once at project resolution and threads it; a test
+    /// that starts from a fixture directory has to do the same thing, and does
+    /// it here rather than fifteen times.
+    fn held(root: &Path) -> ProjectAnchor {
+        ProjectAnchor::open(root).expect("a fixture project root opens")
+    }
     use giwri_store::{
         Continue, DurabilityObserver, RecordRegistry, RecordingDurability, RegistryFailPoint,
     };
@@ -2076,7 +2179,7 @@ mod tests {
         let workspace_root = TempDir::new().unwrap();
 
         let (_, sound) = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -2112,7 +2215,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(refusing.path(), permissions.clone()).unwrap();
         let error = run_observed(
-            refusing.path(),
+            &held(refusing.path()),
             &refused_path,
             &[],
             true,
@@ -2248,7 +2351,7 @@ mod tests {
             12,
         ));
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &["a".to_owned(), "b".to_owned()],
             true,
@@ -2351,7 +2454,7 @@ mod tests {
         };
 
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &["a".to_owned(), "b".to_owned()],
             true,
@@ -2439,7 +2542,7 @@ mod tests {
         fs::set_permissions(workspace_parent.path(), permissions.clone()).unwrap();
 
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -2945,7 +3048,7 @@ mod tests {
             1,
         ));
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -3084,7 +3187,7 @@ mod tests {
             2,
         ));
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -3113,7 +3216,7 @@ mod tests {
             3,
         ));
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -3144,7 +3247,7 @@ mod tests {
             5,
         ));
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -3173,7 +3276,7 @@ mod tests {
             6,
         ));
         let error = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -4122,7 +4225,7 @@ mod tests {
         };
 
         let (payload, sound) = run_observed(
-            project.path(),
+            &held(project.path()),
             &path,
             &[],
             true,
@@ -4174,6 +4277,12 @@ mod tests {
 mod boundary_tests {
     use super::tests::*;
     use super::*;
+    use crate::content_substrate::open_content_substrate;
+
+    /// As the sibling module's helper: the fixture root, opened and held.
+    fn held(root: &Path) -> ProjectAnchor {
+        ProjectAnchor::open(root).expect("a fixture project root opens")
+    }
     use giwri_core::{InvocationCause, RecordKind};
     use giwri_exec::{CaptureRecord, PublishAttempt, recorded_family};
     use giwri_store::{
@@ -4750,6 +4859,75 @@ mod boundary_tests {
         assert!(!project.path().join("absent").exists());
     }
 
+    /// A Publish crossing composes its destination from the project root, so
+    /// the root it composes from has to still be this project.
+    ///
+    /// The staging is the invocation's own: an earlier payload renames the
+    /// project root out from under the run, exactly as a concurrent actor
+    /// would, and the Publish that follows must refuse rather than create an
+    /// immutable value inside whatever directory has come to stand at the name.
+    /// Everything else about the invocation keeps working through the held
+    /// descriptors — the terminal records of both Summons are still written
+    /// beneath the project that moved — which is the point: the anchor is what
+    /// lets the engine keep operating on the project it was given while
+    /// refusing the one crossing that cannot be done by name.
+    #[test]
+    fn a_publish_whose_project_root_stopped_naming_it_is_refused_before_it_crosses() {
+        let enclosing = TempDir::new().unwrap();
+        let root = enclosing.path().join("live");
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join("giwri.toml"),
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+
+        let moved = enclosing.path().join("moved");
+        let ritual = format!(
+            concat!(
+                "giwri_schema = \"0.3.0\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"ci\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\n",
+                "command = [\"sh\", \"-c\", \"echo hi > dist/out.txt && mv '{from}' '{to}'\"]\n",
+                "binding = [{{ kind = \"create\", path = \"/dist/\" }}]\n",
+                "slots.artifacts = {{ path = \"/dist/\", kind = \"tree\" }}\n",
+                "policy.resolved = [\"release\"]\n\n",
+                "[ritual.summon.release]\n",
+                "publish = {{ from = \"build.artifacts\", destination = \"out/\" }}\n",
+                "policy.execution_failed = [\"diagnose\"]\n\n",
+                "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
+            ),
+            from = root.display(),
+            to = moved.display(),
+        );
+        let path = write_ritual(&root, &ritual);
+        let (payload, sound) = run(&root, &path, &[], true, &[], None, &mut Vec::new())
+            .expect("the engine infrastructure answers");
+
+        assert!(!sound, "a refused crossing is not a sound invocation");
+        assert_eq!(disposition_of(&payload, "build"), "resolved");
+        assert_eq!(
+            disposition_of(&payload, "release"),
+            "execution_failed",
+            "the crossing refuses rather than publishing by a name that moved: {payload:?}"
+        );
+        assert_eq!(
+            disposition_of(&payload, "diagnose"),
+            "resolved",
+            "the refusal is an ordinary disposition the graph routes on"
+        );
+        assert!(
+            !moved.join("out").exists(),
+            "nothing was published into the directory the root became"
+        );
+        assert!(
+            !enclosing.path().join("live").exists(),
+            "the fixture really did move the root out from under the run"
+        );
+        drop(giwri_exec::discard_tree(&moved));
+    }
+
     /// §18 and `docs/effect-ambiguity-and-retry-semantics.md`: a Publish that
     /// mutated the destination and could not record the attempt is not a
     /// failure that changed nothing. The mutation is real and no record of it
@@ -4774,7 +4952,7 @@ mod boundary_tests {
                     nth,
                 ));
                 let (payload, sound) = run_observed(
-                    project.path(),
+                    &held(project.path()),
                     &path,
                     &[],
                     true,
@@ -4859,7 +5037,7 @@ mod boundary_tests {
                 nth,
             ));
             let attempt = run_observed(
-                project.path(),
+                &held(project.path()),
                 &path,
                 &[],
                 true,

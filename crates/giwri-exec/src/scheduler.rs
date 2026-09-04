@@ -245,7 +245,21 @@ pub fn traverse<D: ActivationDecider>(
     // dependency this traversal could only decide by inventing an answer — and
     // deciding it as unactivated would silently skip a branch the workflow
     // declared. The refusal is stated up front rather than at the edge.
+    //
+    // Asked of the selection's own reach rather than of the whole graph. A
+    // Ritual is allowed to declare more than any one invocation runs — that is
+    // what an entry selection is *for* — and a branch this invocation never
+    // enters is content, not a routing problem. Refusing the invocation because
+    // some unselected branch happens to contain an Expansion would make an
+    // unrelated part of the document decide whether a valid selection may run,
+    // which is exactly the over-approximation [`reachable_from`] exists to
+    // avoid. Select that branch and the refusal is back, at the same edge, for
+    // the same reason.
+    let reached = routed_reach(graph, selected.clone());
     for edge in graph.edges() {
+        if !reached.contains(&edge.producer) && !reached.contains(&edge.consumer) {
+            continue;
+        }
         if graph.producer_kind(&edge.producer) != Some(ProducerKind::Summon) {
             return Err(TraversalError::UndecidableProducer(edge.producer.clone()));
         }
@@ -356,16 +370,57 @@ pub fn reachable_from<'graph>(
     let Ok(entries) = resolve_selection::<()>(graph, selected) else {
         return BTreeSet::new();
     };
-    // Consumers by producer, built once, then one visit per reached Summon.
-    //
-    // The obvious spelling — rescan every edge, collect whatever is newly
-    // reachable, repeat until nothing is — is quadratic in the shape rituals
-    // actually have: a dependency chain discovers exactly one Summon per pass,
-    // so a graph of V Summons and O(V) edges walks every edge V times and
-    // allocates a fresh set on each of them. This is a *preflight*, run before
-    // the traversal has done any of its own work, so a long honest chain would
-    // pay that cost before anything happened at all. An adjacency map and a
-    // worklist visit each edge once and each Summon once instead.
+    reach_of_edges(graph, entries)
+}
+
+/// The closure of `entries` under the declared edges.
+///
+/// Split from [`reachable_from`] so the traversal can ask the same question of
+/// the selection it has *already* resolved rather than resolving it a second
+/// time — and, more to the point, so there is one definition of what a
+/// selection reaches. Two would be two things to keep in step, and the answer
+/// decides both which capabilities an invocation must have and which of the
+/// graph's declared content its refusals are allowed to be about.
+fn reach_of_edges<'graph>(
+    graph: &'graph ValidatedRitual,
+    entries: BTreeSet<&'graph Name>,
+) -> BTreeSet<&'graph Name> {
+    reach_over(entries, &declared_edges(graph))
+}
+
+/// The same closure, following the expansion wiring as well as the derived
+/// edges.
+///
+/// Derived edges are not the whole of what a selection reaches. A collection
+/// slot feeding an expansion site, the site's template, and the gather
+/// projecting the site's population are declared connectivity too — carried by
+/// [`ValidatedRitual::relations`] precisely because an expansion site is wiring
+/// rather than a value producer and so never appears at the producer end of an
+/// edge. A selection that reaches the Summon whose collection feeds an
+/// expansion therefore reaches that expansion's gather, and any consumer of it.
+///
+/// The distinction from [`reachable_from`] is which question is being asked.
+/// That one asks what *capabilities* an invocation must have in place, and a
+/// V1 expansion instantiates nothing at runtime, so a template beneath one
+/// demands nothing. This one asks which of the graph's declared content this
+/// invocation's refusals are allowed to be about, and a gather this selection
+/// routes through is very much about it.
+fn routed_reach<'graph>(
+    graph: &'graph ValidatedRitual,
+    entries: BTreeSet<&'graph Name>,
+) -> BTreeSet<&'graph Name> {
+    let mut adjacency = declared_edges(graph);
+    for relation in graph.relations() {
+        adjacency
+            .entry(&relation.producer)
+            .or_default()
+            .push(&relation.consumer);
+    }
+    reach_over(entries, &adjacency)
+}
+
+/// Consumers by producer, over the derived edges alone.
+fn declared_edges(graph: &ValidatedRitual) -> BTreeMap<&Name, Vec<&Name>> {
     let mut consumers: BTreeMap<&Name, Vec<&Name>> = BTreeMap::new();
     for edge in graph.edges() {
         consumers
@@ -373,11 +428,31 @@ pub fn reachable_from<'graph>(
             .or_default()
             .push(&edge.consumer);
     }
+    consumers
+}
 
+/// The transitive closure of `entries` under `adjacency`.
+///
+/// The walk is stated once and the two questions above differ only in which
+/// declared connectivity they hand it, so "what does this selection reach" has
+/// one implementation whichever connectivity is meant.
+///
+/// The obvious spelling — rescan every edge, collect whatever is newly
+/// reachable, repeat until nothing is — is quadratic in the shape rituals
+/// actually have: a dependency chain discovers exactly one Summon per pass, so
+/// a graph of V Summons and O(V) edges walks every edge V times and allocates a
+/// fresh set on each of them. This runs before the traversal has done any of
+/// its own work, so a long honest chain would pay that cost before anything
+/// happened at all. An adjacency map and a worklist visit each edge once and
+/// each Summon once instead.
+fn reach_over<'graph>(
+    entries: BTreeSet<&'graph Name>,
+    adjacency: &BTreeMap<&'graph Name, Vec<&'graph Name>>,
+) -> BTreeSet<&'graph Name> {
     let mut pending: Vec<&Name> = entries.iter().copied().collect();
     let mut reached = entries;
     while let Some(producer) = pending.pop() {
-        for consumer in consumers.get(producer).map_or(&[][..], Vec::as_slice) {
+        for consumer in adjacency.get(producer).map_or(&[][..], Vec::as_slice) {
             // `insert` answers whether it was new, so membership is asked once
             // rather than once to filter and again to extend.
             if reached.insert(consumer) {
@@ -936,6 +1011,56 @@ mod tests {
             bindings: Vec::new(),
         }];
         assert_eq!(order_of::<String>(&visitable, &outside).unwrap().len(), 2);
+    }
+
+    /// The refusal is about the selection's own reach, not about the document.
+    ///
+    /// A Ritual may declare more than any one invocation runs; that is what an
+    /// entry selection is for. A gather sitting in a branch this invocation
+    /// never enters is content it will not route through, and refusing the
+    /// whole invocation over it would let an unrelated part of the document
+    /// decide whether a valid selection may run. Select that branch and the
+    /// same refusal is back.
+    #[test]
+    fn an_unselected_gather_branch_does_not_refuse_a_selection_that_never_routes_through_it() {
+        let both = concat!(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"both\"\n",
+            "entries = [\"plain\", \"list\"]\n\n",
+            "[ritual.summon.plain]\ncommand = [\"true\"]\n\n",
+            "[ritual.summon.list]\ncommand = [\"ls\"]\n",
+            "slots.items = { path = \"/items.json\", kind = \"collection\" }\n\n",
+            "[ritual.expansion.each]\ntemplate = \"work\"\n",
+            "collection = \"list.items\"\nkey = \"item_id\"\n",
+            "item = { target = \"/item\", access = \"read\" }\n\n",
+            "[ritual.summon.work]\ncommand = [\"do\"]\n",
+            "slots.out = { path = \"/out\", kind = \"tree\" }\n\n",
+            "[ritual.gather.results]\nexpansion = \"each\"\nmember-slot = \"out\"\n",
+            "slots.population = { kind = \"collection\" }\n\n",
+            "[ritual.summon.report]\ncommand = [\"r\"]\n",
+            "input = [{ from = \"results.population\", target = \"/pop\", access = \"read\" }]\n",
+        );
+        let graph = graph(both);
+
+        let mut decider = Tabulated::default();
+        let traversal = traverse(&graph, &BTreeSet::from([name("plain")]), &mut decider)
+            .expect("a selection that never routes through the gather is not the gather's problem");
+        assert!(
+            traversal
+                .visits
+                .iter()
+                .any(|visit| visit.summon == name("plain")
+                    && visit.disposition == Disposition::Resolved),
+            "the selected ordinary branch actually ran: {traversal:?}"
+        );
+
+        let mut decider = Tabulated::default();
+        let refused = traverse(&graph, &BTreeSet::from([name("list")]), &mut decider)
+            .expect_err("selecting the branch that routes through the gather still refuses");
+        assert_eq!(
+            refused,
+            TraversalError::UndecidableProducer(name("results")),
+            "the expansion wiring is declared connectivity, so the gather is inside this reach"
+        );
     }
 
     /// A gather reaches no terminal disposition and declares no output policy,

@@ -150,17 +150,51 @@ fn reachable_from(source: &CapturePattern, pattern: &CapturePattern) -> bool {
     covers(source, pattern)
 }
 
-/// Whether the project grant's `include` set leaves `pattern` observable, either
-/// because `pattern` is inside an include or because it is an ancestor of one.
+/// Whether the project grant's `include` set leaves the *traversal boundary*
+/// `source` able to reach anything at all — because `source` is inside an
+/// include, or because it is an ancestor of one.
+///
+/// The symmetric relation is right here and only here. A `source` is where a
+/// walk starts, not what it observes: a source above a grant include still
+/// observes nothing but what the grant allows, because every entry the walk
+/// yields is itself checked against the boundary. Refusing such a source would
+/// refuse a Capture that observes exactly what the project authorized, spelled
+/// from a directory above it.
 ///
 /// An omitted `include` is the preservation-first whole-root default and leaves
 /// everything observable; an explicit empty one leaves nothing.
-fn granted(grant: &Capture, pattern: &CapturePattern) -> bool {
+fn grant_reaches(grant: &Capture, source: &CapturePattern) -> bool {
     grant.include.as_ref().is_none_or(|include| {
         include
             .iter()
-            .any(|scope| capture_containment(scope, pattern).is_some())
+            .any(|scope| capture_containment(scope, source).is_some())
     })
+}
+
+/// Whether the project grant's `include` set *authorizes* `pattern` — the grant
+/// equals it or sits above it, and nothing weaker.
+///
+/// This is the directional half, and the direction is the whole content of it.
+/// `docs/boundary-summon-semantics.md` states that an explicit Capture Summon
+/// may refine the project's Capture grant and may never widen past it, and a
+/// selection `include` is a statement about *what is observed* rather than
+/// about where a walk begins. So a grant of `a/b` against a selection include of
+/// `a` is not a refinement at all: it is the selection asking for `a` whole,
+/// siblings such as `a/c` included, none of which the project granted.
+///
+/// The symmetric relation would accept it, because `a/b` is contained *by* `a`
+/// and containment in either direction is `Some`. That reading is correct for a
+/// traversal boundary ([`grant_reaches`]) and wrong for an authorization, and
+/// the two are kept apart here rather than left to one predicate that has to
+/// mean both.
+///
+/// An omitted `include` is the whole-root default and authorizes everything; an
+/// explicit empty one authorizes nothing.
+fn grant_authorizes(grant: &Capture, pattern: &CapturePattern) -> bool {
+    grant
+        .include
+        .as_ref()
+        .is_none_or(|include| include.iter().any(|scope| covers(scope, pattern)))
 }
 
 /// Checks that an explicit Capture selection refines `grant` rather than
@@ -183,7 +217,7 @@ pub fn validate_refinement(
             exclude: removed.clone(),
         });
     }
-    if !granted(grant, source) {
+    if !grant_reaches(grant, source) {
         return Err(RefinementError::SourceOutsideGrant {
             source: source.clone(),
         });
@@ -202,7 +236,7 @@ pub fn validate_refinement(
                 exclude: removed.clone(),
             });
         }
-        if !granted(grant, entry) {
+        if !grant_authorizes(grant, entry) {
             return Err(RefinementError::IncludeOutsideGrant {
                 include: entry.clone(),
             });
@@ -370,6 +404,38 @@ mod tests {
             Err(RefinementError::IncludeOutsideGrant {
                 include: pattern("a/c")
             })
+        );
+    }
+
+    /// The ancestor spelling of the same widening, which the sibling case does
+    /// not cover. A grant of `a/b` and a selection include of `a` asks for `a`
+    /// whole — `a/c` and every other sibling included — and the containment
+    /// relation says `Some` in that direction as readily as in the other. What
+    /// distinguishes them is which one is the authority and which one is the
+    /// request, and only the source is allowed to sit above the grant.
+    #[test]
+    fn a_selection_include_above_the_grant_is_refused_rather_than_widening_it() {
+        let grant = grant(Some(&["a/b"]), &[]);
+        assert_eq!(
+            validate_refinement(&grant, &pattern("a"), &patterns(&["a"]), &[]),
+            Err(RefinementError::IncludeOutsideGrant {
+                include: pattern("a")
+            }),
+            "a selection may refine the project grant and may never widen past it"
+        );
+        assert_eq!(
+            validate_refinement(&grant, &pattern("a"), &patterns(&["a/b"]), &[]),
+            Ok(()),
+            "the grant itself is still selectable, and so is anything beneath it"
+        );
+        assert_eq!(
+            validate_refinement(&grant, &pattern("a"), &patterns(&["a/b/c"]), &[]),
+            Ok(())
+        );
+        assert_eq!(
+            validate_refinement(&grant, &pattern("a"), &[], &[]),
+            Ok(()),
+            "a source above the grant is a traversal boundary, not a widening"
         );
     }
 

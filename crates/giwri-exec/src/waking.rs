@@ -107,7 +107,9 @@ use crate::secret_resolution::{
     deliver_secrets, deliver_secrets_into_sandbox, resolve_runtime_secrets,
 };
 use crate::slot_observation::{SlotObservation, SlotObservationError, observe_slots};
-use crate::terminal::{AttemptOutcome, PreLaunchFailure, TerminalClassification, classify};
+use crate::terminal::{
+    AttemptOutcome, PreLaunchFailure, SecretUnavailable, TerminalClassification, classify,
+};
 use crate::view_assembly::{AssemblyError, assemble};
 use giwri_core::{
     ClockQuality, ExecutorInstanceId, ObservationDuration, ObservationTimestamp, RecordKind,
@@ -859,7 +861,8 @@ impl AttemptedOutcome {
         Self {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: failure.reference().clone(),
-                detail: failure.reason().to_string(),
+                reason: SecretUnavailable::of_resolution(failure.reason()),
+                diagnostic: None,
             }),
             secrets,
         }
@@ -878,7 +881,11 @@ impl AttemptedOutcome {
         Self {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: refusal.reference().clone(),
-                detail: refusal.to_string(),
+                reason: SecretUnavailable::of_delivery(refusal.failure()),
+                // The refusal's own words are worth reading and are not worth
+                // writing down: a delivery failure can render a filesystem
+                // error, and a filesystem error renders a path.
+                diagnostic: Some(refusal.to_string()),
             }),
             secrets: refusal.provenance().clone(),
         }
@@ -895,7 +902,8 @@ impl AttemptedOutcome {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: Name::new("ephemeral-placement")
                     .expect("'ephemeral-placement' is a canonical name"),
-                detail: error.to_string(),
+                reason: SecretUnavailable::of_placement(error),
+                diagnostic: Some(error.to_string()),
             }),
             secrets: SecretDeliveryProvenance::default().with_cleanup(CleanupOutcome::Removed),
         }
@@ -3359,7 +3367,8 @@ mod tests {
             outcome,
             &AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: name("agent-api"),
-                detail: crate::SecretUnresolved::Unconfigured.to_string(),
+                reason: SecretUnavailable::Unconfigured,
+                diagnostic: None,
             }),
             "the record names the requirement and the non-secret reason, and \
              spells neither as a sandbox refusal nor as an exit status"

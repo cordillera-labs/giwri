@@ -389,7 +389,7 @@ pub use runtime_cache_reclamation::{
     OCI_PROVIDER, REMOVAL_REFUSED, RESTORE_REFUSED, ReclamationEntry, ReclamationError,
     ReclamationForm, ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation,
     TIMESTAMP_UNUSABLE, UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation, provider_cache_root,
-    stage_reclamation,
+    provider_cache_root_anchored, stage_reclamation,
 };
 
 pub use projection::{
@@ -416,7 +416,8 @@ pub use slot_observation::{
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, PreLaunchFailure, TerminalClassification, TerminalEvidence, classify,
+    EvidenceShape, PreLaunchFailure, SecretUnavailable, TerminalClassification, TerminalEvidence,
+    classify,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,

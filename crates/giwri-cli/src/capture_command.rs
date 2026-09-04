@@ -6,14 +6,13 @@
 
 use crate::capture_warning_report::capture_warnings;
 use crate::cli_error::GiwriError;
-use crate::content_substrate::open_content_substrate;
+use crate::content_substrate::open_content_substrate_anchored;
 use crate::provenance::invocation_authority;
 use giwri_core::{ContentDigest, ContentRef};
-use giwri_exec::capture_at;
+use giwri_exec::{ProjectAnchor, capture_at};
 use giwri_protocol::MachineWarning;
 use giwri_store::{DurabilityObservation, DurableRecordRegistry};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// The `--json` payload of a successful `capture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +47,7 @@ fn summary_line(tree: ContentDigest, payload: &CapturePayload) -> String {
 /// answers to one question, and two commands that refused differently for the
 /// same reason would be two contracts.
 use crate::project_resolution::{
-    anchor_project, capture_failure as failure, read_anchored_project, still_anchored,
+    capture_failure as failure, read_anchored_project, still_anchored,
 };
 
 /// Runs `giwri capture` against `project_root` and returns the rendered
@@ -65,9 +64,20 @@ use crate::project_resolution::{
 ///
 /// Returns [`GiwriError`] when `giwri.toml` cannot be read or parsed, or when
 /// the Capture itself fails.
+///
+/// # The pathname form, and why it is a test seam
+///
+/// The command surface no longer calls this. A project is resolved *and held*
+/// once, at dispatch, and the anchor is what every stage receives — so a second
+/// entry point taking a pathname would be a second resolution of the name the
+/// anchor exists to settle. What it is still good for is a test that starts
+/// from a fixture directory rather than from a parsed command line: it opens
+/// the anchor the same way dispatch does and delegates, so the behaviour under
+/// test is the behaviour that ships.
+#[cfg(test)]
 pub fn run(
     json: bool,
-    project_root: &Path,
+    project_root: &std::path::Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<String, GiwriError> {
     // The root is opened once, first, and everything below is bound to that one
@@ -79,17 +89,41 @@ pub fn run(
     // directories. That is not an abstract hazard: it is a Capture whose
     // recorded boundary and provenance belong to one project and whose content
     // belongs to another, written into a third project's store.
-    let anchored = anchor_project(project_root)?;
-    let config = read_anchored_project(&anchored)?;
+    run_anchored(
+        json,
+        &crate::project_resolution::anchor_project(project_root)?,
+        warnings,
+    )
+}
+
+/// The Capture itself, against a root the caller already holds.
+///
+/// This is what the command dispatch calls. The anchor comes from the project
+/// resolution rather than from here, so the marker that authorized the
+/// invocation, the configuration that bounds it, the substrate it writes to and
+/// the bytes it walks are one directory established once — not four
+/// resolutions of one name.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn run_anchored(
+    json: bool,
+    anchored: &ProjectAnchor,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<String, GiwriError> {
+    let project_root = anchored.path();
+    let config = read_anchored_project(anchored)?;
     warnings.extend(capture_warnings(&config));
 
-    // The substrate opens its own files under a pathname, so the anchor is
-    // stated on both sides of it, exactly as it is around the Git question
-    // inside the Capture itself.
-    still_anchored(&anchored)?;
+    // The substrate is opened *through* the anchor rather than beside it. The
+    // pathname confirmation stays as well, because it answers a question the
+    // descriptor does not: whether the name this Capture is about to record as
+    // its root still means the directory it observed.
+    still_anchored(anchored)?;
     let observation = DurabilityObservation::unobserved();
-    let (content, index) = open_content_substrate(project_root, &observation)?;
-    still_anchored(&anchored)?;
+    let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
+    still_anchored(anchored)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
@@ -97,7 +131,7 @@ pub fn run(
     );
 
     let outcome = capture_at(
-        &anchored,
+        anchored,
         &config,
         invocation_authority(),
         content.as_ref(),
@@ -120,6 +154,7 @@ mod tests {
     use giwri_exec::CaptureFailure;
     use giwri_store::LocalObjectStore;
     use std::fs;
+    use std::path::Path;
     use std::path::PathBuf;
     use tempfile::TempDir;
 

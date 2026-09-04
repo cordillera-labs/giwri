@@ -52,7 +52,7 @@ use crate::anchored_walk::{Directory, NodeState};
 use crate::record_encoding::{BodyReader, RecordDecodeError};
 use giwri_definition::CanonicalJson;
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The program that answers for a Git-backed project.
@@ -83,16 +83,6 @@ const GIT: &str = "git";
 /// than this is treated as one that cannot answer safely, and provenance is
 /// simply absent.
 const ATTRIBUTE_SOURCE_SINCE: (u32, u32) = (2, 43);
-
-/// The environment variables a Git question is allowed to inherit.
-///
-/// `PATH` is here because the program is named rather than located: `git` is
-/// resolved by searching this list, and the search reads the *child's* `PATH`,
-/// so clearing it without stating it back would make every question fail to
-/// start. Nothing else earns a place. `HOME` in particular does not: the only
-/// thing this module would want it for is the global configuration file, and
-/// that file is exactly what [`GitEnvironment::state`] points at nowhere.
-const PASSED_VARIABLES: [&str; 1] = ["PATH"];
 
 /// Where configuration this module refuses to read is pointed instead.
 ///
@@ -154,11 +144,8 @@ impl GitEnvironment {
     fn state(&self, command: &mut Command) {
         command.env_clear();
         for (name, value) in &self.ambient {
-            if PASSED_VARIABLES
-                .iter()
-                .any(|passed| OsStr::new(passed) == name)
-            {
-                command.env(name, value);
+            if OsStr::new(SEARCH_PATH) == name {
+                command.env(name, trustworthy_search_path(value));
             }
         }
         // Stated rather than merely omitted. Git looks for these files at
@@ -169,6 +156,100 @@ impl GitEnvironment {
         command.env("GIT_CONFIG_GLOBAL", NOWHERE);
         command.env("GIT_CONFIG_SYSTEM", NOWHERE);
     }
+}
+
+/// The one environment variable a Git question is allowed to inherit, and the
+/// variable a program name is searched along.
+///
+/// It is here because Git itself is not the only program a Git question can
+/// reach: the program this module runs is located by [`located`] and handed
+/// over absolute, but Git resolves helpers of its own, and clearing the search
+/// path outright would make questions fail to start for reasons that have
+/// nothing to do with provenance. It is stated back *filtered* rather than
+/// whole — see [`trustworthy_search_path`] — because a relative component of it
+/// means the observed project.
+///
+/// Nothing else earns a place, which is why this is one name rather than a
+/// list. `HOME` in particular does not: the only thing this module would want
+/// it for is the global configuration file, and that file is exactly what
+/// [`GitEnvironment::state`] points at nowhere.
+const SEARCH_PATH: &str = "PATH";
+
+/// `value` with every component that is not an absolute directory removed.
+///
+/// A search path is a list of directories, and two spellings in it are not
+/// directories at all in any useful sense: `.` and the empty component both
+/// mean *the process's current working directory*. That is ordinarily harmless
+/// and here it is not, because the working directory a Git question runs in is
+/// the observed project itself. A project carrying an executable named for
+/// something Git goes on to run would be choosing what this process executes
+/// merely by being observed, which is the same door
+/// [`sanitized_configuration`] closes at the repository's configuration and
+/// which has to be closed at the search path too.
+///
+/// Filtering rather than clearing, because the program still has to be found:
+/// Git locates its own helpers through its exec path, but a hook-free,
+/// pager-free question can still reach the search path, and an absolute
+/// component is a directory somebody with authority over the *host* chose.
+/// A relative one is a directory the observed project may control.
+fn trustworthy_search_path(value: &OsStr) -> OsString {
+    let trustworthy: Vec<PathBuf> = std::env::split_paths(value)
+        .filter(|entry| entry.is_absolute())
+        .collect();
+    std::env::join_paths(trustworthy).unwrap_or_default()
+}
+
+/// Where `program` actually is, as an absolute pathname this process resolved.
+///
+/// [`ask`] runs its child with the working directory set to the *observed*
+/// project, and on Unix a bare program name is resolved against the search path
+/// in the child's own context — after the working directory has already been
+/// changed. A search path holding `.` or an empty component therefore selects
+/// an executable named `git` out of the project being observed, and merely
+/// taking provenance would run it. The resolution has to happen here, in the
+/// parent, before any child exists and while the working directory is still
+/// this process's own.
+///
+/// An already-absolute program is the caller's own claim about which program to
+/// run — the fixtures that aim this module at a stand-in are the standing
+/// case — and is honoured unchanged. A relative spelling that is not a bare
+/// name is refused rather than resolved: nothing in this crate produces one,
+/// and resolving it would reintroduce exactly the working-directory dependence
+/// this exists to remove.
+///
+/// `None` is the ordinary answer for a program that is not installed, which is
+/// one of the four ordinary ways to have no provenance at all.
+fn located(program: &str, environment: &GitEnvironment) -> Option<PathBuf> {
+    let named = Path::new(program);
+    if named.is_absolute() {
+        return Some(named.to_path_buf());
+    }
+    if named.components().count() != 1 {
+        return None;
+    }
+    let search = environment
+        .ambient
+        .iter()
+        .find(|(name, _)| OsStr::new(SEARCH_PATH) == name)
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    std::env::split_paths(&search)
+        .filter(|entry| entry.is_absolute())
+        .map(|entry| entry.join(named))
+        .find(|candidate| executable(candidate))
+}
+
+/// Whether `candidate` is a file this process could execute.
+///
+/// Asked of the metadata rather than by attempting the execution: a directory
+/// named `git` on the search path is not a program, and neither is a file
+/// nobody may run. The question is the one the kernel would ask anyway, asked
+/// early enough that the answer decides which pathname is handed over.
+fn executable(candidate: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::metadata(candidate)
+        .is_ok_and(|status| status.is_file() && status.permissions().mode() & 0o111 != 0)
 }
 
 /// Configuration this build overrides on every Git question it asks.
@@ -467,6 +548,11 @@ fn observe_within(
     // program: without both of these there is no way to ask Git anything
     // without the observed repository deciding what executes, and provenance
     // that cannot be taken safely is provenance that does not exist.
+    // The program is located here, in the parent, while the working directory
+    // is still this process's own. Every question below runs with the child's
+    // working directory set to the observed project, and a bare name resolved
+    // *there* is a name the observed project can answer. See [`located`].
+    let program = &located(program, environment)?;
     if !honours_an_attribute_source(program, environment) {
         return None;
     }
@@ -524,7 +610,7 @@ fn observe_within(
 /// is safe to put first. An answer that cannot be parsed is treated exactly as
 /// one that is too old — this decides whether a protection is in force, and
 /// "probably" is not an answer that closes anything.
-fn honours_an_attribute_source(program: &str, environment: &GitEnvironment) -> bool {
+fn honours_an_attribute_source(program: &Path, environment: &GitEnvironment) -> bool {
     // No directory at all: `--version` reads no repository, so there is nothing
     // for a working directory to decide, and asking this before any root is
     // held keeps the one safety question ahead of every question that is not.
@@ -559,7 +645,7 @@ fn reports_an_attribute_source(reported: &str) -> bool {
 /// applies and no filter can be selected by it. `None` when the repository
 /// will not answer, which refuses the provenance rather than proceeding with an
 /// attribute source that would not resolve.
-fn empty_tree(program: &str, environment: &GitEnvironment, root: &Directory) -> Option<String> {
+fn empty_tree(program: &Path, environment: &GitEnvironment, root: &Directory) -> Option<String> {
     ask(
         program,
         environment,
@@ -601,7 +687,7 @@ fn empty_tree(program: &str, environment: &GitEnvironment, root: &Directory) -> 
 /// entry's name was not UTF-8 would be worse annotation than one that counts it
 /// under a replacement character. Nothing here becomes an identity.
 fn ask(
-    program: &str,
+    program: &Path,
     environment: &GitEnvironment,
     sanitized: &[String],
     at: Option<&Directory>,
@@ -1166,8 +1252,7 @@ mod tests {
                 &program,
                 &format!("#!/bin/sh\nprintf 'git version {version}\\n'\nexit 0\n"),
             );
-            let path = program.to_str().expect("a UTF-8 fixture path");
-            honours_an_attribute_source(path, &ambient)
+            honours_an_attribute_source(&program, &ambient)
         };
         let reporting = |version: &str| ask(version, 0) || ask(version, 1);
 
@@ -1256,6 +1341,110 @@ mod tests {
     /// is a question the subprocess resolves for itself, in an instant no caller
     /// can bracket, so a root renamed at that instant is answered about
     /// somewhere else — or, as here, not answered at all. A question asked
+    /// The observed project is the child's working directory, so a search path
+    /// holding `.` — or the empty component that means the same thing — would
+    /// let the project supply the program. It supplies one here, and the
+    /// observation must find the host's Git instead and leave the project's
+    /// sentinel unwritten.
+    ///
+    /// The fixture is not vacuous twice over: the stand-in really is executable
+    /// and really does write when it runs (proved by running it directly), and
+    /// the observation really does answer, so the test cannot pass by having
+    /// observed nothing at all.
+    #[test]
+    fn a_project_on_a_relative_search_path_never_supplies_the_program() {
+        let root = repository();
+        let sentinel = root.path().join("project-git-ran");
+        let planted = root.path().join(GIT);
+        stand_in(
+            &planted,
+            &format!(
+                "#!/bin/sh\n: > '{}'\nprintf 'git version 99.0.0\\n'\nexit 0\n",
+                sentinel.display()
+            ),
+        );
+
+        // Not vacuous: the planted program is a program, and running it writes.
+        Command::new(&planted)
+            .stdout(Stdio::null())
+            .status()
+            .expect("the planted stand-in runs");
+        assert!(
+            sentinel.exists(),
+            "the fixture must actually write when run"
+        );
+        fs::remove_file(&sentinel).expect("the sentinel is cleared");
+
+        let ambient = std::env::var_os(SEARCH_PATH).expect("this process has a search path");
+        for relative in [".", ""] {
+            let mut search = OsString::from(relative);
+            search.push(":");
+            search.push(&ambient);
+            let redirecting =
+                GitEnvironment::inheriting(vec![(OsString::from(SEARCH_PATH), search)]);
+            let held = Directory::open(root.path()).expect("the fixture root opens");
+            let observed = observe_within(GIT, &held, &redirecting)
+                .expect("the host's own Git still answers about the repository");
+            assert_eq!(
+                observed.head(),
+                &HeadState::Ref("refs/heads/main".to_owned()),
+                "a filtered search path does not cost the observation"
+            );
+            assert!(
+                !sentinel.exists(),
+                "a '{relative}' search-path component let the observed project supply the program"
+            );
+        }
+    }
+
+    /// The two spellings [`located`] settles without searching anything: a
+    /// pathname the caller stated outright is the caller's own claim and is
+    /// honoured, and a relative spelling with a separator in it is refused
+    /// rather than resolved against a working directory this module does not
+    /// control.
+    #[test]
+    fn a_program_is_located_absolutely_or_not_at_all() {
+        let bin = TempDir::new().expect("a temporary root");
+        let program = bin.path().join("git-stand-in");
+        stand_in(&program, "#!/bin/sh\nexit 0\n");
+
+        let stated = GitEnvironment::inheriting(Vec::new());
+        assert_eq!(
+            located(program.to_str().expect("a UTF-8 fixture path"), &stated),
+            Some(program.clone()),
+            "an absolute program is the caller's own claim and is honoured unchanged"
+        );
+        assert_eq!(
+            located("../git", &stated),
+            None,
+            "a relative spelling with a separator is refused rather than resolved"
+        );
+        assert_eq!(
+            located(GIT, &stated),
+            None,
+            "with no search path stated there is nowhere trustworthy to look"
+        );
+
+        let searching = GitEnvironment::inheriting(vec![(
+            OsString::from(SEARCH_PATH),
+            OsString::from(bin.path()),
+        )]);
+        assert_eq!(
+            located("git-stand-in", &searching),
+            Some(program),
+            "a bare name is resolved along the absolute components of the search path"
+        );
+        assert_eq!(
+            located("git-not-installed", &searching),
+            None,
+            "a program that is not there is one more ordinary way to have no provenance"
+        );
+
+        // A directory bearing the name is not a program, whatever else it is.
+        fs::create_dir(bin.path().join("git-directory")).expect("the impostor is created");
+        assert_eq!(located("git-directory", &searching), None);
+    }
+
     /// *inside the held descriptor* has no name to resolve: the directory moved,
     /// the descriptor did not, and the answer is still about the project the
     /// Capture is holding.

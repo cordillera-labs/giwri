@@ -602,6 +602,7 @@ where
 /// remains is the instant *inside* such a stage, which nothing short of the
 /// external interface taking a descriptor could close — and which is stated here
 /// rather than left to be assumed away.
+#[derive(Debug)]
 pub struct ProjectAnchor {
     held: Directory,
     path: PathBuf,
@@ -625,6 +626,38 @@ impl ProjectAnchor {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// A pathname that resolves *through* the held descriptor, for the stages
+    /// that can take nothing but a path.
+    ///
+    /// Several things an invocation must do beneath the project root are
+    /// external interfaces that accept a pathname and nothing else: the content
+    /// index and the object store compose their own layout beneath a root, the
+    /// materialization cache derives its locations from one, and the engine's
+    /// runtime cache is anchored beneath one. Handing those the pathname the
+    /// operator spelled reopens the very seam this type exists to close — every
+    /// one of them resolves it again, and a component renamed in between sends
+    /// engine-private state into a directory that stopped being this project.
+    ///
+    /// A `/proc/self/fd/<n>` name is the resolution those interfaces can be
+    /// given instead. It is a pathname in the only sense they need — it can be
+    /// joined, created beneath, and opened — and it resolves to the object this
+    /// anchor holds rather than to whatever the operator's spelling means now.
+    /// There is no directory entry in it for anything to rename, which is the
+    /// same property [`Directory::descriptor_path`] is handed to a child
+    /// process for.
+    ///
+    /// Two things follow, and both are the caller's to respect. The name is
+    /// only meaningful while this anchor is alive, so anything opened through
+    /// it must not outlive the anchor — the borrow says so, and every consumer
+    /// in this workspace holds the anchor for the whole invocation. And it is
+    /// not a name to *record*: [`Self::path`] is what an operator spelled and
+    /// what a durable record or a refusal should say, because a record naming a
+    /// file descriptor of a process that has since exited explains nothing.
+    #[must_use]
+    pub fn descriptor_path(&self) -> PathBuf {
+        self.held.descriptor_path()
     }
 
     /// Reads one file directly beneath the held root.

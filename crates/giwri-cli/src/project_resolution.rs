@@ -39,38 +39,107 @@ const PROJECT_MARKER: &str = "giwri.toml";
 /// an existing directory or is not initialized, or — with none given — no
 /// initialized root here or in any ancestor of the working directory.
 pub fn resolve_project(explicit: Option<&Path>) -> Result<PathBuf, GiwriError> {
-    if let Some(root) = explicit {
-        if !root.is_dir() {
-            return Err(GiwriError::from(CliError::new(
-                root.display().to_string(),
-                CliErrorKind::ProjectRootMissing,
-            )));
-        }
-        if !root.join(PROJECT_MARKER).is_file() {
-            return Err(GiwriError::from(CliError::new(
-                root.display().to_string(),
-                CliErrorKind::ProjectNotInitialized,
-            )));
-        }
-        // `unwrap_or` rather than a closure: the fallback for a working
-        // directory the process cannot name is the path exactly as spelled,
-        // and the boundary that requires absoluteness will say so.
-        return Ok(std::path::absolute(root).unwrap_or(root.to_path_buf()));
-    }
+    resolve_anchored_project(explicit).map(|anchored| anchored.path().to_path_buf())
+}
 
-    // A working directory the process cannot even name resolves like one
-    // enclosed by no project: the walk has nowhere to start, and the refusal
-    // below already says what to do about it.
+/// The same resolution, returning the *held* root rather than its name.
+///
+/// The order is the whole content of this function. Checking a pathname and
+/// then opening it later are two resolutions of one name, and everything that
+/// happens between them happens to a directory nobody has proved anything
+/// about: an actor able to rename or replace the named root — with a symbolic
+/// link, or with another initialized project — after the marker passed and
+/// before the descriptor was taken makes the invocation operate on a project
+/// whose configuration was never read and whose authority was never granted.
+/// So the descriptor is taken *first* and the marker is validated through it,
+/// and the anchor the caller receives is the directory that passed.
+///
+/// The two refusals stay exactly what they were, because they are about two
+/// different mistakes an operator makes: a root that will not open as a
+/// directory is one that is not there, and a root that opens but holds no
+/// marker is one that `giwri init` has never been run in.
+///
+/// The upward walk is still a pathname walk. It has to be — the question it
+/// answers is *which* ancestor is a project, which is a question about names —
+/// and the answer is anchored the moment it is found, so the interval a caller
+/// could otherwise be exposed to closes here rather than at each stage below.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the refusal, as [`resolve_project`] does.
+pub(crate) fn resolve_anchored_project(
+    explicit: Option<&Path>,
+) -> Result<ProjectAnchor, GiwriError> {
+    // Which root, and what its two refusals mean for the way it was named.
+    // Composed piece by piece rather than as one branch per spelling, because
+    // the *opening* below is shared and has to stay shared: the order it
+    // happens in is the whole content of this function, and two copies of that
+    // order are two places for it to stop being the same order.
+    //
+    // `unwrap_or` rather than a closure: the fallback for a working directory
+    // the process cannot name is the path exactly as spelled, and the boundary
+    // that requires absoluteness will say so.
+    let claimed = explicit.map(|root| std::path::absolute(root).unwrap_or(root.to_path_buf()));
+    // Read whichever spelling was used, because it is also where a refusal
+    // about the *enclosing* project has to be located. A working directory the
+    // process cannot even name resolves like one enclosed by no project: the
+    // walk has nowhere to start, and the refusal below already says what to do
+    // about it.
     let invoked_from = std::env::current_dir().ok();
-    let located = invoked_from
-        .as_ref()
-        .map_or(String::from("."), |directory| {
-            directory.display().to_string()
-        });
-    invoked_from
-        .as_deref()
-        .and_then(nearest_root)
-        .ok_or_else(|| GiwriError::from(CliError::new(located, CliErrorKind::NoEnclosingProject)))
+    let located = claimed.as_ref().map_or_else(
+        || {
+            invoked_from
+                .as_ref()
+                .map_or(String::from("."), |directory| {
+                    directory.display().to_string()
+                })
+        },
+        |root| root.display().to_string(),
+    );
+    // The two refusals are about two different mistakes an operator makes, and
+    // only an *explicit* root can tell them apart: one that will not open as a
+    // directory is not there, and one that opens holding no marker has never
+    // had `giwri init` run in it. A root the walk found is neither — it is the
+    // absence of an enclosing project, whichever way it fails.
+    let (missing, unmarked) = claimed.as_ref().map_or(
+        (
+            CliErrorKind::NoEnclosingProject,
+            CliErrorKind::NoEnclosingProject,
+        ),
+        |_| {
+            (
+                CliErrorKind::ProjectRootMissing,
+                CliErrorKind::ProjectNotInitialized,
+            )
+        },
+    );
+    // The walk finds the marker by *name*; the anchor below holds what that
+    // name meant and reads the marker again through it. A root that stops being
+    // a project in that interval is one the walk would not have found, so it is
+    // the same refusal rather than a new one.
+    let root = match claimed {
+        Some(root) => root,
+        None => invoked_from
+            .as_deref()
+            .and_then(nearest_root)
+            .ok_or_else(|| GiwriError::from(CliError::new(located.clone(), unmarked.clone())))?,
+    };
+
+    // The descriptor is taken first and the marker is validated through it, and
+    // that order is the whole point. Checking a pathname and opening it later
+    // are two resolutions of one name, and everything between them happens to a
+    // directory nobody has proved anything about: an actor able to rename or
+    // replace the named root — with a symbolic link, or with another
+    // initialized project — after the marker passed and before the descriptor
+    // was taken makes the invocation operate on a project whose configuration
+    // was never read and whose authority was never granted. The anchor the
+    // caller receives is the directory that passed.
+    let anchored = ProjectAnchor::open(&root)
+        .map_err(|_| GiwriError::from(CliError::new(located.clone(), missing)))?;
+    if anchored.read(PROJECT_MARKER).is_err() {
+        return Err(GiwriError::from(CliError::new(located, unmarked)));
+    }
+    Ok(anchored)
 }
 
 /// The nearest initialized root at or above `start`.
@@ -96,6 +165,7 @@ pub(crate) fn nearest_root(start: &Path) -> Option<PathBuf> {
 /// # Errors
 ///
 /// Returns [`GiwriError`] when the root cannot be opened as a directory.
+#[cfg(test)]
 pub(crate) fn anchor_project(project_root: &Path) -> Result<ProjectAnchor, GiwriError> {
     ProjectAnchor::open(project_root).map_err(|source| {
         GiwriError::from(CliError::new(
@@ -185,6 +255,43 @@ mod tests {
             error.to_string().contains("giwri init"),
             "the refusal tells the operator what establishes a project: {error}"
         );
+    }
+
+    /// The marker is validated through the held descriptor, so the directory
+    /// that passed validation is the directory the caller goes on to hold.
+    ///
+    /// A race cannot be staged deterministically from a unit test, so what is
+    /// established here is the property that makes the race unwinnable: the
+    /// anchor is opened before anything is validated, everything after is asked
+    /// of it, and the two refusals still tell the operator's two mistakes
+    /// apart.
+    #[test]
+    fn the_project_marker_is_validated_through_the_held_root() {
+        let root = TempDir::new().unwrap();
+        fs::write(root.path().join("giwri.toml"), "").unwrap();
+        let anchored = resolve_anchored_project(Some(root.path())).unwrap();
+        assert!(
+            format!("{anchored:?}").contains("ProjectAnchor"),
+            "the held root is inspectable, so a refusal about one can name it"
+        );
+        assert!(anchored.path().is_absolute());
+        assert!(
+            anchored.read("giwri.toml").is_ok(),
+            "the anchor the caller receives is the one the marker was read through"
+        );
+        anchored.confirm().unwrap();
+
+        // A root that will not open as a directory is one that is not there,
+        // whatever else stands at the name.
+        let not_a_directory = root.path().join("giwri.toml");
+        let error = resolve_anchored_project(Some(&not_a_directory)).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "project_root_missing");
+
+        // A root that opens and holds no *readable* marker is uninitialized.
+        let unmarked = TempDir::new().unwrap();
+        fs::create_dir(unmarked.path().join("giwri.toml")).unwrap();
+        let error = resolve_anchored_project(Some(unmarked.path())).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "project_not_initialized");
     }
 
     #[test]

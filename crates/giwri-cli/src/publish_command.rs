@@ -14,116 +14,18 @@
 //! without a base deletes nothing at all.
 
 use crate::cli_error::GiwriError;
-use crate::content_substrate::open_content_substrate;
+use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
+use crate::publish_transition::PublishTransition;
 use giwri_core::ContentRef;
 use giwri_exec::{
-    Displacement, MaterializationCache, PublicationMode, PublishAttemptOutcome, PublishFailure,
-    publish_force, publish_merge, publish_safe, publish_safe_file,
+    Displacement, MaterializationCache, ProjectAnchor, PublicationMode, PublishAttemptOutcome,
+    PublishFailure, publish_force, publish_merge, publish_safe, publish_safe_file,
 };
 use giwri_store::{ContentKind, DurabilityObservation, DurableRecordRegistry, resolve_content_ref};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-
-/// What one recorded attempt did to the destination, as every surface that
-/// reports a publication states it.
-///
-/// One conversion and one vocabulary, because there is more than one surface:
-/// `giwri publish` reports the transition it has just made, and
-/// `giwri why boundary` reports the same transition from the record long
-/// afterwards, which is the surface an operator reaches for precisely when
-/// something has to be understood or recovered. Stating these facts twice would
-/// let the two drift, and the way that drift showed up was the explanation
-/// omitting everything except what was created — no replacement, no removal, no
-/// residue, no conflict, no displaced node still standing under a staging name,
-/// and no recoverable pre-state — for exactly the destructive transitions where
-/// those are the whole story.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct PublishTransition {
-    /// Every destination path the attempt brought into existence.
-    #[serde(default)]
-    pub created: Vec<String>,
-    /// Every path whose prior content was replaced. Its prior content is in
-    /// `preserved_pre_state`.
-    #[serde(default)]
-    pub replaced: Vec<String>,
-    /// Every managed path removed. Only ever non-empty with an explicit base.
-    #[serde(default)]
-    pub removed: Vec<String>,
-    /// Every staging-shaped occupant at the destination, reported for the
-    /// operator and left in place rather than removed on the strength of a
-    /// name.
-    #[serde(default)]
-    pub residue: Vec<String>,
-    /// Every path the three-way resolution could not settle.
-    #[serde(default)]
-    pub conflicts: Vec<String>,
-    /// Every path whose displaced node is still intact beside it under a
-    /// staging name, because the rollback would have had to write over
-    /// something to put it back.
-    #[serde(default)]
-    pub displaced: Vec<String>,
-    /// Everything an ambiguous attempt could not establish beyond the first
-    /// disagreement.
-    ///
-    /// The first one is the outcome's `refusal` and is rendered on its own; the
-    /// rest were being dropped here, which left the operator reading one path
-    /// out of a set the durable record already held whole. An ambiguous
-    /// destination is diagnosed by the *set* of paths that disagree, so a
-    /// projection that shows one of them is showing the wrong thing.
-    #[serde(default)]
-    pub unresolved: Vec<String>,
-    /// The immutable tree holding exactly what the destination held before the
-    /// attempt. Publishing it back is how a forced choice is undone.
-    #[serde(default)]
-    pub preserved_pre_state: Option<String>,
-    /// The immutable tree a successful three-way resolution produced.
-    #[serde(default)]
-    pub merged_result: Option<String>,
-}
-
-impl PublishTransition {
-    /// Every transition fact one recorded attempt carries.
-    #[must_use]
-    pub fn of(attempt: &giwri_exec::PublishAttempt) -> Self {
-        let outcome = attempt.outcome();
-        Self {
-            created: rendered(outcome.created()),
-            replaced: rendered(outcome.replaced()),
-            removed: rendered(outcome.removed()),
-            residue: rendered(outcome.residue()),
-            conflicts: outcome
-                .conflicts()
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-            displaced: rendered(outcome.displaced()),
-            unresolved: outcome
-                .unresolved()
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-            preserved_pre_state: attempt.preserved_pre_state().map(|tree| tree.to_string()),
-            merged_result: attempt.merged_result().map(|tree| tree.to_string()),
-        }
-    }
-
-    /// Whether the attempt stated nothing about the destination beyond its
-    /// outcome keyword — an observation, or a refusal that touched nothing.
-    #[must_use]
-    pub fn is_silent(&self) -> bool {
-        self.created.is_empty()
-            && self.replaced.is_empty()
-            && self.removed.is_empty()
-            && self.residue.is_empty()
-            && self.conflicts.is_empty()
-            && self.displaced.is_empty()
-            && self.unresolved.is_empty()
-            && self.preserved_pre_state.is_none()
-            && self.merged_result.is_none()
-    }
-}
 
 /// The `--json` payload of a `publish` invocation, whichever outcome it reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,13 +37,6 @@ pub struct PublishPayload {
     /// spells it. Flattened, so the payload's own members are unchanged.
     #[serde(flatten)]
     pub transition: PublishTransition,
-}
-
-fn rendered(paths: &[std::path::PathBuf]) -> Vec<String> {
-    paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect()
 }
 
 fn attempt_payload(attempt: &giwri_exec::PublishAttempt) -> PublishPayload {
@@ -345,6 +240,7 @@ fn apply<P, R>(
     requested: &Requested,
     publishable: Publishable,
     displacement: Displacement<'_>,
+    anchored: &ProjectAnchor,
     content: &giwri_store::ContentStore<P>,
     registry: &R,
 ) -> Result<giwri_exec::PublishOutcome, PublishFailure>
@@ -352,7 +248,9 @@ where
     P: giwri_store::PhysicalObjectStore,
     R: giwri_store::RecordRegistry,
 {
-    let cache = MaterializationCache::under(displacement.project_root);
+    // The cache is engine-private state beneath the project, so it is taken
+    // from the held root rather than from the displacement's pathname.
+    let cache = MaterializationCache::under_anchored(anchored);
     match (requested, publishable) {
         (Requested::Safe, Publishable::Tree) => publish_safe(
             displacement.source_tree,
@@ -395,6 +293,17 @@ where
 /// resolved to verified immutable content, names a kind the requested mode does
 /// not publish, when the flag combination names no mode, or when the Publish
 /// attempt fails before reaching any outcome.
+///
+/// # The pathname form, and why it is a test seam
+///
+/// The command surface no longer calls this. A project is resolved *and held*
+/// once, at dispatch, and the anchor is what every stage receives — so a second
+/// entry point taking a pathname would be a second resolution of the name the
+/// anchor exists to settle. What it is still good for is a test that starts
+/// from a fixture directory rather than from a parsed command line: it opens
+/// the anchor the same way dispatch does and delegates, so the behaviour under
+/// test is the behaviour that ships.
+#[cfg(test)]
 pub fn run(
     json: bool,
     project_root: &Path,
@@ -403,9 +312,46 @@ pub fn run(
     mode: PublicationMode,
     base: Option<&str>,
 ) -> Result<(String, bool), GiwriError> {
+    run_anchored(
+        json,
+        &crate::project_resolution::anchor_project(project_root)?,
+        content_ref,
+        destination,
+        mode,
+        base,
+    )
+}
+
+/// The same publication, against a project the caller already holds.
+///
+/// Only the project side moves. `destination` is an external mutable location
+/// the operator named and may sit anywhere — that is what publishing *is* — so
+/// it stays the pathname it was given. What is anchored is everything on the
+/// project's side of the crossing: the substrate the immutable source is read
+/// from and the record is written to, and the materialization cache the
+/// transition stages through.
+///
+/// The `project_root` the displacement carries stays the operator's own
+/// pathname deliberately. Its job there is to name the engine-private root a
+/// destination may not overlap, and that comparison is against a destination
+/// spelled the ordinary way; answering it with a descriptor pathname would
+/// compare two names that cannot be compared and would quietly stop refusing.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn run_anchored(
+    json: bool,
+    anchored: &ProjectAnchor,
+    content_ref: &str,
+    destination: &Path,
+    mode: PublicationMode,
+    base: Option<&str>,
+) -> Result<(String, bool), GiwriError> {
+    let project_root = anchored.path();
     let requested = Requested::read(mode, base)?;
     let observation = DurabilityObservation::unobserved();
-    let (content, index) = open_content_substrate(project_root, &observation)?;
+    let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
 
     let resolve = |reference: &str| -> Result<_, GiwriError> {
         let parsed: ContentRef = reference
@@ -482,6 +428,7 @@ pub fn run(
             destination,
             project_root,
         },
+        anchored,
         content.as_ref(),
         &registry,
     )

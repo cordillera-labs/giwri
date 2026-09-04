@@ -116,6 +116,7 @@
 use crate::anchored_walk::{
     AnchoredDirectory, Directory, EnginePrivateLocation, NodeIdentity, NodeState,
 };
+use crate::capture::ProjectAnchor;
 use crate::exec_records::{Waking, WakingResultFacts};
 use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
@@ -222,6 +223,19 @@ pub fn provider_cache_root(project_root: &Path) -> EnginePrivateLocation {
         project_root,
         Path::new(EnginePrivateRoot::giwri_state().location().as_str()).join(RUNTIME_DIRECTORY),
     )
+}
+
+/// The same location, beneath the project this invocation is *holding*.
+///
+/// Reclamation renames and then recursively removes what it finds beneath this
+/// anchor. Every descriptor guard below it contains that operation within
+/// whatever directory the anchor opened — which is worth nothing if the anchor
+/// opened the wrong directory, and a pathname resolved again after the project
+/// was established is exactly how it comes to. See
+/// [`ProjectAnchor::descriptor_path`].
+#[must_use]
+pub fn provider_cache_root_anchored(anchored: &ProjectAnchor) -> EnginePrivateLocation {
+    provider_cache_root(&anchored.descriptor_path())
 }
 
 /// The same location, beneath an engine-private root the caller already holds.

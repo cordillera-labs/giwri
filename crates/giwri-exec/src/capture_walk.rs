@@ -34,6 +34,31 @@
 //! `TreeDigest` — which is what makes structure sharing free: an unchanged
 //! subtree is already preserved under the digest it had before.
 //!
+//! # What the anchoring guarantees, and what it does not
+//!
+//! Every descent here is through a held descriptor, so what the walk observes is
+//! contained: no link redirects it out of the anchor, no rename relocates a
+//! subtree it has already entered, and the descriptor a step inspected is the
+//! descriptor the next step reads. That is a guarantee about *where* the
+//! preserved bytes came from, and it is the whole of the guarantee.
+//!
+//! It is not point-in-time atomicity, and the difference matters enough to state
+//! rather than let a reader infer. A project mutated while a Capture runs
+//! produces a tree that is a valid *interleaving* of the states the project
+//! passed through — a file rewritten after the walk passed it is preserved as it
+//! was, one rewritten before the walk reached it is preserved as it became —
+//! and no arrangement of those bytes need ever have existed all at once. Each
+//! entry was really there; the tree as a whole may correspond to no moment.
+//!
+//! That is deliberate. A Capture observes a mutable root GIWRI does not own and
+//! the operator is free to keep working in, so the alternatives are freezing
+//! somebody's working tree or refusing an observation a concurrent editor
+//! touched. The recorded identity stays honest either way: the `TreeDigest`
+//! names exactly the bytes preserved, so the result reproduces and verifies —
+//! it simply is not a photograph.
+//! `docs/boundary-summon-semantics.md` §5.1 states this alongside the same-user
+//! threat bound it shares with §7.1.
+//!
 //! # Preserve is bottom-up, and that is the durability contract
 //!
 //! [`giwri_store::ContentStore::preserve_tree`] takes a [`Preserved`] proof for

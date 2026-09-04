@@ -1312,6 +1312,33 @@ impl WakingResultFacts {
         })
     }
 
+    /// The same projection, but only of a body that has first been held to
+    /// every member the `WakingResult` family writes.
+    ///
+    /// [`Self::decode`] is a *projection*: it reads the four members its caller
+    /// needs and, being a projection, tolerates a body carrying members it does
+    /// not look at. That is right for a reader answering a narrow question and
+    /// wrong for a trust boundary. Recovery is a trust boundary: storage
+    /// verification establishes that the bytes are the bytes the admission
+    /// named, and nothing about whether they are a record *this build* can
+    /// read. A body with a malformed outcome, candidate, cleanup,
+    /// secret-delivery, timing or terminal-evidence member would project
+    /// perfectly and go on to decide whether resumed work may execute.
+    ///
+    /// So the full pass runs first and the projection runs on a body that
+    /// already decoded whole. Stated here, once, rather than at each caller,
+    /// because a caller that forgot it would fail open and nothing would say so.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, names nothing this build admits, or is a member this
+    /// family never wrote.
+    pub fn validated(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        WakingResult::validate_body(bytes)?;
+        Self::decode(bytes)
+    }
+
     /// The durable identity of the record these facts came from.
     #[must_use]
     pub const fn id(&self) -> RecordId {
@@ -4451,7 +4478,8 @@ mod tests {
                 // and deliberately never reconstructed.
                 AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
                     reference: name("agent-api"),
-                    detail: "no source offered it".to_owned(),
+                    reason: crate::SecretUnavailable::Unconfigured,
+                    diagnostic: None,
                 }),
                 Vec::new(),
                 EvidenceRetention::OnlyWhenResolved,

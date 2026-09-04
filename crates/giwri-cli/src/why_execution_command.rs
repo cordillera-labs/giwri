@@ -40,16 +40,16 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use crate::publish_command::PublishTransition;
+use crate::publish_transition::PublishTransition;
 use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_core::{AuthorityContext, InvocationCause};
 use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_exec::{
     ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
-    InputConflictFact, ProviderFacts, PublishAttempt, RealizationIdentity, RecordedSlot,
-    ResolutionOutcome, ResolvedInput, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult,
-    TerminalDisposition, Waking, WakingResultEvidence, reconstruct, recorded_family,
-    relation_keyword,
+    InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
+    RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, RuntimeResolution,
+    RuntimeResolutionResult, TerminalDisposition, Waking, WakingResultEvidence, reconstruct,
+    recorded_family, relation_keyword,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
@@ -57,7 +57,6 @@ use giwri_store::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 
 /// One question about recorded execution history, narrowed away from the
@@ -582,21 +581,22 @@ impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
     /// implementation of the inferred-state table.
-    fn read(location: &str, project_root: &Path) -> Result<Self, GiwriError> {
-        let objects = LocalObjectStore::create(project_root).map_err(|error| {
+    fn read(location: &str, anchored: &ProjectAnchor) -> Result<Self, GiwriError> {
+        // Opened through the anchor's descriptor pathname, so both handles are
+        // the same project's — and located by the name the operator spelled,
+        // because a refusal naming a file descriptor explains nothing.
+        let located = anchored.path().display().to_string();
+        let held = anchored.descriptor_path();
+        let storage = |error: &dyn std::fmt::Display| {
             GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
+                located.clone(),
                 ExecErrorKind::Storage(error.to_string()),
             ))
-        })?;
+        };
+        let objects = LocalObjectStore::create(&held).map_err(|error| storage(&error))?;
         let content = Arc::new(ContentStore::new(objects));
-        let registry =
-            DurableRecordRegistry::create(project_root, content.clone()).map_err(|error| {
-                GiwriError::from(ExecError::new(
-                    project_root.display().to_string(),
-                    ExecErrorKind::Storage(error.to_string()),
-                ))
-            })?;
+        let registry = DurableRecordRegistry::create(&held, content.clone())
+            .map_err(|error| storage(&error))?;
 
         let reads = Reads {
             content: content.as_ref(),
@@ -1793,13 +1793,52 @@ pub fn render_input_conflict(answer: &WhyInputConflict) -> String {
 /// Returns [`GiwriError`] when the engine substrate cannot be opened, the
 /// recorded history cannot be read back, or the identity the question names
 /// is unreadable, unrecorded, or a fact of another family.
+///
+/// # The pathname form, and why it is a test seam
+///
+/// The command surface no longer calls this. A project is resolved *and held*
+/// once, at dispatch, and the anchor is what every stage receives — so a second
+/// entry point taking a pathname would be a second resolution of the name the
+/// anchor exists to settle. What it is still good for is a test that starts
+/// from a fixture directory rather than from a parsed command line: it opens
+/// the anchor the same way dispatch does and delegates, so the behaviour under
+/// test is the behaviour that ships.
+#[cfg(test)]
 pub fn run(
     json: bool,
-    project_root: &Path,
+    project_root: &std::path::Path,
     question: RecordedQuestion,
     id: &str,
 ) -> Result<String, GiwriError> {
-    let recorded = Recorded::read(question.location(), project_root)?;
+    run_anchored(
+        json,
+        &crate::project_resolution::anchor_project(project_root)?,
+        question,
+        id,
+    )
+}
+
+/// The same question, against a project the caller already holds.
+///
+/// A recorded-history read is not a write, which is exactly why it was easy to
+/// leave resolving its own pathname — and exactly why it must not. The reads
+/// open this project's object store and record registry by name, and a name
+/// that has come to mean another initialized project answers the question with
+/// *that* project's recorded paths, provenance and execution metadata. The
+/// operator sees an answer located at the root they asked about. Holding the
+/// root and reading beneath the held descriptor is what makes the answer be
+/// about the project the question named.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn run_anchored(
+    json: bool,
+    anchored: &ProjectAnchor,
+    question: RecordedQuestion,
+    id: &str,
+) -> Result<String, GiwriError> {
+    let recorded = Recorded::read(question.location(), anchored)?;
     // One envelope, five answers. Every arm renders successfully the same way —
     // the caller's `--json` choice, no warnings, one typed answer, one renderer
     // for the human line — and only the answer and the renderer differ. Stating
@@ -1849,6 +1888,13 @@ fn answered<T: serde::Serialize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    /// The fixture project root, opened and held, for the tests that call the
+    /// anchored reads directly.
+    fn held(root: &Path) -> ProjectAnchor {
+        ProjectAnchor::open(root).expect("a fixture project root opens")
+    }
     use giwri_core::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp, RecordId,
     };
@@ -1998,7 +2044,7 @@ mod tests {
 
     /// Reopens the project and reads back everything it recorded.
     fn reopen(root: &Path) -> Recorded {
-        Recorded::read("test", root).expect("a project this test itself wrote is readable")
+        Recorded::read("test", &held(root)).expect("a project this test itself wrote is readable")
     }
 
     /// The Activation the reconstructed frontier puts on the row `keyword`
@@ -4433,11 +4479,21 @@ mod tests {
     /// and either one refusing is the same located rejection.
     #[test]
     fn an_engine_substrate_that_cannot_be_opened_is_a_located_error() {
+        // A held project root whose engine-private root is occupied by a file:
+        // the root itself is a directory this test holds, so what fails is the
+        // object layout beneath it rather than the resolution above it.
         let directory = TempDir::new().unwrap();
-        let occupied = directory.path().join("not-a-directory");
-        fs::write(&occupied, "a file where a project root was named").unwrap();
+        fs::write(
+            directory.path().join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            ),
+            "a file where the engine-private root belongs",
+        )
+        .unwrap();
 
-        let objects = Recorded::read("why.waking", &occupied).unwrap_err();
+        let objects = Recorded::read("why.waking", &held(directory.path())).unwrap_err();
         assert_eq!(
             crate::error_code::code(&objects),
             "unwritable_engine_substrate"
@@ -4458,7 +4514,7 @@ mod tests {
                 .join("registry.giwri"),
         )
         .unwrap();
-        let registry = Recorded::read("why.waking", blocked.path()).unwrap_err();
+        let registry = Recorded::read("why.waking", &held(blocked.path())).unwrap_err();
         assert_eq!(
             crate::error_code::code(&registry),
             "unwritable_engine_substrate"
@@ -4523,7 +4579,7 @@ mod tests {
         let objects = objects_root(root.path());
 
         seal_objects(&objects, 0o000);
-        let error = Recorded::read("why.waking", root.path()).unwrap_err();
+        let error = Recorded::read("why.waking", &held(root.path())).unwrap_err();
         seal_objects(&objects, 0o644);
 
         assert_eq!(
@@ -4563,7 +4619,7 @@ mod tests {
         drop(registry);
         drop(content);
 
-        let error = Recorded::read("why.waking", root.path()).unwrap_err();
+        let error = Recorded::read("why.waking", &held(root.path())).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unreadable_recorded_history"
@@ -4604,7 +4660,7 @@ mod tests {
             fs::set_permissions(path, permissions).unwrap();
         }
 
-        let error = Recorded::read("why.activation", root.path()).unwrap_err();
+        let error = Recorded::read("why.activation", &held(root.path())).unwrap_err();
 
         for path in &sealed {
             let mut permissions = fs::metadata(path).unwrap().permissions();

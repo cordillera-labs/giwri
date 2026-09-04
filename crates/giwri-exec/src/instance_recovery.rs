@@ -691,10 +691,15 @@ fn frontier(
 
     let recorded = Recorded {
         wakings: identified(history, RecordKind::Waking, Waking::decode, Waking::id)?,
+        // Validated rather than projected. Every other family here decodes
+        // whole because its decoder is the whole of it; `WakingResultFacts` is
+        // a projection by design, and recovery is the one caller that may not
+        // accept a body it has only partly read. See
+        // [`WakingResultFacts::validated`].
         results: identified(
             history,
             RecordKind::WakingResult,
-            WakingResultFacts::decode,
+            WakingResultFacts::validated,
             WakingResultFacts::id,
         )?,
         resolutions: identified(
@@ -2085,6 +2090,69 @@ mod tests {
             assert_eq!(failure.clone(), failure);
             assert!(format!("{failure:?}").contains("Undecodable"));
         }
+    }
+
+    /// A `WakingResult` body that *projects* is not thereby a body this build
+    /// can read.
+    ///
+    /// The frontier reads results through a projection — four members out of a
+    /// family that writes many more — and a projection is by construction
+    /// indifferent to what it does not look at. Storage verification says the
+    /// bytes are the bytes the admission named and nothing whatever about
+    /// whether they are a record this build understands. So a body carrying a
+    /// member this family never wrote decodes perfectly through the projection
+    /// and would go on to decide whether resumed work may execute.
+    ///
+    /// The fixture is exactly that body: a real, complete `WakingResult` with
+    /// one foreign member inserted ahead of every member it does write, so the
+    /// canonical ordering is untouched and the only thing wrong with it is the
+    /// thing recovery has to notice.
+    #[test]
+    fn a_waking_result_that_only_projects_is_refused_rather_than_recovered() {
+        let project = Project::new();
+        let waking = WakingId::generate();
+        let activation = ActivationId::generate();
+        let result = WakingResult::new(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            activation,
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            crate::secret_resolution::SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(1),
+        );
+        let canonical = result.to_canonical_bytes();
+        let text = String::from_utf8(canonical).expect("a canonical body is text");
+        let foreign = text.replacen('{', "{\"aaa_foreign\":1,", 1);
+
+        // Not vacuous: the projection this recovery used to run on reads the
+        // body without complaint, so what the refusal below proves is the
+        // validation and not an accidentally malformed fixture.
+        assert!(
+            WakingResultFacts::decode(foreign.as_bytes()).is_ok(),
+            "the fixture must be a body the projection accepts, or it proves nothing"
+        );
+
+        project.with(|open| {
+            let body = open
+                .content()
+                .preserve(WakingResult::DOMAIN, foreign.as_bytes())
+                .expect("preserves");
+            open.record(&[(result.id(), body)]).expect("finalizes");
+        });
+
+        let failure = project
+            .recovered(&Promised::nothing())
+            .expect_err("a body this build cannot read whole is refused");
+        assert!(
+            matches!(&failure, RecoveryFailure::Undecodable { record, .. } if *record == result.id()),
+            "a partly-read terminal fact was recovered rather than refused: {failure}"
+        );
     }
 
     /// The storage failure arm is a failure to read, not a history: the error

@@ -77,6 +77,8 @@
 //! policy decides whether another attempt follows.
 
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
+use crate::secret_placement::PlacementError;
+use crate::secret_resolution::{DeliveryFailure, SecretUnresolved};
 use crate::slot_observation::{SlotFailure, SlotObservation};
 use giwri_definition::{CanonicalJson, Disposition, Name};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
@@ -186,12 +188,6 @@ impl DetailCode {
     /// list is refused rather than reported as an unknown string.
     #[must_use]
     pub fn of_keyword(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|code| code.keyword() == value)
-    }
-
-    /// The code a registered spelling names, or `None` when it names none.
-    #[must_use]
-    pub fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|code| code.keyword() == value)
     }
 
@@ -658,9 +654,134 @@ pub enum PreLaunchFailure {
     SecretUnresolved {
         /// The declared requirement that could not be made available.
         reference: Name,
-        /// Why, in non-secret terms.
-        detail: String,
+        /// Why, as one of a closed set of reasons.
+        reason: SecretUnavailable,
+        /// The originating refusal's own rendering, for a reader watching the
+        /// invocation happen — and for nothing that is written down.
+        ///
+        /// See [`SecretUnavailable`] for why this is separate from `reason`
+        /// rather than being it.
+        diagnostic: Option<String>,
     },
+}
+
+/// Why a payload secret was not available, as a closed vocabulary.
+///
+/// The reason a durable record may state has to be a reason this build
+/// enumerates. `docs/runtime-environment-and-secret-semantics.md` §8.3 forbids
+/// retaining secret bytes, and a terminal fact is exactly the kind of durable,
+/// immutable record it forbids retaining them in — but a rule about *bytes*
+/// only holds if there is no channel through which arbitrary text reaches the
+/// record. An open `String` carried straight into
+/// [`AttemptOutcome::to_canonical_value`] was such a channel: the reasons this
+/// engine produces today are all non-secret, and nothing in the type said so,
+/// so a provider adapter, a filesystem error rendering a path, or any future
+/// caller could put whatever it liked into immutable history.
+///
+/// So the durable half is closed and the diagnostic half is not written down.
+/// The originating refusals — [`SecretUnresolved`], [`DeliveryFailure`],
+/// [`PlacementError`] — are each already closed at their own layer; what was
+/// open was the rendering, and this maps each of them onto a reason instead of
+/// onto its prose. The requirement's declared [`Name`] rides along beside it,
+/// because a name an author wrote in the Ritual is not a secret and is the
+/// first thing an operator needs.
+///
+/// A reader who wants the underlying prose still gets it: the live value
+/// carries it, [`fmt::Display`] renders it, and the awaken surface's diagnostic
+/// annotation channel is where free text belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretUnavailable {
+    /// The selected Runtime declares no such requirement.
+    Undeclared,
+    /// No engine-private source selection is configured for it.
+    Unconfigured,
+    /// The explicitly selected source held no value.
+    Absent,
+    /// It is delivered as an ephemeral file and no placement was established.
+    NoPlacement,
+    /// The filesystem refused the ephemeral file.
+    Unwritable,
+    /// Its declared file name has no in-sandbox path.
+    Unnameable,
+    /// The ephemeral placement would have broken §8.0's law.
+    PlacementRefused,
+    /// The filesystem refused to supply the ephemeral directory.
+    PlacementUnavailable,
+}
+
+impl SecretUnavailable {
+    /// Every reason, in the order the closed vocabulary states them.
+    pub const ALL: [Self; 8] = [
+        Self::Undeclared,
+        Self::Unconfigured,
+        Self::Absent,
+        Self::NoPlacement,
+        Self::Unwritable,
+        Self::Unnameable,
+        Self::PlacementRefused,
+        Self::PlacementUnavailable,
+    ];
+
+    /// The stable keyword this reason is recorded and reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Undeclared => "undeclared",
+            Self::Unconfigured => "unconfigured",
+            Self::Absent => "absent",
+            Self::NoPlacement => "no_placement",
+            Self::Unwritable => "unwritable",
+            Self::Unnameable => "unnameable",
+            Self::PlacementRefused => "placement_refused",
+            Self::PlacementUnavailable => "placement_unavailable",
+        }
+    }
+
+    /// The reason a resolution refusal is.
+    #[must_use]
+    pub const fn of_resolution(unresolved: SecretUnresolved) -> Self {
+        match unresolved {
+            SecretUnresolved::Undeclared => Self::Undeclared,
+            SecretUnresolved::Unconfigured => Self::Unconfigured,
+            SecretUnresolved::Absent => Self::Absent,
+        }
+    }
+
+    /// The reason a delivery refusal is.
+    #[must_use]
+    pub const fn of_delivery(failure: &DeliveryFailure) -> Self {
+        match failure {
+            DeliveryFailure::NoPlacement(_) => Self::NoPlacement,
+            DeliveryFailure::Unwritable { .. } => Self::Unwritable,
+            DeliveryFailure::Unnameable { .. } => Self::Unnameable,
+        }
+    }
+
+    /// The reason a placement refusal is.
+    #[must_use]
+    pub const fn of_placement(error: &PlacementError) -> Self {
+        match error {
+            PlacementError::Refused(_) => Self::PlacementRefused,
+            PlacementError::Unavailable(_) => Self::PlacementUnavailable,
+        }
+    }
+}
+
+impl fmt::Display for SecretUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Undeclared => "the selected Runtime declares no such secret requirement",
+            Self::Unconfigured => "no engine-private source selection is configured for it",
+            Self::Absent => "the explicitly selected engine-private source held no value",
+            Self::NoPlacement => {
+                "it is delivered as an ephemeral file and no secret directory was established"
+            }
+            Self::Unwritable => "its ephemeral file could not be written",
+            Self::Unnameable => "its declared file name has no in-sandbox path",
+            Self::PlacementRefused => "the ephemeral secret directory was not admissible",
+            Self::PlacementUnavailable => "no ephemeral secret directory could be created",
+        })
+    }
 }
 
 impl PreLaunchFailure {
@@ -683,14 +804,52 @@ impl PreLaunchFailure {
     }
 }
 
+impl PreLaunchFailure {
+    /// The rendering the durable `WakingResult` carries.
+    ///
+    /// Deliberately not [`fmt::Display`]. The two renderings answer different
+    /// questions: an operator watching an invocation wants the originating
+    /// refusal's own words, and immutable history may carry only what this
+    /// build enumerates. Writing one method and using it for both would settle
+    /// that question in whichever direction the last edit happened to leave it,
+    /// so the durable one is named and the readable one is `Display`.
+    ///
+    /// The sandbox arm renders the sandbox's own closed four-way taxonomy,
+    /// which is that layer's to state.
+    #[must_use]
+    pub fn canonical_detail(&self) -> String {
+        match self {
+            Self::Sandbox(error) => error.to_string(),
+            Self::SecretUnresolved {
+                reference, reason, ..
+            } => format!("the required secret '{reference}' could not be delivered: {reason}"),
+        }
+    }
+}
+
 impl fmt::Display for PreLaunchFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Sandbox(error) => error.fmt(f),
-            Self::SecretUnresolved { reference, detail } => write!(
-                f,
-                "the required secret '{reference}' could not be delivered: {detail}"
-            ),
+            Self::SecretUnresolved {
+                reference,
+                reason,
+                diagnostic,
+            } => {
+                // Composed and written once rather than written and then
+                // appended to. Two `write!`s would need the first one's error
+                // propagated, and a formatter that refuses halfway through is
+                // a branch nothing in this workspace can reach — an
+                // unexecutable line is worse than a temporary `String` on a
+                // path that only ever renders a refusal for a person to read.
+                let annotation = diagnostic
+                    .as_ref()
+                    .map_or_else(String::new, |diagnostic| format!(" ({diagnostic})"));
+                write!(
+                    f,
+                    "the required secret '{reference}' could not be delivered: {reason}{annotation}"
+                )
+            }
         }
     }
 }
@@ -718,9 +877,13 @@ impl AttemptOutcome {
                     i128::try_from(limit.as_millis()).unwrap_or(i128::MAX),
                 ),
             ),
-            Self::NeverLaunched(failure) => {
-                ("never_launched", CanonicalJson::string(failure.to_string()))
-            }
+            // The *canonical* rendering, not the readable one: a durable record
+            // carries only reasons this build enumerates. See
+            // [`PreLaunchFailure::canonical_detail`].
+            Self::NeverLaunched(failure) => (
+                "never_launched",
+                CanonicalJson::string(failure.canonical_detail()),
+            ),
         };
         CanonicalJson::object_of_distinct_members(vec![
             member("kind", CanonicalJson::string(kind)),
@@ -1143,11 +1306,11 @@ mod tests {
             assert_eq!(DetailCode::ALL[index], code);
             assert_eq!(code.keyword(), keyword);
             assert_eq!(code.to_string(), keyword);
-            assert_eq!(DetailCode::from_keyword(keyword), Some(code));
+            assert_eq!(DetailCode::of_keyword(keyword), Some(code));
             assert_eq!(code.disposition(), disposition);
             assert_eq!(code.evidence_shape(), shape);
         }
-        assert_eq!(DetailCode::from_keyword("exploded"), None);
+        assert_eq!(DetailCode::of_keyword("exploded"), None);
         assert_ne!(DetailCode::Timeout, DetailCode::SpawnFailed);
         assert!(DetailCode::NonzeroExit < DetailCode::Signalled);
 
@@ -1337,7 +1500,8 @@ mod tests {
             (
                 AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                     reference: name("agent-api"),
-                    detail: "no engine-private source selection is configured".to_owned(),
+                    reason: SecretUnavailable::Unconfigured,
+                    diagnostic: None,
                 }),
                 DetailCode::SecretUnresolved,
                 TerminalEvidence::Absent,
@@ -1434,6 +1598,106 @@ mod tests {
         assert!(format!("{:?}", AttemptAuthority::AnotherPermitted).contains("AnotherPermitted"));
     }
 
+    /// Immutable history carries only reasons this build enumerates.
+    ///
+    /// The live value is allowed the originating refusal's own words — an
+    /// operator watching an invocation needs them — and the record is not. A
+    /// diagnostic standing in for a provider adapter's arbitrary text is
+    /// carried here and must reach the rendering and not the canonical body.
+    #[test]
+    fn a_pre_launch_secret_refusal_records_only_its_closed_reason() {
+        let secretish = "s3cr3t-token-value";
+        let failure = PreLaunchFailure::SecretUnresolved {
+            reference: name("agent-api"),
+            reason: SecretUnavailable::Unwritable,
+            diagnostic: Some(format!("the adapter said: {secretish}")),
+        };
+
+        let rendered = failure.to_string();
+        assert!(
+            rendered.contains(secretish),
+            "a reader watching the invocation still gets the refusal's own words: {rendered}"
+        );
+
+        let recorded =
+            encoded(&AttemptOutcome::NeverLaunched(failure.clone()).to_canonical_value());
+        assert!(
+            !recorded.contains(secretish),
+            "free provider text reached immutable history: {recorded}"
+        );
+        assert!(
+            recorded.contains("agent-api"),
+            "the declared requirement name is not a secret and is what an operator needs: \
+             {recorded}"
+        );
+        assert!(
+            recorded.contains("could not be written"),
+            "the closed reason is what the record states: {recorded}"
+        );
+        assert_eq!(
+            failure.canonical_detail(),
+            "the required secret 'agent-api' could not be delivered: its ephemeral file could \
+             not be written"
+        );
+
+        // Every reason renders, keywords are distinct, and each maps back from
+        // the closed refusal it stands for — a vocabulary with a member nothing
+        // produces is a vocabulary that has drifted from what it describes.
+        let mut keywords = std::collections::BTreeSet::new();
+        for reason in SecretUnavailable::ALL {
+            assert!(
+                keywords.insert(reason.keyword()),
+                "{reason:?} is spelled twice"
+            );
+            assert!(!reason.to_string().is_empty());
+            assert!(format!("{reason:?}").len() > 2);
+        }
+        assert_eq!(
+            SecretUnavailable::of_resolution(SecretUnresolved::Undeclared),
+            SecretUnavailable::Undeclared
+        );
+        assert_eq!(
+            SecretUnavailable::of_resolution(SecretUnresolved::Unconfigured),
+            SecretUnavailable::Unconfigured
+        );
+        assert_eq!(
+            SecretUnavailable::of_resolution(SecretUnresolved::Absent),
+            SecretUnavailable::Absent
+        );
+        assert_eq!(
+            SecretUnavailable::of_delivery(&DeliveryFailure::NoPlacement(name("agent-api"))),
+            SecretUnavailable::NoPlacement
+        );
+        assert_eq!(
+            SecretUnavailable::of_delivery(&DeliveryFailure::Unwritable {
+                reference: name("agent-api"),
+                source: std::io::Error::other("refused"),
+            }),
+            SecretUnavailable::Unwritable
+        );
+        assert_eq!(
+            SecretUnavailable::of_delivery(&DeliveryFailure::Unnameable {
+                reference: name("agent-api"),
+                detail: String::new(),
+            }),
+            SecretUnavailable::Unnameable
+        );
+        assert_eq!(
+            SecretUnavailable::of_placement(&PlacementError::Unavailable(std::io::Error::other(
+                "refused"
+            ))),
+            SecretUnavailable::PlacementUnavailable
+        );
+        assert_eq!(
+            SecretUnavailable::of_placement(&PlacementError::Refused(
+                crate::secret_placement::PlacementRefusal::ProjectRoot(std::path::PathBuf::from(
+                    "/project"
+                ))
+            )),
+            SecretUnavailable::PlacementRefused
+        );
+    }
+
     /// The sandbox's own taxonomy survives beside the classification, because
     /// the frozen code cannot express it.
     #[test]
@@ -1484,10 +1748,15 @@ mod tests {
         // too, naming the requirement without carrying anything of its value.
         let failure = PreLaunchFailure::SecretUnresolved {
             reference: name("agent-api"),
-            detail: "the explicitly selected engine-private source held no value".to_owned(),
+            reason: SecretUnavailable::Absent,
+            diagnostic: None,
         };
         assert_eq!(failure.detail(), DispositionDetail::secret_unresolved());
         assert_eq!(failure.sandbox(), None);
+        // With no diagnostic to carry, the reading and the record say the same
+        // thing — there is nothing extra to say and nothing is invented.
+        assert_eq!(failure.to_string(), failure.canonical_detail());
+        assert!(failure.to_string().ends_with("held no value"), "{failure}");
         let sandbox_failure =
             PreLaunchFailure::Sandbox(SandboxError::Refused("the ceiling is zero".into()));
         assert!(sandbox_failure.sandbox().is_some());
