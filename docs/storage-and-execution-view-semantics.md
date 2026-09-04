@@ -10,6 +10,10 @@ The architecture law is:
 
 > **GIWRI owns logical content identity and execution-view semantics. Storage backends own physical durability and retrieval. Materializers own how logical state becomes ordinary process-visible files.**
 
+> **GIWRI-controlled views are projections over authoritative immutable history; the view is not the history.**
+
+A process-visible tree, operator-facing history/inspection view, rebuildable index, local materialization cache, or physical whole/chunked representation may all be regenerated or changed without rewriting the logical state or authoritative facts they project. A mutable external project root is different: it may diverge independently and becomes GIWRI history only when Capture records that observation.
+
 A workflow must not change meaning because the same content is stored in SQLite, loose files, chunks, LAN storage, or a later remote object store, nor because an execution view is implemented with ordinary copies, reflinks, or read-only mounts.
 
 State-transition terminology is deliberately strict:
@@ -34,6 +38,8 @@ GIWRI distinguishes semantic content identity from physical storage representati
 - Directory/project state uses Merkle-style structure so unchanged files and subtrees may be shared across descendants.
 
 > **No backend-specific storage representation may become part of workflow semantic identity.**
+
+This remains true when large values become chunked. Reusing most chunks while replacing a small region changes physical storage economically; it does not make chunk identity the semantic identity of the file or of the containing tree. Materialized whole-tree views continue to project the logical file/tree identities regardless of how many physical chunks were reused.
 
 The logical history may branch heavily while physical storage grows primarily with novel content.
 
@@ -86,6 +92,8 @@ The GIWRI-owned logical CAS layer is responsible for:
 - any future chunking or packing policy.
 
 Preserve is complete only when the backend-specific durability contract for the named immutable value has been satisfied.
+
+Preserve has no generic semantic post-processing hook. A language-aware source indexer, source-span correspondence system, media analyzer, metadata extractor, or other tool that derives new meaning from an artifact is ordinary computation over an immutable value and should produce its own immutable outputs through ordinary workflow nodes. Storage may transparently change physical representation, verification, compression, chunking, or indexing only where those operations do not change the logical value or manufacture domain semantics. This keeps preservation reliable for arbitrary files and keeps tool-specific interpretation outside the storage boundary.
 
 ### 2.2 Physical object-store adapter
 

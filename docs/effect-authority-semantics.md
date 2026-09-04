@@ -195,7 +195,9 @@ Network authority already has its own surface:
 capabilities = ["network"]
 ```
 
-No generic replacement `effect = [...]` syntax is introduced by this decision. New Waking-authority syntax appears with a concrete typed capability/interface, not before. The separate filesystem-boundary surface is Capture/Publish under [`boundary-summon-semantics.md`](boundary-summon-semantics.md), not a generic effect escape hatch.
+No generic replacement `effect = [...]` syntax is introduced by this decision. New Waking-authority syntax appears with a concrete typed capability/interface, not before.
+
+Typed result values, output-policy branches, and Vigils may carry or adjudicate a workflow-level request for additional authority, but none of those mechanisms grants authority by itself. A later Waking receives only the authority declared for its own pinned Summon/Runtime/interface contract. GIWRI therefore needs no generic escalation authority primitive and never mutates an already-authorized Waking envelope in place. The separate filesystem-boundary surface is Capture/Publish under [`boundary-summon-semantics.md`](boundary-summon-semantics.md), not a generic effect escape hatch.
 
 Because removal of an accepted key value is breaking while the major version is zero, this decision advanced the Ritual authored surface to `0.3.0`. Pre-alpha `0.2.4` documents are not promised automatic migration; development stores and fixtures were regenerated under the repository's accepted pre-1.0 compatibility policy.
 

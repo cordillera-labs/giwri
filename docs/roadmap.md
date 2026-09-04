@@ -253,7 +253,7 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Add richer reduce policies and reusable graph components while retaining global scheduler/provenance visibility; basic V1 map/gather remains the primitive foundation.
 - Add durable manual gates/Vigils, `pending`, `review`, and `resume`.
 - Add capability attenuation across nested scopes.
-- Add the generic escalation-request primitive; escalation requests may route to gates but never grant themselves authority.
+- Model requests for additional authority, budget, review, clarification, or other judgment through ordinary typed result-envelope values, producer output policy, and Vigils. Do not add a generic escalation node/operation; a Vigil selects among declared continuations and never mutates an existing Waking's authority.
 
 ### Milestone 9: Bell Tower attention and optional daemon infrastructure
 

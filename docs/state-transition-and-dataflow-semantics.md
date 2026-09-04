@@ -16,6 +16,8 @@ The central architecture laws are:
 
 > **Observation is not authority. Preserving observed bytes makes them durable evidence; only the appropriate authoritative record gives them historical or semantic standing.**
 
+> **GIWRI-controlled views are projections over authoritative immutable history; the view is not the history. Mutable external roots may diverge and become authoritative only through Capture.**
+
 > **The mutable project root is a working projection, not authoritative GIWRI state.**
 
 > **GIWRI-controlled mutation of a mutable filesystem root is preservation-first. State that would be overwritten or deleted becomes recoverable immutable GIWRI state before GIWRI makes it unreachable from the mutable root.**

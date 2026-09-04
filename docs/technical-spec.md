@@ -57,6 +57,8 @@ The kernel should not own derived concepts such as path entropy, p90 latency, re
 
 > **Observation is not authority. Preserved evidence acquires historical or semantic standing only through the authoritative record that owns that meaning.**
 
+> **Views are projections over authoritative immutable history; the view is not the history.** Materialized trees, mutable project projections, operator views, indexes, caches, and physical whole/chunked representations may change or be rebuilt without becoming the logical state or authoritative facts they project.
+
 Facts should flow outward from authoritative execution and definition history into analytics, simulation, visualization, and policy research. Analytical authority must not silently flow backward into historical execution.
 
 ## Every Waking is bounded work
@@ -633,15 +635,17 @@ The seed, derivation/PRNG algorithm version, policy revision, effective executio
 
 The complete normative requirements and conformance fixtures are in [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md).
 
-## Authority and escalation
+## Authority, requests, and human judgment
 
 Authority narrows through delegation. A nested component may receive a subset of its caller's permitted envelope; it may not silently widen it.
 
-Future escalation is a generic request mechanism, not an agent-specific semantic:
+GIWRI does **not** define a generic escalation request operation. A command that determines it needs additional authority, budget, review, clarification, or other judgment expresses that fact through its ordinary declared result values and output-policy branches. A Ritual may route such a branch to a Vigil, another ordinary computation, or a declared terminal outcome.
 
 > **The dead may petition the living. They may not license themselves.**
 
-A node may be allowed to request additional judgment, budget, or a delegable capability. Making the request grants nothing. Engine-reserved authority is not grantable even through escalation.
+The petition is workflow data, not engine authority. A Vigil consumes the declared request/evidence and records a human-selected declared outcome. It does not mutate the authority of an already-authorized Waking. Any later Waking runs under the authority and execution contract declared for that later Summon/Activation.
+
+Engine-reserved authority remains ungrantable by workflow computation or Vigil choice. A workflow can select among declared continuations; it cannot manufacture a new authority class at runtime.
 
 ## Human gates and attention
 
@@ -703,6 +707,6 @@ Minimal V1 is the release after Milestone 4 in [`roadmap.md`](roadmap.md). It pr
 
 A static-only executable bootstrap is acceptable during implementation, but it is not the V1 release boundary. The mapped collection/occurrence/gather semantics are frozen in [`control-execution-semantics.md`](control-execution-semantics.md), [`gather-population-record-encoding.md`](gather-population-record-encoding.md), and [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md), while runtime mapped expansion is deliberately implemented late as Milestone 4.
 
-Minimal V1 does **not** require general cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, shared-machine synchronization, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+Minimal V1 does **not** require general cyclic control, graph composition, human gates, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, shared-machine synchronization, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.

@@ -720,6 +720,20 @@ A Vigil:
 - resolves by selecting/supplying one of its declared outcomes;
 - is separate from notification delivery.
 
+A request for more authority, budget, clarification, review, or any other domain-specific judgment is **not** a special engine event. An ordinary Summon may emit a typed result value whose declared output policy routes to a Vigil. The Vigil consumes that request/evidence and selects one of the Ritual's declared continuations. It does not rewrite the requesting Waking, widen an already-authorized execution envelope, or invent a continuation that was not declared in the pinned graph.
+
+This is the generic composition:
+
+```text
+ordinary Summon
+    -> typed result / declared branch
+    -> Vigil
+    -> declared human-selected outcome
+    -> ordinary declared continuation
+```
+
+The engine remains semantically opaque to whether the workflow author calls that pattern escalation, approval, budget review, candidate selection, or something else.
+
 The Bell Tower may notify a person that a Vigil requires attention, but notification failure must not change authoritative gate state.
 
 ---
