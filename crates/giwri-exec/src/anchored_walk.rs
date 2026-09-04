@@ -193,21 +193,66 @@ pub(crate) struct NodeIdentity {
     inode: u64,
     /// Status-change time, seconds and nanoseconds. A device and inode pair
     /// alone is not proof of sameness: a node removed and recreated in the
-    /// window can be handed the freed inode straight back, and a rollback
+    /// window can be handed the freed inode straight back, and a guard
     /// trusting the pair would then delete a stranger's file as its own. The
     /// change time moves on every such recreation, so carrying it makes the
     /// reused-inode impostor distinguishable.
+    ///
+    /// Where it is consulted is the whole of its meaning, so it is stated
+    /// exactly: [`NodeIdentity::same_leaf`] reads it, and
+    /// [`NodeIdentity::same_object`] deliberately does not. A leaf — a file, a
+    /// symbolic link, anything that is not a directory — has no legitimate
+    /// reason for its change time to move underneath an operation that decided
+    /// to remove it, so there the change time is admissible evidence and
+    /// inode reuse is refused. A directory's does move, on every entry a walk
+    /// adds or takes out of it, so a removal that empties a directory before
+    /// unlinking it would refuse its own work if it read this field. Nothing
+    /// else reads it: it is not durable evidence and it never leaves the
+    /// crate.
     changed: (i64, i64),
 }
 
 impl NodeIdentity {
     /// Whether this names the same filesystem object: kind, device, and inode
-    /// — deliberately not the change time. A directory's change time moves
-    /// whenever an entry inside it is added or removed, which is exactly what
-    /// a removal walk does to the directories it is emptying; sameness of the
-    /// *object* is the guard here, not absence of modification.
+    /// — deliberately not the change time.
+    ///
+    /// This is the predicate for a node whose own metadata is legitimately in
+    /// motion while the operation runs. A directory is the case: its change
+    /// time moves whenever an entry inside it is added or removed, which is
+    /// exactly what a removal walk does to the directories it is emptying and
+    /// what an ordinary writer does to an ancestor an anchored chain is
+    /// holding. Sameness of the *object* is the guard there, not absence of
+    /// modification. It is deliberately the weaker of the two: a caller that
+    /// can afford the stronger one should ask [`Self::same_leaf`] instead.
     pub(crate) fn same_object(&self, other: &Self) -> bool {
         self.state == other.state && self.device == other.device && self.inode == other.inode
+    }
+
+    /// The same question asked of a leaf, where the change time is evidence.
+    ///
+    /// A file or a symbolic link that is still the node that was observed has
+    /// the change time it was observed with; one that was unlinked and
+    /// recreated at the same name does not, however the allocator happened to
+    /// hand the freed inode straight back. Same-tick inode reuse is not
+    /// hypothetical — it is the ordinary result of a remove-and-recreate — so
+    /// a destructive confirmation on a leaf asks this and not
+    /// [`Self::same_object`].
+    pub(crate) fn same_leaf(&self, other: &Self) -> bool {
+        self.same_object(other) && self.changed == other.changed
+    }
+
+    /// The predicate a destructive confirmation should use for *this* node.
+    ///
+    /// The kind decides it, and the kind is part of the recorded identity, so
+    /// no caller has to remember the rule: a directory is confirmed as an
+    /// object, because emptying it is what moves its change time, and
+    /// everything else is confirmed as a leaf.
+    pub(crate) fn still_the_same(&self, other: &Self) -> bool {
+        if self.state == NodeState::Directory {
+            self.same_object(other)
+        } else {
+            self.same_leaf(other)
+        }
     }
 }
 
@@ -764,10 +809,17 @@ impl Directory {
     }
 
     /// Refuses when `name` no longer names the object `expected` describes.
+    ///
+    /// The strength of the question is the node's own: a leaf must still carry
+    /// the change time it was observed with, and a directory need only still
+    /// be the same object, because the walk that is about to unlink it has
+    /// just moved its change time itself. [`NodeIdentity::still_the_same`]
+    /// holds that rule in one place so this call site cannot drift from the
+    /// ones that ask it of an anchored chain.
     fn confirmed_same(&self, name: &OsStr, expected: &NodeIdentity) -> io::Result<()> {
         if !self
             .entry_identity(name)?
-            .is_some_and(|current| current.same_object(expected))
+            .is_some_and(|current| current.still_the_same(expected))
         {
             return Err(io::Error::other(
                 "the entry changed identity before removal",
@@ -780,11 +832,60 @@ impl Directory {
 impl AnchoredDirectory {
     /// Opens the caller-named anchor once.  Components beneath it are always
     /// descended with no-follow descriptors.
+    ///
+    /// The anchor itself is resolved the ordinary way, for
+    /// [`Directory::open`]'s reason: it is the location the caller named, and
+    /// a project root reached through a symbolic link is still that project's
+    /// root. A root the *engine* named rather than the caller is a different
+    /// question, and [`Self::open_engine_private`] answers it.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
         Ok(Self {
             directories: vec![Arc::new(Directory::open(path)?)],
             components: Vec::new(),
         })
+    }
+
+    /// Opens an engine-private root whose final component may not be a
+    /// symbolic link.
+    ///
+    /// The difference from [`Self::open`] is the whole point of having two.
+    /// An anchor a caller named is the caller's own claim about where its
+    /// project is, and honouring a link there is honouring the claim. An
+    /// engine-private root is nobody's claim: the engine composed the path out
+    /// of its own storage layout, no author wrote it, and the only thing that
+    /// may stand at the end of it is the directory the engine put there. That
+    /// matters most where the operation is destructive. Reclamation renames
+    /// and then recursively removes what it finds beneath this anchor, and
+    /// every descriptor guard below it — the no-follow descents, the chain
+    /// re-verification, the pre-removal identity confirmations — contains the
+    /// operation within whatever directory the anchor opened. Containment
+    /// within the *wrong* directory is not a guard at all, so the anchor is
+    /// where the question has to be settled.
+    ///
+    /// So the parent is opened the ordinary way and the final component is
+    /// descended from it with `O_DIRECTORY | O_NOFOLLOW`: a symbolic link
+    /// standing where the engine's own directory should be is `ENOTDIR`, not a
+    /// redirection. The final component is retained as a verified chain
+    /// component too, so every later operation re-reads it and refuses a root
+    /// that was replaced after it was opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` when `path` has no final component to descend —
+    /// an engine-private root is always a named entry of a parent directory —
+    /// and otherwise whatever the operating system refuses the parent open or
+    /// the no-follow descent with.
+    pub(crate) fn open_engine_private(path: &Path) -> io::Result<Self> {
+        let name = path.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an engine-private root is a named entry of a parent directory",
+            )
+        })?;
+        let parent = path
+            .parent()
+            .expect("a path with a final component names the directory holding it");
+        Self::open(parent)?.descend(name)
     }
 
     /// Descends one component while retaining every parent descriptor.
@@ -840,6 +941,17 @@ impl AnchoredDirectory {
         self.last().inspect(name)
     }
 
+    /// The no-follow identity of `name`, or `None` when it is absent — asked
+    /// of the held descriptor, after the chain above it has been re-verified.
+    ///
+    /// A caller that means to act destructively on `name` later reads this
+    /// now and confirms it then: anchoring proves the ancestry, and only an
+    /// identity proves the entry.
+    pub(crate) fn entry_identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
+        self.verify()?;
+        self.last().entry_identity(name)
+    }
+
     pub(crate) fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
         self.verify()?;
         self.last().read_symlink(name)
@@ -871,7 +983,8 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 #[cfg(test)]
 mod tests {
     use crate::anchored_walk::{
-        ACCESS_BITS, AnchoredDirectory, Created, Directory, NodeState, ReservedNamePolicy,
+        ACCESS_BITS, AnchoredDirectory, Created, Directory, NodeIdentity, NodeState,
+        ReservedNamePolicy,
     };
     use posix::errno::Errno;
     use posix::sys::stat::{Mode, umask};
@@ -1562,5 +1675,110 @@ mod tests {
             NodeState::Directory,
             "and resolve ordinary names against themselves"
         );
+    }
+
+    /// A leaf that was unlinked and recreated at the same name is refused even
+    /// when the allocator handed the freed inode straight back — which is the
+    /// ordinary result of a remove-and-recreate, not an exotic one. The
+    /// impostor is constructed rather than raced for, because the property
+    /// under test is what the predicate decides, and a test that waited for
+    /// the allocator to reuse an inode would be measuring the allocator.
+    #[test]
+    fn a_recreated_leaf_is_refused_though_its_kind_device_and_inode_all_match() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("one"), b"1").expect("the fixture file");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let seen = anchor
+            .entry_identity(OsStr::new("one"))
+            .expect("read")
+            .expect("present");
+
+        let recreated = NodeIdentity {
+            changed: (seen.changed.0 - 1, seen.changed.1),
+            ..seen
+        };
+        assert!(
+            seen.same_object(&recreated),
+            "kind, device and inode all agree, which is exactly the impostor's shape"
+        );
+        assert!(!seen.same_leaf(&recreated));
+        assert!(!seen.still_the_same(&recreated));
+
+        let refused = anchor
+            .confirmed_same(OsStr::new("one"), &recreated)
+            .expect_err("a leaf whose change time moved is not the leaf that was seen");
+        assert!(
+            refused
+                .to_string()
+                .contains("changed identity before removal")
+        );
+    }
+
+    /// A directory's change time moves whenever an entry is added to or taken
+    /// out of it, and emptying it is precisely what a removal walk does — so
+    /// the directory question stays sameness of the object, and a walk does
+    /// not refuse its own work.
+    #[test]
+    fn a_directory_emptied_beneath_the_walk_is_still_confirmed_and_removed() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = root.path().join("held");
+        fs::create_dir(&held).expect("the fixture directory");
+        fs::write(held.join("child"), b"c").expect("the fixture child");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let seen = anchor
+            .entry_identity(OsStr::new("held"))
+            .expect("read")
+            .expect("present");
+
+        let moved = NodeIdentity {
+            changed: (seen.changed.0 + 1, seen.changed.1),
+            ..seen
+        };
+        assert!(
+            seen.still_the_same(&moved),
+            "a directory is confirmed as an object, so its own change time is not evidence"
+        );
+
+        anchor
+            .remove_tree(OsStr::new("held"))
+            .expect("emptying a directory does not make it a stranger");
+        assert!(!held.exists());
+    }
+
+    /// The engine-private anchor refuses a symbolic link standing where the
+    /// engine's own directory should be, rather than anchoring the operation
+    /// inside whatever the link chose.
+    #[test]
+    fn an_engine_private_anchor_refuses_a_symlinked_root() {
+        let workspace = TempDir::new().expect("a workspace");
+        let victim = workspace.path().join("victim");
+        fs::create_dir(&victim).expect("the victim directory");
+        let engine_private = workspace.path().join("runtime");
+        std::os::unix::fs::symlink(&victim, &engine_private).expect("a writable workspace");
+
+        let refused = AnchoredDirectory::open_engine_private(&engine_private)
+            .expect_err("a link is not the engine's own directory");
+        assert_eq!(refused.kind(), io::ErrorKind::NotADirectory);
+        assert!(refused.to_string().contains("not a directory"));
+
+        let real = workspace.path().join("real");
+        fs::create_dir(&real).expect("the engine's own directory");
+        fs::write(real.join("inside"), b"i").expect("a writable directory");
+        let anchored =
+            AnchoredDirectory::open_engine_private(&real).expect("a real directory anchors");
+        assert_eq!(
+            anchored.entry_names().expect("the anchor lists"),
+            vec![OsString::from("inside")]
+        );
+    }
+
+    /// An engine-private root is always a named entry of a parent directory,
+    /// so a path with no final component to descend is refused as malformed
+    /// rather than falling back to an ordinary resolution.
+    #[test]
+    fn an_engine_private_anchor_refuses_a_path_with_no_final_component() {
+        let refused = AnchoredDirectory::open_engine_private(Path::new("/"))
+            .expect_err("the filesystem root names no entry of a parent");
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
     }
 }

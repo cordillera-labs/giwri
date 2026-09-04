@@ -1112,21 +1112,50 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     failure,
                 }
             }
-            // Every `PublishFailure` is established before the destination is
-            // touched — an unproducible source, a source of the wrong kind, an
-            // uninspectable destination, or a record path that could not
-            // preserve the attempt. §6: `execution_failed` is exactly the
-            // disposition for a failure with no uncertain external mutation.
+            // Almost every `PublishFailure` is decided before the destination
+            // is touched — an unproducible source, a source of the wrong kind,
+            // an uninspectable destination, a merge with no stated base. §6:
+            // `execution_failed` is exactly the disposition for a failure with
+            // no uncertain external mutation, and for those it is the truth.
+            //
+            // `Unrecorded` is the one that is not like the others, and reading
+            // it as though it were would be the worst reading available. It
+            // means the destination really was mutated and the observation of
+            // that could not be made durable: the effect exists, and no record
+            // of it does. Reporting it as an ordinary failure with no progress
+            // would tell a recovery that nothing happened and invite a later
+            // invocation to publish the same value over a destination whose
+            // state nobody can state — which is precisely the replay
+            // `docs/effect-ambiguity-and-retry-semantics.md` exists to
+            // prevent. So it terminalizes `publish_ambiguous` and carries out
+            // the facts a record would have carried: the paths the outcome
+            // says were established, and, in the diagnostic, why the recording
+            // failed.
             Err(failure) => {
                 let refusal = publish_failure_reason(&failure);
                 self.diagnostics.insert(name.clone(), refusal.clone());
+                let Some((outcome, _)) = failure.unrecorded() else {
+                    return Crossed {
+                        disposition: Disposition::ExecutionFailed,
+                        progress: none,
+                        failure: Some(CrossingFailure {
+                            location: aimed,
+                            refusal,
+                            established: Vec::new(),
+                        }),
+                    };
+                };
+                let established = outcome.created().to_vec();
                 Crossed {
-                    disposition: Disposition::ExecutionFailed,
-                    progress: none,
+                    disposition: Disposition::PublishAmbiguous,
+                    progress: BoundaryProgress {
+                        created: established.len(),
+                        ambiguous: true,
+                    },
                     failure: Some(CrossingFailure {
                         location: aimed,
                         refusal,
-                        established: Vec::new(),
+                        established,
                     }),
                 }
             }
@@ -4479,6 +4508,96 @@ mod boundary_tests {
             "a crossing that reached nothing created nothing"
         );
         assert!(!project.path().join("absent").exists());
+    }
+
+    /// §18 and `docs/effect-ambiguity-and-retry-semantics.md`: a Publish that
+    /// mutated the destination and could not record the attempt is not a
+    /// failure that changed nothing. The mutation is real and no record of it
+    /// exists, which is exactly the state `publish_ambiguous` names — so the
+    /// crossing keeps the paths it established, says why the recording failed,
+    /// and no later invocation is invited to replay it.
+    #[test]
+    fn a_publish_whose_attempt_cannot_be_recorded_is_ambiguous_and_keeps_its_progress() {
+        let workspace = TempDir::new().expect("a temporary workspace");
+
+        // Which registry transaction the attempt record occupies depends on
+        // how many admissions the Wakings before it performed, so the fail
+        // point is swept rather than guessed — each sweep against a project of
+        // its own, because a destination mutated by an earlier sweep is no
+        // longer the absent destination this specimen is about.
+        let (project, payload, sound) = (1..40)
+            .find_map(|nth| {
+                let project = project();
+                let path = write_ritual(project.path(), &publishes("released/"));
+                let recorder = Arc::new(StopAtNthTransaction::new(
+                    RegistryFailPoint::BeforeFinalizationBarrier,
+                    nth,
+                ));
+                let (payload, sound) = run_observed(
+                    project.path(),
+                    &path,
+                    &[],
+                    true,
+                    &[],
+                    None,
+                    DurabilityObservation::by(recorder),
+                    workspace.path(),
+                    &mut Vec::new(),
+                )
+                .ok()?;
+                (disposition_of(&payload, "release") == "publish_ambiguous")
+                    .then_some((project, payload, sound))
+            })
+            .expect("an interruption reached the Publish attempt record");
+
+        assert!(!sound, "{payload:?}");
+        let visit = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "release")
+            .expect("the Publish was visited");
+        assert_eq!(
+            visit.created,
+            Some(2),
+            "the paths the destination really did receive are carried out, not discarded"
+        );
+        assert!(
+            visit
+                .diagnostic
+                .as_ref()
+                .is_some_and(|reason| reason.contains("real and unrecorded")),
+            "{visit:?}"
+        );
+        assert!(
+            project.path().join("released/out.txt").exists(),
+            "the external mutation the record could not describe still happened"
+        );
+        assert_eq!(
+            recorded(
+                project.path(),
+                RecordKind::PublishAttempt,
+                PublishAttempt::decode,
+            )
+            .len(),
+            0,
+            "and nothing durable claims the attempt"
+        );
+
+        // What `why boundary` then has to work with: the durable failure
+        // detail beside the terminal, naming the destination and every path
+        // the crossing established before certainty was lost.
+        let failures = recorded(
+            project.path(),
+            RecordKind::BoundaryFailure,
+            BoundaryFailure::decode,
+        );
+        assert_eq!(failures.len(), 1);
+        let failure = &failures[0];
+        assert_eq!(failure.established().len(), 2, "{failure:?}");
+        assert!(
+            failure.refusal().contains("real and unrecorded"),
+            "{failure:?}"
+        );
     }
 
     /// The record path failing is not the disposition failing. A boundary

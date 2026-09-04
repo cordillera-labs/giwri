@@ -113,7 +113,7 @@
 //! Undecodable evidence and recordless entries are reported and held; handling
 //! them is `DEFERRED.md`'s, not this module's.
 
-use crate::anchored_walk::{AnchoredDirectory, NodeState};
+use crate::anchored_walk::{AnchoredDirectory, NodeIdentity, NodeState};
 use crate::exec_records::{Waking, WakingResultFacts};
 use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
@@ -191,6 +191,11 @@ pub const RESTORE_REFUSED: &str = "restore_refused";
 /// The filesystem refused to remove a staged entry; the next invocation
 /// retries it.
 pub const REMOVAL_REFUSED: &str = "removal_refused";
+
+/// The entry standing at an assessed name is no longer the object that was
+/// assessed. Nothing of it is moved aside or removed, and the next invocation
+/// assesses whatever is there now on its own evidence.
+pub const ENTRY_REPLACED: &str = "entry_replaced";
 
 /// Where the two provider adapters keep engine-private realization content for
 /// the project rooted at `project_root`.
@@ -709,10 +714,26 @@ fn stage(
             // The name is minted once and used twice: renaming to one name and
             // then deleting another would leave every release half-done.
             let staging = staging_beside(&path.name);
-            match rename(path, &path.name, &staging) {
-                Ok(()) => renamed.push((path, staging)),
-                Err(error) => {
-                    refused.get_or_insert_with(|| {
+            // The identity is confirmed here rather than at assessment time
+            // only, because the whole window this closes opens after the
+            // assessment: a name decided releasable and then replaced would
+            // otherwise be renamed into the staging name and recursively
+            // removed as though the decision had been about the replacement.
+            let moved = path
+                .confirm_identity()
+                .map_err(|error| {
+                    HoldReason::new(
+                        ENTRY_REPLACED,
+                        format!(
+                            "{} is no longer the entry that was assessed, so nothing this entry \
+                             holds is released and the next invocation assesses what stands \
+                             there now: {error}",
+                            path.display()
+                        ),
+                    )
+                })
+                .and_then(|()| {
+                    rename(path, &path.name, &staging).map_err(|error| {
                         HoldReason::new(
                             GROUP_INCOMPLETE,
                             format!(
@@ -721,7 +742,12 @@ fn stage(
                                 path.display()
                             ),
                         )
-                    });
+                    })
+                });
+            match moved {
+                Ok(()) => renamed.push((path, staging)),
+                Err(reason) => {
+                    refused.get_or_insert(reason);
                 }
             }
         }
@@ -750,12 +776,12 @@ fn stage(
             }
         } else {
             entry.disposition = Disposition::Released;
+            // Observed afresh under the staging name: a rename moves the
+            // node's own change time, so the identity assessed under the old
+            // name would refuse the very entry this staging just created.
             staged.extend(renamed.into_iter().map(|(entry, name)| StagedRemoval {
                 entry: Some(index),
-                entry_name: HeldEntry {
-                    directory: Arc::clone(&entry.directory),
-                    name,
-                },
+                entry_name: HeldEntry::observed(&entry.directory, name),
             }));
         }
         entries.push(entry);
@@ -789,15 +815,68 @@ struct Assessed {
     paths: Vec<HeldEntry>,
 }
 
-/// One entry beneath a directory whose ancestry remains held and verified.
+/// One entry beneath a directory whose ancestry remains held and verified,
+/// together with the kernel identity it was observed with.
+///
+/// The identity is what makes the name safe to act on later. Anchoring proves
+/// that every component *above* this entry is still the directory the walk
+/// descended; it proves nothing whatever about the entry itself, which a
+/// concurrent writer may unlink and recreate between the moment reclamation
+/// decided this name was releasable and the moment it renames or removes it.
+/// Carrying the assessed identity closes that window: the object at the name
+/// must still be the object the decision was about, or the decision does not
+/// apply to it.
 #[derive(Debug, Clone)]
 struct HeldEntry {
     directory: Arc<AnchoredDirectory>,
     name: OsString,
+    /// What stood at `name` when it was observed, absent when it could not be
+    /// observed at all. Absence is a refusal rather than a permission: an
+    /// entry whose identity was never established can never be shown to be
+    /// unchanged, so nothing destructive may run against it.
+    identity: Option<NodeIdentity>,
 }
 
 impl HeldEntry {
+    /// The entry standing at `name` beneath `directory`, identity and all.
+    fn observed(directory: &Arc<AnchoredDirectory>, name: OsString) -> Self {
+        let identity = directory.entry_identity(&name).ok().flatten();
+        Self {
+            directory: Arc::clone(directory),
+            name,
+            identity,
+        }
+    }
+
+    /// Refuses unless the name still holds the object that was assessed.
+    ///
+    /// The strength of the question is the node's own — a directory need only
+    /// still be the same object, because its own change time moves whenever
+    /// anything is added to or taken out of it, while a symbolic link or a
+    /// file must still carry the change time it was seen with. That rule lives
+    /// in [`NodeIdentity::still_the_same`] rather than here, so that the
+    /// reclamation guard and the walk's own pre-removal guard cannot drift
+    /// apart.
+    fn confirm_identity(&self) -> std::io::Result<()> {
+        let Some(assessed) = self.identity else {
+            return Err(std::io::Error::other(
+                "this entry was never observed, so nothing proves what stands here now",
+            ));
+        };
+        if !self
+            .directory
+            .entry_identity(&self.name)?
+            .is_some_and(|current| current.still_the_same(&assessed))
+        {
+            return Err(std::io::Error::other(
+                "this entry is no longer the object that was assessed",
+            ));
+        }
+        Ok(())
+    }
+
     fn remove(&self) -> std::io::Result<()> {
+        self.confirm_identity()?;
         self.directory.remove_tree(&self.name)
     }
 
@@ -1116,7 +1195,13 @@ where
     let evidence = Evidence::read(content, registry)?;
     let unreadable = evidence.unreadable();
     let mut abandoned: Vec<HeldEntry> = Vec::new();
-    let Ok(cache) = AnchoredDirectory::open(cache_root) else {
+    // The engine-private destructive anchor, not the caller-named kind: this
+    // path is composed from GIWRI's own storage layout, and what stands at the
+    // end of it must be the directory GIWRI put there rather than whatever a
+    // symbolic link substituted for it. Every guard below this line contains
+    // the renames and the recursive removals *within* the anchor, which is no
+    // protection at all if the anchor itself was chosen by somebody else.
+    let Ok(cache) = AnchoredDirectory::open_engine_private(cache_root) else {
         return Ok((Vec::new(), abandoned));
     };
     let held = cache.descend(OsStr::new(HELD_ROOTS)).ok().map(Arc::new);
@@ -1162,10 +1247,7 @@ fn sweep(
     let mut found: Vec<(String, HeldEntry)> = Vec::new();
     for entry in entries {
         let name = entry.to_string_lossy().into_owned();
-        let held = HeldEntry {
-            directory: Arc::clone(directory),
-            name: entry,
-        };
+        let held = HeldEntry::observed(directory, entry);
         if name.starts_with(RELEASING) {
             abandoned.push(held);
         } else {
@@ -1776,6 +1858,14 @@ mod tests {
         project.reported(&waking);
         project.link(resolution, output);
         resolution
+    }
+
+    /// The move-aside `apply` itself performs, as a named function rather than
+    /// a closure per specimen: a specimen whose entries are all refused before
+    /// the rename never calls it, and a closure nobody calls is a hole in the
+    /// coverage of the specimens that do.
+    fn real_rename(entry: &HeldEntry, from: &OsStr, to: &OsStr) -> std::io::Result<()> {
+        entry.directory.rename_within(from, to)
     }
 
     /// The same staging `apply` performs, over a `rename` that refuses what
@@ -2978,5 +3068,143 @@ mod tests {
             .clock_keyword(),
             "synchronized"
         );
+    }
+
+    /// The engine-private cache root is anchored through a no-follow descent
+    /// of its final component, so a symbolic link standing where the engine's
+    /// own directory should be anchors nothing: reclamation reads no entries,
+    /// renames nothing, and the directory the link chose is untouched.
+    #[test]
+    fn a_cache_root_a_symlink_stands_at_reclaims_nothing() {
+        let project = Project::new();
+        let victim = project.root.path().join("victim");
+        std::fs::create_dir_all(victim.join(HELD_ROOTS)).expect("a writable victim");
+        std::fs::create_dir_all(victim.join(ROOTS)).expect("a writable victim");
+        // The one shape reclamation removes with no recorded history behind
+        // it: a staging name an earlier invocation is presumed to have left.
+        let bait = victim.join(HELD_ROOTS).join("releasing.1.0");
+        std::fs::write(&bait, b"somebody else's data").expect("a writable victim");
+
+        std::fs::remove_dir_all(project.cache()).expect("a removable cache");
+        std::os::unix::fs::symlink(&victim, project.cache()).expect("a writable project");
+
+        let planned = project.plan(week());
+        assert!(
+            planned.entries().is_empty(),
+            "a link is not the engine's own cache: {planned:?}"
+        );
+        let applied = project.apply(week());
+        assert!(applied.entries().is_empty(), "{applied:?}");
+        assert!(
+            bait.exists(),
+            "the directory the link chose is not the directory reclamation may empty"
+        );
+    }
+
+    /// The window this closes opens *after* the assessment: a name decided
+    /// releasable and then replaced would otherwise be renamed into the
+    /// staging name and recursively removed as though the decision had been
+    /// about the replacement. The entry is retained and the report says why.
+    #[test]
+    fn a_leaf_replaced_between_assessment_and_staging_is_retained_and_reported() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = settled(&project, &output, 90);
+
+        let (assessed, abandoned) = assess_cache(
+            &project.content,
+            &project.registry,
+            &project.cache(),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+
+        // The replacement: the same name, the same kind, a different object.
+        let name = project.nix().join(resolution.to_string());
+        std::fs::remove_file(&name).expect("a writable cache");
+        std::os::unix::fs::symlink(project.output("bbb-env"), &name).expect("a writable cache");
+
+        let report = stage(assessed, abandoned, week(), &real_rename).remove();
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(ENTRY_REPLACED), "{entry:?}");
+        assert!(
+            std::fs::symlink_metadata(&name).is_ok(),
+            "the replacement is somebody else's and stays"
+        );
+    }
+
+    /// The same protection where there is no report entry to downgrade: an
+    /// abandoned staging name replaced after it was assessed is not removed
+    /// either, because the removal was decided about an object that is gone.
+    #[test]
+    fn an_abandoned_staging_name_replaced_after_assessment_is_not_removed() {
+        let project = Project::new();
+        // A releasable entry beside it, so this specimen exercises the move
+        // aside as well as the refusal: the two are decided independently and
+        // one refusing must not stop the other.
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        let abandoned_name = project.nix().join("releasing.1.0");
+        std::os::unix::fs::symlink(project.output("aaa-env"), &abandoned_name)
+            .expect("a writable cache");
+
+        let (assessed, abandoned) = assess_cache(
+            &project.content,
+            &project.registry,
+            &project.cache(),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+
+        std::fs::remove_file(&abandoned_name).expect("a writable cache");
+        std::fs::write(&abandoned_name, b"somebody else's data").expect("a writable cache");
+
+        let report = stage(assessed, abandoned, week(), &real_rename).remove();
+
+        assert_eq!(
+            report
+                .entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Released,
+            "a staged entry is not residency anybody holds, so it stops nothing: {report:?}"
+        );
+        assert!(
+            abandoned_name.exists(),
+            "what stands at the name now was never assessed and is not this operation's to remove"
+        );
+    }
+
+    /// An entry whose identity could never be read at all is refused rather
+    /// than removed: absence of proof is not proof of sameness, and nothing
+    /// destructive may run on a name nothing describes.
+    #[test]
+    fn an_entry_that_was_never_observed_is_never_removed() {
+        let project = Project::new();
+        let stray = project.nix().join("stray");
+        std::fs::write(&stray, b"unassessed").expect("a writable cache");
+        let cache =
+            AnchoredDirectory::open_engine_private(&project.cache()).expect("the cache anchors");
+        let directory = Arc::new(
+            cache
+                .descend(OsStr::new(HELD_ROOTS))
+                .expect("the held roots descend"),
+        );
+
+        let entry = HeldEntry {
+            directory,
+            name: OsString::from("stray"),
+            identity: None,
+        };
+
+        let refused = entry.remove().expect_err("nothing describes this name");
+        assert!(refused.to_string().contains("never observed"), "{refused}");
+        assert!(stray.exists());
     }
 }
