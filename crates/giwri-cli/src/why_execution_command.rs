@@ -549,6 +549,28 @@ impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
     }
 }
 
+/// One recorded `WakingResult` body, validated whole before any projection of
+/// it is believed.
+///
+/// [`WakingResultEvidence`] is a projection: it reads the members this surface
+/// renders and, by construction, does not close the body. That is correct for a
+/// reader routing on three fields, and wrong for the moment history is first
+/// trusted — a projection asked to be the only check accepts a body carrying
+/// arbitrary extra top-level members, and accepts a `disposition_detail` whose
+/// `terminal_evidence` is anything at all, because it claims that member only so
+/// the nested object reads completely.
+///
+/// So the full pass runs first and the projection runs on a body that has
+/// already been held to every member the family writes. What an operator is
+/// shown is then a rendering of history that decoded whole, rather than of the
+/// parts of it this command happened to look at.
+fn validated_waking_result(
+    bytes: &[u8],
+) -> Result<WakingResultEvidence, giwri_exec::RecordDecodeError> {
+    giwri_exec::WakingResult::validate_body(bytes)?;
+    WakingResultEvidence::decode(bytes)
+}
+
 fn unreadable(location: &str, error: &giwri_exec::RecoveryFailure) -> GiwriError {
     GiwriError::from(ExecError::new(
         location.to_owned(),
@@ -582,7 +604,7 @@ impl Recorded {
             location,
         };
         let wakings = reads.family(RecordKind::Waking, Waking::decode)?;
-        let evidence = reads.family(RecordKind::WakingResult, WakingResultEvidence::decode)?;
+        let evidence = reads.family(RecordKind::WakingResult, validated_waking_result)?;
         let facts = ActivationResolutionFacts::decode;
         let resolutions = reads.family(RecordKind::ActivationResolution, facts)?;
         let conflicts = reads.family(RecordKind::InputConflict, InputConflictFact::decode)?;
@@ -1778,53 +1800,46 @@ pub fn run(
     id: &str,
 ) -> Result<String, GiwriError> {
     let recorded = Recorded::read(question.location(), project_root)?;
-    match question {
-        RecordedQuestion::Waking => {
-            let answer = explain_waking(&recorded, id)?;
-            Ok(crate::execute::render_success(
-                json,
-                Vec::new(),
-                answer,
-                render_waking,
-            ))
-        }
+    // One envelope, five answers. Every arm renders successfully the same way —
+    // the caller's `--json` choice, no warnings, one typed answer, one renderer
+    // for the human line — and only the answer and the renderer differ. Stating
+    // the envelope once per arm made that shared policy five things to keep in
+    // step, and a sixth the moment a question is added; stating it once makes
+    // each arm responsible for exactly what is its own.
+    Ok(match question {
+        RecordedQuestion::Waking => answered(json, explain_waking(&recorded, id)?, render_waking),
         RecordedQuestion::Activation => {
-            let answer = explain_activation(&recorded, id)?;
-            Ok(crate::execute::render_success(
-                json,
-                Vec::new(),
-                answer,
-                render_activation,
-            ))
+            answered(json, explain_activation(&recorded, id)?, render_activation)
         }
-        RecordedQuestion::InputConflict => {
-            let answer = explain_input_conflict(&recorded, id)?;
-            Ok(crate::execute::render_success(
-                json,
-                Vec::new(),
-                answer,
-                render_input_conflict,
-            ))
-        }
+        RecordedQuestion::InputConflict => answered(
+            json,
+            explain_input_conflict(&recorded, id)?,
+            render_input_conflict,
+        ),
         RecordedQuestion::Boundary => {
-            let answer = explain_boundary(&recorded, id)?;
-            Ok(crate::execute::render_success(
-                json,
-                Vec::new(),
-                answer,
-                render_boundary,
-            ))
+            answered(json, explain_boundary(&recorded, id)?, render_boundary)
         }
-        RecordedQuestion::RuntimeResolution => {
-            let answer = explain_runtime_resolution(&recorded, id)?;
-            Ok(crate::execute::render_success(
-                json,
-                Vec::new(),
-                answer,
-                render_runtime_resolution,
-            ))
-        }
-    }
+        RecordedQuestion::RuntimeResolution => answered(
+            json,
+            explain_runtime_resolution(&recorded, id)?,
+            render_runtime_resolution,
+        ),
+    })
+}
+
+/// One recorded answer in this surface's success envelope.
+///
+/// Generic over the answer rather than written out per question, because the
+/// envelope is the same policy every time — the caller's `--json` choice, no
+/// warnings, one typed answer, one renderer for the human line — and only the
+/// answer and the renderer differ. Stated per arm it was five copies of that
+/// policy to keep in step, and a sixth the moment a question is added.
+fn answered<T: serde::Serialize>(
+    json: bool,
+    answer: T,
+    render: impl FnOnce(&T) -> String,
+) -> String {
+    crate::execute::render_success(json, Vec::new(), answer, render)
 }
 
 /// Every fixture below is built by running the real executor over a real
@@ -5044,6 +5059,7 @@ mod tests {
             residue: vec!["/p/out/.giwri-publish.1.0.displaced.x".to_owned()],
             conflicts: vec!["/p/out/both: both moved".to_owned()],
             displaced: vec!["/p/out/held".to_owned()],
+            unresolved: vec!["/p/out/other: a file is there".to_owned()],
             preserved_pre_state: Some("tree:blake3:aa".to_owned()),
             merged_result: Some("tree:blake3:bb".to_owned()),
         };

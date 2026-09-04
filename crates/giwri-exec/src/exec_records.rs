@@ -60,7 +60,7 @@ use crate::input_conflict::TerminalDisposition;
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, body_with_schema, decode_timestamp, member, parsed,
-    timestamp_value,
+    record_identity, timestamp_value,
 };
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
@@ -551,7 +551,7 @@ impl Waking {
                 }
             };
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::Waking)?,
                 attempt: reader.named("waking", |id| id.parse().ok())?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 continuation: reader.named("continuation", |id| id.parse().ok())?,
@@ -728,6 +728,62 @@ impl HarvestedValue {
     }
 }
 
+impl HarvestedValue {
+    /// States that one recorded `harvested` item is a shape this encoder writes.
+    ///
+    /// The optional members are optional in exactly one direction: `kind` is
+    /// written when — and only when — the change added or modified something,
+    /// and `value` when that something had preserved content. A body that states
+    /// either for a removal is one this encoder never wrote, and reading past it
+    /// would be reading a change GIWRI did not record.
+    fn validate(value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+        BodyReader::item("harvested", value, |item| {
+            let removed = item.named("change", |change| match change {
+                "added" | "modified" => Some(false),
+                "removed" => Some(true),
+                _ => None,
+            })?;
+            for spelled in ["path", "scope"] {
+                ViewPath::new(item.text(spelled)?).map_err(|error| {
+                    RecordDecodeError::Malformed(format!("harvested {spelled}: {error}"))
+                })?;
+            }
+            let kind = item.optional_text("kind")?;
+            let preserved = item.optional_text("value")?;
+            if removed {
+                return match (kind, preserved) {
+                    (None, None) => Ok(()),
+                    _ => Err(RecordDecodeError::Malformed(
+                        "a removed harvested entry states a kind or a value".to_owned(),
+                    )),
+                };
+            }
+            let stated = kind.ok_or_else(|| {
+                RecordDecodeError::Malformed(
+                    "an added or modified harvested entry states no kind".to_owned(),
+                )
+            })?;
+            if TreeEntryKind::of_str(stated).is_none() {
+                return Err(RecordDecodeError::UnreadableValue {
+                    member: "kind".to_owned(),
+                    value: stated.to_owned(),
+                });
+            }
+            // A directory has no preserved content of its own, so an absent
+            // value is an ordinary reading rather than an omission.
+            match preserved {
+                None => Ok(()),
+                Some(digest) => digest.parse::<ContentDigest>().map(|_| ()).map_err(|_| {
+                    RecordDecodeError::UnreadableValue {
+                        member: "value".to_owned(),
+                        value: digest.to_owned(),
+                    }
+                }),
+            }
+        })
+    }
+}
+
 /// Which terminal outcomes retain eligible writable state as evidence.
 ///
 /// `docs/storage-and-execution-view-semantics.md` §13 splits harvesting into
@@ -765,6 +821,14 @@ impl EvidenceRetention {
             Self::Always => "always",
             Self::OnlyWhenResolved => "only_when_resolved",
         }
+    }
+
+    /// The policy one recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        [Self::Always, Self::OnlyWhenResolved]
+            .into_iter()
+            .find(|policy| policy.keyword() == value)
     }
 }
 
@@ -1095,6 +1159,72 @@ impl WakingResult {
         candidates.chain(harvested).collect()
     }
 
+    /// States that one recorded body is a whole, well-formed `WakingResult`.
+    ///
+    /// # Why this exists beside the projections
+    ///
+    /// [`WakingResultFacts`] and [`WakingResultEvidence`] are *projections*:
+    /// they read the members their own caller routes on and, by construction,
+    /// do not close the body. That is the right shape for a reader that needs
+    /// three fields and has no business refusing a body over a fourth — but it
+    /// is the wrong shape for the moment history is first trusted. A projection
+    /// asked to be the only check accepts a body with arbitrary extra top-level
+    /// members, and accepts a `disposition_detail` whose `terminal_evidence` is
+    /// anything at all, because it claims that member only so the nested object
+    /// reads completely and never looks at what is in it.
+    ///
+    /// So this is the full pass, run *before* the projections are believed:
+    /// every member [`Self::to_canonical_bytes`] writes is claimed and shaped,
+    /// the nested evidence is decoded with the codec that owns it, and the body
+    /// is closed — so a member this build has never heard of is a refusal rather
+    /// than something quietly rendered around.
+    ///
+    /// It validates rather than decodes because a `WakingResult` cannot be
+    /// honestly reconstructed: [`AttemptOutcome::NeverLaunched`] records the
+    /// sandbox's own rendered prose, and turning that back into the refusal it
+    /// came from would mean fabricating one. Every member is still checked; what
+    /// is not done is inventing a value out of a rendering.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing, is
+    /// the wrong shape, names nothing this build admits — an `id` of another
+    /// record family included — or is a member this family never wrote.
+    pub fn validate_body(bytes: &[u8]) -> Result<(), RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        BodyReader::of_record(&parsed_body, |reader| {
+            record_identity(reader, RecordKind::WakingResult)?;
+            reader.named("waking", |id| id.parse::<WakingId>().ok())?;
+            reader.named("activation", |id| id.parse::<ActivationId>().ok())?;
+            // Claims `disposition` and `disposition_detail` together, and reads
+            // the nested evidence against the shape its code registers — the
+            // exact pair the projection leaves unpoliced.
+            TerminalClassification::decode(reader)?;
+            AttemptOutcome::validate("outcome", reader.required_member("outcome")?)?;
+            reader.object("candidate", |candidates| {
+                candidates
+                    .entries()
+                    .iter()
+                    .map(|(name, value)| RecordedSlot::decode(name, value).map(|_| ()))
+                    .collect::<Result<Vec<_>, _>>()
+            })?;
+            reader.named("retention", |keyword| {
+                EvidenceRetention::of_keyword(keyword)
+            })?;
+            for harvested in reader.array("harvested")? {
+                HarvestedValue::validate(harvested)?;
+            }
+            reader.object("cleanup", CleanupOutcome::decode)?;
+            reader.object(
+                "secret_delivery",
+                crate::secret_resolution::RecordedSecretDelivery::decode,
+            )?;
+            reader.object("observed_at", decode_timestamp)?;
+            reader.count("elapsed_ms")?;
+            Ok(())
+        })
+    }
+
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
@@ -1174,7 +1304,7 @@ impl WakingResultFacts {
         let body = parsed(bytes)?;
         BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::WakingResult)?,
                 waking: reader.named("waking", |id| id.parse().ok())?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
@@ -1315,7 +1445,7 @@ impl WakingResultEvidence {
                 })?)
             };
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::WakingResult)?,
                 waking: reader.named("waking", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
                 detail,
@@ -1416,7 +1546,7 @@ impl ActivationResolutionFacts {
         let body = parsed(bytes)?;
         BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::ActivationResolution)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 basis: reader.named("basis", |id| id.parse().ok())?,
             })
@@ -3946,5 +4076,294 @@ mod tests {
         assert_eq!(recorded.target(), "AGENT_API_KEY");
         assert_eq!(recorded.source(), "invocation-environment");
         assert!(!recorded.resolved());
+    }
+
+    /// A history read validates the whole body before it believes a projection
+    /// of it.
+    ///
+    /// Three bodies the projections accept and the family never wrote: one
+    /// carrying a top-level member this build has never heard of, one whose
+    /// `terminal_evidence` is not the shape its code registers, and one whose
+    /// identity belongs to another family. A projection does not close the body
+    /// and does not look inside the evidence, so each of them renders as
+    /// authoritative history with the offending part silently dropped — which is
+    /// exactly the failure a full pass in front of it removes.
+    #[test]
+    fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
+        let plan = planned();
+        let truthful = WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            WakingId::generate(),
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(4),
+        );
+        let written = String::from_utf8(truthful.to_canonical_bytes()).expect("canonical UTF-8");
+        WakingResult::validate_body(written.as_bytes()).expect("what was written validates");
+
+        let unheard_of = written.replacen('{', r#"{"invented":"member","#, 1);
+        let misshapen = written.replace(
+            r#""terminal_evidence":{"exit_code":3}"#,
+            r#""terminal_evidence":{"signal":9}"#,
+        );
+        let foreign = written.replace(
+            &truthful.id().to_string(),
+            &RecordId::generate(RecordKind::Waking).to_string(),
+        );
+        let mismatched = written.replace(
+            r#""disposition":"execution_failed""#,
+            r#""disposition":"skipped""#,
+        );
+
+        for (why, body) in [
+            ("an unclaimed top-level member", &unheard_of),
+            ("evidence of the wrong registered shape", &misshapen),
+            ("an identity of another family", &foreign),
+            (
+                "a code that does not belong to the disposition",
+                &mismatched,
+            ),
+        ] {
+            assert!(
+                WakingResult::validate_body(body.as_bytes()).is_err(),
+                "{why} was admitted as a whole WakingResult"
+            );
+        }
+
+        // And the projections, unchanged, still read what they read — the fix is
+        // that a history read runs the full pass in front of them, not that the
+        // projections stopped being projections.
+        assert!(WakingResultEvidence::decode(unheard_of.as_bytes()).is_ok());
+        assert!(WakingResultFacts::decode(unheard_of.as_bytes()).is_ok());
+    }
+
+    /// The full pass covers the whole evidence vocabulary and both harvested
+    /// shapes, not the one code that happened to be written first.
+    ///
+    /// Each registered [`DetailCode`] carries an evidence shape the registry
+    /// assigns it, and a body whose `terminal_evidence` is a different shape is
+    /// one this engine never wrote — including the two directions that are easy
+    /// to get wrong in opposite ways: a value where the code carries none, and
+    /// none where the code carries one.
+    #[test]
+    fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registers() {
+        let plan = planned();
+        let truthful = WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            WakingId::generate(),
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(4),
+        );
+        WakingResult::validate_body(&truthful.to_canonical_bytes())
+            .expect("the shape this test varies from is itself valid");
+
+        // Every registered evidence shape, through the same pass: the check is
+        // the whole vocabulary's, not one code's.
+        for detail in [
+            DispositionDetail::nonzero_exit(7),
+            DispositionDetail::signalled(9),
+            DispositionDetail::timeout(),
+            DispositionDetail::slot_missing(name("report")),
+            DispositionDetail::input_conflicted(vec![crate::ConflictBinding::new(
+                "build.artifacts",
+                "/in",
+            )]),
+        ] {
+            let shaped = WakingResult::new(
+                plan.mint_record(RecordKind::WakingResult),
+                WakingId::generate(),
+                plan.activation(),
+                TerminalClassification::detailed(detail),
+                // The prose branch of the outcome vocabulary: validated for shape
+                // and deliberately never reconstructed.
+                AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
+                    reference: name("agent-api"),
+                    detail: "no source offered it".to_owned(),
+                }),
+                Vec::new(),
+                EvidenceRetention::OnlyWhenResolved,
+                vec![
+                    HarvestedValue {
+                        scope: view_path("/dist"),
+                        path: view_path("/dist/one.txt"),
+                        change: HarvestedChange::Added {
+                            kind: TreeEntryKind::File,
+                            value: Some(digest(b"one")),
+                        },
+                    },
+                    HarvestedValue {
+                        scope: view_path("/dist"),
+                        path: view_path("/dist/gone.txt"),
+                        change: HarvestedChange::Removed,
+                    },
+                    HarvestedValue {
+                        scope: view_path("/dist"),
+                        path: view_path("/dist/inner"),
+                        change: HarvestedChange::Modified {
+                            kind: TreeEntryKind::Directory,
+                            value: None,
+                        },
+                    },
+                ],
+                CleanupOutcome::Removed,
+                SecretDeliveryProvenance::default(),
+                ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
+                ObservationDuration::from_millis(9),
+            );
+            let bytes = shaped.to_canonical_bytes();
+            WakingResult::validate_body(&bytes).expect("every registered shape validates");
+
+            // And each one refused when its evidence is not the shape its own
+            // code registers: a value where the code carries none, and none
+            // where the code carries one.
+            let written = String::from_utf8(bytes).expect("canonical UTF-8");
+            let swapped = if written.contains(r#""terminal_evidence":null"#) {
+                written.replace(
+                    r#""terminal_evidence":null"#,
+                    r#""terminal_evidence":{"exit_code":1}"#,
+                )
+            } else {
+                let opened = written
+                    .find(r#""terminal_evidence":"#)
+                    .expect("the member is written");
+                let closed = written[opened..].find('}').expect("its object closes") + opened + 1;
+                format!(
+                    "{}\"terminal_evidence\":null{}",
+                    &written[..opened],
+                    &written[closed..]
+                )
+            };
+            assert!(
+                WakingResult::validate_body(swapped.as_bytes()).is_err(),
+                "evidence of the wrong registered shape was admitted: {swapped}"
+            );
+        }
+    }
+
+    /// A harvested entry is held to the shape its own change registers.
+    ///
+    /// `kind` and `value` are written when — and only when — the change added or
+    /// modified something, so a body stating either for a removal, or omitting
+    /// the kind for an addition, is one the encoder has no way to produce.
+    #[test]
+    fn a_harvested_entry_states_only_what_its_own_change_can_carry() {
+        let plan = planned();
+        let written = String::from_utf8(
+            WakingResult::new(
+                plan.mint_record(RecordKind::WakingResult),
+                WakingId::generate(),
+                plan.activation(),
+                TerminalClassification::resolved(),
+                AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+                Vec::new(),
+                EvidenceRetention::Always,
+                Vec::new(),
+                CleanupOutcome::Removed,
+                SecretDeliveryProvenance::default(),
+                ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+                ObservationDuration::from_millis(4),
+            )
+            .to_canonical_bytes(),
+        )
+        .expect("canonical UTF-8");
+
+        // A removal that states a kind it cannot have, and an addition that
+        // states none: both are shapes the encoder has no way to write.
+        let harvested = |body: &str| {
+            let removal = written.replace(r#""harvested":[]"#, &format!(r#""harvested":[{body}]"#));
+            WakingResult::validate_body(removal.as_bytes()).is_err()
+        };
+        assert!(harvested(
+            r#"{"change":"removed","kind":"file","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","kind":"invented","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","kind":"file","path":"not-a-view-path","scope":"/d"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"added","kind":"file","path":"/d/x","scope":"/d","value":"nonsense"}"#
+        ));
+        assert!(harvested(
+            r#"{"change":"invented","kind":"file","path":"/d/x","scope":"/d"}"#
+        ));
+        assert!(!harvested(
+            r#"{"change":"removed","path":"/d/x","scope":"/d"}"#
+        ));
+    }
+
+    /// The two remaining ways a body can state something this encoder cannot
+    /// write: an evidence number outside the range a canonical integer holds,
+    /// and an attempt outcome of a kind this build never emits.
+    #[test]
+    fn a_body_stating_what_the_encoder_cannot_write_is_refused() {
+        let plan = planned();
+        let written = String::from_utf8(
+            WakingResult::new(
+                plan.mint_record(RecordKind::WakingResult),
+                WakingId::generate(),
+                plan.activation(),
+                TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+                AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+                vec![candidate("workspace", b"tree")],
+                EvidenceRetention::Always,
+                Vec::new(),
+                CleanupOutcome::Removed,
+                SecretDeliveryProvenance::default(),
+                ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+                ObservationDuration::from_millis(4),
+            )
+            .to_canonical_bytes(),
+        )
+        .expect("canonical UTF-8");
+        WakingResult::validate_body(written.as_bytes()).expect("the shape it varies from is valid");
+
+        let wide = written.replace(r#""exit_code":3"#, r#""exit_code":2147483648"#);
+        assert!(
+            WakingResult::validate_body(wide.as_bytes()).is_err(),
+            "an exit code wider than the encoder can write was admitted"
+        );
+
+        let invented = written.replace(r#""kind":"exited""#, r#""kind":"invented""#);
+        assert!(
+            WakingResult::validate_body(invented.as_bytes()).is_err(),
+            "an attempt outcome of a kind this build never writes was admitted"
+        );
+
+        // And the nested members read by the codecs that own them: a
+        // `secret_delivery` envelope that is not the shape its own decoder
+        // writes is refused here rather than skipped past.
+        let opened = written
+            .find(r#""secret_delivery":"#)
+            .expect("the member is written");
+        let closed = written[opened..].find('}').expect("its object closes") + opened + 1;
+        let hollow = format!(
+            "{}\"secret_delivery\":{{}}{}",
+            &written[..opened],
+            &written[closed..]
+        );
+        assert!(
+            WakingResult::validate_body(hollow.as_bytes()).is_err(),
+            "a secret-delivery envelope of the wrong shape was admitted"
+        );
     }
 }

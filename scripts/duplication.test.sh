@@ -325,6 +325,88 @@ expect_status 0 'classify: trailing test module after a gated item'
 expect_output 'test 10 lines' 'classify: the trailing mod tests is test code'
 
 # ---------------------------------------------------------------------------
+# `cfg` predicates are evaluated, not searched for the word `test`. Only a
+# predicate no production build can satisfy makes the code it gates test code.
+# ---------------------------------------------------------------------------
+mixed="${tmp_dir}/mixed"
+mkdir -p "${mixed}"
+
+# `any(test, feature = ...)` compiles in a feature build, so the module it gates
+# is production code and the clone below is production duplication.
+{
+    printf '#[cfg(any(test, feature = "extra"))]\nmod either {\n'
+    for i in $(seq 1 40); do printf '    pub const A%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+} > "${mixed}/either.rs"
+
+# `any(test, not(test))` is a tautology: true in every build there is.
+{
+    printf '#[cfg(any(test, not(test)))]\nmod always {\n'
+    for i in $(seq 1 40); do printf '    pub const B%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+} > "${mixed}/always.rs"
+
+# `all(test, feature = ...)` cannot be reached without `test`, whatever the
+# feature says, so this one really is test code.
+{
+    printf '#[cfg(all(test, feature = "extra"))]\nmod only_in_tests {\n'
+    for i in $(seq 1 40); do printf '    const C%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+} > "${mixed}/narrowed.rs"
+
+# Nested: `all(not(any(not(test), feature = "x")), unix)` reduces to false
+# without `test`, through two levels of negation.
+{
+    printf '#[cfg(all(not(any(not(test), feature = "x")), unix))]\nmod nested {\n'
+    for i in $(seq 1 40); do printf '    const D%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+} > "${mixed}/nested.rs"
+
+mixed_report="${tmp_dir}/mixed-report.json"
+
+printf 'either.rs 5 15 always.rs 5 15\n' | write_report "${mixed_report}"
+run_judge "${mixed_report}" "${tmp_dir}/absent-baseline.json" 100 "${mixed}"
+expect_status 0 'classify: mixed predicates'
+expect_output 'test 0 lines' 'classify: any(test, ...) with a production alternative is production'
+
+printf 'narrowed.rs 5 15 nested.rs 5 15\n' | write_report "${mixed_report}"
+run_judge "${mixed_report}" "${tmp_dir}/absent-baseline.json" 100 "${mixed}"
+expect_status 0 'classify: provably test-only predicates'
+expect_output 'test 10 lines' 'classify: all(test, ...) and its nested equivalent are test code'
+
+# ---------------------------------------------------------------------------
+# A test-gated inline module is test code for the length of its own braces, and
+# no further: production items after it are still production.
+# ---------------------------------------------------------------------------
+scoped="${tmp_dir}/scoped"
+mkdir -p "${scoped}"
+{
+    printf '#[cfg(test)]\nmod fixtures {\n'
+    for i in $(seq 1 20); do printf '    pub const X%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    for i in $(seq 1 60); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${scoped}/leading_fixtures.rs"
+filler "${scoped}/other.rs" 100
+scoped_report="${tmp_dir}/scoped-report.json"
+printf 'leading_fixtures.rs 40 50 other.rs 40 50\n' | write_report "${scoped_report}"
+run_judge "${scoped_report}" "${tmp_dir}/absent-baseline.json" 100 "${scoped}"
+expect_status 0 'classify: gated fixtures module'
+expect_output 'test 0 lines' 'classify: production after a gated fixtures module is still production'
+
+# ...and the module's own lines remain test code: a clone with both sides inside
+# a gated fixtures module is test mass, exactly as `mod tests` always was.
+{
+    printf '#[cfg(test)]\nmod fixtures {\n'
+    for i in $(seq 1 20); do printf '    pub const Z%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    for i in $(seq 1 60); do printf 'pub const W%d: usize = %d;\n' "$i" "$i"; done
+} > "${scoped}/more_fixtures.rs"
+printf 'leading_fixtures.rs 5 15 more_fixtures.rs 5 15\n' | write_report "${scoped_report}"
+run_judge "${scoped_report}" "${tmp_dir}/absent-baseline.json" 100 "${scoped}"
+expect_status 0 'classify: gated fixtures body'
+expect_output 'test 10 lines' 'classify: a gated fixtures module is test code within its own braces'
+
+# ---------------------------------------------------------------------------
 # A baseline that is there and cannot be read is not the same answer as none.
 # ---------------------------------------------------------------------------
 legacy_baseline="${tmp_dir}/legacy.json"
@@ -385,6 +467,31 @@ fi
 if [[ "${out}" == *"production duplication rose"* ]]; then
     fail "absolute-only rise: the percentage fell and the warning said it rose: ${out}"
 fi
+
+# ---------------------------------------------------------------------------
+# A baseline percentage that cannot be compared against is not a baseline.
+# Python's JSON parser accepts NaN and Infinity, and every comparison against a
+# NaN is false — so the ratchet would report "steady" whatever the number did.
+# ---------------------------------------------------------------------------
+for spelling in NaN Infinity -Infinity; do
+    unusable_baseline="${tmp_dir}/unusable-${spelling}.json"
+    printf '{"production_percentage": %s, "production_lines": 20}\n' "${spelling}" \
+        > "${unusable_baseline}"
+    run_judge "${simple_report}" "${unusable_baseline}" 1.5 "${simple}"
+    expect_status 1 "unusable baseline ${spelling}"
+    expect_output 'finite' "unusable baseline ${spelling} says why"
+    expect_output '--update' "unusable baseline ${spelling} names the recording route"
+    # ...and --update is the route out, as it is for every other unreadable one.
+    run_judge "${simple_report}" "${unusable_baseline}" 1.5 "${simple}" --update
+    expect_status 0 "unusable baseline ${spelling}, --update"
+done
+
+# A negative recorded percentage is refused on the same ground.
+negative_baseline="${tmp_dir}/negative.json"
+printf '{"production_percentage": -1.0, "production_lines": 20}\n' > "${negative_baseline}"
+run_judge "${simple_report}" "${negative_baseline}" 1.5 "${simple}"
+expect_status 1 'negative baseline'
+expect_output 'negative' 'negative baseline says why'
 
 # ---------------------------------------------------------------------------
 # Nothing to judge beats judging stale data.

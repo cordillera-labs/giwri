@@ -75,22 +75,52 @@ done < <(
 # The invariant enforced here is therefore exactly the one Cargo does not:
 # both declarations name the same package at the same version.
 manifest="${repo_root}/Cargo.toml"
-canonical_line=""
-alias_line=""
+canonical_block=""
+alias_block=""
 if [[ -f "${manifest}" ]]; then
-    canonical_line="$(grep -m1 '^nix = {' "${manifest}" || true)"
-    alias_line="$(grep -m1 '^posix = {' "${manifest}" || true)"
+    # A declaration may span multiple lines (e.g. a `features = [...]` array
+    # broken across lines, or the whole table written one field per line), so
+    # this reads from the `key = {` line through the first line that closes
+    # it with `}`, inclusive, rather than trusting one line to hold the whole
+    # table the way a single `grep -m1` does.
+    block() {
+        awk -v key="$1" '
+            !found && $0 ~ ("^" key " = \\{") { found = 1 }
+            found { print; if ($0 ~ /\}/) exit }
+        ' "${manifest}"
+    }
+    canonical_block="$(block nix)"
+    alias_block="$(block posix)"
 fi
-if [[ -n "${canonical_line}" && -n "${alias_line}" ]]; then
-    field() { printf '%s' "$2" | sed -n "s/.*$1 = \"\\([^\"]*\\)\".*/\\1/p"; }
-    canonical_version="$(field version "${canonical_line}")"
-    alias_version="$(field version "${alias_line}")"
-    alias_package="$(field package "${alias_line}")"
-    if [[ "${alias_package}" != "nix" ]]; then
-        violations+=("Cargo.toml: the 'posix' workspace dependency must stay an alias of the 'nix' package, not '${alias_package:-none}'")
+if [[ -f "${manifest}" ]]; then
+    field() { printf '%s' "$2" | tr '\n' ' ' | sed -n "s/.*$1 = \"\\([^\"]*\\)\".*/\\1/p"; }
+    if [[ -z "${canonical_block}" ]]; then
+        violations+=("Cargo.toml: the canonical 'nix' workspace dependency is missing its declaration")
     fi
-    if [[ -z "${canonical_version}" || "${canonical_version}" != "${alias_version}" ]]; then
-        violations+=("Cargo.toml: 'nix' (${canonical_version:-absent}) and its 'posix' alias (${alias_version:-absent}) must name one version")
+    if [[ -z "${alias_block}" ]]; then
+        violations+=("Cargo.toml: the 'posix' workspace dependency alias is missing its declaration")
+    fi
+    if [[ -n "${canonical_block}" && -n "${alias_block}" ]]; then
+        canonical_version="$(field version "${canonical_block}")"
+        alias_version="$(field version "${alias_block}")"
+        alias_package="$(field package "${alias_block}")"
+        # The canonical key has no reason to redirect its own package, but
+        # nothing stops it from spelling one: `package =` is valid on any
+        # workspace dependency, including one whose key already names the
+        # package. Left unchecked, that redirection changes what the `nix`
+        # key resolves to while the alias's own package/version comparison
+        # still lines up against it, so the drift the alias-package check
+        # exists to catch would slip through on the canonical side instead.
+        canonical_package="$(field package "${canonical_block}")"
+        if [[ -n "${canonical_package}" && "${canonical_package}" != "nix" ]]; then
+            violations+=("Cargo.toml: the canonical 'nix' workspace dependency must resolve to package 'nix', not '${canonical_package}'")
+        fi
+        if [[ "${alias_package}" != "nix" ]]; then
+            violations+=("Cargo.toml: the 'posix' workspace dependency must stay an alias of the 'nix' package, not '${alias_package:-none}'")
+        fi
+        if [[ -z "${canonical_version}" || "${canonical_version}" != "${alias_version}" ]]; then
+            violations+=("Cargo.toml: 'nix' (${canonical_version:-absent}) and its 'posix' alias (${alias_version:-absent}) must name one version")
+        fi
     fi
 fi
 

@@ -74,9 +74,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::io::{Read as _, Write as _};
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The flags every descent shares: a directory, opened for reading, never
@@ -121,7 +121,25 @@ impl ReservedNamePolicy {
     /// so neither policy states the reserved names twice.
     #[must_use]
     pub fn refuses_nested(self, name: &str) -> bool {
-        matches!(self, Self::EveryDepth) && ENGINE_RESERVED_CAPTURE_SEGMENTS.contains(&name)
+        self.refuses_nested_bytes(name.as_bytes())
+    }
+
+    /// The byte-oriented twin of [`Self::refuses_nested`].
+    ///
+    /// A path component walked off the filesystem, or spelled by a caller
+    /// (Publish's destination, in particular), is raw OS bytes and is not
+    /// guaranteed to be valid UTF-8. `ENGINE_RESERVED_CAPTURE_SEGMENTS` is
+    /// itself ASCII, so a component that is not valid UTF-8 can never equal
+    /// one of them and this correctly answers `false` rather than needing a
+    /// lossy conversion. This is the one comparison against the reserved
+    /// vocabulary in the crate; [`Self::refuses_nested`] delegates to it so a
+    /// byte-oriented and a `str`-oriented caller never drift apart.
+    #[must_use]
+    pub fn refuses_nested_bytes(self, name: &[u8]) -> bool {
+        matches!(self, Self::EveryDepth)
+            && ENGINE_RESERVED_CAPTURE_SEGMENTS
+                .iter()
+                .any(|reserved| reserved.as_bytes() == name)
     }
 }
 
@@ -217,13 +235,20 @@ impl NodeIdentity {
     /// — deliberately not the change time.
     ///
     /// This is the predicate for a node whose own metadata is legitimately in
-    /// motion while the operation runs. A directory is the case: its change
-    /// time moves whenever an entry inside it is added or removed, which is
-    /// exactly what a removal walk does to the directories it is emptying and
-    /// what an ordinary writer does to an ancestor an anchored chain is
-    /// holding. Sameness of the *object* is the guard there, not absence of
-    /// modification. It is deliberately the weaker of the two: a caller that
-    /// can afford the stronger one should ask [`Self::same_leaf`] instead.
+    /// motion while the operation runs. Two callers are in that position. A
+    /// directory is the first: its change time moves whenever an entry inside
+    /// it is added or removed, which is exactly what a removal walk does to
+    /// the directories it is emptying and what an ordinary writer does to an
+    /// ancestor an anchored chain is holding. A caller that itself moved the
+    /// object between the two readings is the second: a rename moves the
+    /// change time by definition, so requiring it to match there would be
+    /// requiring the caller not to have done what it just did. Sameness of the
+    /// *object* is the guard in both, not absence of modification.
+    ///
+    /// It is deliberately the weaker of the two: everywhere the two readings
+    /// straddle no move of the caller's own, the change time is evidence and
+    /// should be spent, so a caller that can afford the stronger predicate
+    /// asks [`Self::same_leaf`] instead.
     pub(crate) fn same_object(&self, other: &Self) -> bool {
         self.state == other.state && self.device == other.device && self.inode == other.inode
     }
@@ -270,19 +295,23 @@ const FRESH_DIRECTORY_MODE: u32 = 0o755;
 /// `stat` returns in the same word.
 pub const ACCESS_BITS: u32 = 0o7777;
 
-/// How far a file creation got before the operating system refused it.
+/// How far a creation got before the operating system refused it.
 ///
 /// Safe Publish never rolls back, so what it records has to distinguish a path
 /// it never touched from one it brought into existence and could not finish.
+/// Both leaves and directories answer it: `mkdirat` returns no descriptor, so a
+/// directory's mode is applied after the name already exists, and every refusal
+/// from that point on is a refusal with a destination standing behind it.
 #[derive(Debug)]
-pub enum FileCreation {
+pub enum NodeCreation {
     /// Nothing was created; the path is exactly as it was found.
     Refused(io::Error),
-    /// The file exists, and its bytes or its mode did not land.
+    /// The node exists, and its content, its mode, or the proof that it is the
+    /// one this walk made did not land.
     Incomplete(io::Error),
 }
 
-impl FileCreation {
+impl NodeCreation {
     /// The operating system's own refusal.
     #[must_use]
     pub const fn error(&self) -> &io::Error {
@@ -298,13 +327,13 @@ impl FileCreation {
     }
 }
 
-impl std::fmt::Display for FileCreation {
+impl std::fmt::Display for NodeCreation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.error().fmt(f)
     }
 }
 
-impl std::error::Error for FileCreation {
+impl std::error::Error for NodeCreation {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(self.error())
     }
@@ -317,6 +346,56 @@ pub enum Created {
     Fresh,
     /// A directory was already there, and coexistence is not creation.
     AlreadyPresent,
+}
+
+// What a test does to a name between its `mkdirat` and the descent that proves
+// what that `mkdirat` made.
+//
+// The window it opens is exactly the one `Directory::create_directory` closes,
+// and it cannot be opened from outside this process: a concurrent writer fast
+// enough to win that race by chance is not something a test can arrange, so the
+// race is arranged here instead. Test-only, and there is no production path
+// that reads it.
+#[cfg(test)]
+pub(crate) type Tamper = std::cell::RefCell<Option<Box<dyn Fn(&Directory, &OsStr)>>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_MKDIR: Tamper = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs whatever a test installed for the window above.
+#[cfg(test)]
+fn tamper_after_mkdir(within: &Directory, name: &OsStr) {
+    AFTER_MKDIR.with(|slot| {
+        if let Some(tamper) = slot.borrow().as_ref() {
+            tamper(within, name);
+        }
+    });
+}
+
+/// Whether an errno says the operation itself is absent rather than that it was
+/// refused.
+///
+/// A kernel too old for the operation answers `ENOSYS`; one whose filesystem
+/// driver does not implement it answers `EINVAL` or `EOPNOTSUPP`. None of the
+/// three says anything about the names that were passed, which is what makes
+/// them an answer about the *operation* and not a refusal of the request.
+fn absent_operation(errno: posix::errno::Errno) -> bool {
+    matches!(
+        errno,
+        posix::errno::Errno::EINVAL | posix::errno::Errno::ENOSYS | posix::errno::Errno::EOPNOTSUPP
+    )
+}
+
+/// Whether a filesystem performed the atomic exchange it was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exchanged {
+    /// The two names swapped what they refer to.
+    Performed,
+    /// This kernel or this filesystem has no such operation, and nothing
+    /// happened. The caller falls back and reports that it did.
+    Unsupported,
 }
 
 /// One directory the walk holds, and the only thing it resolves names against.
@@ -407,6 +486,32 @@ impl Directory {
 
     fn fd(&self) -> BorrowedFd<'_> {
         self.held.as_fd()
+    }
+
+    /// The kernel's own name for this very descriptor, for handing to something
+    /// that takes a pathname and nothing else.
+    ///
+    /// Some interfaces cannot be given a descriptor at all — an external program
+    /// that takes a directory argument is the standing example — and handing one
+    /// the *pathname the anchor was opened by* re-resolves it, which is the
+    /// whole seam this module exists to close: the program would look up the
+    /// name afresh, and a rename in between makes it read somewhere else.
+    ///
+    /// `/proc/self/fd/<n>` is not a second name for that lookup. Resolving it is
+    /// the kernel handing back the object the descriptor already holds, so a
+    /// `chdir` through it is `fchdir` written as a path — nothing about it can
+    /// be renamed out from under the caller, because there is no directory entry
+    /// in it to rename.
+    ///
+    /// `self` is what makes it safe to hand out: the name is only meaningful
+    /// while this descriptor is open, and the borrow says so. A child process is
+    /// the intended consumer, and it reads the name after `fork` and before
+    /// `exec` — the descriptor is inherited across the first and `FD_CLOEXEC`
+    /// only acts on the second, so the name still resolves at the moment the
+    /// child uses it however the descriptor is flagged.
+    #[must_use]
+    pub fn descriptor_path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.held.as_raw_fd()))
     }
 
     /// What is at `name` inside this directory, without following a link there.
@@ -508,8 +613,17 @@ impl Directory {
     /// states the published mode as a fact about GIWRI rather than about the
     /// caller's shell — a Publish that lands 0700 directories under one operator
     /// and 0755 under another has made the tree's meaning depend on process
-    /// state no tree records. Applying it to the descriptor rather than to the
-    /// name is what keeps a link swapped in afterwards from receiving it.
+    /// state no tree records.
+    ///
+    /// `mkdirat` returns no descriptor, so unlike every other creation here the
+    /// mode cannot simply be applied to what the creating call handed back:
+    /// there has to be a second lookup of the same name, and a second lookup is
+    /// a second chance for the name to mean something else. So the descended
+    /// descriptor is *proved* to be a plausible fresh creation — on this
+    /// directory's own filesystem, owned by this process, and empty — before it
+    /// is chmod-ed. A directory that fails that proof is not chmod-ed at all:
+    /// the creation is reported incomplete, with the destination standing, and
+    /// nothing this walk cannot identify receives a mode from it.
     ///
     /// The already-present branch is deliberately left alone: §2.4 gives GIWRI
     /// authority over the bits its flags speak to, and a tree records no flag
@@ -518,20 +632,99 @@ impl Directory {
     ///
     /// # Errors
     ///
-    /// Returns `EEXIST` when anything that is not a directory is already there
-    /// — a symbolic link to a directory included, because a link is not the
-    /// directory it names — and whatever else the operating system refuses
-    /// with, the refusal of the fresh directory's own mode among them.
-    pub fn create_directory(&self, name: &OsStr) -> io::Result<Created> {
+    /// Returns [`NodeCreation::Refused`] when nothing was brought into
+    /// existence — `EEXIST` for anything that is not a directory already there,
+    /// a symbolic link to a directory included, because a link is not the
+    /// directory it names — and [`NodeCreation::Incomplete`] when `mkdirat`
+    /// succeeded and the walk could not then descend, prove, or chmod what it
+    /// made.
+    pub fn create_directory(&self, name: &OsStr) -> Result<Created, NodeCreation> {
         match mkdirat(self.fd(), name, Mode::from_bits_truncate(0o777)) {
-            Ok(()) => {
-                let fresh = self.descend(name)?;
-                fchmod(&fresh.held, Mode::from_bits_truncate(FRESH_DIRECTORY_MODE))?;
-                Ok(Created::Fresh)
+            Ok(()) => self
+                .settle_fresh_directory(name)
+                .map(|()| Created::Fresh)
+                .map_err(NodeCreation::Incomplete),
+            Err(posix::errno::Errno::EEXIST) => {
+                match self.observe(name).map_err(NodeCreation::Refused)? {
+                    NodeState::Directory => Ok(Created::AlreadyPresent),
+                    _ => Err(NodeCreation::Refused(posix::errno::Errno::EEXIST.into())),
+                }
             }
-            Err(posix::errno::Errno::EEXIST) if self.observe(name)? == NodeState::Directory => {
-                Ok(Created::AlreadyPresent)
-            }
+            Err(errno) => Err(NodeCreation::Refused(errno.into())),
+        }
+    }
+
+    /// Gives the directory `mkdirat` has just made its stated mode, through a
+    /// descriptor proved to be that directory.
+    ///
+    /// The proof is deliberately not an identity comparison: `mkdirat` reports
+    /// no identity to compare against, so there is nothing to have recorded.
+    /// What can be established is that the descended directory is *consistent
+    /// with* having just been made here and by this process, and inconsistent
+    /// with an arbitrary directory a racer swapped in: it lives on this
+    /// directory's own filesystem, this process owns it, and it holds nothing.
+    /// A racer that can satisfy all three has handed us a directory
+    /// indistinguishable from the one we made, on our own filesystem, that it
+    /// created as us — which is the same-user adversary
+    /// `docs/boundary-summon-semantics.md` states is outside the model.
+    fn settle_fresh_directory(&self, name: &OsStr) -> io::Result<()> {
+        #[cfg(test)]
+        tamper_after_mkdir(self, name);
+        let fresh = self.descend(name)?;
+        if !self.made_this(&fresh)? {
+            return Err(io::Error::other(format!(
+                "the directory just created at '{}' is not the one standing there a moment \
+                 later, so it was given no mode and left exactly as it is",
+                name.to_string_lossy()
+            )));
+        }
+        fchmod(&fresh.held, Mode::from_bits_truncate(FRESH_DIRECTORY_MODE))?;
+        Ok(())
+    }
+
+    /// Whether `fresh` is consistent with having just been made inside this
+    /// directory by this process.
+    ///
+    /// Three questions, each of which a directory this walk made answers and an
+    /// arbitrary one need not: it is on this directory's own filesystem, this
+    /// process owns it, and it holds nothing at all.
+    fn made_this(&self, fresh: &Self) -> io::Result<bool> {
+        let here = fstat(self.fd())?;
+        let made = fstat(fresh.fd())?;
+        let ours = made.st_uid == posix::unistd::geteuid().as_raw();
+        let same_filesystem = made.st_dev == here.st_dev;
+        let empty = fresh.entry_names()?.is_empty();
+        Ok(ours && same_filesystem && empty)
+    }
+
+    /// Exchanges the nodes at `a` and `b` in one operation.
+    ///
+    /// The two names swap what they refer to atomically: there is no instant in
+    /// which either is empty, and no instant in which one of them refers to
+    /// something a caller has not accounted for. That is what makes it the
+    /// primitive an ownership proof can be built on — a name taken under a
+    /// private one this way can be inspected at leisure, because the inspection
+    /// no longer addresses a name anything else is racing for.
+    ///
+    /// `RENAME_EXCHANGE` arrived in Linux 3.15 and is implemented by ext4,
+    /// btrfs, xfs, and tmpfs among others, but not by every filesystem a
+    /// destination can live on. Absence is therefore an *answer* rather than an
+    /// error: the kernel says `EINVAL`, `ENOSYS`, or `EOPNOTSUPP`, and this
+    /// reports [`Exchanged::Unsupported`] so the caller can fall back to a
+    /// weaker protocol and say honestly that it did. Probing by attempting the
+    /// operation is the same shape the walk's `openat2` witness uses, and for
+    /// the same reason: what a filesystem supports is not answerable from a
+    /// version number.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ENOENT` when either name is absent, and whatever else the
+    /// operating system refuses with. Absence of the operation itself is not
+    /// among them.
+    pub fn exchange_within(&self, a: &OsStr, b: &OsStr) -> io::Result<Exchanged> {
+        match renameat2(self.fd(), a, self.fd(), b, RenameFlags::RENAME_EXCHANGE) {
+            Ok(()) => Ok(Exchanged::Performed),
+            Err(errno) if absent_operation(errno) => Ok(Exchanged::Unsupported),
             Err(errno) => Err(errno.into()),
         }
     }
@@ -545,13 +738,13 @@ impl Directory {
     ///
     /// # Errors
     ///
-    /// Returns [`FileCreation::Refused`] when nothing was brought into
+    /// Returns [`NodeCreation::Refused`] when nothing was brought into
     /// existence — `EEXIST` when something is already there, and whatever else
     /// the operating system refuses the exclusive open with — and
-    /// [`FileCreation::Incomplete`] when the file exists but its bytes or its
+    /// [`NodeCreation::Incomplete`] when the file exists but its bytes or its
     /// mode did not land. The distinction is what lets a caller record what it
     /// actually created rather than what it meant to.
-    pub fn create_file(&self, name: &OsStr, bytes: &[u8], mode: u32) -> Result<(), FileCreation> {
+    pub fn create_file(&self, name: &OsStr, bytes: &[u8], mode: u32) -> Result<(), NodeCreation> {
         let fd = openat(
             self.fd(),
             name,
@@ -559,12 +752,12 @@ impl Directory {
             Mode::from_bits_truncate(mode),
         )
         .map_err(io::Error::from)
-        .map_err(FileCreation::Refused)?;
+        .map_err(NodeCreation::Refused)?;
         let mut file = File::from(fd);
-        file.write_all(bytes).map_err(FileCreation::Incomplete)?;
+        file.write_all(bytes).map_err(NodeCreation::Incomplete)?;
         fchmod(&file, Mode::from_bits_truncate(mode))
             .map_err(io::Error::from)
-            .map_err(FileCreation::Incomplete)?;
+            .map_err(NodeCreation::Incomplete)?;
         Ok(())
     }
 
@@ -660,6 +853,32 @@ impl Directory {
     /// It is a point-in-time check and it says so: it closes the window between
     /// stages, not the instant inside a stage that resolves the path itself.
     /// A crossing that can hold the descriptor instead should hold it.
+    ///
+    /// # What device and inode do not prove
+    ///
+    /// The comparison is [`Self::identity`]'s pair and nothing more, so it is
+    /// not proof of sameness: a filesystem is free to hand a freshly created
+    /// directory the inode a removed one has just released, and a replacement
+    /// that wins that reuse answers this check as the original. Nothing short of
+    /// a stronger identity would close that, and the obvious candidate — the
+    /// change time — is not one this can adopt. A directory's change time moves
+    /// whenever an entry inside it is created or removed, which is *ordinary*
+    /// activity in a project root somebody is working in, so folding it in would
+    /// turn a rare adversarial substitution into a routine refusal of honest
+    /// Captures. Trading a real false refusal for a theoretical false
+    /// confirmation is a bad trade when the confirmation is not what the
+    /// operation rests on.
+    ///
+    /// And it is not what the operation rests on. Every stage that reads or
+    /// writes content resolves through the held descriptor, and the one stage
+    /// that used to hand a pathname to an external program — Git provenance —
+    /// now runs the program *inside* that descriptor instead
+    /// ([`Self::descriptor_path`]). What is left for this to state is narrower
+    /// and weaker on purpose: that the pathname a record is about to *name* as
+    /// its root still means the directory the record describes. That is a claim
+    /// about a name, it is defence in depth behind the descriptor rather than
+    /// the binding itself, and an inode-reused replacement defeating it does not
+    /// reach the content.
     #[must_use]
     pub fn still_names(&self, path: &Path) -> bool {
         let held = self.identity();
@@ -983,11 +1202,11 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 #[cfg(test)]
 mod tests {
     use crate::anchored_walk::{
-        ACCESS_BITS, AnchoredDirectory, Created, Directory, NodeIdentity, NodeState,
-        ReservedNamePolicy,
+        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, Created, Directory, Exchanged, NodeIdentity,
+        NodeState, ReservedNamePolicy,
     };
     use posix::errno::Errno;
-    use posix::sys::stat::{Mode, umask};
+    use posix::sys::stat::{Mode, mkdirat, umask};
     use std::ffi::OsStr;
     use std::ffi::OsString;
     use std::fs;
@@ -1315,13 +1534,110 @@ mod tests {
         let refused = anchor
             .create_directory(OsStr::new("occupant"))
             .expect_err("a file is not a directory to coexist with");
-        assert_eq!(refused.raw_os_error(), Some(Errno::EEXIST as i32));
+        assert!(!refused.created(), "nothing was brought into existence");
+        assert_eq!(refused.error().raw_os_error(), Some(Errno::EEXIST as i32));
 
         std::os::unix::fs::symlink("fresh", root.path().join("aimed")).expect("the fixture link");
         let redirected = anchor
             .create_directory(OsStr::new("aimed"))
             .expect_err("a symlink to a directory is not a directory");
-        assert_eq!(redirected.raw_os_error(), Some(Errno::EEXIST as i32));
+        assert!(!redirected.created(), "nothing was brought into existence");
+        assert_eq!(
+            redirected.error().raw_os_error(),
+            Some(Errno::EEXIST as i32)
+        );
+    }
+
+    /// `mkdirat` returns no descriptor, so the mode has to be applied through a
+    /// second lookup of the same name — and a directory swapped in during that
+    /// window does not receive it. The creation is reported incomplete, with
+    /// the destination standing, rather than as a plain refusal a caller would
+    /// read as "nothing happened".
+    #[test]
+    fn a_directory_replaced_between_its_creation_and_its_proof_is_not_given_a_mode() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        // The racer's directory is this process's own and on the same
+        // filesystem — everything the swapped-in object can be made to share —
+        // and it is not empty, which is the one thing a directory `mkdirat`
+        // just returned from cannot be.
+        AFTER_MKDIR.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|within: &Directory, name: &OsStr| {
+                within.remove(name, true).expect("the racer removes ours");
+                mkdirat(within.fd(), name, Mode::from_bits_truncate(0o700))
+                    .expect("the racer puts its own there");
+                let theirs = within.descend(name).expect("the racer's directory");
+                theirs
+                    .create_file(OsStr::new("theirs"), b"mine\n", 0o600)
+                    .expect("the racer's own content");
+            }));
+        });
+        let refused = anchor.create_directory(OsStr::new("contested"));
+        AFTER_MKDIR.with(|slot| *slot.borrow_mut() = None);
+
+        let refused = refused.expect_err("the proof fails and the mode is withheld");
+        assert!(
+            refused.created(),
+            "the destination exists and the outcome has to say so"
+        );
+        assert!(
+            refused
+                .error()
+                .to_string()
+                .contains("left exactly as it is"),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::metadata(root.path().join("contested"))
+                .expect("the racer's directory is still there")
+                .permissions()
+                .mode()
+                & ACCESS_BITS,
+            0o700,
+            "the racer's directory keeps the mode the racer gave it"
+        );
+    }
+
+    /// Two names swap what they refer to in one operation, with no instant in
+    /// which either is empty. Where the operation does not exist its absence is
+    /// an answer rather than a refusal, so a caller can fall back and say so.
+    #[test]
+    fn an_exchange_swaps_two_names_atomically_or_reports_that_it_cannot() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        fs::write(root.path().join("first"), b"one\n").expect("the first fixture");
+        fs::write(root.path().join("second"), b"two\n").expect("the second fixture");
+
+        // Every filesystem this suite runs on — tmpfs, ext4, btrfs, xfs — has
+        // the operation, so its absence here is a fact worth failing over
+        // rather than skipping past: the fallback below is exercised through
+        // the publication seam that can take the operation away on purpose.
+        assert_eq!(
+            anchor
+                .exchange_within(OsStr::new("first"), OsStr::new("second"))
+                .expect("the exchange is attempted"),
+            Exchanged::Performed
+        );
+        assert_eq!(
+            fs::read(root.path().join("first")).expect("reads"),
+            b"two\n",
+            "the names swapped what they hold"
+        );
+        assert_eq!(
+            fs::read(root.path().join("second")).expect("reads"),
+            b"one\n"
+        );
+
+        // A name that is not there is an ordinary refusal, and distinct from
+        // the operation itself being absent.
+        assert_eq!(
+            anchor
+                .exchange_within(OsStr::new("first"), OsStr::new("absent"))
+                .expect_err("there is nothing at the second name")
+                .kind(),
+            io::ErrorKind::NotFound
+        );
     }
 
     /// The published mode is a fact about GIWRI, not about whoever started the
@@ -1465,6 +1781,40 @@ mod tests {
 
         assert!(!ReservedNamePolicy::EveryDepth.refuses_nested("src"));
         assert!(!ReservedNamePolicy::FirstSegment.refuses_nested("src"));
+    }
+
+    /// The byte-slice entry point is the one Publish can call with a raw OS
+    /// path component that need not be valid UTF-8, and it must agree with
+    /// the `str` entry point everywhere the `str` one is answerable, plus
+    /// answer `false` rather than panic on bytes no `str` could represent.
+    #[test]
+    fn the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics() {
+        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+            assert_eq!(
+                ReservedNamePolicy::EveryDepth.refuses_nested(name),
+                ReservedNamePolicy::EveryDepth.refuses_nested_bytes(name.as_bytes()),
+            );
+            assert_eq!(
+                ReservedNamePolicy::FirstSegment.refuses_nested(name),
+                ReservedNamePolicy::FirstSegment.refuses_nested_bytes(name.as_bytes()),
+            );
+        }
+        assert_eq!(
+            ReservedNamePolicy::EveryDepth.refuses_nested("src"),
+            ReservedNamePolicy::EveryDepth.refuses_nested_bytes(b"src"),
+        );
+
+        // An incomplete two-byte UTF-8 lead: not valid UTF-8, so no `str` can
+        // name it, but a filesystem component can be exactly these bytes.
+        // Built from a non-`const` array rather than written as one literal
+        // so `rustc`'s literal-UTF-8 lint judges the runtime value rather
+        // than complaining about a `str::from_utf8` call it can prove fails
+        // at compile time.
+        let lead: u8 = 0xC3;
+        let non_utf8 = [lead, b'('];
+        assert!(std::str::from_utf8(&non_utf8).is_err());
+        assert!(!ReservedNamePolicy::EveryDepth.refuses_nested_bytes(&non_utf8));
+        assert!(!ReservedNamePolicy::FirstSegment.refuses_nested_bytes(&non_utf8));
     }
 
     /// A directory that cannot be searched refuses rather than answering, and

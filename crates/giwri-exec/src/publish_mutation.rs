@@ -56,7 +56,9 @@
 //! its staging name — recorded in the attempt, and recoverable from the CAS
 //! besides.
 
-use crate::anchored_walk::{Directory, NodeIdentity, NodeState, ReservedNamePolicy};
+use crate::anchored_walk::{
+    Directory, Exchanged, NodeCreation, NodeIdentity, NodeState, ReservedNamePolicy,
+};
 use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored_at};
 use crate::materialization_cache::MaterializationCache;
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
@@ -84,14 +86,43 @@ const STAGING: &str = ".giwri-publish.";
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The name a node wears beside its destination while it is being replaced.
+///
+/// Minted from the *destination* name rather than from whatever the node is
+/// standing under now: the acquire protocol stages a node that is already
+/// staged — a displaced occupant taken aside again so settlement can prove it
+/// under a name nothing else is racing for — and nesting one staging name
+/// inside another would grow the spelling by a whole prefix each time, with
+/// `NAME_MAX` at the end of that road. It would also make a name carry two
+/// purposes at once, so nothing could tell from a staging name what stage
+/// minted it.
 fn staging_name(name: &OsStr, purpose: &str) -> OsString {
     let mut staged = OsString::from(format!(
         "{STAGING}{}.{}.{purpose}.",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
-    staged.push(name);
+    staged.push(destination_name(name));
     staged
+}
+
+/// The destination name a staging name was minted from, or the name itself.
+///
+/// The grammar is `<prefix><pid>.<sequence>.<purpose>.<name>`, so the name is
+/// what remains after three dot-separated fields. A prefixed spelling this
+/// module did not mint — one whose fields are missing — is returned whole,
+/// because guessing at it would be worse than staging it under a longer name.
+fn destination_name(name: &OsStr) -> &OsStr {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Some(tail) = name.as_bytes().strip_prefix(STAGING.as_bytes()) else {
+        return name;
+    };
+    let mut fields = tail.splitn(4, |byte| *byte == b'.');
+    let (Some(_), Some(_), Some(_), Some(rest)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return name;
+    };
+    OsStr::from_bytes(rest)
 }
 
 /// Whether `name` is one of this module's staging names, whoever minted it.
@@ -126,10 +157,28 @@ fn staging_owner(name: &OsStr) -> Option<u32> {
 /// nothing else does.
 pub(crate) trait Mutations {
     /// Lets tests stage a concurrent replacement immediately before GIWRI
-    /// proves the occupant it is about to displace.
+    /// takes the occupant it is about to displace.
     fn before_displace(&self, _directory: &Directory, _name: &OsStr) {}
+
+    /// Lets tests stage a concurrent replacement of this attempt's own
+    /// placeholder, in the one window the acquire protocol cannot close.
+    fn before_vacating(&self, _directory: &Directory, _name: &OsStr) {}
+
+    /// Lets tests stage a concurrent writer at the destination name a
+    /// displacement has just freed — which is a name standing empty until the
+    /// placement that follows takes it.
+    fn after_displacing(&self, _directory: &Directory, _name: &OsStr) {}
+
     /// Renames `from` to `to` inside `directory`, never over an occupant.
     fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()>;
+
+    /// Swaps what `a` and `b` refer to, in one operation, where the filesystem
+    /// has one.
+    ///
+    /// Behind the seam because the fallback path — a filesystem with no such
+    /// operation — is a path the tests have to be able to take on a filesystem
+    /// that does have one.
+    fn exchange(&self, directory: &Directory, a: &OsStr, b: &OsStr) -> io::Result<Exchanged>;
 
     /// Removes `name` from `directory`.
     fn remove(&self, directory: &Directory, name: &OsStr, is_directory: bool) -> io::Result<()>;
@@ -143,8 +192,302 @@ impl Mutations for HostMutations {
         directory.rename_within(from, to)
     }
 
+    fn exchange(&self, directory: &Directory, a: &OsStr, b: &OsStr) -> io::Result<Exchanged> {
+        directory.exchange_within(a, b)
+    }
+
     fn remove(&self, directory: &Directory, name: &OsStr, is_directory: bool) -> io::Result<()> {
         directory.remove(name, is_directory)
+    }
+}
+
+/// How a contested name was taken under a private one.
+///
+/// # The exchange-acquire protocol
+///
+/// Proving that a name still refers to the node this attempt is answerable
+/// for, and then acting on that name, is two operations with a window between
+/// them — and in a destination directory other processes may write to, that
+/// window is where a concurrent writer's replacement gets deleted, displaced,
+/// or settled away as though it were ours. No amount of care in the proof
+/// closes it, because the proof and the act address the same *name* and the
+/// name is what the racer controls.
+///
+/// So the name stops being what the act addresses. A private placeholder is
+/// created in the same held directory, and `renameat2(…, RENAME_EXCHANGE)`
+/// swaps the two in one kernel operation. Whatever occupied the contested name
+/// is now under a name only this attempt knows; the placeholder stands where it
+/// was, so at no instant is the contested name empty. The occupant can then be
+/// inspected at leisure — identity, content witness, anything — because the
+/// inspection no longer addresses a name anything is racing for. Proven ours,
+/// it is acted on under the private name. Not ours, it is exchanged back, which
+/// cannot be refused for occupancy because both names exist.
+///
+/// `RENAME_EXCHANGE` is Linux 3.15 and up, on ext4, btrfs, xfs, and tmpfs among
+/// others — but not on every filesystem a destination can live on. Availability
+/// is therefore probed the way the walk probes `openat2`: by attempting the
+/// operation and reading `EINVAL`/`ENOSYS`/`EOPNOTSUPP` as absence rather than
+/// as failure. Where it is absent the fallback is a plain no-replace rename
+/// aside, which is equally atomic in the *move* — nothing is ever destroyed —
+/// but whose restore can be refused by a name a racer has re-occupied. That
+/// case is reported as a retained entry naming its staging path, never as a
+/// clean result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Acquired {
+    /// Exchanged. This attempt's placeholder stands at the contested name,
+    /// with the identity recorded here — `None` where even that could not be
+    /// read, which makes the placeholder unprovable and therefore unremovable.
+    Placeheld(Option<NodeIdentity>),
+    /// Moved aside. The contested name is free.
+    Vacated,
+}
+
+/// The mode this attempt's placeholders are created with: readable and
+/// writable by their owner and by nobody else, because nothing is ever meant to
+/// read one.
+const PLACEHOLDER_MODE: u32 = 0o600;
+
+/// Takes whatever stands at `contested` under `private`, atomically.
+///
+/// See [`Acquired`] for why. On return the occupant is under `private` and can
+/// be inspected without racing anything; the contested name holds this
+/// attempt's placeholder, or nothing where the exchange was unavailable.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal, `ENOENT` for a contested name that
+/// holds nothing among them. Nothing is left behind by a refusal: the
+/// placeholder is cleared on every path out that is not a successful acquire.
+fn acquire(
+    held: &Directory,
+    contested: &OsStr,
+    private: &OsStr,
+    ops: &dyn Mutations,
+) -> io::Result<Acquired> {
+    held.create_file(private, &[], PLACEHOLDER_MODE)
+        .map_err(|refused| io::Error::other(refused.error().to_string()))?;
+    match ops.exchange(held, contested, private) {
+        Ok(Exchanged::Performed) => Ok(Acquired::Placeheld(held.entry_identity(contested)?)),
+        Ok(Exchanged::Unsupported) => {
+            held.remove(private, false)?;
+            ops.rename(held, contested, private)?;
+            Ok(Acquired::Vacated)
+        }
+        Err(error) => {
+            #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+            let _ = held.remove(private, false);
+            Err(error)
+        }
+    }
+}
+
+/// Puts an acquired occupant back where it was found.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal. On the fallback path that includes
+/// `EEXIST`, for a contested name a racer has re-occupied since the move — the
+/// one thing the exchange path cannot be refused for.
+fn release(
+    held: &Directory,
+    contested: &OsStr,
+    private: &OsStr,
+    acquired: Acquired,
+    ops: &dyn Mutations,
+) -> io::Result<()> {
+    if matches!(acquired, Acquired::Placeheld(_)) {
+        // One operation puts the occupant back and takes the placeholder back,
+        // and both names exist, so there is nothing for it to be refused over.
+        performed(ops.exchange(held, contested, private))?;
+        return held.remove(private, false);
+    }
+    ops.rename(held, private, contested)
+}
+
+/// Frees the contested name of an acquisition this attempt is keeping.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal, and a refusal of its own for a
+/// placeholder that is no longer the one this attempt put there. That is the
+/// one destructive act in the protocol that cannot be made atomic — the
+/// placeholder is removed by name — so it is proved rather than assumed, and
+/// refuses rather than deleting something it cannot identify.
+fn vacate(
+    held: &Directory,
+    contested: &OsStr,
+    acquired: Acquired,
+    ops: &dyn Mutations,
+) -> io::Result<()> {
+    let Acquired::Placeheld(placeholder) = acquired else {
+        return Ok(());
+    };
+    ops.before_vacating(held, contested);
+    if held.entry_identity(contested)? != placeholder {
+        return Err(io::Error::other(
+            "this attempt's own placeholder was replaced before it could be cleared, so the \
+             name was left holding whatever stands there",
+        ));
+    }
+    // Not through the [`Mutations`] seam. That seam scripts the moves and
+    // removals of the *transition* — the nodes a publication displaces, places,
+    // and settles — and a script written about those should not also be
+    // answering for the private bookkeeping of the protocol that carries them.
+    // A placeholder is an empty file this attempt created two syscalls ago
+    // under a name nothing else has seen.
+    held.remove(contested, false)
+}
+
+/// An exchange this protocol has already seen work once, so its absence now is
+/// a fault rather than an answer.
+fn performed(answer: io::Result<Exchanged>) -> io::Result<()> {
+    match answer? {
+        Exchanged::Performed => Ok(()),
+        Exchanged::Unsupported => Err(io::Error::other(
+            "the atomic exchange that took this entry is no longer available, so it could not be \
+             put back the same way",
+        )),
+    }
+}
+
+/// Puts an acquisition back where it was found, and says what could not be.
+///
+/// Both restorations can be refused: an occupant a racer has removed outright
+/// cannot be exchanged back into a name, and the fallback's no-replace rename
+/// cannot write over a name a racer has retaken. What must not be left either
+/// way is the destination name holding this attempt's private placeholder, so a
+/// refused restore still clears it — and says so when even that is refused.
+///
+/// Answers `None` when everything was put back, and otherwise the sentence to
+/// append to the refusal the caller is already raising.
+fn undo(
+    held: &Directory,
+    contested: &OsStr,
+    private: &OsStr,
+    acquired: Acquired,
+    ops: &dyn Mutations,
+) -> Option<String> {
+    let Err(error) = release(held, contested, private, acquired, ops) else {
+        return None;
+    };
+    let mut said = format!("could not be put back: {error}");
+
+    if let Err(refused) = vacate(held, contested, acquired, ops) {
+        use std::fmt::Write as _;
+        let _ = write!(
+            said,
+            "; the destination name still holds this attempt's placeholder: {refused}"
+        );
+    }
+    Some(said)
+}
+
+/// One displaced node settlement has proved and is about to clear: where it is
+/// held, what it stands under, whether it is a directory, what it was, what it
+/// holds, and the destination path it is answerable for.
+type Proved = (
+    PathBuf,
+    OsString,
+    bool,
+    Option<NodeIdentity>,
+    Option<Witness>,
+    PathBuf,
+);
+
+/// What a node has to still be for this attempt to remove it.
+struct Proof<'a> {
+    /// The name it currently stands under.
+    name: &'a OsStr,
+    /// Whether it is a directory, which is removed differently and cannot be
+    /// proved by content.
+    directory: bool,
+    /// Which object it was, as this attempt last read it.
+    identity: Option<NodeIdentity>,
+    /// What it holds, for a leaf.
+    holds: Option<Witness>,
+}
+
+/// Takes the node the proof names under a private name, re-proves it there, and
+/// removes it.
+///
+/// The proof and the removal used to address the same name, and a name is what
+/// a concurrent writer controls: a replacement swapped in between them is
+/// exactly as unlinkable as the node that was proved, so the removal could
+/// delete a stranger's file on the strength of a proof about ours. Acquiring
+/// first moves the question somewhere nothing else is racing for — see
+/// [`Acquired`] — and the unlink then addresses a name only this attempt knows.
+///
+/// Answers `true` when the node was proved and removed, and `false` when it was
+/// not this attempt's and has been put back exactly where it was found.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal. A removal refused after the proof —
+/// a displaced directory that grew an entry, most often — leaves the node back
+/// under the name it was found at, so the caller reports it as residue there
+/// rather than under a private name nothing else can find.
+fn clear_the_proven(held: &Directory, proof: &Proof<'_>, ops: &dyn Mutations) -> io::Result<bool> {
+    let private = staging_name(proof.name, "acquired");
+    let acquired = acquire(held, proof.name, &private, ops)?;
+    if !still_ours(held, &private, proof) {
+        release(held, proof.name, &private, acquired, ops)?;
+        return Ok(false);
+    }
+    let removal = if proof.directory {
+        remove_subtree(held, &private, ops)
+    } else {
+        ops.remove(held, &private, false)
+    };
+    if let Err(error) = removal {
+        release(held, proof.name, &private, acquired, ops)?;
+        return Err(error);
+    }
+    vacate(held, proof.name, acquired, ops)?;
+    Ok(true)
+}
+
+/// Whether the node now under `private` is the one the proof describes.
+///
+/// The identity is compared without its change time, and only here: this
+/// attempt's own acquire has just renamed the node, and a rename moves the
+/// change time by definition — requiring it to match would be requiring the
+/// attempt not to have done what it just did. The change time still does its
+/// full work in the reading taken before the move, which this one stands beside
+/// rather than replaces. Together the two say that the name held this object an
+/// instant ago and that the object which moved is that same object, which is
+/// stronger than either reading alone.
+fn still_ours(held: &Directory, private: &OsStr, proof: &Proof<'_>) -> bool {
+    let same = match (held.entry_identity(private).ok().flatten(), proof.identity) {
+        (Some(moved), Some(recorded)) => moved.same_object(&recorded),
+        // Nothing was recorded to compare against, so the content witness is
+        // the whole proof — and a node with no witness either is not proved at
+        // all.
+        (Some(_), None) => proof.holds.is_some(),
+        (None, _) => false,
+    };
+    same && proof
+        .holds
+        .is_none_or(|witness| holds_exactly(held, private, witness))
+}
+
+/// What a displaced leaf held, for the settlement proof, or `None` for a
+/// directory — which holds no single value and is proved by identity alone.
+const fn witness_of(expected: &PlannedNode) -> Option<Witness> {
+    match expected {
+        PlannedNode::Directory => None,
+        PlannedNode::File {
+            content,
+            executable,
+        } => Some(Witness {
+            value: *content,
+            symlink: false,
+            executable: *executable,
+        }),
+        PlannedNode::Symlink { target } => Some(Witness {
+            value: *target,
+            symlink: true,
+            executable: false,
+        }),
     }
 }
 
@@ -747,10 +1090,20 @@ enum Step {
         directory: bool,
         /// What the leaf holds — its proof of ownership at rollback, compared
         /// by value and access state rather than by a device/inode pair a
-        /// remove and recreate can hand straight back. A directory carries
-        /// none: it rolls back with a non-recursive remove that refuses
-        /// anything left inside it.
+        /// remove and recreate can hand straight back. A directory holds no
+        /// single value, so it carries none and is proved by `identity`.
         holds: Option<Witness>,
+        /// The identity the node had when this attempt created it, for a
+        /// directory.
+        ///
+        /// Without it a placed directory had no ownership proof at all: its
+        /// rollback removed whatever empty directory stood at the name, and a
+        /// concurrent writer's replacement is exactly as removable as ours. The
+        /// leaf's witness is a statement about content; a directory has none to
+        /// make, so the statement it makes is about which object it is.
+        /// `None` only where the creation could not be read back at all, which
+        /// is itself a reason not to remove anything.
+        identity: Option<NodeIdentity>,
     },
     /// A node that was already there, renamed aside to `staged`.
     Displaced {
@@ -759,7 +1112,16 @@ enum Step {
         staged: OsString,
         recorded: PathBuf,
         directory: bool,
-        identity: NodeIdentity,
+        /// The identity the occupant had once it was under its staging name.
+        ///
+        /// Optional because the step is recorded the instant the move
+        /// completes, before anything is read back: a move that happened and is
+        /// absent from this ledger is a move the rollback cannot undo and the
+        /// outcome would call an exact restoration. So the move is written down
+        /// first and the reading follows, and a reading that fails leaves
+        /// `None` — which settlement treats as unprovable and therefore
+        /// unremovable.
+        identity: Option<NodeIdentity>,
         /// What the preserved occupant held, for leaves. Settlement proves
         /// ownership by *both* this and `identity`: the identity alone could be
         /// a freed inode handed straight back, and the value alone could be a
@@ -1009,14 +1371,24 @@ impl Apply<'_> {
         }
         let recorded = self.recorded(path);
         let (directory, name) = (directory_of(path), name_of(path));
-        let held = self.open(&directory)?;
-        held.create_directory(&name).refused_at(&recorded)?;
-        self.done.push(Step::Placed {
-            at: directory,
-            name,
-            directory: true,
-            holds: None,
-        });
+        self.open(&directory)?;
+        let made = self.at(&directory).create_directory(&name);
+        // Recorded before the creation is even read for its refusal: a
+        // `mkdirat` that succeeded and whose mode then did not is a directory
+        // this attempt brought into existence, and a rollback that does not
+        // know about it leaves it standing while reporting an exact
+        // restoration.
+        let established = made.as_ref().err().is_none_or(NodeCreation::created);
+        if established {
+            self.done.push(Step::Placed {
+                at: directory.clone(),
+                name: name.clone(),
+                directory: true,
+                holds: None,
+                identity: self.at(&directory).entry_identity(&name).ok().flatten(),
+            });
+        }
+        made.refused_at(&recorded)?;
         if found.is_some() {
             self.replaced.push(recorded);
         } else {
@@ -1090,6 +1462,7 @@ impl Apply<'_> {
             name: staged.clone(),
             directory: false,
             holds: Some(witness),
+            identity: None,
         });
         let anchored = self.open(&directory)?;
         ops.rename(anchored, &staged, &name).refused_at(&recorded)?;
@@ -1105,6 +1478,7 @@ impl Apply<'_> {
             name,
             directory: false,
             holds: Some(witness),
+            identity: None,
         });
         if found.is_some() {
             self.replaced.push(recorded);
@@ -1161,54 +1535,92 @@ impl Apply<'_> {
             .map(OsStr::to_os_string)
             .unwrap_or_default();
         let staged = staging_name(&name, "displaced");
-        let held = self.open(&within)?;
-        ops.before_displace(held, &name);
-        let observed = observed_node(held, &name).refused_at(&recorded)?;
-        if &observed != expected {
-            self.occupant_replaced = true;
-            return Err(Refusal::at(
-                recorded.clone(),
-                format!(
-                    "its preserved occupant was replaced before displacement (found {})",
-                    described(&observed)
-                ),
-            ));
-        }
-        ops.rename(held, &name, &staged).refused_at(&recorded)?;
-        let identity = held
-            .entry_identity(&staged)
-            .refused_at(&recorded)?
-            .ok_or_else(|| {
-                Refusal::at(
-                    recorded.clone(),
-                    "the displaced node disappeared before it could be proved".to_owned(),
-                )
-            })?;
-        let held_value = match expected {
-            PlannedNode::Directory => None,
-            PlannedNode::File {
-                content,
-                executable,
-            } => Some(Witness {
-                value: *content,
-                symlink: false,
-                executable: *executable,
-            }),
-            PlannedNode::Symlink { target } => Some(Witness {
-                value: *target,
-                symlink: true,
-                executable: false,
-            }),
-        };
+        self.open(&within)?;
+        ops.before_displace(self.at(&within), &name);
+
+        // Taken first, proved second. The old shape read the occupant and then
+        // renamed the *name* it had read, and a rename addresses whatever the
+        // name means at the instant it runs — so a replacement swapped in
+        // between the two was the thing that got displaced, and the identity
+        // recorded afterwards described the replacement. Acquiring first makes
+        // the proof happen under a name only this attempt knows, which is the
+        // whole of the fix: the object being proved and the object that moved
+        // are the same object by construction.
+        let acquired = acquire(self.at(&within), &name, &staged, ops).refused_at(&recorded)?;
+
+        // Written down the instant the move completes, before anything is read
+        // back. Everything below can refuse, and a refusal that leaves this
+        // move out of the ledger is a refusal whose rollback restores nothing
+        // and whose outcome claims the destination is exactly as it was found.
         self.done.push(Step::Displaced {
-            at: within,
-            name,
-            staged,
-            recorded,
+            at: within.clone(),
+            name: name.clone(),
+            staged: staged.clone(),
+            recorded: recorded.clone(),
             directory,
-            identity,
-            held_value,
+            identity: None,
+            held_value: witness_of(expected),
         });
+
+        let observed = match observed_node(self.at(&within), &staged) {
+            Ok(observed) => observed,
+            Err(error) => {
+                // The move happened and the ledger says so, which is what the
+                // rollback needs. What must not stand is this attempt's
+                // placeholder at the destination name: it would refuse the very
+                // restore the rollback is about to attempt. Clearing it is best
+                // effort, and deliberately so — a refusal here says nothing the
+                // reading failure that caused it has not already said, and the
+                // rollback reports the retained path either way.
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = vacate(self.at(&within), &name, acquired, ops);
+                return Err(Refusal::at(recorded, error.to_string()));
+            }
+        };
+        if &observed != expected {
+            // Not ours. It goes back exactly where it was found — atomically
+            // where the exchange is available, so the restore cannot be refused
+            // for occupancy — and the ledger stops naming a displacement that
+            // is no longer one.
+            self.occupant_replaced = true;
+            let mut message = format!(
+                "its preserved occupant was replaced before displacement (found {})",
+                described(&observed)
+            );
+            if let Some(said) = undo(self.at(&within), &name, &staged, acquired, ops) {
+                use std::fmt::Write as _;
+                let _ = write!(
+                    message,
+                    "; the replacement is intact under '{}' and {said}",
+                    staged.to_string_lossy()
+                );
+            } else {
+                self.done.pop();
+            }
+            return Err(Refusal::at(recorded, message));
+        }
+
+        // Ours. The destination name has to be free for what comes next, and
+        // where the exchange ran that means clearing this attempt's own
+        // placeholder out of it.
+        vacate(self.at(&within), &name, acquired, ops).refused_at(&recorded)?;
+
+        // Read now, under the staging name, and only now: it is the proof
+        // settlement will hold this node to, and a reading taken before the
+        // move would describe a node the move has since given a new change
+        // time.
+        let identity = self
+            .at(&within)
+            .entry_identity(&staged)
+            .refused_at(&recorded)?;
+        ops.after_displacing(self.at(&within), &name);
+        if let Some(Step::Displaced {
+            identity: recorded_identity,
+            ..
+        }) = self.done.last_mut()
+        {
+            *recorded_identity = identity;
+        }
         Ok(())
     }
 
@@ -1229,7 +1641,7 @@ impl Apply<'_> {
         // of the staging inside it moves that directory's own change time, and
         // a proof taken afterwards would read this attempt's tidying as a
         // stranger's tampering.
-        let mut proved: Vec<(PathBuf, OsString, bool)> = Vec::new();
+        let mut proved: Vec<Proved> = Vec::new();
         for step in std::mem::take(&mut self.done).into_iter().rev() {
             if let Step::Displaced {
                 at,
@@ -1248,10 +1660,16 @@ impl Apply<'_> {
                 // standing where this attempt's used to — with a mode nobody
                 // here chose. A displaced directory holds no single value, so
                 // its witness is the identity by itself.
-                let owned = held.entry_identity(&staged).ok().flatten() == Some(identity)
-                    && held_value.is_none_or(|witness| holds_exactly(held, &staged, witness));
+                //
+                // `None` for the identity is a displacement whose move
+                // completed and whose reading did not. There is nothing to
+                // prove it against, so nothing is removed on its behalf.
+                let owned = identity.is_some_and(|identity| {
+                    held.entry_identity(&staged).ok().flatten() == Some(identity)
+                }) && held_value
+                    .is_none_or(|witness| holds_exactly(held, &staged, witness));
                 if owned {
-                    proved.push((at, staged, directory));
+                    proved.push((at, staged, directory, identity, held_value, recorded));
                 } else {
                     unresolved.push(Refusal::at(
                         recorded,
@@ -1267,12 +1685,46 @@ impl Apply<'_> {
         // leaf — and this module removes no directory it cannot see the whole
         // of, so a parent reached before its children would simply be refused.
         proved.sort_by_key(|(at, ..)| std::cmp::Reverse(at.components().count()));
-        for (at, staged, directory) in proved {
+        for (at, staged, directory, identity, held_value, recorded) in proved {
             let held = self.held.get(&at).unwrap_or(self.root);
-            let removal = if directory {
-                remove_subtree(held, &staged, ops)
-            } else {
-                ops.remove(held, &staged, false)
+            // The proof above and this removal address the same *name*, and a
+            // name is what a concurrent writer controls: a replacement swapped
+            // in between them is exactly as unlinkable as the node that was
+            // proved. So the staged node is taken under a private name first
+            // and re-proved there, and the removal addresses the private name —
+            // which nothing else knows and nothing else is racing for.
+            let cleared = clear_the_proven(
+                held,
+                &Proof {
+                    name: &staged,
+                    directory,
+                    identity,
+                    holds: held_value,
+                },
+                ops,
+            );
+            let removal = match cleared {
+                Ok(true) => Ok(()),
+                // Re-proving under the private name failed: it is not the node
+                // this attempt displaced, whatever it was a moment ago. It is
+                // back where it was found and nothing removed it.
+                Ok(false) => {
+                    // Deliberately not the same sentence the proof above
+                    // raises. That one says the node was already a stranger's
+                    // when settlement looked; this one says it was *this
+                    // attempt's* when settlement looked and a stranger's by the
+                    // time it was taken aside — which is the window the acquire
+                    // protocol exists to close, and an operator reading a
+                    // recorded refusal should be able to tell the two apart.
+                    unresolved.push(Refusal::at(
+                        recorded,
+                        "the displaced node was replaced after it was proved and before it \
+                         could be removed; it was put back and nothing removed it"
+                            .to_owned(),
+                    ));
+                    continue;
+                }
+                Err(error) => Err(error),
             };
             // Not a failure of the transition — everything the caller asked for
             // is already true at the destination, and what this removal would
@@ -1314,30 +1766,39 @@ impl Apply<'_> {
                     name,
                     directory,
                     holds,
+                    identity,
                 } => {
                     let held = self.held.get(&at).unwrap_or(self.root);
-                    // A directory's proof is the removal itself: it was
-                    // created empty, its placed children were undone first, and
-                    // the non-recursive remove below refuses anything someone
-                    // else has put inside since.
-                    let owned = holds.is_none_or(|witness| holds_exactly(held, &name, witness));
-                    if !owned {
-                        rollback.push(Refusal::at(
+                    // A leaf is proved by what it holds and a directory by
+                    // which object it is. A directory used to be proved by
+                    // nothing at all — the removal was taken as its own proof,
+                    // on the reasoning that a non-recursive remove refuses
+                    // anything someone else put inside. But an *empty*
+                    // replacement is removable, so that reasoning deleted a
+                    // concurrently created directory and reported an exact
+                    // restoration. The identity read at creation is the
+                    // statement a directory can make instead.
+                    match clear_the_proven(
+                        held,
+                        &Proof {
+                            name: &name,
+                            directory,
+                            identity,
+                            holds,
+                        },
+                        ops,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => rollback.push(Refusal::at(
                             self.recorded(&at.join(&name)),
-                            "the node this attempt placed was replaced before rollback; it was left in place".to_owned(),
-                        ));
-                        continue;
-                    }
-                    let removal = if directory {
-                        ops.remove(held, &name, true)
-                    } else {
-                        ops.remove(held, &name, false)
-                    };
-                    if let Err(error) = removal {
-                        rollback.push(Refusal::at(
+                            "the node this attempt placed was replaced before rollback; it was \
+                             left in place"
+                                .to_owned(),
+                        )),
+                        Err(error) => rollback.push(Refusal::at(
                             self.recorded(&at.join(&name)),
                             format!("this attempt placed it and could not remove it: {error}"),
-                        ));
+                        )),
                     }
                 }
                 Step::Displaced {
@@ -1543,6 +2004,42 @@ mod tests {
             .iter()
             .map(|(path, node)| (PathBuf::from(path), node.clone()))
             .collect()
+    }
+
+    /// A staging name is minted from the destination name, not from whatever
+    /// the node is standing under now — so staging an already-staged node does
+    /// not nest one spelling inside another.
+    ///
+    /// Nesting is not only a `NAME_MAX` hazard. A nested name carries two
+    /// purposes at once, so nothing reading the directory can tell which stage
+    /// minted it, and anything looking for "the displaced entry" would find two
+    /// of them. The acquire protocol stages already-staged nodes as a matter of
+    /// course, so this is the ordinary case rather than a corner of one.
+    #[test]
+    fn a_staging_name_is_minted_from_the_destination_name_however_deeply_staged() {
+        let once = staging_name(OsStr::new("a.txt"), "displaced");
+        assert!(is_staging(&once));
+        assert!(once.to_string_lossy().ends_with(".displaced.a.txt"));
+
+        let twice = staging_name(&once, "acquired");
+        assert!(is_staging(&twice));
+        assert!(
+            twice.to_string_lossy().ends_with(".acquired.a.txt"),
+            "the second staging names the destination, not the first staging: {twice:?}"
+        );
+        assert_eq!(
+            twice.to_string_lossy().matches(STAGING).count(),
+            1,
+            "and it wears the prefix once: {twice:?}"
+        );
+
+        // An ordinary name is its own destination name, and a prefixed spelling
+        // this module did not mint — no sequence, no purpose — is returned
+        // whole rather than guessed at, so staging it is merely verbose and
+        // never wrong.
+        assert_eq!(destination_name(OsStr::new("a.txt")), OsStr::new("a.txt"));
+        let malformed = OsString::from(format!("{STAGING}nonsense"));
+        assert_eq!(destination_name(&malformed), malformed.as_os_str());
     }
 
     /// The resolution table of §13.2, row by row, over three operands and
