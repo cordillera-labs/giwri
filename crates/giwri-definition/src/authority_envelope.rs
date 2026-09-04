@@ -43,136 +43,97 @@ use giwri_core::{
 use std::fmt;
 use std::str::FromStr;
 
-// # One vocabulary, spelled once
-//
-// Each closed vocabulary below is defined exactly once, by an exhaustive
-// `match` in its `*_keyword` function. Exhaustiveness is what makes the
-// compiler the guard: a variant added to a core enumeration stops the build
-// rather than quietly encoding as the empty string.
-//
-// The public tables beside them are *derived* from those functions rather than
-// restated. A table is what a decoder needs — it has to enumerate the
-// vocabulary to turn a recorded keyword back into a value, which a match on the
-// value cannot do — but a table written out by hand would be a second copy of
-// every spelling, free to drift from the encoder's copy the first time one of
-// them changed. Here the table lists only which variants exist; what each is
-// called comes from the one function that says so. The fixed-size array lengths
-// remain, so a variant added to the enumeration and forgotten here is a length
-// mismatch the compiler reports.
+/// One closed vocabulary, declared once and used in both directions.
+///
+/// # Why a macro
+///
+/// Each vocabulary here is needed twice and in opposite shapes. The encoder
+/// wants a `match` on the value, because an exhaustive match is what makes the
+/// compiler refuse a build where a variant has been added and left without a
+/// spelling. The decoder wants a *table*, because turning a recorded keyword
+/// back into a value means enumerating the vocabulary, which a match on the
+/// value cannot do.
+///
+/// Written out separately those two are one vocabulary spelled twice. The match
+/// was compiler-checked and the table was not: Rust does not infer an
+/// enumeration's variant count from an array length, so a fourth variant added
+/// beside a three-entry table compiled cleanly, encoded its new keyword, and was
+/// then refused by the decoder that had never heard of it. A round trip that
+/// fails only for the newest variant is exactly the drift a compiler-checked
+/// vocabulary is supposed to prevent, and the comment that used to stand here
+/// claimed it was prevented.
+///
+/// So the variants are listed once, here, and both directions are generated
+/// from that one list. The match remains exhaustive, so adding a variant to the
+/// core enumeration still stops the build — and the arm the author must then
+/// add is the same arm that puts the variant in the table. There is no longer a
+/// second place to forget.
+macro_rules! vocabulary {
+    (
+        $(#[$table_doc:meta])*
+        $table:ident, $keyword:ident, $vocabulary:ty,
+        $($variant:path => $spelling:literal),+ $(,)?
+    ) => {
+        $(#[$table_doc])*
+        ///
+        /// Generated beside its encoder from one list of variants, so the two
+        /// cannot disagree about which variants exist or what each is called.
+        pub const $table: [($vocabulary, &str); [$($spelling),+].len()] =
+            [$(($variant, $spelling)),+];
 
-/// The canonical spelling of every [`ClockQuality`].
-pub const CLOCK_QUALITIES: [(ClockQuality, &str); 3] = [
-    (
-        ClockQuality::Synchronized,
-        clock_quality_keyword(ClockQuality::Synchronized),
-    ),
-    (
-        ClockQuality::Unsynchronized,
-        clock_quality_keyword(ClockQuality::Unsynchronized),
-    ),
-    (
-        ClockQuality::Unknown,
-        clock_quality_keyword(ClockQuality::Unknown),
-    ),
-];
-
-/// The canonical spelling of every [`PrincipalKind`].
-pub const PRINCIPAL_KINDS: [(PrincipalKind, &str); 4] = [
-    (
-        PrincipalKind::Human,
-        principal_kind_keyword(PrincipalKind::Human),
-    ),
-    (
-        PrincipalKind::Agent,
-        principal_kind_keyword(PrincipalKind::Agent),
-    ),
-    (
-        PrincipalKind::Service,
-        principal_kind_keyword(PrincipalKind::Service),
-    ),
-    (
-        PrincipalKind::Unknown,
-        principal_kind_keyword(PrincipalKind::Unknown),
-    ),
-];
-
-/// The canonical spelling of every [`SelectionSource`].
-pub const SELECTION_SOURCES: [(SelectionSource, &str); 4] = [
-    (
-        SelectionSource::InvocationOverride,
-        selection_source_keyword(SelectionSource::InvocationOverride),
-    ),
-    (
-        SelectionSource::SessionContext,
-        selection_source_keyword(SelectionSource::SessionContext),
-    ),
-    (
-        SelectionSource::ConfiguredDefault,
-        selection_source_keyword(SelectionSource::ConfiguredDefault),
-    ),
-    (
-        SelectionSource::Unknown,
-        selection_source_keyword(SelectionSource::Unknown),
-    ),
-];
-
-/// The canonical spelling of every [`Assurance`].
-pub const ASSURANCES: [(Assurance, &str); 2] = [
-    (Assurance::Asserted, assurance_keyword(Assurance::Asserted)),
-    (
-        Assurance::Authenticated,
-        assurance_keyword(Assurance::Authenticated),
-    ),
-];
-
-/// The canonical spelling of every [`Interface`].
-pub const INTERFACES: [(Interface, &str); 3] = [
-    (Interface::Cli, interface_keyword(Interface::Cli)),
-    (Interface::Api, interface_keyword(Interface::Api)),
-    (Interface::Other, interface_keyword(Interface::Other)),
-];
-
-/// The canonical spelling of one principal kind.
-#[must_use]
-pub const fn principal_kind_keyword(value: PrincipalKind) -> &'static str {
-    match value {
-        PrincipalKind::Human => "human",
-        PrincipalKind::Agent => "agent",
-        PrincipalKind::Service => "service",
-        PrincipalKind::Unknown => "unknown",
-    }
+        /// The canonical spelling of one value of this vocabulary.
+        ///
+        /// Exhaustive, so a variant added to the core enumeration stops the
+        /// build here rather than quietly encoding as the empty string — and
+        /// the arm that fixes it is the same arm that extends the table above.
+        #[must_use]
+        pub const fn $keyword(value: $vocabulary) -> &'static str {
+            match value {
+                $($variant => $spelling),+
+            }
+        }
+    };
 }
-#[must_use]
-pub const fn clock_quality_keyword(value: ClockQuality) -> &'static str {
-    match value {
-        ClockQuality::Synchronized => "synchronized",
-        ClockQuality::Unsynchronized => "unsynchronized",
-        ClockQuality::Unknown => "unknown",
-    }
+
+vocabulary! {
+    /// The canonical spelling of every [`PrincipalKind`].
+    PRINCIPAL_KINDS, principal_kind_keyword, PrincipalKind,
+    PrincipalKind::Human => "human",
+    PrincipalKind::Agent => "agent",
+    PrincipalKind::Service => "service",
+    PrincipalKind::Unknown => "unknown",
 }
-#[must_use]
-pub const fn selection_source_keyword(value: SelectionSource) -> &'static str {
-    match value {
-        SelectionSource::InvocationOverride => "invocation_override",
-        SelectionSource::SessionContext => "session_context",
-        SelectionSource::ConfiguredDefault => "configured_default",
-        SelectionSource::Unknown => "unknown",
-    }
+
+vocabulary! {
+    /// The canonical spelling of every [`ClockQuality`].
+    CLOCK_QUALITIES, clock_quality_keyword, ClockQuality,
+    ClockQuality::Synchronized => "synchronized",
+    ClockQuality::Unsynchronized => "unsynchronized",
+    ClockQuality::Unknown => "unknown",
 }
-#[must_use]
-pub const fn assurance_keyword(value: Assurance) -> &'static str {
-    match value {
-        Assurance::Asserted => "asserted",
-        Assurance::Authenticated => "authenticated",
-    }
+
+vocabulary! {
+    /// The canonical spelling of every [`SelectionSource`].
+    SELECTION_SOURCES, selection_source_keyword, SelectionSource,
+    SelectionSource::InvocationOverride => "invocation_override",
+    SelectionSource::SessionContext => "session_context",
+    SelectionSource::ConfiguredDefault => "configured_default",
+    SelectionSource::Unknown => "unknown",
 }
-#[must_use]
-pub const fn interface_keyword(value: Interface) -> &'static str {
-    match value {
-        Interface::Cli => "cli",
-        Interface::Api => "api",
-        Interface::Other => "other",
-    }
+
+vocabulary! {
+    /// The canonical spelling of every [`Assurance`].
+    ASSURANCES, assurance_keyword, Assurance,
+    Assurance::Asserted => "asserted",
+    Assurance::Authenticated => "authenticated",
+}
+
+vocabulary! {
+    /// The canonical spelling of every [`Interface`].
+    INTERFACES, interface_keyword, Interface,
+    Interface::Cli => "cli",
+    Interface::Api => "api",
+    Interface::Other => "other",
 }
 
 /// Error returned when an authority envelope has no canonical spelling.

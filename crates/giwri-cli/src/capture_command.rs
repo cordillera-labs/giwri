@@ -5,13 +5,11 @@
 //! against the same shared engine substrate `giwri ritual` commands use.
 
 use crate::capture_warning_report::capture_warnings;
-use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate;
-use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use giwri_core::{ContentDigest, ContentRef};
-use giwri_definition::ProjectConfig;
-use giwri_exec::{CaptureFailure, ProjectAnchor, capture_at};
+use giwri_exec::capture_at;
 use giwri_protocol::MachineWarning;
 use giwri_store::{DurabilityObservation, DurableRecordRegistry};
 use serde::{Deserialize, Serialize};
@@ -45,27 +43,13 @@ fn summary_line(tree: ContentDigest, payload: &CapturePayload) -> String {
 }
 
 /// States that the anchored root's pathname still names it, as this command's
-/// own located refusal.
-///
-/// One spelling for both sides of the substrate opening, because a check whose
-/// two ends refused differently would be two answers to one question.
-fn still_anchored(anchored: &ProjectAnchor) -> Result<(), GiwriError> {
-    anchored
-        .confirm()
-        .map_err(|error| failure(anchored.path(), error))
-}
-
-fn failure(root: &Path, error: CaptureFailure) -> GiwriError {
-    let location = root.display().to_string();
-    let kind = match error {
-        CaptureFailure::Refinement(error) => ExecErrorKind::CaptureRefinement(error.to_string()),
-        CaptureFailure::Observation(error) => ExecErrorKind::CaptureObservation(error.to_string()),
-        CaptureFailure::Encoding(error) => ExecErrorKind::CaptureEncoding(error.to_string()),
-        CaptureFailure::Storage(error) => ExecErrorKind::CaptureStorage(error.to_string()),
-        CaptureFailure::Displaced { .. } => ExecErrorKind::CaptureDisplacedRoot(error.to_string()),
-    };
-    GiwriError::from(ExecError::new(location, kind))
-}
+/// own located refusal, through the one spelling of each every project-anchored
+/// command shares: a check whose two ends refused differently would be two
+/// answers to one question, and two commands that refused differently for the
+/// same reason would be two contracts.
+use crate::project_resolution::{
+    anchor_project, capture_failure as failure, read_anchored_project, still_anchored,
+};
 
 /// Runs `giwri capture` against `project_root` and returns the rendered
 /// report.
@@ -95,27 +79,8 @@ pub fn run(
     // directories. That is not an abstract hazard: it is a Capture whose
     // recorded boundary and provenance belong to one project and whose content
     // belongs to another, written into a third project's store.
-    let anchored = ProjectAnchor::open(project_root).map_err(|source| {
-        GiwriError::from(CliError::new(
-            project_root.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        ))
-    })?;
-
-    let config_path = project_root.join("giwri.toml");
-    let bytes = anchored.read("giwri.toml").map_err(|source| {
-        GiwriError::from(CliError::new(
-            config_path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        ))
-    })?;
-    let text = String::from_utf8(bytes).map_err(|source| {
-        GiwriError::from(CliError::new(
-            config_path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        ))
-    })?;
-    let config = ProjectConfig::parse(&text)?;
+    let anchored = anchor_project(project_root)?;
+    let config = read_anchored_project(&anchored)?;
     warnings.extend(capture_warnings(&config));
 
     // The substrate opens its own files under a pathname, so the anchor is
@@ -152,6 +117,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giwri_exec::CaptureFailure;
     use giwri_store::LocalObjectStore;
     use std::fs;
     use std::path::PathBuf;

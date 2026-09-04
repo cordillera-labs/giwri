@@ -54,8 +54,8 @@ use giwri_definition::{
 use giwri_exec::{
     ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
     BoundaryCrossing, BoundaryFailure, ExecutionFailure, Executor, ImmutableValue,
-    MaterializationCache, MaterializationSource, PredecessorValue, PublishFailure, Resolution,
-    RoutedInput, TerminalDisposition, Traversal, TraversalError, ViewSpec,
+    MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure,
+    Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError, ViewSpec,
     record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
     safe_publish_disposition, traverse,
 };
@@ -421,20 +421,26 @@ struct AdmissionCapture {
 /// already pre-flighted and warned about, and admission is precisely the moment
 /// at which the authority has to be the one the invocation established.
 fn admit_graph_instance(
-    project_root: &Path,
+    anchored: &ProjectAnchor,
     config: &ProjectConfig,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
 ) -> Result<AdmissionCapture, GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
-            project_root.display().to_string(),
+            anchored.path().display().to_string(),
             ExecErrorKind::GraphInstanceAdmission(message),
         ))
     };
 
-    let outcome = giwri_exec::capture(
-        project_root,
+    // The held root, not the pathname it was opened by. The configuration this
+    // admission enforces was read *through* this anchor, and the substrate the
+    // observation lands in was opened with it confirmed on both sides, so
+    // walking a freshly resolved pathname here would put the one stage that
+    // decides what the instance's pinned project state *is* on a different
+    // directory than the authority that permitted it.
+    let outcome = giwri_exec::capture_at(
+        anchored,
         config,
         crate::provenance::invocation_authority(),
         content,
@@ -446,6 +452,23 @@ fn admit_graph_instance(
         observation: outcome.record().id(),
         tree: outcome.tree(),
     })
+}
+
+/// A consumer activated for a value its producer never produced.
+///
+/// One spelling for both source classes, because they are one fact: routing
+/// activated this consumer for a producer that reached a disposition producing
+/// nothing, and the difference between "did not resolve" and "did not complete
+/// its Capture" is which map was empty rather than which kind of trouble it is.
+fn unavailable(location: &str, producer: &Name, slot: &Name, instead: &'static str) -> ExecError {
+    ExecError::new(
+        location.to_owned(),
+        ExecErrorKind::UnavailableSourceValue {
+            producer: producer.as_str().to_owned(),
+            slot: slot.as_str().to_owned(),
+            instead: instead.to_owned(),
+        },
+    )
 }
 
 /// One boundary Capture Activation's completed observation, as the decider
@@ -484,6 +507,16 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     /// it has no expressible target other than the filesystem this engine
     /// process is running on.
     project_root: &'engine Path,
+    /// The one held resolution of [`Engine::project_root`], opened before the
+    /// configuration was read and kept for the whole run.
+    ///
+    /// Every boundary crossing in this instance is anchored to *this*
+    /// descriptor rather than to a pathname each crossing resolves for itself.
+    /// A run is a sequence of observations that are only one project's history
+    /// if they all describe one project, and the admission Capture, the
+    /// configuration that authorized it, and every explicit Capture that comes
+    /// later are bound together by holding the root open across all of them.
+    anchor: &'engine ProjectAnchor,
     /// The project's `[capture]` grant, read once at admission. An explicit
     /// Capture Summon refines it and can never widen it.
     config: &'engine ProjectConfig,
@@ -674,10 +707,18 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             // `ValueSource::Capture` seam `derive_edges` already classifies its
             // edge as, from the observation it recorded. No
             // `ActivationResolution` exists to look up, and none is minted.
-            let observed = self.captures.get(producer).expect(
-                "a Capture edge is only ever routed on 'resolved', and this decider records the \
-                 observation the moment its Activation reaches it",
-            );
+            // Not an `expect`. A routing policy may activate a successor for
+            // *any* disposition its producer reached — `execution_failed`,
+            // `contract_failed`, `input_conflicted`, `abandoned`, `skipped` —
+            // and a graph that routes a failed Capture into something that
+            // wants its tree is statically valid, because `from` is checked
+            // against the declared slot and not against the run. The value is
+            // simply not there, and an engine that aborted the process over it
+            // would turn an authored routing choice into a crash instead of the
+            // recorded outcome this Activation actually had.
+            let observed = self.captures.get(producer).ok_or_else(|| {
+                unavailable(&location, producer, slot, "did not complete its Capture")
+            })?;
             return Ok(Supplied {
                 source: ValueSource::Capture,
                 provenance: observed.observation,
@@ -701,10 +742,13 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             ));
         }
 
-        let resolution = self.resolutions.get(producer).expect(
-            "an activated `from` edge is only ever routed on `resolved`, and this decider \
-             records a resolution the moment a Summon reaches it",
-        );
+        // The same runtime fact as the Capture arm above, for the same reason:
+        // a resolution exists only where the producer resolved, and routing is
+        // free to activate this consumer where it did not.
+        let resolution = self
+            .resolutions
+            .get(producer)
+            .ok_or_else(|| unavailable(&location, producer, slot, "did not resolve"))?;
         let digest = resolution.value(slot).expect(
             "a Resolved disposition's classification already proved every declared slot has a \
              satisfied candidate",
@@ -1013,8 +1057,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             activation,
             self.executor_instance,
         );
-        match giwri_exec::capture_within(
-            self.project_root,
+        match giwri_exec::capture_within_at(
+            self.anchor,
             self.config,
             capture,
             authority,
@@ -1051,14 +1095,32 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             created: 0,
             ambiguous: false,
         };
-        // The one shape `produced_value` refuses is a collection slot, and
-        // graph validation already refuses one at `publish.from` — a Publish
-        // consumes exactly one file or tree value — so there is no second
-        // refusal for this crossing to report.
-        let source = self
-            .produced_value(name, &publish.from)
-            .expect("static validation already proved a Publish's `from` is not a collection")
-            .value;
+        let aimed = publish.destination.to_authored();
+        // A Publish whose source value never came into existence is a *runtime*
+        // outcome of this crossing, not a contradiction in the definition and
+        // not a reason to abort the process. Static validation proves
+        // `publish.from` names a declared file-or-tree slot of a declared
+        // Summon; it says nothing about whether that Summon resolved, and a
+        // routing policy is free to activate this Publish for a producer that
+        // failed, was abandoned, or was skipped. So the missing value becomes
+        // the ordinary recorded boundary failure every other refusal here
+        // becomes, with nothing established, because nothing was.
+        let source = match self.produced_value(name, &publish.from) {
+            Ok(supplied) => supplied.value,
+            Err(error) => {
+                let reason = error.to_string();
+                self.diagnostics.insert(name.clone(), reason.clone());
+                return Crossed {
+                    disposition: Disposition::ExecutionFailed,
+                    progress: none,
+                    failure: Some(CrossingFailure {
+                        location: aimed,
+                        refusal: reason,
+                        established: Vec::new(),
+                    }),
+                };
+            }
+        };
 
         let destination = self.project_root.join(publish.destination.path().as_str());
         let authority = crate::provenance::boundary_authority(
@@ -1088,7 +1150,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         // The authored destination, not the host path composed above: the
         // spelling an operator can look up in the definition is the same on
         // every machine that runs the graph.
-        let aimed = publish.destination.to_authored();
         match applied {
             Ok(outcome) => {
                 let disposition = safe_publish_disposition(outcome.outcome());
@@ -1112,21 +1173,55 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     failure,
                 }
             }
-            // Every `PublishFailure` is established before the destination is
-            // touched — an unproducible source, a source of the wrong kind, an
-            // uninspectable destination, or a record path that could not
-            // preserve the attempt. §6: `execution_failed` is exactly the
-            // disposition for a failure with no uncertain external mutation.
+            // Almost every `PublishFailure` is established before the
+            // destination is touched — an unproducible source, a source of the
+            // wrong kind, an uninspectable destination. §6: `execution_failed`
+            // is exactly the disposition for a failure with no uncertain
+            // external mutation.
+            //
+            // `Unrecorded` is the one that is not. It says the destination was
+            // already changed and the attempt describing that change could not
+            // be made durable, so what stands at the destination is real and
+            // nothing in history says so. That is precisely §6's
+            // `publish_ambiguous`, and the outcome carried out with the refusal
+            // names the established paths the operator routes diagnosis on.
+            // Reporting it as a plain failure would tell an operator that
+            // nothing happened, while the created files sat there saying
+            // otherwise.
             Err(failure) => {
                 let refusal = publish_failure_reason(&failure);
                 self.diagnostics.insert(name.clone(), refusal.clone());
+                let established = match &failure {
+                    PublishFailure::Unrecorded { outcome, .. } => outcome.created().to_vec(),
+                    PublishFailure::Source(_)
+                    | PublishFailure::SourceKind { .. }
+                    | PublishFailure::Destination(_)
+                    | PublishFailure::Encoding(_)
+                    | PublishFailure::Storage(_)
+                    // Unreachable from a boundary Publish — the authored
+                    // surface has no mode key, so nothing here asks for a merge
+                    // — and named rather than wildcarded, so a mode that does
+                    // reach a graph has to decide what it established.
+                    | PublishFailure::MissingBase => Vec::new(),
+                };
+                // An `Unrecorded` outcome that established nothing is still an
+                // ordinary failure: there is no uncertain external effect to be
+                // uncertain about, only a record that did not happen.
+                let ambiguous = !established.is_empty();
                 Crossed {
-                    disposition: Disposition::ExecutionFailed,
-                    progress: none,
+                    disposition: if ambiguous {
+                        Disposition::PublishAmbiguous
+                    } else {
+                        Disposition::ExecutionFailed
+                    },
+                    progress: BoundaryProgress {
+                        created: established.len(),
+                        ambiguous,
+                    },
                     failure: Some(CrossingFailure {
                         location: aimed,
                         refusal,
-                        established: Vec::new(),
+                        established,
                     }),
                 }
             }
@@ -1411,7 +1506,18 @@ fn run_observed(
     // any stage that can fail. They belong to the configuration rather than to
     // whatever happens next, so they must survive a sandbox that cannot be
     // selected, a document that will not load, and every refusal below.
-    let config = crate::document_loading::load_project(&project_root.join("giwri.toml"))?;
+    //
+    // It is read *through the held root* rather than by pathname, and the root
+    // is opened first, before anything else this function does. The whole run
+    // is a sequence of stages that would each otherwise resolve `project_root`
+    // for themselves — the configuration here, the content substrate and
+    // materialization cache below, the admission Capture, and every explicit
+    // boundary Capture the traversal reaches — and a component of that pathname
+    // renamed or replaced between any two of them lets the grant come from one
+    // directory and the content from another. The anchor is the single
+    // resolution they all share, and it is held for the lifetime of the engine.
+    let anchored = crate::project_resolution::anchor_project(project_root)?;
+    let config = crate::project_resolution::read_anchored_project(&anchored)?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
     let loaded = crate::document_loading::load(ritual_path)?;
 
@@ -1456,6 +1562,12 @@ fn run_observed(
         })?;
     let workspace = invocation.path().to_path_buf();
 
+    // The substrate and the expansion tier both open their own files under a
+    // pathname, so the anchor is stated on both sides of them — the same
+    // bracket `giwri capture` puts around its own substrate opening, and for
+    // the same reason: engine-private state written beneath a directory that
+    // stopped being this project is state written into somebody else's project.
+    crate::project_resolution::still_anchored(&anchored)?;
     let (content, index) = open_content_substrate(project_root, &observation)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
@@ -1463,6 +1575,7 @@ fn run_observed(
         index.as_ref(),
     );
     let cache = MaterializationCache::under(project_root);
+    crate::project_resolution::still_anchored(&anchored)?;
     let sandbox = if launches_a_payload(&loaded.graph, &selected) {
         select_sandbox(unsandboxed, &workspace, warnings)?
     } else {
@@ -1483,7 +1596,7 @@ fn run_observed(
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
-    let admission = admit_graph_instance(project_root, &config, content.as_ref(), &registry)?;
+    let admission = admit_graph_instance(&anchored, &config, content.as_ref(), &registry)?;
 
     let mut engine = Engine {
         graph: &loaded.graph,
@@ -1494,6 +1607,7 @@ fn run_observed(
         content: content.as_ref(),
         registry: &registry,
         project_root,
+        anchor: &anchored,
         config: &config,
         cache: &cache,
         executor_instance,
@@ -4343,6 +4457,91 @@ mod boundary_tests {
             "resolved",
             "{payload:?}"
         );
+    }
+
+    /// A Publish routed from a producer that never produced anything is a
+    /// recorded boundary failure, not a crash.
+    ///
+    /// The graph is entirely valid: `publish.from` names a declared file-or-tree
+    /// slot of a declared Summon, which is the whole of what static validation
+    /// can prove about it. What it cannot prove is that the producer *resolved*,
+    /// and a routing policy is free to activate a successor for any disposition
+    /// its producer reached — so `policy.execution_failed = ["release"]` is an
+    /// ordinary authored choice that hands the Publish a slot with no value
+    /// behind it. Both producer kinds reach it: a command that exits non-zero,
+    /// and a Capture that refuses its source.
+    #[test]
+    fn a_publish_routed_from_a_producer_that_produced_nothing_records_a_boundary_failure() {
+        let failing_command = concat!(
+            "giwri_schema = \"0.3.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\n",
+            "command = [\"sh\", \"-c\", \"exit 3\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+            "policy.execution_failed = [\"release\"]\n\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"build.artifacts\", destination = \"released/\" }\n",
+            "policy.execution_failed = [\"diagnose\"]\n\n",
+            "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
+        );
+        let refusing_capture = concat!(
+            "giwri_schema = \"0.3.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"ci\"\nentries = [\"observe\"]\n\n",
+            "[ritual.summon.observe]\n",
+            "capture = { source = \"incoming/\" }\n",
+            "slots.snapshot = { kind = \"file\" }\n",
+            "policy.execution_failed = [\"release\"]\n\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"observe.snapshot\", destination = \"released/\" }\n",
+            "policy.execution_failed = [\"diagnose\"]\n\n",
+            "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
+        );
+
+        for (producer, text) in [("build", failing_command), ("observe", refusing_capture)] {
+            let project = project();
+            let (payload, sound) = awaken(&project, text);
+            assert!(!sound, "{payload:?}");
+            assert_eq!(disposition_of(&payload, producer), "execution_failed");
+            assert_eq!(
+                disposition_of(&payload, "release"),
+                "execution_failed",
+                "{payload:?}"
+            );
+
+            let visit = payload
+                .visits
+                .iter()
+                .find(|visit| visit.summon == "release")
+                .expect("the Publish Activation was visited");
+            assert!(
+                visit
+                    .diagnostic
+                    .as_ref()
+                    .is_some_and(|reason| reason.contains("has no value to route")),
+                "{visit:?}"
+            );
+
+            // The refusal is durable, not merely rendered: the crossing recorded
+            // its own boundary failure detail beside the terminal disposition.
+            let details = recorded(
+                project.path(),
+                RecordKind::BoundaryFailure,
+                giwri_exec::BoundaryFailure::decode,
+            );
+            assert!(
+                details
+                    .iter()
+                    .any(|detail| detail.refusal().contains("has no value to route")),
+                "{details:?}"
+            );
+            assert!(
+                !project.path().join("released").exists(),
+                "a Publish with no value to publish established something"
+            );
+        }
     }
 
     /// §5: an absent destination is created safely, the attempt is recorded

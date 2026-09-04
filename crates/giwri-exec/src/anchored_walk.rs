@@ -74,9 +74,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::io::{Read as _, Write as _};
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The flags every descent shares: a directory, opened for reading, never
 /// through a link, and never inherited across an exec.
@@ -120,7 +120,25 @@ impl ReservedNamePolicy {
     /// so neither policy states the reserved names twice.
     #[must_use]
     pub fn refuses_nested(self, name: &str) -> bool {
-        matches!(self, Self::EveryDepth) && ENGINE_RESERVED_CAPTURE_SEGMENTS.contains(&name)
+        self.refuses_nested_bytes(name.as_bytes())
+    }
+
+    /// The byte-oriented twin of [`Self::refuses_nested`].
+    ///
+    /// A path component walked off the filesystem, or spelled by a caller
+    /// (Publish's destination, in particular), is raw OS bytes and is not
+    /// guaranteed to be valid UTF-8. `ENGINE_RESERVED_CAPTURE_SEGMENTS` is
+    /// itself ASCII, so a component that is not valid UTF-8 can never equal
+    /// one of them and this correctly answers `false` rather than needing a
+    /// lossy conversion. This is the one comparison against the reserved
+    /// vocabulary in the crate; [`Self::refuses_nested`] delegates to it so a
+    /// byte-oriented and a `str`-oriented caller never drift apart.
+    #[must_use]
+    pub fn refuses_nested_bytes(self, name: &[u8]) -> bool {
+        matches!(self, Self::EveryDepth)
+            && ENGINE_RESERVED_CAPTURE_SEGMENTS
+                .iter()
+                .any(|reserved| reserved.as_bytes() == name)
     }
 }
 
@@ -338,6 +356,32 @@ impl Directory {
 
     fn fd(&self) -> BorrowedFd<'_> {
         self.held.as_fd()
+    }
+
+    /// The kernel's own name for this very descriptor, for handing to something
+    /// that takes a pathname and nothing else.
+    ///
+    /// Some interfaces cannot be given a descriptor at all — an external program
+    /// that takes a directory argument is the standing example — and handing one
+    /// the *pathname the anchor was opened by* re-resolves it, which is the
+    /// whole seam this module exists to close: the program would look up the
+    /// name afresh, and a rename in between makes it read somewhere else.
+    ///
+    /// `/proc/self/fd/<n>` is not a second name for that lookup. Resolving it is
+    /// the kernel handing back the object the descriptor already holds, so a
+    /// `chdir` through it is `fchdir` written as a path — nothing about it can
+    /// be renamed out from under the caller, because there is no directory entry
+    /// in it to rename.
+    ///
+    /// `self` is what makes it safe to hand out: the name is only meaningful
+    /// while this descriptor is open, and the borrow says so. A child process is
+    /// the intended consumer, and it reads the name after `fork` and before
+    /// `exec` — the descriptor is inherited across the first and `FD_CLOEXEC`
+    /// only acts on the second, so the name still resolves at the moment the
+    /// child uses it however the descriptor is flagged.
+    #[must_use]
+    pub fn descriptor_path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.held.as_raw_fd()))
     }
 
     /// What is at `name` inside this directory, without following a link there.
@@ -591,6 +635,32 @@ impl Directory {
     /// It is a point-in-time check and it says so: it closes the window between
     /// stages, not the instant inside a stage that resolves the path itself.
     /// A crossing that can hold the descriptor instead should hold it.
+    ///
+    /// # What device and inode do not prove
+    ///
+    /// The comparison is [`Self::identity`]'s pair and nothing more, so it is
+    /// not proof of sameness: a filesystem is free to hand a freshly created
+    /// directory the inode a removed one has just released, and a replacement
+    /// that wins that reuse answers this check as the original. Nothing short of
+    /// a stronger identity would close that, and the obvious candidate — the
+    /// change time — is not one this can adopt. A directory's change time moves
+    /// whenever an entry inside it is created or removed, which is *ordinary*
+    /// activity in a project root somebody is working in, so folding it in would
+    /// turn a rare adversarial substitution into a routine refusal of honest
+    /// Captures. Trading a real false refusal for a theoretical false
+    /// confirmation is a bad trade when the confirmation is not what the
+    /// operation rests on.
+    ///
+    /// And it is not what the operation rests on. Every stage that reads or
+    /// writes content resolves through the held descriptor, and the one stage
+    /// that used to hand a pathname to an external program — Git provenance —
+    /// now runs the program *inside* that descriptor instead
+    /// ([`Self::descriptor_path`]). What is left for this to state is narrower
+    /// and weaker on purpose: that the pathname a record is about to *name* as
+    /// its root still means the directory the record describes. That is a claim
+    /// about a name, it is defence in depth behind the descriptor rather than
+    /// the binding itself, and an inode-reused replacement defeating it does not
+    /// reach the content.
     #[must_use]
     pub fn still_names(&self, path: &Path) -> bool {
         let held = self.identity();
@@ -1117,6 +1187,40 @@ mod tests {
 
         assert!(!ReservedNamePolicy::EveryDepth.refuses_nested("src"));
         assert!(!ReservedNamePolicy::FirstSegment.refuses_nested("src"));
+    }
+
+    /// The byte-slice entry point is the one Publish can call with a raw OS
+    /// path component that need not be valid UTF-8, and it must agree with
+    /// the `str` entry point everywhere the `str` one is answerable, plus
+    /// answer `false` rather than panic on bytes no `str` could represent.
+    #[test]
+    fn the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics() {
+        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+            assert_eq!(
+                ReservedNamePolicy::EveryDepth.refuses_nested(name),
+                ReservedNamePolicy::EveryDepth.refuses_nested_bytes(name.as_bytes()),
+            );
+            assert_eq!(
+                ReservedNamePolicy::FirstSegment.refuses_nested(name),
+                ReservedNamePolicy::FirstSegment.refuses_nested_bytes(name.as_bytes()),
+            );
+        }
+        assert_eq!(
+            ReservedNamePolicy::EveryDepth.refuses_nested("src"),
+            ReservedNamePolicy::EveryDepth.refuses_nested_bytes(b"src"),
+        );
+
+        // An incomplete two-byte UTF-8 lead: not valid UTF-8, so no `str` can
+        // name it, but a filesystem component can be exactly these bytes.
+        // Built from a non-`const` array rather than written as one literal
+        // so `rustc`'s literal-UTF-8 lint judges the runtime value rather
+        // than complaining about a `str::from_utf8` call it can prove fails
+        // at compile time.
+        let lead: u8 = 0xC3;
+        let non_utf8 = [lead, b'('];
+        assert!(std::str::from_utf8(&non_utf8).is_err());
+        assert!(!ReservedNamePolicy::EveryDepth.refuses_nested_bytes(&non_utf8));
+        assert!(!ReservedNamePolicy::FirstSegment.refuses_nested_bytes(&non_utf8));
     }
 
     /// A directory that cannot be searched refuses rather than answering, and

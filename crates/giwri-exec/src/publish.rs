@@ -77,22 +77,22 @@
 //! than paths. There is no link, no shared inode, and no route from a published
 //! file back into engine-authoritative storage.
 
-use crate::anchored_walk::{Created, Directory, FileCreation, NodeState};
+use crate::anchored_walk::{Created, Directory, FileCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::publish_mutation::{
     Apply, Halted, HostMutations, MergeConflict, Mutations, Projection, Transition,
     preserve_destination, preserve_projection, projected, refuse_engine_root, residue, three_way,
 };
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, path_array, path_member, path_value, paths,
+    BodyReader, RecordDecodeError, body, member, parsed, path_array, path_member, path_value,
+    paths, record_identity,
 };
 use giwri_core::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
 };
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Disposition, ENGINE_RESERVED_CAPTURE_SEGMENTS,
-    authority_envelope, read_authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -934,11 +934,7 @@ impl PublishAttempt {
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
         BodyReader::of_record(&parsed_body, |reader| {
-            let id: RecordId = reader.named("id", |id| {
-                id.parse()
-                    .ok()
-                    .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
-            })?;
+            let id: RecordId = record_identity(reader, RecordKind::PublishAttempt)?;
             Ok(Self {
                 attempt: PublishAttemptId::from_uuid(id.as_uuid())
                     .expect("a record identity is already a version 7 UUID"),
@@ -1300,11 +1296,25 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    match durably(&record, content, registry) {
+    // Every refusal [`admit_attempt`] can return is a refusal *after* the
+    // attempt reached its outcome, and the destination is whatever that outcome
+    // says it is. A Publish that has already mutated never rolls back, so a
+    // refusal from here cannot be reported as a plain failure without
+    // discarding an external effect that already happened and that nothing is
+    // going to undo. The outcome is carried out with the refusal instead —
+    // every path it established included — so the caller can say what is true:
+    // the effect stands and the record of it does not.
+    //
+    // The wrapping is done once, here, rather than at each fallible step, so
+    // there is no persistence step whose refusal can be added later and quietly
+    // escape as a plain failure.
+    //
+    // The one refusal that stays plain is the one whose outcome touched
+    // nothing: a refused collision that then failed to record has no external
+    // effect to be uncertain about, and calling it unrecorded would send a
+    // recovery looking for changes that were never made.
+    match admit_attempt(&record, content, registry) {
         Ok(finalized) => Ok(PublishOutcome { record, finalized }),
-        // The one place a storage failure stops being an ordinary storage
-        // failure. Whatever the destination reached, it reached; saying so is
-        // the difference between a recoverable ambiguity and a silent one.
         Err(reason) if record.outcome.mutated() => Err(PublishFailure::Unrecorded {
             outcome: Box::new(record.outcome),
             reason: Box::new(reason),
@@ -1313,11 +1323,14 @@ where
     }
 }
 
-/// Preserves the body and admits the identity that names it, in that order.
+/// Preserves one attempt's body and admits its identity, in that order.
 ///
-/// What an interruption between the two leaves is unreferenced content in the
-/// store — never an authoritative attempt whose body cannot be read.
-fn durably<P, R>(
+/// Split out from [`record_attempt`] so the persistence sequence is one
+/// expression whose every refusal has the same meaning to its caller: the
+/// destination is in whatever state the outcome names and this record did not
+/// happen. What an interruption between the two leaves is unreferenced content
+/// in the store — never an authoritative attempt whose body cannot be read.
+fn admit_attempt<P, R>(
     record: &PublishAttempt,
     content: &ContentStore<P>,
     registry: &R,
@@ -2229,9 +2242,16 @@ fn require_available<P: PhysicalObjectStore>(
 /// beside the point, which is why this is answered from the spelling: an
 /// absent `.giwri` would otherwise be synthesized on the way to a leaf.
 ///
-/// The names are [`ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the one authored
-/// vocabulary the Capture walk consumes — read here rather than restated, and
-/// matched as whole segments, so an ordinary `.gitignore` stays ordinary.
+/// The names are [`giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the
+/// one authored vocabulary the Capture walk also consumes, via
+/// [`ReservedNamePolicy::EveryDepth`] — matched as whole segments, so an
+/// ordinary `.gitignore` stays ordinary. The component-level decision is
+/// asked of that shared policy rather than restated here, so Capture and
+/// Publish cannot silently diverge on which names are reserved; only the
+/// `.`/`..` lexical check and the refusal construction below are
+/// Publish-specific, because they answer a question `ReservedNamePolicy`
+/// never has to: whether the *spelling itself* — not its meaning to the
+/// anchored walk — is one this operation refuses.
 fn refuse_unpublishable_spelling(destination: &Path) -> Result<(), PublishFailure> {
     let refuse = |message: &str| {
         Err(PublishFailure::Destination(Refusal {
@@ -2247,10 +2267,11 @@ fn refuse_unpublishable_spelling(destination: &Path) -> Result<(), PublishFailur
         if segment == b"." || segment == b".." {
             return refuse("destination spells a `.` or `..` segment");
         }
-        if ENGINE_RESERVED_CAPTURE_SEGMENTS
-            .iter()
-            .any(|reserved| segment == reserved.as_bytes())
-        {
+        // A standalone Publish destination is the operator-anchored reading
+        // `ReservedNamePolicy::EveryDepth` documents: its anchor is never one
+        // project's root, so a reserved name at any depth is engine-private
+        // or repository state, not content.
+        if ReservedNamePolicy::EveryDepth.refuses_nested_bytes(segment) {
             return refuse("destination spells an engine-reserved segment");
         }
     }
@@ -4096,8 +4117,18 @@ mod tests {
         )
         .expect_err("2^63-1 has no exact JCS number");
         assert_eq!(failure(&refused), "unrecorded");
-        let (outcome, reason) = refused.unrecorded().expect("the shape was just asserted");
+        let (outcome, reason) = refused
+            .unrecorded()
+            .expect("a post-mutation refusal carries its outcome");
         assert_eq!(failure(reason), "encoding");
+        assert!(
+            reason.unrecorded().is_none(),
+            "the reason is the plain fault"
+        );
+        assert!(
+            std::error::Error::source(reason).is_some(),
+            "the plain fault carries its own cause"
+        );
         assert!(outcome.mutated(), "the whole tree was created");
         let wrote_the_readme = outcome
             .created()
@@ -4112,6 +4143,7 @@ mod tests {
                 .to_string()
                 .contains(&format!("the reading {} has no exact", i64::MAX))
         );
+        assert!(refused.to_string().contains("could not be recorded"));
         assert!(std::error::Error::source(&refused).is_some());
         assert!(registry.is_empty(), "nothing was recorded");
     }
@@ -4142,15 +4174,28 @@ mod tests {
             &interrupted,
         )
         .expect_err("the observer stops the admission at its barrier");
-        // The destination already holds the whole tree, so the failure to make
-        // that observation durable is an unrecorded external effect rather than
-        // an ordinary storage error. Reporting it as the latter would let a
-        // caller read "no record" as "no effect".
+        // Not "storage". A storage refusal says the operation did not happen,
+        // and this one happened: the destination already holds the whole tree,
+        // and a Publish will not delete it. The refusal carries the outcome so
+        // the caller can route the uncertainty it actually has, rather than
+        // reading "no record" as "no effect".
         assert_eq!(failure(&refused), "unrecorded");
-        let (outcome, reason) = refused.unrecorded().expect("the shape was just asserted");
+        let (outcome, reason) = refused
+            .unrecorded()
+            .expect("a post-mutation refusal carries its outcome");
         assert_eq!(failure(reason), "storage");
         assert_eq!(outcome.keyword(), "created");
-        assert!(std::error::Error::source(&refused).is_some());
+        assert!(
+            std::error::Error::source(&refused).is_some(),
+            "the underlying fault is reachable through the wrapper"
+        );
+        assert!(
+            outcome
+                .created()
+                .iter()
+                .any(|path| path.ends_with("README.md")),
+            "the established progress facts travel with the refusal"
+        );
         assert!(
             observer
                 .registry_reached()
@@ -4165,7 +4210,7 @@ mod tests {
         );
     }
 
-    /// Which of the five ways an attempt can fail to reach an outcome this is,
+    /// Which of the six ways an attempt can fail to reach an outcome this is,
     /// as one comparable value so a mismatch says what actually happened.
     fn failure(error: &PublishFailure) -> &'static str {
         match error {
