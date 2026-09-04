@@ -2,7 +2,7 @@
 
 **Status:** normative architecture decision; the bounded-work law is frozen, while the exact first post-timeout resource vocabulary and authored syntax remain gated on the mechanism-truth spike in §8 and the implementation plan  
 **Scope:** the `EffectiveResourceCeilings` sub-component of the already-established effective Waking execution envelope: per-Waking generic machine-resource ceilings, their resolution, retry/reuse consequences, executor enforcement/refusal, and resource observations  
-**Non-goals:** workflow concurrent-execution limits or their scheduler/admission design; scheduler packing, reservations, resource requests, aggregate capacity, or mapped-work throttling; API/provider dollar budgets, LLM token/turn/tool-call budgets, SaaS quotas or rate limits, service-specific request accounting, semantic interpretation of arbitrary commands, GPU-specific accounting, or a general economic-budget system
+**Non-goals:** execution-machine concurrent-admission limits and their Servitor/scheduler design; scheduler packing, reservations, resource requests, aggregate capacity, or mapped-work throttling; API/provider dollar budgets, LLM token/turn/tool-call budgets, SaaS quotas or rate limits, service-specific request accounting, semantic interpretation of arbitrary commands, GPU-specific accounting, or a general economic-budget system
 
 GIWRI executes semantically opaque arbitrary commands. That does not mean one physical attempt is allowed to consume unbounded machine resources.
 
@@ -154,23 +154,25 @@ GIWRI also must not infer a resource-limit cause from application prose. A comma
 
 ---
 
-## 7. Per-Waking ceilings are not workflow concurrent-execution limits
+## 7. Per-Waking ceilings are not execution-machine concurrent-admission limits
 
 Three scopes must remain distinct:
 
 - **graph cardinality** — how many semantic Activations/Wakings exist or become eligible;
 - **`EffectiveResourceCeilings`** — the finite generic machine-resource ceilings applying to one physical Waking;
-- **workflow concurrent-execution limits** — a later scheduler/admission design controlling how many eligible Wakings may execute at once and under what aggregate execution policy.
+- **execution-machine admission limits** — later hard operational limits on how much simultaneous work one machine/host will admit.
 
 This document defines only the second scope.
 
-A graph with 20,000 eligible Wakings is semantically valid merely because its cardinality is large. Finite ceilings on each individual Waking do not answer how many of those Wakings should run concurrently. Conversely, a future concurrent-execution limit cannot substitute for bounding each Waking individually.
+A graph with 20,000 eligible Wakings is semantically valid merely because its cardinality is large. Finite ceilings on each individual Waking do not answer how many of those Wakings should run concurrently. Conversely, a machine concurrency limit cannot substitute for bounding each Waking individually.
 
-> **Per-Waking resource ceilings bound one physical Waking. They do not specify, reserve, or reason about concurrent workflow execution.**
+> **Per-Waking resource ceilings bound one physical Waking. They do not specify, reserve, or reason about concurrent machine admission.**
 
-> **Workflow concurrent-execution limits are scheduler/admission semantics, not members of a Waking's execution envelope.**
+> **Hard simultaneous-execution limits belong to the execution machine/host, not to a workflow, Waking envelope, or Servitor identity.**
 
-The later concurrency design begins only after the single-Waking `EffectiveResourceCeilings` vocabulary, enforcement, durable provenance, retry/reuse behavior, and conformance obligations in this document are fully defined and implemented. This work must not pre-design worker pools, resource requests, reservations, bin-packing, aggregate capacity, queue limits, mapped-work throttling, or other concurrency/admission semantics.
+The later concurrency design begins only after the single-Waking `EffectiveResourceCeilings` vocabulary, enforcement, durable provenance, retry/reuse behavior, and conformance obligations in this document are fully defined and implemented. It must be designed together with Servitor scheduling policy: a Servitor/coordinator may decide where to propose eligible work, but the execution machine must enforce its own admission limit, including when execution is remotely managed or multiple schedulers can target the same host.
+
+No workflow-level hard concurrency ceiling is frozen here, and a Waking is not a machine-capacity reservation. This work must not pre-design worker pools, resource requests, reservations, bin-packing, aggregate capacity, queue limits, mapped-work throttling, or remote scheduling leases.
 
 ---
 
@@ -189,6 +191,13 @@ The initial candidate semantic dimensions are therefore:
 - open-file count;
 - process/task proliferation;
 - core-file production as an engine hardening policy, likely fixed at zero rather than workflow-authored.
+
+Two bounded-work holes must be closed before the first complete implementation can claim that one Waking's filesystem/capture consumption is finite:
+
+- **maximum single-file size is not a filesystem-footprint ceiling.** `RLIMIT_FSIZE` can bound one file while a payload creates arbitrarily many files below that limit. R0 must establish a truthful whole-Waking bound for writable execution storage — including declared writable scopes, scratch, and `/tmp` as applicable — and must account for both byte growth and file/entry proliferation, or refuse to claim those resources are bounded.
+- **engine-owned STDIO capture is resource consumption caused by the Waking.** Any enabled stdout/stderr capture therefore has a finite effective byte ceiling within `EffectiveResourceCeilings`. A semantic capture cannot be truncated into success; exceeding its ceiling terminalizes as `execution_failed/stdio_capture_limit_exceeded`. Diagnostic-only capture may retain an explicitly truncated fragment without changing the underlying terminal disposition.
+
+These dimensions need not be enforced by `setrlimit`. `EffectiveResourceCeilings` is the semantic contract; kernel limits, bounded filesystems/quotas, capture-store limits, and other mechanisms are implementation adapters whose actual scope must be measured.
 
 The spike may narrow or rename that set where the mechanism cannot support the claimed scope honestly. In particular, GIWRI must not label an address-space ceiling "memory" unless the enforcement backend actually provides the memory semantics the public field claims.
 
@@ -234,7 +243,9 @@ The first complete `EffectiveResourceCeilings` implementation must prove at mini
 8. resource-limit outcomes are typed only where the backend can establish them;
 9. sandboxed and explicitly weak/unsandboxed paths are truthful about enforcement;
 10. `why` can explain authored/default/effective values from retained facts;
-11. no workflow concurrent-execution semantics are introduced by this work, and no per-Waking field acquires concurrency/admission meaning;
-12. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
+11. no execution-machine concurrency/admission semantics are introduced by this work, and no per-Waking field acquires machine-capacity meaning;
+12. enabled STDIO capture has finite effective byte ceilings, with semantic overflow failing rather than truncating into a semantic value;
+13. writable filesystem growth is bounded at whole-Waking scope rather than being misrepresented by a per-file `RLIMIT_FSIZE` alone;
+14. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
 
 The implementation sequence is tracked in [`../agent-plans/2026-09-03-waking-resource-ceiling-plan.md`](../agent-plans/2026-09-03-waking-resource-ceiling-plan.md).

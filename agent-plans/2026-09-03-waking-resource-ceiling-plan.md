@@ -2,10 +2,10 @@
 
 **Date:** 2026-09-03
 **Status:** Not Started
-**Scope:** Generalize GIWRI's already-mandatory finite wall-clock ceiling into `EffectiveResourceCeilings`, the generic machine-resource-ceiling sub-component of the already-established effective Waking execution envelope; truth-test the existing `setrlimit` mechanisms before freezing public resource names; pin finite execution-policy defaults; add authored command-Summon ceilings; enforce them on every Waking path; retain exact effective-ceiling provenance and provable limit-hit evidence. Workflow concurrent-execution limits are a distinct later design and are not specified here.
+**Scope:** Generalize GIWRI's already-mandatory finite wall-clock ceiling into `EffectiveResourceCeilings`, the generic machine-resource-ceiling sub-component of the already-established effective Waking execution envelope; truth-test the existing `setrlimit` mechanisms before freezing public resource names; pin finite execution-policy defaults; add authored command-Summon ceilings; enforce them on every Waking path; retain exact effective-ceiling provenance and provable limit-hit evidence. Execution-machine concurrent-admission limits and Servitor scheduling are a distinct later design and are not specified here.
 **Consumes:** [`docs/architecture-test-contract-assessment.md`](../docs/architecture-test-contract-assessment.md); [`docs/waking-resource-ceiling-semantics.md`](../docs/waking-resource-ceiling-semantics.md); [`docs/control-execution-semantics.md`](../docs/control-execution-semantics.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); `crates/giwri-exec/src/{activation.rs,waking.rs,exec_records.rs,terminal.rs}`; `crates/giwri-sandbox/src/{spec.rs,protocol.rs,supervision.rs,unsandboxed.rs,linux_namespaces.rs,bin/giwri-sandbox-helper.rs}`.
-**Unblocks:** the V1 per-Waking resource-ceiling commitment; truthful per-Waking resource provenance; stronger cgroup-v2 enforcement/accounting without changing GIWRI's resource ontology; only after this plan is complete, a separate design pass for workflow concurrent-execution limits.
-**Does not implement:** workflow concurrent-execution limits or their scheduler/admission model; worker pools, scheduler packing, reservations, resource requests, aggregate capacity, queue limits, or mapped-work throttling; LLM/API token, request, turn, tool-call, credit, or dollar budgets; service-specific quota/rate-limit accounting; a dedicated API/agent harness; aggregate graph budgets; GPU-specific accounting; cgroup-v2 deployment itself; arbitrary resource adaptation between retries.
+**Unblocks:** the V1 per-Waking resource-ceiling commitment; truthful per-Waking resource provenance; stronger cgroup-v2 enforcement/accounting without changing GIWRI's resource ontology; only after this plan is complete, a separate design pass for execution-machine admission and Servitor scheduling.
+**Does not implement:** execution-machine concurrent-admission limits or their Servitor/scheduler model; worker pools, scheduler packing, reservations, resource requests, aggregate capacity, queue limits, or mapped-work throttling; LLM/API token, request, turn, tool-call, credit, or dollar budgets; service-specific quota/rate-limit accounting; a dedicated API/agent harness; aggregate graph budgets; GPU-specific accounting; cgroup-v2 deployment itself; arbitrary resource adaptation between retries.
 
 ## 1. Verified starting facts
 
@@ -16,7 +16,7 @@
 - the explicitly weak/unsandboxed implementation does not currently apply the `setrlimit` ceilings, so "every Waking" is not satisfied by wiring only the namespace sandbox.
 - `DEFERRED.md` already tracks cgroup v2 as a future source of tighter CPU/memory/IO limits and accounting, with deployment/delegation unresolved.
 - the existing effective Waking execution envelope is already an established architecture concept. This plan fills only its generic resource-ceiling sub-component; it does not introduce a second peer envelope.
-- workflow concurrent-execution limits are intentionally not designed here. That scheduler/admission work starts only after the single-Waking ceiling model is fully defined, implemented, and conformance-tested.
+- execution-machine concurrent-admission limits and Servitor scheduling are intentionally not designed here. That work starts only after the single-Waking ceiling model is fully defined, implemented, and conformance-tested.
 
 These facts mean the work is an extension and truth-hardening of existing seams, not a new execution subsystem.
 
@@ -31,7 +31,7 @@ These facts mean the work is an extension and truth-hardening of existing seams,
 7. **Reuse/fault reasoning sees the resource-ceiling sub-component.** Effective resource values participate in the already-established Waking execution contract and fault locus.
 8. **Configured limit != observed use != proven limit hit.** All three are separate retained facts.
 9. **Generic system resources only.** API economics require a typed higher-level interface/harness and remain outside this plan.
-10. **Workflow concurrency is later and out of scope.** This plan bounds one Waking only. It does not define scheduler/admission semantics, and no concurrency design begins until this plan is complete.
+10. **Machine admission is later and out of scope.** This plan bounds one Waking only. Hard simultaneous-execution limits belong to the execution machine/host and will be designed later together with Servitor scheduling policy, including remote execution. No concurrency/admission design begins until this plan is complete.
 11. **Mechanism vocabulary is not frozen by enum accident.** The current six `setrlimit` variants are candidates; R0 decides which can truthfully support stable semantic claims before authored keys land.
 12. **cgroup v2 is a strengthening backend.** It may later replace/augment individual enforcement mechanisms without changing `EffectiveResourceCeilings` or implying workflow-concurrency semantics.
 
@@ -47,6 +47,8 @@ Write focused kernel/process fixtures before adding authored resource keys.
 - [ ] CPU-time limit: single process, multi-threaded process, child process tree, catchable/terminal signal behavior.
 - [ ] Address-space limit: allocation and mapping cases; record exactly what the mechanism bounds and refuse any "memory" label stronger than measured semantics.
 - [ ] File-size limit: multiple writes and multiple files; establish that the claim is per-file if that is all the mechanism proves.
+- [ ] Whole-Waking writable-storage footprint: demonstrate that per-file `RLIMIT_FSIZE` does not bound aggregate growth; spike truthful mechanisms for total writable bytes across declared writable scopes, scratch, and `/tmp`, plus file/entry proliferation. Do not mark bounded-work complete while a payload can exhaust machine storage by creating many individually legal files.
+- [ ] Engine-owned stdout/stderr capture: establish finite per-stream byte ceilings when capture is enabled; prove semantic capture overflow cannot be surfaced as a complete semantic value and diagnostic-only overflow is explicitly marked truncated/incomplete.
 - [ ] Open-files limit: descriptor exhaustion and inherited descriptors.
 - [ ] Process-count limit: forks and threads under the actual nested-user-namespace identity; determine whether the mechanism is sufficiently Waking-local to expose as a public ceiling or must remain defense-in-depth.
 - [ ] Core-file limit: crash specimen with zero ceiling; decide whether V1 fixes this at zero as engine policy rather than authoring it.
@@ -86,7 +88,7 @@ Only after R0/R2 have settled vocabulary and defaults:
 - [ ] Add optional command-Summon resource declarations to `giwri-definition`.
 - [ ] Keep `timeout` as the existing wall-time spelling unless there is a compelling migration reason; do not duplicate it inside a new resource table.
 - [ ] Freeze canonical quantity grammars for byte/count/time fields. No executor-side parsing.
-- [ ] Boundary Summons reject resource-envelope authoring because they create no Waking, just as they reject `timeout` today.
+- [ ] Boundary Summons reject per-Waking resource-ceiling authoring because they create no Waking, just as they reject `timeout` today.
 - [ ] Normalized Ritual identity preserves authored spelling; elaborated/effective execution state carries resolved semantic values.
 - [ ] Bump the Ritual-domain schema additively and extend worked examples/located validation tests.
 - [ ] Do not add API/model/provider-specific fields.
@@ -119,6 +121,8 @@ Today this path documents that resource ceilings are not applied.
 ## 9. R6 — terminal classification and observed usage
 
 - [ ] Add a closed typed resource-limit detail only for mechanisms whose cause can be established by the executor/backend.
+- [ ] When semantic STDIO capture lands, add the reserved `execution_failed/stdio_capture_limit_exceeded` terminal detail and per-stream capture facts. Diagnostic truncation alone remains evidence metadata and does not replace the payload's real disposition.
+- [ ] Do not infer complete-stream length from a truncated diagnostic fragment unless the capture mechanism actually continued counting discarded bytes.
 - [ ] Preserve ordinary signal/exit/infrastructure classification when the backend cannot prove a configured resource ceiling caused it.
 - [ ] Never classify from stdout/stderr prose.
 - [ ] Retain optional observed-use fields separately from configured ceilings.
@@ -137,13 +141,13 @@ A cgroup-v2 follow-on can later add stronger group-level observations without re
 - [ ] Historical analysis can compare effective resource-ceiling values without log scraping.
 - [ ] A Waking refused for unsupported resource enforcement is visibly different from a payload execution failure.
 
-## 11. R8 — workflow concurrent-execution design is deliberately later
+## 11. R8 — execution-machine admission and Servitor scheduling are deliberately later
 
-There is no scheduler/concurrency design slice inside this plan.
+There is no concurrency/admission design slice inside this plan.
 
-Only **after R0-R7 and the acceptance gate have completed** should GIWRI open a separate architecture/design pass for workflow concurrent-execution limits. That later work may address how many eligible Wakings can execute simultaneously and whatever scheduler/admission semantics prove necessary at that time.
+Only **after R0-R7 and the acceptance gate have completed** should GIWRI open a separate architecture/design pass that jointly treats Servitor scheduling and execution-machine admission. The hard simultaneous-execution ceiling belongs to the machine/host where payloads run, not to a workflow or Servitor identity. A scheduler may use machine-advertised capacity and choose where to propose eligible work; the execution machine remains responsible for enforcing its own admission limit, including under remote management or multiple coordinators.
 
-Until then, this plan must not define or reserve semantics for worker pools, resource requests, reservations, aggregate capacity, queue limits, bin-packing, mapped-work throttling, or other concurrent-execution controls. `EffectiveResourceCeilings` answers only how one Waking is bounded.
+Until then, this plan must not define or reserve semantics for worker pools, resource requests, reservations, aggregate capacity, queue limits, bin-packing, mapped-work throttling, remote leases, or other concurrent-execution controls. `EffectiveResourceCeilings` answers only how one Waking is bounded, and a Waking is not a capacity reservation.
 
 ## 12. cgroup-v2 follow-on
 
@@ -170,6 +174,8 @@ This plan is complete when:
 7. reuse/fault reasoning includes `EffectiveResourceCeilings` as part of the established Waking execution contract;
 8. typed limit-hit outcomes are never inferred from application logs;
 9. the authored surface contains only generic system-resource ceilings;
-10. workflow concurrent-execution limits remain undesigned by this plan and are deferred to a separate architecture pass after this acceptance gate;
+10. execution-machine admission limits and Servitor scheduling remain undesigned by this plan and are deferred to a joint architecture pass after this acceptance gate;
 11. API/agent economic budgets have not entered the generic command ontology;
-12. workspace quality gates and real-kernel conformance fixtures pass on the supported host configuration.
+12. enabled semantic STDIO capture is finitely bounded and fails typed on overflow rather than truncating into success;
+13. whole-Waking writable-storage growth has a truthful finite bound or explicit refusal path beyond per-file `RLIMIT_FSIZE`;
+14. workspace quality gates and real-kernel conformance fixtures pass on the supported host configuration.

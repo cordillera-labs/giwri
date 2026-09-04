@@ -33,6 +33,7 @@ The following are established constraints rather than storage-format questions:
 - overlapping immutable input projections compose only when they describe one coherent execution view; coherent overlap performs no merge and contradictory overlap yields `input_conflicted`;
 - retries preserve the resolved input set; revenant Activations resolve inputs anew; an input-conflicted Activation has no Waking to retry;
 - `WakingResult`, `ActivationResolution`, and pre-Waking input-conflict facts are separate semantic roles;
+- launch state has four distinct durable interpretations: pre-Waking refusal/staging (no Waking), authorized known-never-launched (Waking + `WakingResult.never_launched`), authorized with no `WakingResult` (potentially executed/ambiguous), and authorized with a terminal `WakingResult`;
 - a Waking becomes authoritative immediately before user code may be spawned; no separate durable launch-authorization event is required;
 - a recorded Waking without a `WakingResult` is potentially executed and must never be treated as definitely never-started;
 - `WakingResult` is the terminal physical-attempt fact and absorbs process outcome, validation, classification, retained evidence, and harvested output references needed for ordinary recovery;
@@ -50,6 +51,7 @@ The following are established constraints rather than storage-format questions:
 - declared edges are one producer-to-consumer kind with optional value bindings; producer-side output policy activates edges from terminal dispositions;
 - V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; compatible overlapping immutable projections may assert the same execution-view state, but fan-in never recursively merges divergent immutable tree values;
 - **Preserve** makes immutable semantic values durably available under their content identities;
+- **observation is not authority:** observed or preserved bytes acquire historical/semantic standing only through the authoritative record family that owns that meaning; CAS/capture/telemetry presence alone cannot imply success, output resolution, resource-limit cause, or external-effect outcome;
 - **Record** establishes authoritative immutable historical facts/references;
 - **Capture** imports mutable filesystem state by preserving its content and recording the observation; GraphInstance admission performs exactly one project Capture under the project `[capture]` grant before entry Activations become eligible and pins it as `project.capture`; explicit Capture boundary Summons may make later observations but only by refining that grant; standalone Capture also exists outside Ritual execution;
 - **Promotion / Advance** explicitly selects an immutable project state as the next accepted anchor of a named maintained project-state lineage;
@@ -401,6 +403,8 @@ For **GatherPopulation schema 1**, terminal disposition is a closed top-level en
 - Every non-`resolved` population disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, input-conflict summary/witness references, and structured abandonment/skip reasons belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
 - `input_conflicted` is explicitly pre-Waking: its durable detail references the authoritative input-conflict fact rather than a `WakingResult`.
 - Detail codes are registered, not free text; the registry is versioned with the schema.
+- When semantic stdout/stderr capture lands, the registered detail layer must widen additively with `stdio_capture_limit_exceeded` under `execution_failed`. That code means a stream required as a complete semantic capture exceeded its effective finite capture ceiling; the Waking therefore cannot resolve that stream as a semantic value. Per-stream capture facts on the `WakingResult` must identify which stream(s) were incomplete/truncated and the effective ceiling(s). A diagnostic-only truncation does **not** itself change terminal disposition and therefore must not be encoded by this detail code.
+- Additional non-wall-clock resource ceilings likewise require typed terminal representation only where the backend can prove the ceiling caused termination. The exact generic/dimension-specific detail-code shape remains gated on the resource mechanism-truth spike; signal text and application stderr are not substitutes.
 
 Transition encoding is **terminal-fact only**:
 

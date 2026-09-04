@@ -72,7 +72,7 @@ A retry is another physical attempt at the same Activation and therefore preserv
 
 Configured ceilings, observed resource use, and a proven resource-limit terminal fact are distinct observations. GIWRI records a typed resource-limit cause only where the enforcement backend can establish it; application output such as stderr is not proof of the cause.
 
-Per-Waking resource ceilings are independent from graph cardinality. Workflow concurrent-execution limits are a distinct future scheduler/admission design, are not members of the Waking execution envelope, and are intentionally left undesigned until the single-Waking ceiling model is complete. The full per-Waking semantics and generic-resource boundary are owned by [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md).
+Per-Waking resource ceilings are independent from graph cardinality. Hard concurrent-execution limits belong to the **execution machine/host**, not to a workflow, Waking envelope, or Servitor identity. Their later design must be coordinated with Servitor scheduling policy so local and remotely managed execution both respect machine-owned admission. That design is intentionally deferred until the single-Waking ceiling model is complete. The full per-Waking semantics and generic-resource boundary are owned by [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md).
 
 ---
 
@@ -441,12 +441,27 @@ ordinary `WakingResult` — not the ambiguous state of a Waking with no result.
 
 The execution-level outcome is therefore `never_launched`, carrying which of the
 two it was; the sandbox's own refusal taxonomy is nested within it rather than
-becoming the general vocabulary. They reach two distinct registered detail codes,
-`spawn_failed` and `secret_unresolved`, because `spawn_failed` asserts a spawn was
-attempted and here it was not.
+becoming the general vocabulary. They reach two distinct registered detail codes, `spawn_failed` and `secret_unresolved`. `spawn_failed` is the existing frozen detail for sandbox/specification/spawn-side known non-launch; `secret_unresolved` remains distinct so a secret-provider failure is not falsely described as a sandbox or spawn failure.
 
 Both follow ordinary retry policy. `ambiguous_retry` governs a Waking with **no**
 authoritative `WakingResult`, and is not consulted for either of these.
+
+### Launch-phase taxonomy
+
+The execution boundary has four semantically distinct states. They are not interchangeable failure spellings.
+
+| State | Durable Waking? | `WakingResult`? | What GIWRI may conclude |
+| --- | --- | --- | --- |
+| **pre-Waking refusal / staging** | no | no | no payload attempt was authorized; other operation records such as `RuntimeResolutionResult` or an input-conflict fact may still exist |
+| **authorized, known never launched** | yes | yes, `never_launched` | this Waking's payload definitely did not start |
+| **authorized, outcome missing** | yes | no | the payload is **potentially executed**; absence of a start/exit observation proves nothing stronger |
+| **authorized, terminal result recorded** | yes | yes | the physical attempt has a known terminal fact; Activation resolution/terminality is still a separate semantic question |
+
+Pre-Waking work includes input resolution, reuse planning, Runtime realization, immutable-input retrieval/materialization, resolution of `EffectiveResourceCeilings`, and every capability/host check that can truthfully be completed before Waking authority. A refusal here does not mint a Waking merely to remember that no attempt was authorized.
+
+After Waking authority, realization steps that must occur under that authority may still fail before payload launch. Secret delivery is the existing example. Sandbox/resource setup that cannot truthfully be completed until the concrete authorized Waking is being realized follows the same **known never launched** rule when GIWRI observes the failure.
+
+Where support or machine admissibility can be decided before Waking authorization, it should be. A Waking is not a queue token or a machine-capacity reservation. The later Servitor scheduling / execution-machine admission design may introduce its own ephemeral or durable reservation mechanism if remote execution requires one, but it must not overload Waking identity to do so.
 
 The unavoidable crash window between durable Waking record and operating-system process creation is handled conservatively. Therefore:
 
@@ -561,7 +576,7 @@ Definition change during unfinished work requires explicit migration/fork into a
 
 GIWRI should not impose a small arbitrary semantic ceiling on fan-out merely because a graph contains many activations.
 
-Large graph cardinality is distinct from execution concurrency, which is controlled separately by compatible Servitors and declared resources/capabilities.
+Large graph cardinality is distinct from execution concurrency. Servitor scheduling determines which eligible work is proposed for execution; hard simultaneous-execution admission is a machine/host policy enforced where the payload will run. The detailed scheduler/admission design is deferred and is not workflow semantics.
 
 Expansion membership itself must be durable before mapped children become eligible, so interruption/resume does not change which children exist.
 

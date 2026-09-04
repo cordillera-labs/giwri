@@ -29,7 +29,7 @@ V1 must include:
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
-- finite `EffectiveResourceCeilings` as a sub-component of each effective Waking execution envelope; workflow concurrent-execution limits are a later, separate scheduler/admission design and are not specified by the per-Waking model;
+- finite `EffectiveResourceCeilings` as a sub-component of each effective Waking execution envelope; execution-machine concurrent-admission limits are a later, separate scheduler/admission design and are not specified by the per-Waking model;
 - preserved finite collection results, declared mapped expansion, authoritative expansion membership, per-item mapped Activations, and gather/completion semantics;
 - mapped occurrence identity that remains distinct from content equality and survives duplicate values, ordering changes, interruption, and reuse;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
@@ -100,7 +100,7 @@ The rest of the original M2 list is **implemented in code** on this branch, incl
 Implemented code is not the same as a validated guarantee, and three M2/V1 commitments are landed in code but not yet established, each tracked as an open item rather than presented as complete:
 
 - **Per-Waking resource ceilings.** The bounded-work law is now explicit in [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md). Wall-clock is finite and enforced today; the sandbox carries real `setrlimit` seams but the executor supplies none. The first additional generic resource vocabulary must be truth-tested before authored/schema freeze, then every Waking must resolve and record `EffectiveResourceCeilings` inside its existing effective execution envelope and either enforce them or refuse pre-launch. Tracked in `agent-plans/2026-09-03-waking-resource-ceiling-plan.md` and `DEFERRED.md`.
-- **Workflow concurrent-execution limits.** Deliberately later and not yet designed. This is a scheduler/admission concern distinct from per-Waking ceilings and graph cardinality. Its architecture pass begins only after the single-Waking `EffectiveResourceCeilings` model is fully defined, implemented, and conformance-tested; the current resource work must not pre-design reservations, requests, worker pools, aggregate capacity, queue limits, or mapped-work throttling.
+- **Execution-machine admission limits and Servitor scheduling.** Deliberately later and not yet designed. Hard simultaneous-execution ceilings attach to the machine/host where payloads run, not to a workflow or Servitor identity. The later architecture pass must design those machine-owned limits together with Servitor scheduling so remotely managed execution and multiple schedulers cannot bypass host admission. It begins only after the single-Waking `EffectiveResourceCeilings` model is fully defined, implemented, and conformance-tested.
 - **Native unprivileged sandbox operation.** Kernel isolation is validated in a privileged container; on a stock Ubuntu host `apparmor_restrict_unprivileged_userns` denies the user-namespace creation the composition rests on, and the shipped-AppArmor-profile remedy remains an unvalidated design hypothesis (`docs/packaging-and-host-integration.md`, PR #24).
 - **Device-level durability.** The Preserve-before-Record barrier is structural, but device-level power-loss validation of the write barrier itself remains open.
 
@@ -201,14 +201,14 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Represent every mapped item as an occurrence identity distinct from content equality, retaining content digest, optional stable key, and ordering/display metadata as appropriate.
 - Preserve duplicate values and ordering changes without collapsing distinct mapped occurrences or making ordinal position the sole durable identity.
 - Create current-run mapped Activations from recorded membership; retries remain additional Wakings of the same mapped Activation, while a later recurrence through the expansion site creates a new expansion instance.
-- Keep mapped cardinality independent from both per-Waking `EffectiveResourceCeilings` and the later workflow concurrent-execution design.
+- Keep mapped cardinality independent from both per-Waking `EffectiveResourceCeilings` and the later execution-machine admission / Servitor scheduling design.
 - Allow mapped children to execute or exact-substitute independently according to the ordinary reuse rules.
 - Implement gather/completion against the authoritative expected membership set rather than inferring completeness from whichever outputs happen to exist.
 - Represent zero-cardinality expansion as a valid recorded empty membership rather than globally treating it as `SKIPPED`.
 - Preserve explicit per-member resolution so gather can distinguish pending, resolved, failed, skipped/abandoned where those states exist, and validly empty membership.
 - Resume from recorded collection and expansion membership without rerunning a producer merely to reconstruct cardinality.
 - Make `--why` trace any mapped Activation through its expansion instance, recorded collection occurrence, declared expansion site, bindings, and eventual gather relationship.
-- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership record, partial child completion, mixed per-item reuse, collection-producer reuse, and nested mapped structure where permitted by the definition model. Concurrency fixtures belong to the later workflow concurrent-execution design, not mapped-expansion semantics.
+- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership record, partial child completion, mixed per-item reuse, collection-producer reuse, and nested mapped structure where permitted by the definition model. Concurrency fixtures belong to the later execution-machine admission / Servitor scheduling design, not mapped-expansion semantics.
 - Reject attempts to use mapping as a back door for undeclared executable definitions, undeclared connectivity, or dynamic dependency discovery.
 
 **A release after Milestone 4 is the minimal V1 target.** The late placement is intentional: mapped expansion is required for a practically useful V1, but the simpler execution substrate should exist before the capstone feature is wired through it.

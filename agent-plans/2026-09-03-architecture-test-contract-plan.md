@@ -47,6 +47,8 @@ Prioritize architecture claims that are cheap to test continuously and costly to
 
 - [ ] immutable-value input routing and input-conflict behavior;
 - [ ] Summon / Activation / Waking identity, retry versus revenance;
+- [ ] the four-state launch taxonomy: pre-Waking refusal, known never launched, potentially executed/no result, known terminal result;
+- [ ] observation-is-not-authority negatives across preserved bytes, candidate evidence, and telemetry;
 - [ ] exact substitution versus retry;
 - [ ] mapped membership authoritative-before-child eligibility;
 - [ ] Gather zero/partial/interrupted populations;
@@ -62,6 +64,8 @@ Prefer composite fixtures only where they prove an interaction not already estab
 - [ ] ambiguous interruption: partial capture cannot establish success, effect outcome, output slot, or resume cursor;
 - [ ] retry: new Waking restarts from the Activation's immutable inputs rather than continuing an old pipe/process;
 - [ ] stdin: immutable value materializes into process stdin;
+- [ ] semantic capture overflow: no truncation into a semantic value; terminal detail is `execution_failed/stdio_capture_limit_exceeded`;
+- [ ] diagnostic capture overflow: retained fragment is explicitly truncated/incomplete and does not replace the Waking's actual disposition;
 - [ ] negative architecture fixture: no live inter-Waking pipe/channel edge exists.
 
 ## 6. A5 — bounded-Waking resource conformance
@@ -74,7 +78,9 @@ This plan reviews the resource implementation plan's tests rather than duplicati
 - [ ] end-to-end tests prove recorded `EffectiveResourceCeilings` equal the enforced ceilings;
 - [ ] unsupported enforcement proves pre-launch refusal rather than silent degradation;
 - [ ] resource-limit cause is typed only where backend evidence establishes it;
-- [ ] do not add scheduler/concurrency assertions here: workflow concurrent-execution limits have a separate later architecture/design pass after the single-Waking ceiling work is complete.
+- [ ] aggregate writable-storage specimens prove that many individually legal files cannot bypass the Waking's finite bound;
+- [ ] enabled stdout/stderr capture is finitely bounded through engine-owned storage as part of `EffectiveResourceCeilings`;
+- [ ] do not add machine-concurrency assertions here: execution-machine admission and Servitor scheduling have a separate later architecture/design pass after the single-Waking ceiling work is complete.
 
 ## 7. A6 — environment-qualified evidence
 
