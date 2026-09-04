@@ -148,6 +148,12 @@ pub enum PublicationMode {
 
 impl PublicationMode {
     /// Every mode, so a caller enumerating the vocabulary reads it from here.
+    ///
+    /// A hand-written list of variants is the one place this module's
+    /// no-wildcard discipline does not reach on its own: a mode added to the
+    /// enum and forgotten here still compiles, and its keyword simply stops
+    /// being readable. The assertion below is what closes that — see it for
+    /// how.
     pub const ALL: [Self; 3] = [Self::Safe, Self::Merge, Self::Force];
 
     /// The stable keyword this mode records as.
@@ -180,22 +186,80 @@ impl fmt::Display for PublicationMode {
     }
 }
 
+/// [`PublicationMode::ALL`] holds every mode exactly once, proved at compile
+/// time.
+///
+/// The match below is exhaustive, so a mode added to the enum has no place in
+/// the vocabulary until an arm is written for it. Whatever index that arm
+/// hands out is then either past the array's end — which is a compile error in
+/// this const, because the array of marks is exactly as long — or one another
+/// mode already claimed, which the assertion refuses. Either way the only arm
+/// that compiles is one whose mode is in `ALL`.
+const _: () = {
+    let mut claimed = [false; PublicationMode::ALL.len()];
+    let mut index = 0;
+    while index < PublicationMode::ALL.len() {
+        let position = match PublicationMode::ALL[index] {
+            PublicationMode::Safe => 0,
+            PublicationMode::Merge => 1,
+            PublicationMode::Force => 2,
+        };
+        assert!(
+            !claimed[position],
+            "every publication mode stands in ALL exactly once"
+        );
+        claimed[position] = true;
+        index += 1;
+    }
+};
+
 /// The destination state one recorded keyword names.
 ///
 /// The inverse of [`NodeState::keyword`], and the only one: every recorded
 /// member that spells a node state reads it back through here rather than
 /// restating the vocabulary.
 fn node_state_of(keyword: &str) -> Option<NodeState> {
-    [
-        NodeState::Absent,
-        NodeState::Directory,
-        NodeState::File,
-        NodeState::Symlink,
-        NodeState::Other,
-    ]
-    .into_iter()
-    .find(|state| state.keyword() == keyword)
+    NODE_STATES
+        .into_iter()
+        .find(|state| state.keyword() == keyword)
 }
+
+/// Every destination state a record can spell, in the order the vocabulary
+/// declares them.
+///
+/// Held apart from [`node_state_of`] so the assertion below has something to
+/// address: a state added to the enum and forgotten here would otherwise
+/// decode as nothing at all, which is the one drift an exhaustive match cannot
+/// catch on a list nobody matches over.
+const NODE_STATES: [NodeState; 5] = [
+    NodeState::Absent,
+    NodeState::Directory,
+    NodeState::File,
+    NodeState::Symlink,
+    NodeState::Other,
+];
+
+/// [`NODE_STATES`] holds every state exactly once, proved at compile time, by
+/// the same reading the publication modes get above.
+const _: () = {
+    let mut claimed = [false; NODE_STATES.len()];
+    let mut index = 0;
+    while index < NODE_STATES.len() {
+        let position = match NODE_STATES[index] {
+            NodeState::Absent => 0,
+            NodeState::Directory => 1,
+            NodeState::File => 2,
+            NodeState::Symlink => 3,
+            NodeState::Other => 4,
+        };
+        assert!(
+            !claimed[position],
+            "every node state stands in NODE_STATES exactly once"
+        );
+        claimed[position] = true;
+        index += 1;
+    }
+};
 
 /// One destination path the attempt would have had to overwrite.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1689,15 +1753,7 @@ where
         based,
         preserved,
         current,
-    } = reach(
-        mode,
-        source_tree,
-        base,
-        destination,
-        project_root,
-        content,
-        cache,
-    )?;
+    } = reach(source_tree, base, destination, project_root, content, cache)?;
 
     let root = ancestry.destination();
 
@@ -1732,7 +1788,7 @@ where
         };
 
     // 5. Apply, and 6. verify.
-    let residue = sweep(root, destination, ops);
+    let residue = sweep(root, destination);
     let mut apply = Apply::new(root, destination);
     let outcome = match apply.run(content, cache, &transition, &current, ops) {
         Err(Halted::RolledBack(refusal)) => {
@@ -1903,7 +1959,6 @@ struct Reached {
 /// the destination, and preserves what is there — in that order, because each
 /// step's refusal has to arrive before the next step's reading.
 fn reach<P: PhysicalObjectStore>(
-    mode: PublicationMode,
     source_tree: &ContentDigest,
     base: Option<&ContentDigest>,
     destination: &Path,
@@ -2001,7 +2056,6 @@ fn reach<P: PhysicalObjectStore>(
     // that already existed it is the descriptor preservation read through, and
     // asking for it a second time returns that same held capability.
     acquire(&anchor, &steps, &mut descent.open, deepest, destination)?;
-    let _ = mode;
     Ok(Reached {
         ancestry: Ancestry {
             anchor,
@@ -2182,8 +2236,7 @@ const ENGINE_ROOT: &str = ".giwri";
 /// Reports staging-shaped occupants from an earlier publish without removing
 /// them. A name cannot prove GIWRI ownership, so cleanup belongs to the
 /// operator who can inspect the residue.
-fn sweep(root: &Directory, destination: &Path, ops: &dyn Mutations) -> Vec<PathBuf> {
-    let _ = ops;
+fn sweep(root: &Directory, destination: &Path) -> Vec<PathBuf> {
     let mut reported = Vec::new();
     // Deliberately a fallback rather than a propagation, and reachable only if
     // it were not: the destination has already been listed in full by the
@@ -5434,11 +5487,17 @@ mod tests {
             Ok(())
         }
 
-        fn remove(&self, directory: &Directory, name: &OsStr, is: bool) -> io::Result<()> {
-            if self.refuse_removals.get() || (is && self.refuse_directory_removals.get()) {
+        fn remove(
+            &self,
+            directory: &Directory,
+            name: &OsStr,
+            is_directory: bool,
+        ) -> io::Result<()> {
+            if self.refuse_removals.get() || (is_directory && self.refuse_directory_removals.get())
+            {
                 return Err(io::Error::from_raw_os_error(ENOTEMPTY));
             }
-            directory.remove(name, is)
+            directory.remove(name, is_directory)
         }
     }
 
@@ -5896,6 +5955,75 @@ mod tests {
         assert_eq!(
             stranded, 1,
             "the staging this settlement could not clear is named"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A settlement that produces both answers at once reports both.
+    ///
+    /// Settlement can refuse a displaced node for two unrelated reasons in one
+    /// pass: one node was replaced under it, which is unresolved, and another's
+    /// removal was refused by the host, which is residue standing under a
+    /// staging name. The unresolved answer is what stops the attempt, and an
+    /// ambiguous outcome that carried only that would drop the staging path
+    /// altogether — leaving the operator a refusal to read and no name for the
+    /// occupant GIWRI is answerable for.
+    #[test]
+    fn a_settlement_that_refuses_one_node_and_strands_another_reports_both() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("one.txt", Laid::File(b"target one\n")),
+                ("two.txt", Laid::File(b"target two\n")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("one.txt", Laid::File(b"before one\n")),
+                ("two.txt", Laid::File(b"before two\n")),
+            ],
+        );
+
+        // Moves 0-3 displace and place the two leaves. Settlement then takes
+        // each displaced node aside in turn: move 4 is `two.txt`'s, whose
+        // removal the script refuses, and move 6 is `one.txt`'s, whose staging
+        // node a stranger replaces just before it is taken.
+        let scripted = Scripted::new();
+        scripted.refuse_removals.set(true);
+        scripted.replaced_before.set(Some(6));
+
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("the attempt completes");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        let refusal = reported.refusal().expect("an ambiguous outcome says why");
+        assert!(
+            refusal.message().contains("replaced after it was proved"),
+            "the substituted node is what stopped it: {refusal:?}"
+        );
+        let stranded: Vec<_> = reported
+            .displaced()
+            .iter()
+            .filter(|path| path.to_string_lossy().contains(".displaced."))
+            .collect();
+        assert_eq!(
+            stranded.len(),
+            1,
+            "and the staging this settlement could not clear is named beside it: {:?}",
+            reported.displaced()
+        );
+        assert!(
+            stranded[0].exists(),
+            "the named occupant really stands where it is reported"
         );
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }

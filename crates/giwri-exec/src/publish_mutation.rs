@@ -1069,10 +1069,17 @@ impl Apply<'_> {
         match self.mutate(content, cache, transition, current, ops) {
             Ok(()) => match self.settle(ops).split_first() {
                 None => Ok(()),
+                // Settlement's two answers are independent: a displaced node
+                // somebody else replaced is unresolved, and one whose removal
+                // the host refused is residue, and one settlement can produce
+                // both. Naming only the first would report a refusal while
+                // silently dropping the staging path this attempt is
+                // answerable for — an occupant the operator would then have no
+                // way to find.
                 Some((refusal, rest)) => Err(Halted::Unestablished {
                     refusal: refusal.clone(),
                     rollback: rest.to_vec(),
-                    displaced: Vec::new(),
+                    displaced: std::mem::take(&mut self.residue),
                 }),
             },
             Err(refusal) => Err(self.roll_back(refusal, ops)),
