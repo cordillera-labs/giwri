@@ -266,12 +266,6 @@ impl NodeIdentity {
         self.same_object(other) && self.changed == other.changed
     }
 
-    /// The predicate a destructive confirmation should use for *this* node.
-    ///
-    /// The kind decides it, and the kind is part of the recorded identity, so
-    /// no caller has to remember the rule: a directory is confirmed as an
-    /// object, because emptying it is what moves its change time, and
-    /// everything else is confirmed as a leaf.
     /// Whether this identity names the object `held` — a device and inode pair
     /// read from a descriptor rather than from a name.
     ///
@@ -290,6 +284,12 @@ impl NodeIdentity {
         self.device == held.0 && self.inode == held.1
     }
 
+    /// The predicate a destructive confirmation should use for *this* node.
+    ///
+    /// The kind decides it, and the kind is part of the recorded identity, so
+    /// no caller has to remember the rule: a directory is confirmed as an
+    /// object, because emptying it is what moves its change time, and
+    /// everything else is confirmed as a leaf.
     pub(crate) fn still_the_same(&self, other: &Self) -> bool {
         if self.state == NodeState::Directory {
             self.same_object(other)
@@ -384,6 +384,13 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
+    /// Runs between a removal walk reading an entry's identity and descending
+    /// into it, which is the window a directory can be swapped in through.
+    pub(crate) static BEFORE_DESCENT: Tamper = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// Whether to answer the whole-path resolver as a kernel that has none.
     ///
     /// `openat2` arrived in Linux 5.6 and its absence is a real path this code
@@ -417,6 +424,16 @@ fn tamper_between_resolutions() {
 #[cfg(test)]
 fn tamper_after_mkdir(within: &Directory, name: &OsStr) {
     AFTER_MKDIR.with(|slot| {
+        if let Some(tamper) = slot.borrow().as_ref() {
+            tamper(within, name);
+        }
+    });
+}
+
+/// Runs whatever a test installed for the window before a removal descent.
+#[cfg(test)]
+fn tamper_before_descent(within: &Directory, name: &OsStr) {
+    BEFORE_DESCENT.with(|slot| {
         if let Some(tamper) = slot.borrow().as_ref() {
             tamper(within, name);
         }
@@ -1067,13 +1084,42 @@ impl Directory {
             )
         })?;
         if identity.state == NodeState::Directory {
+            #[cfg(test)]
+            tamper_before_descent(self, name);
             let child = self.descend(name)?;
+            // Before anything below is destroyed, not after. `descend` is a
+            // bare no-follow open: it proves the thing it opened is a
+            // directory, never that it is the directory whose identity was
+            // just read. Confirming only at the unlink below would contain the
+            // *name* while the recursion had already emptied whatever had
+            // taken it — a walk that refuses to remove a directory it has
+            // nonetheless left empty. The question is asked of the descriptor
+            // rather than of the name because the descriptor is the thing the
+            // recursion will actually act through.
+            child.confirmed_is(&identity)?;
             for child_name in child.entry_names()? {
                 child.remove_tree(&child_name)?;
             }
         }
         self.confirmed_same(name, &identity)?;
         self.remove(name, identity.state == NodeState::Directory)
+    }
+
+    /// Refuses when this held directory is not the object `expected` describes.
+    ///
+    /// The descriptor counterpart to [`Self::confirmed_same`]. That one asks
+    /// the question of a *name*, which is the right question before an unlink;
+    /// this one asks it of the descriptor a descent just returned, which is the
+    /// right question before a recursion. A directory is confirmed as an
+    /// object — [`NodeIdentity::same_object`]'s rule — because a walk moves the
+    /// change time of every directory it works in, its own included.
+    fn confirmed_is(&self, expected: &NodeIdentity) -> io::Result<()> {
+        if !expected.names_object(self.identity()?) {
+            return Err(io::Error::other(
+                "the entry changed identity before removal",
+            ));
+        }
+        Ok(())
     }
 
     /// Refuses when `name` no longer names the object `expected` describes.
@@ -1608,8 +1654,8 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 #[cfg(test)]
 mod tests {
     use crate::anchored_walk::{
-        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, BETWEEN_RESOLUTIONS, Created, Directory,
-        Exchanged, NodeIdentity, NodeState, ReservedNamePolicy, WITHOUT_OPENAT2,
+        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, BEFORE_DESCENT, BETWEEN_RESOLUTIONS, Created,
+        Directory, Exchanged, NodeIdentity, NodeState, ReservedNamePolicy, WITHOUT_OPENAT2,
         beneath_without_symlinks, taken,
     };
     use posix::errno::Errno;
@@ -2533,6 +2579,64 @@ mod tests {
             .remove_tree(OsStr::new("held"))
             .expect("emptying a directory does not make it a stranger");
         assert!(!held.exists());
+    }
+
+    /// A directory swapped in at the same name before the walk descends is
+    /// refused, and the replacement's contents survive.
+    ///
+    /// The counterpart to the test above, and the half the confirmation used to
+    /// miss: `confirmed_same` guarded only the terminal unlink, so a walk that
+    /// had already recursed destroyed the replacement's children and *then*
+    /// declined to unlink the directory holding nothing. Refusing the descent
+    /// is what makes the guard mean what `open_engine_private` says it means —
+    /// the removal is contained in the object that was assessed.
+    ///
+    /// The race is arranged through the seam rather than waited for, for the
+    /// reason the recreated-leaf test gives: a test that waited for a real
+    /// concurrent writer would be measuring the scheduler.
+    #[test]
+    fn a_directory_swapped_in_before_the_descent_is_refused_with_its_contents_intact() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = root.path().join("held");
+        fs::create_dir(&held).expect("the fixture directory");
+        fs::create_dir(held.join("victim")).expect("the fixture subdirectory");
+        fs::write(held.join("victim").join("doomed"), b"d").expect("the fixture child");
+
+        let outcome = {
+            let anchor = Directory::open(root.path()).expect("the anchor opens");
+            let holder = anchor.descend(OsStr::new("held")).expect("the descent");
+            // A different directory takes the name in the window between the
+            // identity read and the descent. The seam fires exactly once here:
+            // the walk refuses before it recurses, and it is only reached for a
+            // directory entry in the first place, so the closure needs no guard
+            // against a second call — and a guard it could never take would be
+            // an uncoverable line standing for a case that cannot arise.
+            BEFORE_DESCENT.with(|slot| {
+                let victim = held.join("victim");
+                let replacement = held.join("replacement");
+                *slot.borrow_mut() = Some(Box::new(move |_: &Directory, _: &OsStr| {
+                    fs::create_dir(&replacement).expect("the replacement directory");
+                    fs::write(replacement.join("precious"), b"p")
+                        .expect("the replacement's own child");
+                    fs::remove_dir_all(&victim).expect("the assessed directory goes");
+                    fs::rename(&replacement, &victim).expect("the replacement takes the name");
+                }));
+            });
+            holder.remove_tree(OsStr::new("victim"))
+        };
+        BEFORE_DESCENT.with(|slot| *slot.borrow_mut() = None);
+
+        let refused = outcome.expect_err(
+            "a directory that is not the object that was assessed is not this walk's to remove",
+        );
+        assert!(
+            refused.to_string().contains("changed identity"),
+            "the refusal names the reason: {refused}"
+        );
+        assert!(
+            held.join("victim").join("precious").exists(),
+            "the replacement's contents must survive a walk that never confirmed it"
+        );
     }
 
     /// Both answers the platform wrapper can give, as this crate's own.
