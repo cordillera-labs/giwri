@@ -27,8 +27,8 @@ use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp};
 use giwri_exec::{
-    IdleThreshold, ReclamationDisposition, ReclamationEntry, ReclamationError, ReclamationReport,
-    plan_reclamation, provider_cache_root, stage_reclamation,
+    EnginePrivateLocation, IdleThreshold, ReclamationDisposition, ReclamationEntry,
+    ReclamationError, ReclamationReport, plan_reclamation, provider_cache_root, stage_reclamation,
 };
 use giwri_store::{DurabilityObservation, DurableRecordRegistry, REGISTRY_HELD_ELSEWHERE};
 use serde::{Deserialize, Serialize};
@@ -129,11 +129,11 @@ fn empty(form: Form, threshold: IdleThreshold) -> ReclamationReport {
         giwri_store::MemoryObjectStore::new(),
     ));
     let registry = giwri_store::MemoryRecordRegistry::new();
-    let nowhere = Path::new("");
+    let nowhere = EnginePrivateLocation::named("");
     let now = ObservationTimestamp::observe(ClockQuality::Unknown);
     match form {
-        Form::Plan => plan_reclamation(&content, &registry, nowhere, threshold, now),
-        Form::Apply => stage_reclamation(&content, &registry, nowhere, threshold, now)
+        Form::Plan => plan_reclamation(&content, &registry, &nowhere, threshold, now),
+        Form::Apply => stage_reclamation(&content, &registry, &nowhere, threshold, now)
             .map(giwri_exec::StagedReclamation::remove),
     }
     .expect("an empty in-memory history always reads")
@@ -340,7 +340,9 @@ mod tests {
     #[test]
     fn an_unexplained_entry_is_reported_and_left_where_it_was() {
         let root = project();
-        let held = provider_cache_root(root.path()).join("nix-held-roots");
+        let held = provider_cache_root(root.path())
+            .join("nix-held-roots")
+            .path();
         fs::create_dir_all(&held).expect("a writable cache");
         fs::write(held.join("stray"), b"not a root").expect("a writable cache");
 

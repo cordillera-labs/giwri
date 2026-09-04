@@ -94,9 +94,10 @@
 
 use crate::anchored_walk::{Created, Directory, NodeCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
+use crate::name_acquisition::{HostMutations, Mutations};
 use crate::publish_mutation::{
-    Apply, Halted, HostMutations, MergeConflict, Mutations, Projection, Transition,
-    preserve_destination, preserve_projection, projected, refuse_engine_root, residue, three_way,
+    Apply, Halted, MergeConflict, Projection, Transition, preserve_destination,
+    preserve_projection, projected, refuse_engine_root, residue, three_way,
 };
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, path_array, path_member, path_value,

@@ -67,7 +67,7 @@
 
 use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 use posix::dir::Dir;
-use posix::fcntl::{AT_FDCWD, OFlag, RenameFlags, openat, readlinkat, renameat2};
+use posix::fcntl::{AT_FDCWD, Flock, FlockArg, OFlag, RenameFlags, openat, readlinkat, renameat2};
 use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
 use posix::unistd::{UnlinkatFlags, symlinkat, unlinkat};
 use std::ffi::{OsStr, OsString};
@@ -362,6 +362,37 @@ pub(crate) type Tamper = std::cell::RefCell<Option<Box<dyn Fn(&Directory, &OsStr
 #[cfg(test)]
 thread_local! {
     pub(crate) static AFTER_MKDIR: Tamper = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether to answer the whole-path resolver as a kernel that has none.
+    ///
+    /// `openat2` arrived in Linux 5.6 and its absence is a real path this code
+    /// takes on a real host — one older than that, or a seccomp policy that
+    /// refuses the syscall — but no host this suite runs on can be made into
+    /// that host. So the *answer* is substituted rather than the syscall, at
+    /// the one point that reads it, which is the same shape the exchange
+    /// protocol uses for a filesystem with no `RENAME_EXCHANGE`.
+    pub(crate) static WITHOUT_OPENAT2: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+
+    /// Runs between the whole-path resolution and the component descent, which
+    /// is the window the two answers straddle and the only way to make them
+    /// disagree.
+    pub(crate) static BETWEEN_RESOLUTIONS: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs whatever a test installed for the window between the two resolutions.
+#[cfg(test)]
+fn tamper_between_resolutions() {
+    BETWEEN_RESOLUTIONS.with(|slot| {
+        if let Some(tamper) = slot.borrow().as_ref() {
+            tamper();
+        }
+    });
 }
 
 /// Runs whatever a test installed for the window above.
@@ -1064,47 +1095,151 @@ impl AnchoredDirectory {
         })
     }
 
-    /// Opens an engine-private root whose final component may not be a
-    /// symbolic link.
+    /// Opens the engine-private directory `relative` names beneath the trusted
+    /// root at `root`.
     ///
     /// The difference from [`Self::open`] is the whole point of having two.
     /// An anchor a caller named is the caller's own claim about where its
     /// project is, and honouring a link there is honouring the claim. An
-    /// engine-private root is nobody's claim: the engine composed the path out
-    /// of its own storage layout, no author wrote it, and the only thing that
-    /// may stand at the end of it is the directory the engine put there. That
-    /// matters most where the operation is destructive. Reclamation renames
-    /// and then recursively removes what it finds beneath this anchor, and
-    /// every descriptor guard below it — the no-follow descents, the chain
-    /// re-verification, the pre-removal identity confirmations — contains the
-    /// operation within whatever directory the anchor opened. Containment
-    /// within the *wrong* directory is not a guard at all, so the anchor is
-    /// where the question has to be settled.
+    /// engine-private root is nobody's claim: the engine composed the
+    /// remainder out of its own storage layout, no author wrote a character of
+    /// it, and the only thing that may stand at any component of it is the
+    /// directory the engine put there. That matters most where the operation
+    /// is destructive. Reclamation renames and then recursively removes what
+    /// it finds beneath this anchor, and every descriptor guard below it — the
+    /// no-follow descents, the chain re-verification, the pre-removal identity
+    /// confirmations — contains the operation within whatever directory the
+    /// anchor opened. Containment within the *wrong* directory is not a guard
+    /// at all, so the anchor is where the question has to be settled, and it
+    /// has to be settled for every component rather than for the last one.
     ///
-    /// So the parent is opened the ordinary way and the final component is
-    /// descended from it with `O_DIRECTORY | O_NOFOLLOW`: a symbolic link
-    /// standing where the engine's own directory should be is `ENOTDIR`, not a
-    /// redirection. The final component is retained as a verified chain
-    /// component too, so every later operation re-reads it and refuses a root
-    /// that was replaced after it was opened.
+    /// The last one alone was the earlier reading, and it was not enough: a
+    /// symbolic link standing at `.giwri` redirects the whole remainder before
+    /// the final component is ever reached, and every rename and removal that
+    /// follows then runs inside a directory somebody else chose.
+    ///
+    /// So the resolution is asked two ways and both must agree.
+    ///
+    /// The primary is one `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`
+    /// over the whole of `relative`: the kernel resolves every component in a
+    /// single operation, refuses a symbolic link anywhere along it, and refuses
+    /// to leave the tree beneath `root` at all. There is no window in it to
+    /// race, because there is no intermediate result to race against.
+    ///
+    /// The primary cannot be the whole answer, because one descriptor is not a
+    /// chain: everything this type does afterwards re-reads its components to
+    /// prove that none of them was replaced while the operation ran, and a
+    /// single opened leaf has nothing to re-read. So the components are also
+    /// descended one at a time with `O_DIRECTORY | O_NOFOLLOW`, which is what
+    /// builds that chain — and the leaf the descent arrives at must be the very
+    /// object `openat2` opened, or the two resolutions saw different trees and
+    /// neither is trusted.
+    ///
+    /// Where the kernel has no usable `openat2` — it arrived in Linux 5.6, and
+    /// absence is read from `ENOSYS` the way the walk's own witness reads it —
+    /// the descent stands alone. That is weaker only in atomicity: no component
+    /// of it can follow a link either, and the chain re-verification catches a
+    /// component swapped after the fact. It is not weaker in what it admits.
     ///
     /// # Errors
     ///
-    /// Returns `InvalidInput` when `path` has no final component to descend —
-    /// an engine-private root is always a named entry of a parent directory —
-    /// and otherwise whatever the operating system refuses the parent open or
-    /// the no-follow descent with.
-    pub(crate) fn open_engine_private(path: &Path) -> io::Result<Self> {
-        let name = path.file_name().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "an engine-private root is a named entry of a parent directory",
-            )
-        })?;
-        let parent = path
-            .parent()
-            .expect("a path with a final component names the directory holding it");
-        Self::open(parent)?.descend(name)
+    /// Returns `InvalidInput` when `relative` is not a sequence of ordinary
+    /// names — an engine-composed remainder never contains `..`, a root, or a
+    /// prefix, and one that appears to is a caller fault rather than a path to
+    /// resolve — and otherwise whatever the operating system refuses the root
+    /// open, the whole-path resolution, or a no-follow descent with.
+    pub(crate) fn open_engine_private_beneath(root: &Path, relative: &Path) -> io::Result<Self> {
+        Self::engine_private_beneath(root, relative, false)
+    }
+
+    /// The same resolution, creating any component that is not there yet.
+    ///
+    /// Creation is `mkdirat` through the descriptor of the component above it,
+    /// so a directory this brings into existence is created *inside* the held
+    /// parent and not at a pathname something could have redirected. An
+    /// `EEXIST` is the ordinary answer — another process got there first — and
+    /// is followed by the same no-follow descent every present component gets,
+    /// so a link raced into the name is refused rather than descended.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_engine_private_beneath`], and additionally whatever the
+    /// operating system refuses a component's creation with.
+    pub(crate) fn create_engine_private_beneath(root: &Path, relative: &Path) -> io::Result<Self> {
+        Self::engine_private_beneath(root, relative, true)
+    }
+
+    fn engine_private_beneath(root: &Path, relative: &Path, creating: bool) -> io::Result<Self> {
+        let names = ordinary_names(relative)?;
+        if creating {
+            // The claimed root is brought into existence the ordinary way,
+            // because it is the caller's own claim about where its storage
+            // goes and creating what a caller named is not this function's
+            // question. What *is* its question begins one component later.
+            std::fs::create_dir_all(root)?;
+        }
+        // The root is opened the ordinary way, for [`Self::open`]'s reason: it
+        // is the location the caller named. Every component *of the engine's
+        // own remainder* is what this function refuses to resolve that way.
+        let mut anchored = Self::open(root)?;
+        // Asked before anything is created, so that the whole-path answer is an
+        // answer about the tree as it stood, and asked at all only when there
+        // is a remainder to ask about: `openat2` on an empty relative path is
+        // not the question.
+        let witnessed = if creating || names.is_empty() {
+            None
+        } else {
+            beneath_without_symlinks(anchored.last(), relative)?
+        };
+        #[cfg(test)]
+        tamper_between_resolutions();
+        for name in &names {
+            // Deliberately `mkdirat` and not [`Directory::create_directory`].
+            // That routine proves it *authored* what it made — same filesystem,
+            // ours, and still empty when it descends — which is exactly right
+            // for a publication placing a node nothing else may have touched,
+            // and exactly wrong here. An engine-private cache directory is
+            // shared by every GIWRI process working on the project: a sibling
+            // that wins the `mkdirat` and starts writing a blob into the
+            // directory before this one descends has done nothing suspicious,
+            // and refusing over a non-empty directory would make the whole
+            // provider cache unusable under concurrency.
+            //
+            // What is still proved is the thing this function exists for: the
+            // descent below is `O_DIRECTORY | O_NOFOLLOW` through the held
+            // parent, so a symbolic link or a plain file raced into the name is
+            // refused rather than followed, whoever put it there.
+            let made = if creating {
+                match mkdirat(
+                    anchored.last().fd(),
+                    name.as_os_str(),
+                    Mode::from_bits_truncate(0o777),
+                ) {
+                    Ok(()) => true,
+                    Err(posix::errno::Errno::EEXIST) => false,
+                    Err(errno) => return Err(errno.into()),
+                }
+            } else {
+                false
+            };
+            anchored = anchored.descend(name)?;
+            if made {
+                // Applied to the descriptor rather than to the name, so neither
+                // the process umask nor anything swapped in afterwards decides
+                // which directory ends up carrying it.
+                let fresh = anchored.last();
+                fchmod(&fresh.held, Mode::from_bits_truncate(FRESH_DIRECTORY_MODE))?;
+            }
+        }
+        if let Some(witness) = witnessed
+            && anchored.last().identity()? != witness
+        {
+            return Err(io::Error::other(
+                "the engine-private path resolved to one directory component by component and \
+                 to another as a whole, so neither resolution is trusted",
+            ));
+        }
+        Ok(anchored)
     }
 
     /// Descends one component while retaining every parent descriptor.
@@ -1182,14 +1317,267 @@ impl AnchoredDirectory {
         unix_millis(status.st_mtime, status.st_mtime_nsec)
     }
 
-    pub(crate) fn rename_within(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+    /// The held leaf descriptor, after the chain above it has been re-verified.
+    ///
+    /// For handing to something that operates on one directory and one name —
+    /// the exchange-acquire protocol is the standing case, because its whole
+    /// point is that every step of it addresses the *same* held directory. The
+    /// verification is what makes handing it out safe: the caller receives a
+    /// descriptor whose ancestry was proved an instant ago, and the descriptor
+    /// itself cannot afterwards be redirected.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises.
+    pub(crate) fn proven(&self) -> io::Result<&Directory> {
         self.verify()?;
-        self.last().rename_within(from, to)
+        Ok(self.last())
+    }
+
+    /// An exclusive or shared advisory lock on `name` beneath this directory,
+    /// created there if it is not there yet.
+    ///
+    /// Opened through the held descriptor, so the lock file is the one inside
+    /// *this* directory and not whatever a pathname would resolve to now, and
+    /// with `O_NOFOLLOW`, so a link standing at the name is refused rather than
+    /// locked through.
+    ///
+    /// The lock is `flock`, which is advisory: it serializes the processes that
+    /// ask for it and nothing else. What that is worth, and what it is not, is
+    /// the caller's contract to state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of the open, and of the lock —
+    /// the latter carrying whichever `errno` the wait was interrupted with.
+    pub(crate) fn lock(&self, name: &OsStr, exclusive: bool) -> io::Result<Flock<File>> {
+        self.verify()?;
+        let fd = openat(
+            self.last().fd(),
+            name,
+            OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )?;
+        let argument = if exclusive {
+            FlockArg::LockExclusive
+        } else {
+            FlockArg::LockShared
+        };
+        taken(Flock::lock(File::from(fd), argument))
     }
 
     pub(crate) fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
         self.verify()?;
         self.last().remove_tree(name)
+    }
+}
+
+/// Where an engine-private directory is: a root somebody named, and the
+/// remainder the engine composed beneath it.
+///
+/// The split is the whole content of the type, and it exists because the two
+/// halves carry different authority. The root is a claim — an operator ran
+/// `giwri` against this project, or a conformance harness pointed the engine at
+/// this directory — and a claim is honoured, links and all, because a project
+/// reached through a symbolic link is still that project. The remainder is
+/// nobody's claim: it is `.giwri/runtime` and the names beneath it, spelled out
+/// of this crate's own constants, so the only thing that may stand at any
+/// component of it is the directory the engine put there.
+///
+/// Carrying the two together is what lets every consumer resolve the remainder
+/// through [`AnchoredDirectory::open_engine_private_beneath`] rather than
+/// re-splitting a joined pathname at its last component — which was the earlier
+/// shape, and which left every component but the last resolved the ordinary
+/// way.
+#[derive(Debug, Clone)]
+pub struct EnginePrivateLocation {
+    root: PathBuf,
+    relative: PathBuf,
+}
+
+impl EnginePrivateLocation {
+    /// The engine-composed `relative` beneath the trusted `root`.
+    #[must_use]
+    pub fn beneath(root: impl Into<PathBuf>, relative: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            relative: relative.into(),
+        }
+    }
+
+    /// A location the caller named outright, with no engine-composed remainder
+    /// at all.
+    ///
+    /// For a harness that points the engine at a directory of its own choosing:
+    /// there is nothing beneath the claim to protect, because the claim is the
+    /// whole of the path.
+    #[must_use]
+    pub fn named(path: impl Into<PathBuf>) -> Self {
+        Self {
+            root: path.into(),
+            relative: PathBuf::new(),
+        }
+    }
+
+    /// The same location with its claimed root resolved against the working
+    /// directory, where a relative spelling would otherwise survive into
+    /// somewhere it cannot mean anything.
+    ///
+    /// Only the root half moves. The engine-composed remainder is a sequence of
+    /// ordinary names by construction, and joining it on to make one absolute
+    /// pathname would collapse the split the anchoring depends on.
+    #[must_use]
+    pub fn rooted_absolutely(mut self) -> Self {
+        self.root = std::path::absolute(&self.root).unwrap_or(self.root);
+        self
+    }
+
+    /// The location one component up the engine-composed remainder, or this
+    /// location itself when the remainder has nothing left to drop.
+    ///
+    /// For a lock file that has to sit *beside* the directories it serializes
+    /// rather than inside one of them: the provider that writes into
+    /// `runtime/nix-held-roots` and the reclamation that empties it must both
+    /// name the same file, and a file inside a directory reclamation may empty
+    /// is not that file. A location a caller named outright has no remainder to
+    /// climb and is its own scope, which is the honest answer for a harness
+    /// pointing the engine at a directory of its own.
+    #[must_use]
+    pub fn enclosing(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            relative: self
+                .relative
+                .parent()
+                .map_or_else(PathBuf::new, Path::to_path_buf),
+        }
+    }
+
+    /// The two halves joined, for display and for composing a path to hand to
+    /// something that takes only a pathname.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        self.root.join(&self.relative)
+    }
+
+    /// The same location with `name` appended to the engine-composed
+    /// remainder — still beneath the same claimed root.
+    #[must_use]
+    pub fn join(&self, name: impl AsRef<Path>) -> Self {
+        Self {
+            root: self.root.clone(),
+            relative: self.relative.join(name),
+        }
+    }
+
+    /// The anchored directory this location names, refusing a symbolic link at
+    /// any component of the remainder.
+    ///
+    /// # Errors
+    ///
+    /// As [`AnchoredDirectory::open_engine_private_beneath`].
+    pub(crate) fn open(&self) -> io::Result<AnchoredDirectory> {
+        AnchoredDirectory::open_engine_private_beneath(&self.root, &self.relative)
+    }
+
+    /// The same, creating any component of the remainder that is not there yet.
+    ///
+    /// # Errors
+    ///
+    /// As [`AnchoredDirectory::create_engine_private_beneath`].
+    pub(crate) fn create(&self) -> io::Result<AnchoredDirectory> {
+        AnchoredDirectory::create_engine_private_beneath(&self.root, &self.relative)
+    }
+}
+
+/// The components of an engine-composed remainder, refused unless every one of
+/// them is an ordinary name.
+///
+/// `..`, a root, and a prefix are the three ways a path can mean somewhere
+/// other than beneath what it is resolved against, and none of them appears in
+/// a remainder this crate builds out of its own storage constants. So one that
+/// does is not a path to resolve carefully; it is a caller fault, and saying so
+/// is more useful than resolving it. `.` is dropped rather than refused,
+/// because `Path` produces it for spellings that mean exactly what they say.
+fn ordinary_names(relative: &Path) -> io::Result<Vec<OsString>> {
+    let mut names = Vec::new();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(name) => names.push(name.to_os_string()),
+            std::path::Component::CurDir => {}
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "an engine-private path is a sequence of ordinary names",
+                ));
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The `(device, inode)` of the directory `relative` names beneath `root`, when
+/// this kernel can answer the whole question at once.
+///
+/// `RESOLVE_BENEATH` refuses a resolution that leaves the tree beneath `root`,
+/// and `RESOLVE_NO_SYMLINKS` refuses one that passes through a symbolic link at
+/// *any* component rather than only at the last. Together they are the whole of
+/// what an engine-private path is allowed to be, asked in one operation with no
+/// intermediate state for a concurrent writer to act on.
+///
+/// `openat2` arrived in Linux 5.6. A kernel without it answers `ENOSYS`, and
+/// that is an answer about the *operation* rather than about the path, so it
+/// becomes `None` — no witness — and the caller's component walk stands alone.
+/// Probing by attempting the call is the same shape the exchange protocol uses
+/// for `RENAME_EXCHANGE`, and for the same reason: what a kernel implements is
+/// not answerable from a version number.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal of the resolution itself — including
+/// the `ELOOP` and `EXDEV` that are the two flags doing their work — and
+/// whatever the `fstat` of the opened directory refuses.
+fn beneath_without_symlinks(root: &Directory, relative: &Path) -> io::Result<Option<(u64, u64)>> {
+    use posix::fcntl::{OpenHow, ResolveFlag, openat2};
+
+    let how = OpenHow::new()
+        .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
+        .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
+    let resolved = openat2(root.fd(), relative, how);
+    // Substituted *after* the call rather than instead of it, so that the
+    // answer a kernel without the syscall gives is read by the same arm that
+    // reads a real one's.
+    #[cfg(test)]
+    let resolved = if WITHOUT_OPENAT2.with(std::cell::Cell::get) {
+        Err(posix::errno::Errno::ENOSYS)
+    } else {
+        resolved
+    };
+    match resolved {
+        Ok(fd) => {
+            let status = fstat(fd.as_fd())?;
+            Ok(Some((status.st_dev, status.st_ino)))
+        }
+        Err(posix::errno::Errno::ENOSYS) => Ok(None),
+        Err(errno) => Err(errno.into()),
+    }
+}
+
+/// One advisory lock attempt, as this crate's own answer.
+///
+/// The platform wrapper hands back the file it was given alongside the refusal,
+/// so that a caller can retry with it. Nothing here retries — a lock this
+/// engine waits for is one it needs — so the file is dropped and the refusal is
+/// all that survives.
+///
+/// A named function, and separate from the syscall, because the refusal is one
+/// no test can provoke *through* the syscall: `flock` waiting on a lock is
+/// refused only by a signal arriving mid-wait. Separated, the conversion is a
+/// total function over both answers and is measured as one.
+fn taken(attempt: Result<Flock<File>, (File, posix::errno::Errno)>) -> io::Result<Flock<File>> {
+    match attempt {
+        Ok(held) => Ok(held),
+        Err((_, errno)) => Err(errno.into()),
     }
 }
 
@@ -1202,10 +1590,12 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 #[cfg(test)]
 mod tests {
     use crate::anchored_walk::{
-        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, Created, Directory, Exchanged, NodeIdentity,
-        NodeState, ReservedNamePolicy,
+        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, BETWEEN_RESOLUTIONS, Created, Directory,
+        Exchanged, NodeIdentity, NodeState, ReservedNamePolicy, WITHOUT_OPENAT2,
+        beneath_without_symlinks, taken,
     };
     use posix::errno::Errno;
+    use posix::fcntl::{Flock, FlockArg};
     use posix::sys::stat::{Mode, mkdirat, umask};
     use std::ffi::OsStr;
     use std::ffi::OsString;
@@ -2095,40 +2485,275 @@ mod tests {
         assert!(!held.exists());
     }
 
+    /// Both answers the platform wrapper can give, as this crate's own.
+    ///
+    /// The refusal arrives with the file that was to be locked, which is
+    /// dropped: nothing here retries, so the refusal is the whole answer.
+    #[test]
+    fn an_advisory_lock_answers_with_the_hold_or_with_the_refusal() {
+        let workspace = TempDir::new().expect("a workspace");
+        let path = workspace.path().join("lock");
+        fs::write(&path, b"").expect("a writable workspace");
+        let file = || fs::File::open(&path).expect("the lock file opens");
+
+        let held = taken(Flock::lock(file(), FlockArg::LockShared)).expect("a free lock is taken");
+        drop(held);
+
+        let refused = taken(Err((file(), Errno::EINTR))).expect_err("a refusal is carried");
+        assert_eq!(refused.raw_os_error(), Some(Errno::EINTR as i32));
+    }
+
+    /// Whether a refusal is one of the two ways a link at an engine-private
+    /// component is worded.
+    ///
+    /// `openat2` refuses `RESOLVE_NO_SYMLINKS` with `ELOOP`, which is
+    /// `FilesystemLoop`, and it is asked first — so that is the answer on any
+    /// kernel that has it. Where it does not, the component descent's own
+    /// no-follow reading arrives instead: a link is not a directory, so
+    /// `NotADirectory`. The test asserts the refusal rather than which of the
+    /// two kernels this is. `ELOOP` is read as a number because the standard
+    /// library's own name for it is not stable.
+    fn refused_the_link(refused: &io::Error) -> bool {
+        refused.raw_os_error() == Some(Errno::ELOOP as i32)
+            || refused.kind() == io::ErrorKind::NotADirectory
+    }
+
     /// The engine-private anchor refuses a symbolic link standing where the
     /// engine's own directory should be, rather than anchoring the operation
     /// inside whatever the link chose.
     #[test]
-    fn an_engine_private_anchor_refuses_a_symlinked_root() {
+    fn an_engine_private_anchor_refuses_a_symlinked_final_component() {
         let workspace = TempDir::new().expect("a workspace");
         let victim = workspace.path().join("victim");
         fs::create_dir(&victim).expect("the victim directory");
-        let engine_private = workspace.path().join("runtime");
-        std::os::unix::fs::symlink(&victim, &engine_private).expect("a writable workspace");
+        std::os::unix::fs::symlink(&victim, workspace.path().join("runtime"))
+            .expect("a writable workspace");
 
-        let refused = AnchoredDirectory::open_engine_private(&engine_private)
-            .expect_err("a link is not the engine's own directory");
-        assert_eq!(refused.kind(), io::ErrorKind::NotADirectory);
-        assert!(refused.to_string().contains("not a directory"));
+        let refused =
+            AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("runtime"))
+                .expect_err("a link is not the engine's own directory");
+        assert!(
+            refused_the_link(&refused),
+            "a link is refused however this kernel words it: {refused}"
+        );
 
         let real = workspace.path().join("real");
         fs::create_dir(&real).expect("the engine's own directory");
         fs::write(real.join("inside"), b"i").expect("a writable directory");
         let anchored =
-            AnchoredDirectory::open_engine_private(&real).expect("a real directory anchors");
+            AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("real"))
+                .expect("a real directory anchors");
         assert_eq!(
             anchored.entry_names().expect("the anchor lists"),
             vec![OsString::from("inside")]
         );
     }
 
-    /// An engine-private root is always a named entry of a parent directory,
-    /// so a path with no final component to descend is refused as malformed
-    /// rather than falling back to an ordinary resolution.
+    /// The case the final-component test cannot reach: a link standing at an
+    /// *intermediate* component redirects everything below it, and the earlier
+    /// shape — parent opened by pathname, last component descended — followed
+    /// it without a word.
     #[test]
-    fn an_engine_private_anchor_refuses_a_path_with_no_final_component() {
-        let refused = AnchoredDirectory::open_engine_private(Path::new("/"))
-            .expect_err("the filesystem root names no entry of a parent");
-        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+    fn an_engine_private_anchor_refuses_a_symlinked_intermediate_component() {
+        let workspace = TempDir::new().expect("a workspace");
+        let victim = workspace.path().join("victim");
+        fs::create_dir_all(victim.join("runtime")).expect("the victim tree");
+        fs::write(victim.join("runtime/precious"), b"p").expect("a writable victim");
+        std::os::unix::fs::symlink(&victim, workspace.path().join(".giwri"))
+            .expect("a writable workspace");
+
+        let refused = AnchoredDirectory::open_engine_private_beneath(
+            workspace.path(),
+            Path::new(".giwri/runtime"),
+        )
+        .expect_err("a link at an intermediate component is not the engine's own directory");
+        assert!(
+            refused_the_link(&refused),
+            "a link is refused however this kernel words it: {refused}"
+        );
+        assert!(
+            victim.join("runtime/precious").exists(),
+            "nothing beneath the link's target was reached"
+        );
+    }
+
+    /// Every component of the remainder is descended, and the whole of it is
+    /// the anchor.
+    #[test]
+    fn an_engine_private_anchor_descends_the_whole_remainder() {
+        let workspace = TempDir::new().expect("a workspace");
+        fs::create_dir_all(workspace.path().join(".giwri/runtime/roots")).expect("the engine tree");
+        fs::write(workspace.path().join(".giwri/runtime/roots/one"), b"1").expect("writable");
+
+        let anchored = AnchoredDirectory::open_engine_private_beneath(
+            workspace.path(),
+            Path::new(".giwri/runtime/roots"),
+        )
+        .expect("the whole remainder descends");
+        assert_eq!(
+            anchored.entry_names().expect("the anchor lists"),
+            vec![OsString::from("one")]
+        );
+    }
+
+    /// Creation brings every missing component into existence through the
+    /// descriptor of the one above it, and is idempotent.
+    #[test]
+    fn an_engine_private_anchor_creates_the_remainder_it_is_asked_for() {
+        let workspace = TempDir::new().expect("a workspace");
+        let relative = Path::new(".giwri/runtime/nix-held-roots");
+        let created = AnchoredDirectory::create_engine_private_beneath(workspace.path(), relative)
+            .expect("the remainder is created");
+        assert!(created.entry_names().expect("the anchor lists").is_empty());
+        assert!(workspace.path().join(relative).is_dir());
+
+        AnchoredDirectory::create_engine_private_beneath(workspace.path(), relative)
+            .expect("a second creation finds what the first made");
+    }
+
+    /// A link raced into a component the creation is about to descend is
+    /// refused rather than followed, which is what makes the creation path as
+    /// safe as the opening one.
+    #[test]
+    fn an_engine_private_creation_refuses_a_link_at_a_component() {
+        let workspace = TempDir::new().expect("a workspace");
+        let victim = workspace.path().join("victim");
+        fs::create_dir(&victim).expect("the victim directory");
+        std::os::unix::fs::symlink(&victim, workspace.path().join(".giwri"))
+            .expect("a writable workspace");
+
+        let refused = AnchoredDirectory::create_engine_private_beneath(
+            workspace.path(),
+            Path::new(".giwri/runtime"),
+        )
+        .expect_err("a link is not a component the engine created");
+        assert!(
+            refused_the_link(&refused) || refused.kind() == io::ErrorKind::AlreadyExists,
+            "a link is refused however this kernel words it: {refused}"
+        );
+        assert!(
+            !victim.join("runtime").exists(),
+            "nothing was created inside the link's target"
+        );
+    }
+
+    /// An engine-composed remainder is a sequence of ordinary names. A
+    /// spelling that could mean somewhere else is a caller fault and is said to
+    /// be one, rather than resolved carefully.
+    #[test]
+    fn an_engine_private_anchor_refuses_a_remainder_that_is_not_ordinary_names() {
+        let workspace = TempDir::new().expect("a workspace");
+        for spelling in ["../elsewhere", "/absolute", ".giwri/../../escape"] {
+            let refused = AnchoredDirectory::open_engine_private_beneath(
+                workspace.path(),
+                Path::new(spelling),
+            )
+            .expect_err("an engine-composed remainder never spells this");
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+            assert!(refused.to_string().contains("ordinary names"));
+        }
+        // `.` is dropped rather than refused: it is what `Path` produces for a
+        // spelling that means exactly what it says.
+        AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("./"))
+            .expect("a remainder that names the root itself is the root itself");
+    }
+
+    /// The component walk and `openat2`'s whole-path resolution answer the same
+    /// question, and the anchor requires them to agree.
+    #[test]
+    fn the_engine_private_anchor_agrees_with_the_whole_path_resolver() {
+        let workspace = TempDir::new().expect("a workspace");
+        fs::create_dir_all(workspace.path().join("a/b")).expect("the engine tree");
+        let victim = workspace.path().join("victim");
+        fs::create_dir(&victim).expect("the victim");
+        std::os::unix::fs::symlink(&victim, workspace.path().join("a/linked"))
+            .expect("a writable workspace");
+
+        let anchor = Directory::open(workspace.path()).expect("the workspace opens");
+        for (spelling, admitted) in [("a/b", true), ("a/linked", false)] {
+            let witnessed = beneath_without_symlinks(&anchor, Path::new(spelling))
+                .is_ok_and(|seen| seen.is_some());
+            let walked = AnchoredDirectory::open_engine_private_beneath(
+                workspace.path(),
+                Path::new(spelling),
+            )
+            .is_ok();
+            assert_eq!(walked, admitted, "{spelling}: the component walk disagrees");
+            assert_eq!(
+                witnessed, admitted,
+                "{spelling}: the component walk and openat2 disagree"
+            );
+        }
+    }
+
+    /// A kernel with no whole-path resolver leaves the component descent
+    /// standing alone, which admits and refuses exactly what it admits and
+    /// refuses beside a witness.
+    ///
+    /// The absence is substituted at the point that reads the answer rather
+    /// than by finding a kernel without the syscall, which is what
+    /// [`WITHOUT_OPENAT2`] is for.
+    #[test]
+    fn a_kernel_without_the_whole_path_resolver_still_refuses_every_link() {
+        let workspace = TempDir::new().expect("a workspace");
+        fs::create_dir_all(workspace.path().join("a/b")).expect("the engine tree");
+        let victim = workspace.path().join("victim");
+        fs::create_dir(&victim).expect("the victim");
+        std::os::unix::fs::symlink(&victim, workspace.path().join("a/linked"))
+            .expect("a writable workspace");
+
+        WITHOUT_OPENAT2.with(|absent| absent.set(true));
+        let anchor = Directory::open(workspace.path()).expect("the workspace opens");
+        assert_eq!(
+            beneath_without_symlinks(&anchor, Path::new("a/b")).expect("absence is an answer"),
+            None,
+            "a kernel with no resolver witnesses nothing"
+        );
+        for (spelling, admitted) in [("a/b", true), ("a/linked", false)] {
+            assert_eq!(
+                AnchoredDirectory::open_engine_private_beneath(
+                    workspace.path(),
+                    Path::new(spelling)
+                )
+                .is_ok(),
+                admitted,
+                "{spelling}: the descent alone is not weaker in what it admits"
+            );
+        }
+        WITHOUT_OPENAT2.with(|absent| absent.set(false));
+    }
+
+    /// The two resolutions must describe one directory. A component replaced
+    /// between them means they saw different trees, and neither is trusted.
+    ///
+    /// Only a test can make them disagree — that is the whole point of asking
+    /// twice — so the window between them is a seam, the way the fresh
+    /// directory proof's window is.
+    #[test]
+    fn resolutions_that_disagree_are_refused_rather_than_chosen_between() {
+        let workspace = TempDir::new().expect("a workspace");
+        fs::create_dir(workspace.path().join("runtime")).expect("the engine directory");
+        let replacement = workspace.path().join("replacement");
+        fs::create_dir(&replacement).expect("another directory entirely");
+
+        let at = workspace.path().join("runtime");
+        let swap = move || {
+            if at.exists() {
+                fs::remove_dir(&at).expect("the engine directory goes");
+                fs::rename(&replacement, &at).expect("and another stands where it was");
+            }
+        };
+        BETWEEN_RESOLUTIONS.with(|slot| *slot.borrow_mut() = Some(Box::new(swap)));
+        let refused =
+            AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("runtime"))
+                .expect_err("two answers about two directories are not an answer");
+        BETWEEN_RESOLUTIONS.with(|slot| *slot.borrow_mut() = None);
+
+        assert!(
+            refused
+                .to_string()
+                .contains("neither resolution is trusted"),
+            "{refused}"
+        );
     }
 }

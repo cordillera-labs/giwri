@@ -122,6 +122,7 @@ pub(crate) struct ScriptedNix {
     /// roots are the engine's, and a fixture that put one inside the other
     /// would model a boundary GIWRI does not have.
     roots: tempfile::TempDir,
+    configuration: tempfile::TempDir,
     script: Mutex<Script>,
 }
 
@@ -153,6 +154,10 @@ impl ScriptedNix {
                 .prefix("giwri-nix-roots")
                 .tempdir()
                 .expect("temporary engine-held roots"),
+            configuration: tempfile::Builder::new()
+                .prefix("giwri-nix-conf")
+                .tempdir()
+                .expect("a temporary configuration directory"),
             script: Mutex::new(Script {
                 states_closure: true,
                 states_system: true,
@@ -177,6 +182,31 @@ impl ScriptedNix {
     /// root a reclamation sweep later reads there is a real symlink.
     pub(crate) fn roots(&self) -> &Path {
         self.roots.path()
+    }
+
+    /// Where this fixture's installation states the configuration a build
+    /// daemon would obey.
+    ///
+    /// A directory of this fixture's own rather than the host's `/etc/nix`, so
+    /// that what the isolation attestation reads is what a specimen wrote and
+    /// never what the machine running the suite happens to carry. Empty by
+    /// default, which is the ordinary installation stating nothing and letting
+    /// the setting's own default stand.
+    pub(crate) fn configuration(&self) -> &Path {
+        self.configuration.path()
+    }
+
+    /// The same directory, with `text` written into it as the file `named`.
+    ///
+    /// `named` is relative, so a specimen can write the base file or a drop-in
+    /// beneath `nix.conf.d` with the same call.
+    pub(crate) fn stating(&self, named: &str, text: &str) -> &Self {
+        let file = self.configuration().join(named);
+        if let Some(directory) = file.parent() {
+            std::fs::create_dir_all(directory).expect("a writable configuration directory");
+        }
+        std::fs::write(file, text).expect("a writable configuration directory");
+        self
     }
 
     /// The next realization yields an executable environment named `name`

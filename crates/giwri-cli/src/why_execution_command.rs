@@ -1854,7 +1854,7 @@ mod tests {
     };
     use giwri_exec::{
         ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, EnvelopeSummary, ReuseOutcome,
-        ViewSpec, record_waking,
+        ViewSpec, WakingAdmissions, record_waking,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use giwri_store::RecordTransaction;
@@ -2072,7 +2072,13 @@ mod tests {
             ExecutorInstanceId::generate(),
             ObservationTimestamp::new(0, ClockQuality::Unknown),
         );
-        record_waking(content.as_ref(), &registry, &waking).expect("the Waking becomes durable");
+        record_waking(
+            content.as_ref(),
+            &registry,
+            &WakingAdmissions::new(),
+            &waking,
+        )
+        .expect("the Waking becomes durable");
         attempt
     }
 
@@ -2120,7 +2126,13 @@ mod tests {
             ExecutorInstanceId::generate(),
             ObservationTimestamp::new(0, ClockQuality::Unknown),
         );
-        record_waking(content.as_ref(), &registry, &waking).expect("the Waking becomes durable");
+        record_waking(
+            content.as_ref(),
+            &registry,
+            &WakingAdmissions::new(),
+            &waking,
+        )
+        .expect("the Waking becomes durable");
         attempt
     }
 

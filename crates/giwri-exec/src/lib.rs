@@ -208,6 +208,7 @@ mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
 mod materialization_cache;
+mod name_acquisition;
 mod process_environment;
 mod projection;
 mod publish;
@@ -312,7 +313,7 @@ pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
 // the descriptor walk — the held anchor, its inspection result, and the two
 // creation outcomes — is mechanism no signature exposes, so it stays inside
 // the crate where it can be reshaped without breaking anybody.
-pub use anchored_walk::{NodeState, ReservedNamePolicy};
+pub use anchored_walk::{EnginePrivateLocation, NodeState, ReservedNamePolicy};
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
@@ -332,8 +333,8 @@ pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
     EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
     HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot, TerminalGroupError,
-    Waking, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
-    record_terminal, record_waking,
+    Waking, WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
+    harvest_evidence, record_terminal, record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,

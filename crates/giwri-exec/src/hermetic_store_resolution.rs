@@ -148,6 +148,7 @@
 //! contributing a `PATH` into a userspace nothing has projected yet would be a
 //! statement this slice cannot make truthfully.
 
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::hermetic_resolution::Unrealized;
 use crate::hermetic_store_tooling::{LocatedNix, NixInvocation, NixStatus, NixTool, NixTooling};
 use std::path::{Component, Path, PathBuf};
@@ -214,6 +215,34 @@ pub(crate) const UNROOTED: &str = "nix_realization_unrooted";
 /// can be measured on a host that has no Nix at all.
 pub(crate) const NIX_STORE_DIRECTORY: &str = "/nix/store";
 
+/// Where an ordinary installation keeps the configuration a daemon obeys.
+///
+/// The client's own command line cannot reach a daemon's build boundary, so
+/// this is the file [`attest_build_isolation`] reads. Stated as a constant and
+/// injectable, so the attestation is measured on a scripted directory rather
+/// than on whatever the machine running the tests happens to carry.
+pub(crate) const NIX_CONFIGURATION_DIRECTORY: &str = "/etc/nix";
+
+/// The configuration file that installation reads first.
+const NIX_CONFIGURATION_FILE: &str = "nix.conf";
+
+/// The drop-in directory read after it, whose members end in this.
+const NIX_CONFIGURATION_DROP_INS: &str = "nix.conf.d";
+
+/// The extension a drop-in must carry to be read.
+const DROP_IN_EXTENSION: &str = "conf";
+
+/// The two settings values that mean the build boundary is off, or partly off.
+///
+/// `relaxed` is not "on with a caveat": it lets a fixed-output derivation and
+/// anything declaring `__noChroot` build with no boundary at all, which is
+/// exactly the authority this engine's records claim was not granted.
+const ISOLATION_REFUSED: [&str; 2] = ["false", "relaxed"];
+
+/// The realization was refused because the installation's own configuration
+/// states the build boundary off, and the client cannot turn it back on.
+pub(crate) const ISOLATION_DISABLED: &str = "nix_build_isolation_disabled";
+
 /// The subdirectory that makes a realized output an executable *environment*
 /// rather than an arbitrary package.
 ///
@@ -252,10 +281,34 @@ pub(crate) struct RealizedEnvironment {
 pub(crate) fn realize(
     tooling: &dyn NixTooling,
     store: &Path,
-    roots: &Path,
+    roots: &EnginePrivateLocation,
+    configuration: &Path,
     held_as: &str,
     installable: &str,
 ) -> Result<RealizedEnvironment, Unrealized> {
+    // Before anything is located, asked, or built: a realization this engine
+    // would go on to record as isolated, on an installation whose own
+    // configuration says builds are not, is a record that is not true.
+    attest_build_isolation(configuration)?;
+
+    // Held for the whole realization, shared with every other provider write
+    // and exclusive of reclamation: the link this build is about to write is
+    // exactly what an eligible-looking entry being moved aside would take with
+    // it. See `crate::runtime_cache_reclamation::RECLAMATION_LOCK`.
+    let _against_reclamation = crate::runtime_cache_reclamation::hold_for_provider_write(
+        &roots.enclosing(),
+    )
+    .map_err(|error| {
+        Unrealized::new(
+            UNROOTED,
+            format!(
+                "{} is not a place this engine can hold a garbage-collection root while a \
+                 concurrent reclamation is excluded from it: {error}",
+                roots.path().display()
+            ),
+        )
+    })?;
+
     // The engine-held root comes first: nothing is built until there is
     // somewhere for what it builds to be rooted.
     let root = held(roots, held_as)?;
@@ -288,6 +341,134 @@ pub(crate) fn realize(
     })
 }
 
+/// Refuses when the installation's own configuration states the build boundary
+/// off or relaxed.
+///
+/// # Why the client's own option is not enough
+///
+/// [`BUILD_ISOLATION_SETTING`] is passed on every realization's command line,
+/// which is the last layer of the provider's own configuration ordering and
+/// therefore outranks every file. On a single-user installation that settles
+/// it. On a multi-user one it does not: the build happens in a daemon that
+/// applies *its* configuration, and a client not trusted with the setting is
+/// warned and ignored. A successful result would then be recorded as an
+/// isolated realization that was not one.
+///
+/// The engine cannot tell the two apart. Neither the search layer that located
+/// the tooling nor any command this module is characterized to run reports
+/// whether the store it is talking to is a daemon: `store` defaults to `auto`,
+/// which is a *rule* for choosing at connect time and not the choice. So every
+/// installation is attested as though it were the daemon case, which is the
+/// fail-closed reading and the one the owner settled on. The cost is a refusal
+/// on a single-user installation whose file says `sandbox = false` even though
+/// the command line would have overruled it — and that refusal names the file
+/// and the setting, so the remedy is one line away.
+///
+/// # Which files, and which value wins
+///
+/// Nix's manual for the version this module was measured against (2.35,
+/// `command-ref/conf-file`) lists the files it reads: the system-wide
+/// `nix.conf` in the configuration directory, then `NIX_USER_CONF_FILES`, then
+/// `NIX_CONFIG` — and states the precedence as "Settings are applied on top of
+/// one another, so later settings overwrite earlier entries." The user-level
+/// layers are deliberately not read here: this attestation is about what the
+/// *daemon* obeys, and a daemon obeys the system-wide layer.
+///
+/// That manual documents no `nix.conf.d`, and the drop-in directory is read
+/// anyway. Distributions and vendored installers ship one, an operator who has
+/// written a drop-in has stated something, and reading a file that is not there
+/// costs nothing. What upstream does not document is the *order*, so GIWRI
+/// states its own and says that it is its own: the base file first, then the
+/// drop-ins in lexicographic order, last stated value winning — which is what
+/// every other drop-in convention on the platform means by a `.d` directory,
+/// and which is the fail-closed direction for the case that actually occurs, a
+/// drop-in added to turn something off.
+///
+/// # Errors
+///
+/// Returns [`ISOLATION_DISABLED`] naming the file and the setting when the
+/// configuration states the boundary off or relaxed. A configuration that
+/// states nothing is not a refusal: the setting's documented default is `true`
+/// on Linux, and an absent statement is the default standing.
+fn attest_build_isolation(configuration: &Path) -> Result<(), Unrealized> {
+    let mut stated: Option<(PathBuf, String)> = None;
+    for file in configuration_files(configuration) {
+        // A file that cannot be read states nothing. It is not evidence of
+        // disablement, and refusing over an unreadable `/etc/nix` on a host
+        // with no Nix at all would refuse every realization for a file that
+        // was never going to matter.
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        if let Some(value) = last_stated(&text, BUILD_ISOLATION_SETTING) {
+            stated = Some((file, value));
+        }
+    }
+    let Some((file, value)) = stated else {
+        return Ok(());
+    };
+    if !ISOLATION_REFUSED.contains(&value.as_str()) {
+        return Ok(());
+    }
+    Err(Unrealized::new(
+        ISOLATION_DISABLED,
+        format!(
+            "{} states {BUILD_ISOLATION_SETTING} = {value}, and a client cannot turn a build \
+             boundary back on that the installation's own configuration turned off, so this \
+             engine will not record a realization as isolated that may not have been; set \
+             {BUILD_ISOLATION_SETTING} = true there, or remove the setting",
+            file.display()
+        ),
+    ))
+}
+
+/// The system-wide configuration files, in the order they are applied.
+///
+/// The base file first, then the drop-ins in lexicographic order — see
+/// [`attest_build_isolation`] for whose ordering that is. A drop-in directory
+/// that cannot be listed contributes nothing, which is the same answer as one
+/// that is empty.
+fn configuration_files(configuration: &Path) -> Vec<PathBuf> {
+    let mut files = vec![configuration.join(NIX_CONFIGURATION_FILE)];
+    let Ok(entries) = std::fs::read_dir(configuration.join(NIX_CONFIGURATION_DROP_INS)) else {
+        return files;
+    };
+    let mut drop_ins: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|last| last == DROP_IN_EXTENSION)
+        })
+        .collect();
+    drop_ins.sort();
+    files.extend(drop_ins);
+    files
+}
+
+/// The last value `setting` is given in one configuration file's text, when it
+/// is given one.
+///
+/// The grammar read here is the small part of the file format this question
+/// needs: a `#` begins a comment, a statement is `name = value`, and a later
+/// statement of one name replaces an earlier one. Nothing else is interpreted —
+/// no `include`, no `extra-` accumulation — because nothing else can turn a
+/// boolean off, and a parser that guessed at more of somebody else's format
+/// would be claiming to understand a file it only needs one line of.
+fn last_stated(text: &str, setting: &str) -> Option<String> {
+    let mut stated = None;
+    for line in text.lines() {
+        let statement = line.split('#').next().unwrap_or(line);
+        let Some((name, value)) = statement.split_once('=') else {
+            continue;
+        };
+        if name.trim() == setting {
+            stated = Some(value.trim().to_owned());
+        }
+    }
+    stated
+}
+
 /// Where this realization's engine-held root goes, established before Nix is
 /// asked to build into it.
 ///
@@ -295,17 +476,24 @@ pub(crate) fn realize(
 /// that authorized it — so a second authoritative realization gets its own
 /// root rather than displacing an earlier one whose result still stands, and
 /// a replay of the same one writes the same link again.
-fn held(roots: &Path, held_as: &str) -> Result<PathBuf, Unrealized> {
-    std::fs::create_dir_all(roots).map_err(|error| {
+/// The creation is anchored rather than done with `create_dir_all` over the
+/// joined pathname. `create_dir_all` resolves every component the ordinary way,
+/// so a symbolic link standing at `.giwri` — or at any component of the
+/// engine-composed remainder below it — redirected the whole of this adapter's
+/// held-root storage, and the `--out-link` that follows then wrote a
+/// garbage-collection root into a directory somebody else chose. See
+/// [`EnginePrivateLocation`].
+fn held(roots: &EnginePrivateLocation, held_as: &str) -> Result<PathBuf, Unrealized> {
+    roots.create().map_err(|error| {
         Unrealized::new(
             UNROOTED,
             format!(
                 "{} is not a place this engine can hold a garbage-collection root: {error}",
-                roots.display()
+                roots.path().display()
             ),
         )
     })?;
-    Ok(roots.join(held_as))
+    Ok(roots.path().join(held_as))
 }
 
 /// The realization invocation: every option GIWRI's own, the authored
@@ -364,6 +552,17 @@ fn build(root: &Path, installable: &str) -> NixInvocation {
 /// whose kernel cannot isolate a build at all, a realization that would have
 /// quietly proceeded unisolated now fails — which is the intended direction:
 /// the boundary this engine records is either real or it is refused.
+///
+/// The daemon case is therefore not left as a caveat in prose. Because the
+/// option cannot reach a daemon, and because nothing this module is
+/// characterized to ask can tell a daemon-backed store from a direct one, every
+/// realization is *attested* against the installation's own system-wide
+/// configuration before anything is located or built:
+/// [`attest_build_isolation`] refuses when that configuration states this
+/// setting off or relaxed, naming the file and the setting. So a realization
+/// this engine records as isolated rested either on the forced option, or on a
+/// daemon whose own configuration was read and found not to have turned the
+/// boundary off — and the provenance says so.
 const BUILD_ISOLATION_SETTING: &str = "sandbox";
 
 /// Nix's own runtime-closure query.
@@ -647,8 +846,15 @@ mod tests {
         std::fs::create_dir_all(output.join("bin")).expect("a realized environment");
         nix.realizing_exactly(&format!("{}\n", output.display()));
 
-        let realized = realize(&nix, nix.store(), nix.roots(), HELD_AS, "./runtime#solo")
-            .expect("it realizes");
+        let realized = realize(
+            &nix,
+            nix.store(),
+            &EnginePrivateLocation::named(nix.roots()),
+            nix.configuration(),
+            HELD_AS,
+            "./runtime#solo",
+        )
+        .expect("it realizes");
         assert_eq!(realized.output, output);
         assert_eq!(realized.closure, vec![output]);
         assert_eq!(
@@ -671,7 +877,8 @@ mod tests {
         let refusal = realize(
             &nix,
             nix.store(),
-            &occupied.join("beneath"),
+            &EnginePrivateLocation::named(occupied.join("beneath")),
+            nix.configuration(),
             HELD_AS,
             "./runtime#anything",
         )
@@ -686,6 +893,206 @@ mod tests {
         assert_eq!(nix.invoked(), 0, "nothing was asked of Nix");
     }
 
+    /// An installation whose own configuration turns the build boundary off is
+    /// refused, before anything is located or built.
+    ///
+    /// The forced command-line option settles the setting wherever the client
+    /// is the builder and cannot settle it at all where a daemon is, and the
+    /// engine cannot tell which it is talking to — so it attests either way.
+    #[test]
+    fn a_configuration_that_disables_the_build_boundary_refuses_the_realization() {
+        for stated in ["false", "relaxed"] {
+            let nix = ScriptedNix::start();
+            nix.stating(
+                "nix.conf",
+                &format!("{BUILD_ISOLATION_SETTING} = {stated}\n"),
+            );
+
+            let refusal = realize(
+                &nix,
+                nix.store(),
+                &EnginePrivateLocation::named(nix.roots()),
+                nix.configuration(),
+                HELD_AS,
+                "./runtime#anything",
+            )
+            .expect_err("a boundary this engine cannot turn back on is not one it records");
+            assert_eq!(refusal.code(), ISOLATION_DISABLED);
+            let detail = refusal.detail();
+            assert!(
+                detail.contains(NIX_CONFIGURATION_FILE),
+                "a refusal names the file an operator has to change: {detail}"
+            );
+            assert!(
+                detail.contains(BUILD_ISOLATION_SETTING) && detail.contains(stated),
+                "and the setting it has to change there: {detail}"
+            );
+            assert_eq!(nix.located(), 0, "no installation was even located");
+            assert_eq!(nix.invoked(), 0, "nothing was asked of Nix");
+        }
+    }
+
+    /// A configuration that states the boundary on, states nothing about it,
+    /// or only mentions it in prose the format does not read as a statement,
+    /// proceeds.
+    #[test]
+    fn a_configuration_that_does_not_disable_the_boundary_proceeds() {
+        let stating = |text: Option<&str>| {
+            let nix = ScriptedNix::start();
+            if let Some(text) = text {
+                nix.stating(NIX_CONFIGURATION_FILE, text);
+            }
+            let output = nix.realizing("aaa-env", 0);
+            let realized = realize(
+                &nix,
+                nix.store(),
+                &EnginePrivateLocation::named(nix.roots()),
+                nix.configuration(),
+                HELD_AS,
+                "./runtime#solo",
+            )
+            .expect("an attested installation realizes");
+            assert_eq!(realized.output, output);
+        };
+
+        // The default standing, which on Linux is the boundary on.
+        stating(None);
+        stating(Some(&format!("{BUILD_ISOLATION_SETTING} = true\n")));
+        // A commented-out disablement is not a disablement, and neither is a
+        // different setting whose *value* happens to be the word.
+        stating(Some(&format!(
+            "# {BUILD_ISOLATION_SETTING} = false\nbuilders = false\n"
+        )));
+        // The last statement in a file wins, which is the format's own rule.
+        stating(Some(&format!(
+            "{BUILD_ISOLATION_SETTING} = false\n{BUILD_ISOLATION_SETTING} = true\n"
+        )));
+    }
+
+    /// Drop-ins are read after the base file and among themselves in
+    /// lexicographic order, last stated winning — GIWRI's own stated ordering,
+    /// because upstream documents no `nix.conf.d` at all.
+    #[test]
+    fn a_drop_in_overrides_the_base_file_and_a_later_drop_in_overrides_an_earlier() {
+        let refused = |files: &[(&str, &str)]| {
+            let nix = ScriptedNix::start();
+            for (named, text) in files {
+                nix.stating(named, text);
+            }
+            nix.realizing("aaa-env", 0);
+            realize(
+                &nix,
+                nix.store(),
+                &EnginePrivateLocation::named(nix.roots()),
+                nix.configuration(),
+                HELD_AS,
+                "./runtime#solo",
+            )
+            .err()
+            .map(|refusal| refusal.code().to_owned())
+        };
+        let on = format!("{BUILD_ISOLATION_SETTING} = true\n");
+        let off = format!("{BUILD_ISOLATION_SETTING} = false\n");
+
+        assert_eq!(
+            refused(&[
+                (NIX_CONFIGURATION_FILE, on.as_str()),
+                ("nix.conf.d/10-off.conf", off.as_str()),
+            ])
+            .as_deref(),
+            Some(ISOLATION_DISABLED),
+            "a drop-in is applied after the base file"
+        );
+        assert_eq!(
+            refused(&[
+                (NIX_CONFIGURATION_FILE, off.as_str()),
+                ("nix.conf.d/10-on.conf", on.as_str()),
+            ]),
+            None,
+            "and a drop-in that turns it back on is applied after it too"
+        );
+        assert_eq!(
+            refused(&[
+                ("nix.conf.d/10-off.conf", off.as_str()),
+                ("nix.conf.d/20-on.conf", on.as_str()),
+            ]),
+            None,
+            "between drop-ins the later name wins"
+        );
+        assert_eq!(
+            refused(&[
+                ("nix.conf.d/10-on.conf", on.as_str()),
+                ("nix.conf.d/20-off.conf", off.as_str()),
+            ])
+            .as_deref(),
+            Some(ISOLATION_DISABLED),
+            "in both directions"
+        );
+        assert_eq!(
+            refused(&[("nix.conf.d/off.txt", off.as_str())]),
+            None,
+            "and a file that is not a `.conf` is not a drop-in"
+        );
+    }
+
+    /// The held-root creation is anchored, so a symbolic link standing at a
+    /// component of the engine-composed remainder is refused before Nix is
+    /// asked for anything.
+    ///
+    /// `create_dir_all` over the joined pathname was the earlier shape: it
+    /// resolved `.giwri` the ordinary way, and the `--out-link` that follows
+    /// then wrote a garbage-collection root into whatever directory the link
+    /// chose.
+    #[test]
+    fn a_symlinked_component_beneath_the_engine_root_refuses_the_held_root() {
+        let nix = ScriptedNix::start();
+        let workspace = tempfile::tempdir().expect("a workspace");
+        let victim = workspace.path().join("victim");
+        std::fs::create_dir(&victim).expect("the victim directory");
+        std::os::unix::fs::symlink(&victim, workspace.path().join(".giwri"))
+            .expect("a writable workspace");
+
+        let refusal = realize(
+            &nix,
+            nix.store(),
+            &EnginePrivateLocation::beneath(workspace.path(), ".giwri/runtime/nix-held-roots"),
+            nix.configuration(),
+            HELD_AS,
+            "./runtime#anything",
+        )
+        .expect_err("a link is not the engine's own storage");
+        assert_eq!(refusal.code(), UNROOTED);
+        assert!(
+            !victim.join("runtime").exists(),
+            "nothing was created inside the link's target"
+        );
+        assert_eq!(nix.located(), 0, "no installation was even located");
+        assert_eq!(nix.invoked(), 0, "nothing was asked of Nix");
+
+        // The lock stands one component above the held roots, so a host where
+        // *that* directory is fine and the held roots themselves are not
+        // reaches the root refusal rather than the lock's. Both are `UNROOTED`
+        // and both name the place, which is what an operator acts on.
+        let beside = nix.roots().join("beside");
+        std::fs::create_dir(&beside).expect("a writable fixture");
+        std::fs::write(beside.join("held"), b"not a directory").expect("a writable fixture");
+        let refusal = realize(
+            &nix,
+            nix.store(),
+            &EnginePrivateLocation::beneath(nix.roots(), "beside/held"),
+            nix.configuration(),
+            HELD_AS,
+            "./runtime#anything",
+        )
+        .expect_err("no root can be held where a file already stands");
+        assert_eq!(refusal.code(), UNROOTED);
+        let detail = refusal.detail().to_owned();
+        assert!(
+            detail.contains("garbage-collection root"),
+            "a refusal states what could not be held: {detail}"
+        );
+    }
+
     /// A realized output that is not an executable environment is refused,
     /// rather than realized approximately.
     #[test]
@@ -695,8 +1102,15 @@ mod tests {
         std::fs::create_dir_all(&bare).expect("a realized output");
 
         nix.realizing_exactly(&bare.display().to_string());
-        let refusal = realize(&nix, nix.store(), nix.roots(), HELD_AS, "./runtime#bare")
-            .expect_err("it has no bin/");
+        let refusal = realize(
+            &nix,
+            nix.store(),
+            &EnginePrivateLocation::named(nix.roots()),
+            nix.configuration(),
+            HELD_AS,
+            "./runtime#bare",
+        )
+        .expect_err("it has no bin/");
         assert_eq!(refusal.code(), UNUSABLE_OUTPUT);
         assert!(
             refusal.detail().contains("bin/"),
@@ -707,7 +1121,8 @@ mod tests {
         let elsewhere = realize(
             &nix,
             nix.store(),
-            nix.roots(),
+            &EnginePrivateLocation::named(nix.roots()),
+            nix.configuration(),
             HELD_AS,
             "./runtime#elsewhere",
         )

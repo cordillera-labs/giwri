@@ -19,6 +19,7 @@
 //! them correctly and records truthfully what it is told.
 
 use crate::activation::ActivationPlan;
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::execution_view::{ExecutionView, HarvestRoot, ResolvedScope};
 use crate::hermetic_provider::tests::{authority, authority_for, nix_sourced_graph};
 use crate::hermetic_provider::{
@@ -73,7 +74,8 @@ fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
     NixRuntimeProvider::composing(
         Box::new(Arc::clone(nix)),
         nix.store().to_path_buf(),
-        nix.roots().to_path_buf(),
+        EnginePrivateLocation::named(nix.roots()),
+        nix.configuration().to_path_buf(),
     )
 }
 
@@ -341,6 +343,38 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
     );
 }
 
+/// The forced option is one half of the isolation contract; the attestation is
+/// the other, and the conformance surface states both.
+///
+/// The option is applied last in the provider's own configuration ordering, so
+/// it outranks every file — wherever the client is the builder. Where a daemon
+/// is, the client cannot reach the setting at all, and nothing this engine is
+/// characterized to ask distinguishes the two. So the system-wide configuration
+/// is read on every realization and a stated disablement refuses, which is what
+/// makes the recorded claim of isolation true in both cases.
+#[test]
+fn a_realization_is_refused_when_the_installations_configuration_disables_isolation() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.stating("nix.conf", "sandbox = false\n");
+    let graph = graph();
+    let provider = provider(&nix);
+    let granted = authority(&provider, &graph);
+
+    let refused = provider
+        .realize(&granted)
+        .expect_err("an installation that states the boundary off realizes nothing here");
+
+    assert!(
+        format!("{refused:?}").contains("nix_build_isolation_disabled"),
+        "the refusal names the isolation attestation: {refused:?}"
+    );
+    assert_eq!(
+        nix.invoked(),
+        0,
+        "and nothing was asked of Nix, so nothing was built unisolated"
+    );
+}
+
 /// Every way a provider operation can fail records a failed result and
 /// authorizes zero Wakings.
 ///
@@ -467,7 +501,8 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
             vec![(NixOrigin::Daemon, nowhere.path().join("absent/nix"))],
         ))),
         PathBuf::from("/nix/store"),
-        nowhere.path().join("held-roots"),
+        EnginePrivateLocation::named(nowhere.path().join("held-roots")),
+        nowhere.path().to_path_buf(),
     );
     let graph = graph();
 
@@ -861,7 +896,7 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
     let graph = graph();
     let selected = select_provider(
         graph.runtime(&name("only")).expect("declared Summon"),
-        nix.store(),
+        &EnginePrivateLocation::named(nix.store()),
     );
     assert_eq!(selected.provider(), &name("nix"));
 
@@ -1555,7 +1590,8 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
     let provider = NixRuntimeProvider::composing(
         Box::new(Arc::clone(&nix)),
         nix.store().to_path_buf(),
-        roots.clone(),
+        EnginePrivateLocation::named(roots.clone()),
+        nix.configuration().to_path_buf(),
     );
     let (content, records) = stores();
     let graph = graph();
@@ -1583,7 +1619,7 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
     let released = crate::runtime_cache_reclamation::stage_reclamation(
         &content,
         &records,
-        cache.path(),
+        &EnginePrivateLocation::named(cache.path()),
         crate::runtime_cache_reclamation::IdleThreshold::of_days(7).expect("a threshold"),
         long_after,
     )
