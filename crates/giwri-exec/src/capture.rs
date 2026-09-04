@@ -496,6 +496,23 @@ pub enum CaptureFailure {
     },
 }
 
+/// The spelling a durable refusal uses where a host pathname would otherwise go.
+///
+/// A refusal reaches `BoundaryFailure.refusal`, which is durable and portable —
+/// the same artifact on every machine that reads the project's history — so a
+/// pathname composed on one operator's host is the one thing in it that means
+/// nothing to anyone else. Where the statement is *about* the project root
+/// there is no project-relative spelling to reduce to, because the root is the
+/// thing being spoken of, so it is named generically instead. The pathname
+/// itself stays on the variant for the operator-facing channel; what crosses
+/// into history is this token.
+///
+/// Spelled as one word rather than two: a refusal is read back by whatever
+/// splits a message on whitespace — a log filter, a grep, a report column — and
+/// a token that breaks into `<project` and `root>` under any of them stops
+/// being one thing to match on.
+pub(crate) const PROJECT_ROOT_TOKEN: &str = "<project_root>";
+
 impl fmt::Display for CaptureFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -503,11 +520,11 @@ impl fmt::Display for CaptureFailure {
             Self::Observation(error) => error.fmt(f),
             Self::Encoding(error) => error.fmt(f),
             Self::Storage(error) => error.fmt(f),
-            Self::Displaced { root } => write!(
+            // `root` is deliberately not written: see [`PROJECT_ROOT_TOKEN`].
+            Self::Displaced { .. } => write!(
                 f,
-                "{} stopped naming the project root this Capture anchored itself to, so \
-                 nothing it observed can be stated as that project's state",
-                root.display()
+                "{PROJECT_ROOT_TOKEN} stopped naming the directory this Capture anchored \
+                 itself to, so nothing it observed can be stated as that project's state"
             ),
         }
     }
@@ -763,10 +780,17 @@ where
     let git = observe_git_at(anchored.held());
     anchored.confirm()?;
 
+    // The reporting base is empty, not the project root: the paths this walk
+    // composes are only ever used to build refusals, and a refusal reaches
+    // `BoundaryFailure.refusal`, which is durable and portable. Seeding it with
+    // the host root put one operator's home directory into history every other
+    // machine reads. Project-relative is the same rule `location` already
+    // states for itself, and the observation itself runs through the held
+    // descriptor, so nothing resolves this path.
     let tree = preserve_root_at(
         content,
         anchored.held(),
-        root,
+        Path::new(""),
         CaptureBoundary::new(&config.capture),
     )?;
     record_observation(
@@ -886,10 +910,12 @@ where
     let git = observe_git_at(anchored.held());
     anchored.confirm()?;
 
+    // Empty for the reason the whole-project Capture states above: this path
+    // names entries in refusals and nothing else resolves it.
     let tree = preserve_subtree_at(
         content,
         anchored.held(),
-        root,
+        Path::new(""),
         &selection.source,
         RefinedBoundary::new(&config.capture, &selected),
         ReservedNamePolicy::FirstSegment,
@@ -1284,6 +1310,39 @@ mod tests {
 
     fn pattern(value: &str) -> giwri_definition::CapturePattern {
         giwri_definition::CapturePattern::new(value).expect("a portable scope")
+    }
+
+    /// A Capture refusal names the entry the way the definition spells it, not
+    /// the way this host happens to store it.
+    ///
+    /// `BoundaryFailure.refusal` is a durable, portable record — the same
+    /// artifact on every machine that runs the graph — and it is built from
+    /// this string. Its sibling `location` already states that rule for
+    /// itself: the authored spelling is what an operator can go and look at.
+    /// A refusal carrying `/home/someone/project` instead bakes one operator's
+    /// home directory and account name into history everyone else reads.
+    #[test]
+    fn a_capture_refusal_states_the_project_relative_spelling_and_not_the_host_path() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let listener =
+            std::os::unix::net::UnixListener::bind(root.path().join("socket")).expect("the socket");
+        drop(listener);
+
+        let refused = capture(root.path(), &config, authority(), &store, &registry)
+            .expect_err("a socket is not a representable entry");
+        let stated = refused.to_string();
+
+        assert!(
+            stated.contains("socket"),
+            "the refusal still names the entry: {stated}"
+        );
+        assert!(
+            !stated.contains(&root.path().display().to_string()),
+            "and never the host path it was composed from: {stated}"
+        );
     }
 
     /// The subtree seam records an ordinary Capture observation: the same record
@@ -1938,10 +1997,15 @@ mod tests {
             .expect_err("the anchor and the name are two directories");
         assert_eq!(failure(&refused), "displaced");
         assert!(
-            refused
+            refused.to_string().contains(PROJECT_ROOT_TOKEN),
+            "the refusal still says which thing was displaced: {refused}"
+        );
+        assert!(
+            !refused
                 .to_string()
                 .contains(&held.path().display().to_string()),
-            "{refused}"
+            "and states it generically, because this reaches a durable, portable \
+             record: {refused}"
         );
         assert!(
             std::error::Error::source(&refused).is_none(),
