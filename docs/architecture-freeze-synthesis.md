@@ -701,6 +701,10 @@ The following should be treated as settled unless implementation reveals a contr
 15. Runtime-produced finite collections may instantiate mapped activations at declared expansion sites.
 16. Mapped expansion does not permit arbitrary undeclared runtime topology.
 17. Independent resumed execution is represented through explicit continuation ancestry rather than last-writer-wins collapse.
+18. Views are projections over authoritative immutable history; materialized trees, mutable project roots, indexes, caches, operator views, analytics, and physical whole/chunked representations do not become state authority merely because they are convenient projections.
+19. Requests for additional authority, budget, review, clarification, or other judgment are ordinary typed workflow values and output-policy branches. GIWRI has no generic escalation operation; a Vigil selects among declared continuations and never widens an already-authorized Waking.
+20. Semantic correspondence inside arbitrary artifacts is a domain-analysis concern, not a GIWRI identity primitive. Source-span/symbol continuity for Woundkeeping may be emitted as ordinary derived artifacts with GIWRI provenance.
+21. Filesystem authorization must remain attached to the filesystem object actually authorized across check/use boundaries. A pathname inspected as one object and later re-resolved to bind another violates the frozen execution-view contract.
 
 ---
 
@@ -720,7 +724,11 @@ The architecture review identified the following required refinements. The seman
 10. clarify reuse terminology so substitution and prior evidence are not conflated — **reconciled semantically**;
 11. add expansion-site lineage to definition history — **reserved requirement**;
 12. add explicit definition migration/fork semantics — **reserved requirement**;
-13. keep mapped identity/conformance work ahead of durable schema freeze — **reconciled in freeze requirements**.
+13. keep mapped identity/conformance work ahead of durable schema freeze — **reconciled in freeze requirements**;
+14. generalize the state-view law from documents/files to all GIWRI-controlled projections — **reconciled in `technical-spec.md`, `storage-and-execution-view-semantics.md`, `state-transition-and-dataflow-semantics.md`, and README**;
+15. remove the proposed generic escalation primitive and express petitions through typed result values, output policy, and Vigils — **reconciled in `technical-spec.md`, `control-execution-semantics.md`, and `roadmap.md`; persistence explicitly reserves no escalation record family**;
+16. keep stable semantic sub-artifact correspondence out of the kernel — **reconciled as a genericity boundary; Woundkeeping may consume/produce correspondence artifacts as an ordinary tool**;
+17. treat SHI-S2 as an implementation wound to be measured before repair — **reconciled in `execution-sandbox-isolation.md`, `architecture-test-contract-assessment.md`, `DEFERRED.md`, and the exploit/hardening plan**.
 
 ---
 
@@ -737,6 +745,8 @@ The following must be resolved before the durable persistence schema is frozen:
 7. effective activation envelope and activation-level comparability/reuse identity.
 
 These are schema-shape blockers. They are not reasons to pull analytics, distributed orchestration, or domain ontology into the kernel.
+
+Two negative conclusions are equally important for schema freeze: **do not add an `EscalationId`/escalation-specific record family**, because requests are ordinary typed workflow data plus gate history; and **do not add a generic source-region/sub-artifact identity family**, because semantic correspondence belongs to domain analyzers that can emit ordinary immutable artifacts.
 
 ---
 
@@ -783,6 +793,8 @@ The persistence freeze checklist should add or explicitly resolve the following 
 
 These are in addition to the existing freeze blockers around merge-safe lower-level IDs, timing semantics, actor/origin versus executor identity, decentralized reclamation/tombstones, and canonical encoding/digest agility.
 
+The delta is intentionally **not** extended with an escalation identity/record family or with source-span/symbol correspondence records. The former composes from ordinary typed result/output-policy/Vigil records; the latter is higher-level derived analysis.
+
 ---
 
 # F. Reference Ritual delta
@@ -811,6 +823,8 @@ These fixtures should be treated as executable architecture tests, not merely ex
 
 The 17-item list above remains the historical Reference Ritual architecture-test backlog produced by this freeze. [`architecture-test-contract-assessment.md`](architecture-test-contract-assessment.md) now owns the current cross-document assessment of what evidence class each architecture claim requires, what executable evidence exists, and which post-freeze obligations (including the immutable STDIO boundary and bounded-Waking resource ceilings) have joined that backlog. It does not replace the specialist semantic documents that define the expected outcomes.
 
+SHI-S2 is one such post-freeze implementation-evidence obligation. The accepted sequence is deliberately two-stage: first run an unmodified real-helper/kernel specimen that attempts to substitute a forbidden object between authorization and bind, preserving either a reproducible breach or an environment-qualified negative result; then add a deterministic inspect→swap→bind challenge and require descriptor-anchored hardening to make that exact challenge fail closed. The synthetic challenge proves the regression stays fixed; it does not substitute for measuring the original wound.
+
 ---
 
 # G. Documentation reconciliation status
@@ -821,7 +835,10 @@ Current status:
 
 - `docs/control-execution-semantics.md` contains the declared-structure / runtime-mapped-multiplicity boundary and remains the normative control-semantics source.
 - `docs/persistence-schema-freeze-requirements.md` explicitly reserves mapped expansion/gather and lower-level record questions as schema blockers.
-- `docs/technical-spec.md` has been reconciled to the EAGE framing, repository authority, and declared mapped multiplicity.
+- `docs/technical-spec.md` has been reconciled to the EAGE framing, repository authority, declared mapped multiplicity, state-view law, generic request/Vigil composition, and the non-goal of assigning semantic identity inside arbitrary artifacts.
+- `docs/control-execution-semantics.md` and `docs/roadmap.md` no longer reserve a privileged escalation path; requests are ordinary typed workflow data and a Vigil only selects declared continuations.
+- `docs/persistence-schema-freeze-requirements.md` explicitly records that no `EscalationId` or escalation-specific durable record family is required.
+- `docs/execution-sandbox-isolation.md`, `docs/architecture-test-contract-assessment.md`, `DEFERRED.md`, and the SHI-S2 agent plan preserve the exploit-first real-helper measurement and deterministic descriptor-anchored regression obligation.
 - README architecture-law wording has been reconciled to the same boundary.
 - the failure-matrix and research artifacts remain evidence for the architectural trade-offs rather than independent runtime semantics.
 - this synthesis remains the decision record explaining **why** the static-topology rule was changed and which questions still block durable schema freeze.
