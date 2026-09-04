@@ -114,7 +114,25 @@ impl ReservedNamePolicy {
     /// so neither policy states the reserved names twice.
     #[must_use]
     pub fn refuses_nested(self, name: &str) -> bool {
-        matches!(self, Self::EveryDepth) && ENGINE_RESERVED_CAPTURE_SEGMENTS.contains(&name)
+        self.refuses_nested_bytes(name.as_bytes())
+    }
+
+    /// The byte-oriented twin of [`Self::refuses_nested`].
+    ///
+    /// A path component walked off the filesystem, or spelled by a caller
+    /// (Publish's destination, in particular), is raw OS bytes and is not
+    /// guaranteed to be valid UTF-8. `ENGINE_RESERVED_CAPTURE_SEGMENTS` is
+    /// itself ASCII, so a component that is not valid UTF-8 can never equal
+    /// one of them and this correctly answers `false` rather than needing a
+    /// lossy conversion. This is the one comparison against the reserved
+    /// vocabulary in the crate; [`Self::refuses_nested`] delegates to it so a
+    /// byte-oriented and a `str`-oriented caller never drift apart.
+    #[must_use]
+    pub fn refuses_nested_bytes(self, name: &[u8]) -> bool {
+        matches!(self, Self::EveryDepth)
+            && ENGINE_RESERVED_CAPTURE_SEGMENTS
+                .iter()
+                .any(|reserved| reserved.as_bytes() == name)
     }
 }
 
@@ -865,6 +883,40 @@ mod tests {
 
         assert!(!ReservedNamePolicy::EveryDepth.refuses_nested("src"));
         assert!(!ReservedNamePolicy::FirstSegment.refuses_nested("src"));
+    }
+
+    /// The byte-slice entry point is the one Publish can call with a raw OS
+    /// path component that need not be valid UTF-8, and it must agree with
+    /// the `str` entry point everywhere the `str` one is answerable, plus
+    /// answer `false` rather than panic on bytes no `str` could represent.
+    #[test]
+    fn the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics() {
+        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+            assert_eq!(
+                ReservedNamePolicy::EveryDepth.refuses_nested(name),
+                ReservedNamePolicy::EveryDepth.refuses_nested_bytes(name.as_bytes()),
+            );
+            assert_eq!(
+                ReservedNamePolicy::FirstSegment.refuses_nested(name),
+                ReservedNamePolicy::FirstSegment.refuses_nested_bytes(name.as_bytes()),
+            );
+        }
+        assert_eq!(
+            ReservedNamePolicy::EveryDepth.refuses_nested("src"),
+            ReservedNamePolicy::EveryDepth.refuses_nested_bytes(b"src"),
+        );
+
+        // An incomplete two-byte UTF-8 lead: not valid UTF-8, so no `str` can
+        // name it, but a filesystem component can be exactly these bytes.
+        // Built from a non-`const` array rather than written as one literal
+        // so `rustc`'s literal-UTF-8 lint judges the runtime value rather
+        // than complaining about a `str::from_utf8` call it can prove fails
+        // at compile time.
+        let lead: u8 = 0xC3;
+        let non_utf8 = [lead, b'('];
+        assert!(std::str::from_utf8(&non_utf8).is_err());
+        assert!(!ReservedNamePolicy::EveryDepth.refuses_nested_bytes(&non_utf8));
+        assert!(!ReservedNamePolicy::FirstSegment.refuses_nested_bytes(&non_utf8));
     }
 
     /// A directory that cannot be searched refuses rather than answering, and
