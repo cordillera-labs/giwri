@@ -208,9 +208,17 @@ pub(crate) const PLACEHOLDER_MODE: u32 = 0o600;
 /// holds nothing among them, and a refusal of its own on the fallback path for
 /// an occupant a racer replaced in the unprotected window — see [`vacated`].
 /// Nothing is left behind by a refusal: the placeholder is cleared on every
-/// path out that is not a successful acquire. The one case where an acquisition
-/// cannot be undone is reported as the acquisition it is rather than as a
-/// refusal, which [`Acquired::Placeheld`] states.
+/// path out that is not a successful acquire — with one exception, which is
+/// the removal of the placeholder itself. The fallback path takes the
+/// placeholder's own name for the occupant, so it unlinks the placeholder
+/// before the move; a host that refuses *that* unlink leaves the placeholder
+/// standing, and there is no honest cleanup to offer for it. Retrying the
+/// removal that has just been refused is not one, and neither is reporting a
+/// clearance that did not happen. What is left is an empty file, mode 0600,
+/// under the private name the caller chose, which is a name the caller can
+/// still account for. The one case where an
+/// acquisition cannot be undone is reported as the acquisition it is rather
+/// than as a refusal, which [`Acquired::Placeheld`] states.
 pub(crate) fn acquire(
     held: &Directory,
     contested: &OsStr,
@@ -354,7 +362,15 @@ fn vacated(
 
     held.remove(private, false)?;
     ops.rename(held, contested, private)?;
-    let staged = ops.identity(held, private)?;
+    // Past this rename the occupant is under the staging name, so every way
+    // out of this function has to say what became of it. A read refused here
+    // cannot `?` its way out any more than the mismatch below can: that would
+    // hand the caller an ordinary refusal — nothing happened — over a node
+    // this attempt had already moved and nobody was left to move back.
+    let staged = match ops.identity(held, private) {
+        Ok(staged) => staged,
+        Err(unread) => return Err(restored(held, contested, private, ops, unread)),
+    };
     if staged.is_some_and(|moved| moved.names_object(pinned)) {
         return Ok(Acquired::Vacated);
     }
@@ -371,6 +387,38 @@ fn vacated(
             ),
         ),
     })
+}
+
+/// The refusal for a move the fallback made and then could not read, once the
+/// move has been put back — or once putting it back has failed too.
+///
+/// The move was this attempt's own and the node under the staging name is the
+/// one it took, whoever that node turns out to belong to; what is missing is
+/// only the reading that would have proved it. So the undo is the same rename
+/// the mismatch arm performs, and it means the same thing: with the occupant
+/// back at the name it was found under, nothing happened and `unread` — the
+/// operating system's own refusal — is the whole of what the caller hears.
+/// Where the restore is refused as well the answer is the protocol's other
+/// one, a node retained under a staging name and named there, because a caller
+/// told only about the failed read would never learn there was anything left
+/// standing.
+fn restored(
+    held: &Directory,
+    contested: &OsStr,
+    private: &OsStr,
+    ops: &dyn Mutations,
+    unread: io::Error,
+) -> io::Error {
+    match ops.rename(held, private, contested) {
+        Ok(()) => unread,
+        Err(refused) => Substituted::refusal(
+            false,
+            format!(
+                "the entry taken aside from the contested name could not be read there ({unread}), and it could not be put back either, so it is retained at {}: {refused}",
+                private.to_string_lossy()
+            ),
+        ),
+    }
 }
 
 /// Puts an acquired occupant back where it was found.
@@ -906,6 +954,132 @@ mod tests {
         assert!(
             standing(&held, "private").is_none(),
             "and the placeholder was cleared"
+        );
+    }
+
+    /// A fallback script that reads the contested name and then refuses to
+    /// read the staging name the move puts the occupant under.
+    ///
+    /// The first read has to succeed, or the attempt never mutates anything
+    /// and the window this scripts is never opened. It is the *second* read —
+    /// the one that proves what arrived under the private name — that is
+    /// refused, at the one moment where the occupant is no longer where it was
+    /// found and not yet proved to be anywhere.
+    struct UnreadableStaging {
+        private: &'static str,
+        refuse_restore: bool,
+        renames: Cell<usize>,
+    }
+
+    impl UnreadableStaging {
+        fn new(private: &'static str, refuse_restore: bool) -> Self {
+            Self {
+                private,
+                refuse_restore,
+                renames: Cell::new(0),
+            }
+        }
+    }
+
+    impl Mutations for UnreadableStaging {
+        fn exchange(
+            &self,
+            _directory: &Directory,
+            _a: &OsStr,
+            _b: &OsStr,
+        ) -> io::Result<Exchanged> {
+            Ok(Exchanged::Unsupported)
+        }
+
+        fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            let index = self.renames.get();
+            self.renames.set(index + 1);
+            if index == 1 && self.refuse_restore {
+                return Err(io::Error::from_raw_os_error(Errno::EXDEV as i32));
+            }
+            directory.rename_within(from, to)
+        }
+
+        fn identity(
+            &self,
+            directory: &Directory,
+            name: &OsStr,
+        ) -> io::Result<Option<NodeIdentity>> {
+            if name == OsStr::new(self.private) {
+                return Err(io::Error::from_raw_os_error(Errno::EIO as i32));
+            }
+            directory.entry_identity(name)
+        }
+    }
+
+    /// A move the fallback cannot read afterwards is put back, and then the
+    /// refusal is the read's own.
+    ///
+    /// The occupant was already under the staging name when the read was
+    /// refused, so returning that refusal as it stood would have told the
+    /// caller nothing happened while the node it is answerable for sat under a
+    /// name only this attempt knew.
+    #[test]
+    fn a_move_the_fallback_cannot_read_is_put_back_before_it_is_refused() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &UnreadableStaging::new("private", false),
+        )
+        .expect_err("what moved could not be read where it moved to");
+
+        assert_eq!(
+            refused.raw_os_error(),
+            Some(Errno::EIO as i32),
+            "with the move undone the read's own refusal is the whole answer: {refused}"
+        );
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "the occupant is back where it was found"
+        );
+        assert!(
+            standing(&held, "private").is_none(),
+            "and nothing is left under this attempt's staging name"
+        );
+    }
+
+    /// One that cannot be put back either is retained by name rather than
+    /// silently stranded.
+    #[test]
+    fn a_move_that_cannot_be_read_or_put_back_is_retained_by_name() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &UnreadableStaging::new("private", true),
+        )
+        .expect_err("what moved could be neither read nor put back");
+
+        assert!(
+            refused.to_string().contains("retained at private"),
+            "the refusal names the staging path it is retained at: {refused}"
+        );
+        assert_eq!(
+            substituted(&refused),
+            Some(false),
+            "and says the directory is not as it was found"
+        );
+        assert_eq!(
+            standing(&held, "private").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "the occupant is retained rather than deleted on a guess"
+        );
+        assert!(
+            standing(&held, "contested").is_none(),
+            "and the name it was taken from stands empty"
         );
     }
 
