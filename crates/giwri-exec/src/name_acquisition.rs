@@ -19,6 +19,7 @@
 
 use crate::anchored_walk::{Directory, Exchanged, NodeIdentity};
 use std::ffi::OsStr;
+use std::fmt;
 use std::io;
 
 /// The filesystem operations the apply and its rollback go through.
@@ -88,6 +89,48 @@ pub(crate) trait Mutations {
     fn identity(&self, directory: &Directory, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
         directory.entry_identity(name)
     }
+}
+
+/// The refusal a substitution raises, as something a caller can recognise.
+///
+/// A caller has to be able to tell this apart from an ordinary refusal, because
+/// the two are different statements about the world: the operating system
+/// declining an unlink says the transition left residue, while a node swapped
+/// out from under a proof says nobody can state what happened to whose node.
+/// Reported as a message alone, both read as "something went wrong" and the
+/// second one's whole meaning is lost.
+///
+/// `restored` is whether the stranger went back to the name it was created at.
+/// Where it did, the directory is as it was found and the refusal is clean;
+/// where it did not, a node is retained under a staging name and the caller is
+/// answerable for saying so.
+#[derive(Debug)]
+pub(crate) struct Substituted {
+    pub(crate) restored: bool,
+    message: String,
+}
+
+impl fmt::Display for Substituted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Substituted {}
+
+impl Substituted {
+    fn refusal(restored: bool, message: String) -> io::Error {
+        io::Error::other(Self { restored, message })
+    }
+}
+
+/// Whether `error` reports a node substituted under this attempt's proof, and
+/// whether the stranger was put back.
+pub(crate) fn substituted(error: &io::Error) -> Option<bool> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Substituted>())
+        .map(|substituted| substituted.restored)
 }
 
 /// The operations as the operating system performs them.
@@ -280,20 +323,53 @@ fn vacated(
             return Err(error);
         }
     };
+    // Held across the window, and that is what makes the comparison below mean
+    // anything. The occupant's device and inode were read from a *name*, and an
+    // unlink frees that inode for immediate reuse — measured on ext4, a
+    // remove-and-recreate gets the same number essentially every time — so a
+    // stranger created at the contested name wears the pair this attempt just
+    // recorded and `same_object` calls it the node that was observed. That is
+    // the substitution this function exists to refuse, arriving through the
+    // comparison meant to catch it. An open descriptor keeps the inode alive,
+    // so nothing else can be given that number while this hold lasts, and the
+    // pair therefore keeps naming the node it was read from.
+    let occupant = match held.hold(contested) {
+        Ok(occupant) => occupant,
+        Err(error) => {
+            discard_placeholder(held, private);
+            return Err(error);
+        }
+    };
+    let pinned = occupant.identity();
+    // The hold was taken after the observation, so the two are proved to be one
+    // node before the window opens; a replacement made in between is refused
+    // here rather than carried past as a proof about the wrong object.
+    if !observed.names_object(pinned) {
+        discard_placeholder(held, private);
+        return Err(Substituted::refusal(
+            true,
+            "the entry at the contested name was replaced between observing it and holding it, so what was observed is no longer there".to_owned(),
+        ));
+    }
+
     held.remove(private, false)?;
     ops.rename(held, contested, private)?;
     let staged = ops.identity(held, private)?;
-    if staged.is_some_and(|moved| moved.same_object(&observed)) {
+    if staged.is_some_and(|moved| moved.names_object(pinned)) {
         return Ok(Acquired::Vacated);
     }
     Err(match ops.rename(held, private, contested) {
-        Ok(()) => io::Error::other(
-            "the entry at the contested name was replaced between observing it and taking it aside, so what moved was not what was observed and it was put back",
+        Ok(()) => Substituted::refusal(
+            true,
+            "the entry at the contested name was replaced between observing it and taking it aside, so what moved was not what was observed and it was put back".to_owned(),
         ),
-        Err(refused) => io::Error::other(format!(
-            "the entry at the contested name was replaced between observing it and taking it aside, and the replacement could not be put back, so it is retained at {}: {refused}",
-            private.to_string_lossy()
-        )),
+        Err(refused) => Substituted::refusal(
+            false,
+            format!(
+                "the entry at the contested name was replaced between observing it and taking it aside, and the replacement could not be put back, so it is retained at {}: {refused}",
+                private.to_string_lossy()
+            ),
+        ),
     })
 }
 
@@ -397,6 +473,188 @@ mod tests {
         held.read_file(OsStr::new(name))
             .ok()
             .map(|(bytes, _)| bytes)
+    }
+
+    /// A fallback script that recycles the contested name's inode inside the
+    /// window, which is what an ordinary remove-and-recreate does.
+    ///
+    /// The replacement is made immediately before the rename that takes the
+    /// occupant aside — the window `vacated` documents and cannot close — and
+    /// it is made by unlinking and recreating rather than by moving a node in,
+    /// because that is the case a device-and-inode comparison cannot see: the
+    /// allocator hands the just-freed inode straight back. Measured on ext4,
+    /// it does so essentially always.
+    struct RecyclingRacer {
+        forced: Cell<bool>,
+    }
+
+    impl RecyclingRacer {
+        fn new() -> Self {
+            Self {
+                forced: Cell::new(false),
+            }
+        }
+    }
+
+    impl Mutations for RecyclingRacer {
+        fn exchange(
+            &self,
+            _directory: &Directory,
+            _a: &OsStr,
+            _b: &OsStr,
+        ) -> io::Result<Exchanged> {
+            // The fallback is the path under test, so this stands in for a
+            // filesystem that has no atomic exchange to offer.
+            Ok(Exchanged::Unsupported)
+        }
+
+        fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            if !self.forced.replace(true) {
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.remove(from, false);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.create_file(from, b"a stranger's node\n", 0o644);
+            }
+            directory.rename_within(from, to)
+        }
+    }
+
+    /// The fallback refuses a replacement that reused the occupant's inode.
+    ///
+    /// A device and inode pair read from a *name* cannot answer this: the
+    /// number is recycled the moment the occupant is unlinked, so a stranger
+    /// created at the same name wears the same pair and the comparison calls
+    /// it the node that was observed. The occupant is therefore held open
+    /// across the window, which is what makes the pair mean something — an
+    /// inode cannot be reused while a descriptor keeps it alive — so the
+    /// stranger is necessarily a different object and is seen to be one.
+    #[test]
+    fn a_replacement_that_recycled_the_occupants_inode_is_still_refused() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &RecyclingRacer::new(),
+        )
+        .expect_err("a stranger wearing the occupant's inode is not the occupant");
+
+        assert!(
+            refused
+                .to_string()
+                .contains("was replaced between observing it"),
+            "the refusal is the substitution one: {refused}"
+        );
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b"a stranger's node\n"[..]),
+            "the stranger goes back to the name it was created at"
+        );
+        assert!(
+            standing(&held, "private").is_none(),
+            "and nothing is left under this attempt's staging name"
+        );
+    }
+
+    /// A fallback script answering the identity read with some *other* node's.
+    ///
+    /// Which is what the observation looks like when the contested name changed
+    /// underneath it: the pair describes a node, and the node it describes is
+    /// not the one standing there now.
+    struct MisreadOccupant<'a> {
+        answer: &'a Directory,
+        name: &'a str,
+    }
+
+    impl Mutations for MisreadOccupant<'_> {
+        fn exchange(
+            &self,
+            _directory: &Directory,
+            _a: &OsStr,
+            _b: &OsStr,
+        ) -> io::Result<Exchanged> {
+            Ok(Exchanged::Unsupported)
+        }
+
+        fn identity(
+            &self,
+            _directory: &Directory,
+            _name: &OsStr,
+        ) -> io::Result<Option<NodeIdentity>> {
+            self.answer.entry_identity(OsStr::new(self.name))
+        }
+    }
+
+    /// An occupant that was already gone when the hold was taken is refused,
+    /// and the placeholder does not outlive the refusal.
+    #[test]
+    fn an_occupant_that_cannot_be_held_is_a_refusal_that_clears_its_placeholder() {
+        let root = TempDir::new().expect("a temporary root");
+        // Only the decoy exists; the observation will describe it while the
+        // contested name stands for nothing, so the hold has nothing to open.
+        std::fs::write(root.path().join(DECOY), b"a racer's own file\n").expect("the racer's own");
+        let held = Directory::open(root.path()).expect("the directory opens");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &MisreadOccupant {
+                answer: &held,
+                name: DECOY,
+            },
+        )
+        .expect_err("nothing stands at the contested name to hold");
+
+        assert_eq!(refused.raw_os_error(), Some(Errno::ENOENT as i32));
+        assert!(
+            standing(&held, "private").is_none(),
+            "the placeholder was cleared"
+        );
+    }
+
+    /// A node replaced between the observation and the hold is refused there,
+    /// rather than carried past as a proof about the wrong object.
+    #[test]
+    fn a_replacement_made_before_the_hold_is_refused_at_the_hold() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            // The observation answers with the decoy's identity, so what the
+            // hold pins is provably not what was observed.
+            &MisreadOccupant {
+                answer: &held,
+                name: DECOY,
+            },
+        )
+        .expect_err("what was observed is not what is standing there");
+
+        assert!(
+            refused
+                .to_string()
+                .contains("replaced between observing it and holding it"),
+            "the refusal is the pre-window one: {refused}"
+        );
+        assert_eq!(
+            substituted(&refused),
+            Some(true),
+            "and it is recognisable as a substitution whose node stayed put"
+        );
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "nothing was moved"
+        );
+        assert!(
+            standing(&held, "private").is_none(),
+            "and the placeholder was cleared"
+        );
     }
 
     /// A script that refuses the identity reads, and optionally the exchange

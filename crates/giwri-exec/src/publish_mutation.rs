@@ -59,7 +59,7 @@
 use crate::anchored_walk::{Directory, NodeCreation, NodeIdentity, NodeState, ReservedNamePolicy};
 use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored_at};
 use crate::materialization_cache::MaterializationCache;
-use crate::name_acquisition::{Acquired, Mutations, acquire, release, vacate};
+use crate::name_acquisition::{Acquired, Mutations, acquire, release, substituted, vacate};
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
 use giwri_core::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
 use giwri_definition::Capture;
@@ -221,7 +221,18 @@ struct Proof<'a> {
 /// rather than under a private name nothing else can find.
 fn clear_the_proven(held: &Directory, proof: &Proof<'_>, ops: &dyn Mutations) -> io::Result<bool> {
     let private = staging_name(proof.name, "acquired");
-    let acquired = acquire(held, proof.name, &private, ops)?;
+    // A substitution the acquire itself caught is the same event `still_ours`
+    // catches below, found one step earlier — the node under this proof is a
+    // stranger's. It has to reach the caller as that answer and not as an
+    // ordinary refusal, or the outcome reports residue and an operator reads
+    // "applied" over a window nobody can account for. Where the stranger could
+    // not be put back the refusal stands as itself: a node is retained under a
+    // staging name, which is more than this branch's sentence says.
+    let acquired = match acquire(held, proof.name, &private, ops) {
+        Ok(acquired) => acquired,
+        Err(error) if substituted(&error) == Some(true) => return Ok(false),
+        Err(error) => return Err(error),
+    };
     if !still_ours(held, &private, proof) {
         release(held, proof.name, &private, acquired, ops)?;
         return Ok(false);

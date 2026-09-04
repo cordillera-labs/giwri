@@ -475,6 +475,32 @@ pub struct Directory {
     held: OwnedFd,
 }
 
+/// A node of any kind, held open so that its inode cannot be recycled.
+///
+/// Taken by [`Directory::hold`] across a window in which the node's name may be
+/// taken from it. Its whole value is the guarantee the open descriptor carries:
+/// whatever else arrives at that name, it cannot be *this* object, and cannot
+/// wear this object's inode number while the hold lasts.
+#[derive(Debug)]
+pub struct HeldNode {
+    _held: OwnedFd,
+    identity: (u64, u64),
+}
+
+impl HeldNode {
+    /// The device and inode this descriptor holds.
+    ///
+    /// Read once, when the hold was taken, because that is the moment the pair
+    /// starts being guaranteed: the descriptor is what keeps the inode from
+    /// being recycled, so reading it again later could only produce the same
+    /// answer or a refusal that means nothing. Asking at construction leaves
+    /// callers with one failure to handle instead of two.
+    #[must_use]
+    pub const fn identity(&self) -> (u64, u64) {
+        self.identity
+    }
+}
+
 /// A directory reached from an anchor through a chain of held descriptors.
 ///
 /// Before every operation the chain is checked from its anchor: a component
@@ -902,6 +928,39 @@ impl Directory {
     pub fn identity(&self) -> io::Result<(u64, u64)> {
         let status = fstat(self.fd())?;
         Ok((status.st_dev, status.st_ino))
+    }
+
+    /// Holds `name` open as an object, whatever kind it is.
+    ///
+    /// The hold is the point, not the descriptor: an inode cannot be recycled
+    /// while something has it open, so a device and inode pair read from this
+    /// descriptor keeps meaning *this* node for as long as the hold lasts. The
+    /// same pair read from a *name* means only what the name meant at the
+    /// moment it was read, and an allocator hands a just-freed inode straight
+    /// back — so a stranger created at that name after an unlink wears the
+    /// number the observation recorded, and a comparison cannot tell them
+    /// apart. [`NodeIdentity::names_object`] states the rule this satisfies.
+    ///
+    /// `O_PATH | O_NOFOLLOW` opens the object itself without following a link
+    /// or opening what it names, so a hold may be taken of any kind and taking
+    /// one grants no authority over the content.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ENOENT` when nothing stands at `name`, and whatever else the
+    /// operating system refuses the open or the `fstat` with.
+    pub fn hold(&self, name: &OsStr) -> io::Result<HeldNode> {
+        let held = openat(
+            self.fd(),
+            name,
+            OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )?;
+        let status = fstat(&held)?;
+        Ok(HeldNode {
+            _held: held,
+            identity: (status.st_dev, status.st_ino),
+        })
     }
 
     /// Whether `path` still resolves to the very directory this descriptor
