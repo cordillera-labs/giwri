@@ -67,7 +67,11 @@
 //! one argument after `--`. Nothing here ever passes `--impure`, `--expr`,
 //! `--file`, `--update-input`, `--refresh`, or a substituter override: those
 //! provider modes are uncharacterized, they stay refused, and the way they
-//! stay refused is that no code path can spell them. `--no-write-lock-file` is
+//! stay refused is that no code path can spell them. The realization
+//! invocation also states the build-isolation setting itself rather than
+//! inheriting whatever the account's configuration says —
+//! [`BUILD_ISOLATION_SETTING`] carries the whole of that argument, including
+//! what it does not buy. `--no-write-lock-file` is
 //! GIWRI's own, and it is why resolving a Runtime never rewrites the author's
 //! lock file as a side effect of running a workflow.
 //!
@@ -334,11 +338,47 @@ fn build(root: &Path, installable: &str) -> NixInvocation {
             &root.display().to_string(),
             "--print-out-paths",
             "--no-write-lock-file",
+            "--option",
+            BUILD_ISOLATION_SETTING,
+            "true",
             "--",
             installable,
         ],
     )
 }
+
+/// The one provider setting GIWRI states for itself rather than reading it out
+/// of whatever configuration the account happens to carry.
+///
+/// The module that builds the child environment passes `HOME` on deliberately
+/// — see `crate::hermetic_store_tooling`'s "never the ambient environment" —
+/// because the account's own configuration file is where a host states which
+/// experimental features its installation has, and a realization run without
+/// it refuses outright on the measured host. That is a considered trust, and
+/// it is kept. What it may not extend to is the setting that decides whether a
+/// realization is isolated at all: a configuration file GIWRI does not own
+/// could otherwise turn the build boundary off, and every record this module
+/// writes would go on describing an isolated realization that was not one.
+///
+/// A command-line option is the answer rather than an environment channel
+/// because of where each one sits in the provider's own layering: the
+/// system-wide file, then the account's, then the inline environment
+/// configuration, then the command line, which is applied last and therefore
+/// outranks all three. That ordering is the provider's documented one; it is
+/// not re-measured here, because this host carries no installation to measure
+/// it on, and the conformance suite that runs against a real installation is
+/// where a claim about a real provider belongs.
+///
+/// What this does not buy is stated as plainly. On a multi-user installation
+/// the daemon owns this setting and ignores a client that is not trusted with
+/// it, warning and continuing: there GIWRI can neither weaken the boundary nor
+/// strengthen one the daemon's own configuration left off, and the account
+/// file cannot weaken it either. On a single-user installation, which is where
+/// the account file *was* authoritative, the option now decides. And on a host
+/// whose kernel cannot isolate a build at all, a realization that would have
+/// quietly proceeded unisolated now fails — which is the intended direction:
+/// the boundary this engine records is either real or it is refused.
+const BUILD_ISOLATION_SETTING: &str = "sandbox";
 
 /// Nix's own runtime-closure query.
 fn requisites(output: &Path) -> NixInvocation {
@@ -546,7 +586,7 @@ mod tests {
             )
             .to_string(),
             "nix build --out-link /engine/runtime/nix-roots/held --print-out-paths \
-             --no-write-lock-file -- ./runtime#offline"
+             --no-write-lock-file --option sandbox true -- ./runtime#offline"
         );
         assert_eq!(
             requisites(Path::new("/nix/store/aaa-env")).to_string(),

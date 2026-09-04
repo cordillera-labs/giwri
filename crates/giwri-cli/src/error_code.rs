@@ -206,6 +206,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
         ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
+        ExecErrorKind::CaptureDisplacedRoot(_) => "capture_displaced_root",
         ExecErrorKind::PublishSource(_) => "publish_source_failed",
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",

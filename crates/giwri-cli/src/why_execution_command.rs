@@ -40,6 +40,7 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
+use crate::publish_command::PublishTransition;
 use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_core::{AuthorityContext, InvocationCause};
 use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
@@ -390,9 +391,16 @@ pub struct WhyBoundary {
     pub location: String,
     /// The immutable value the crossing produced or applied.
     pub value: String,
-    /// Every destination path a Publish brought into existence.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub created: Vec<String>,
+    /// What the crossing did to the destination: what it created, replaced,
+    /// removed, could not settle, left standing under a staging name, and what
+    /// it preserved or merged on the way.
+    ///
+    /// The same conversion `giwri publish` reports its own outcome through, so
+    /// the explanation an operator reaches for long afterwards says exactly
+    /// what the publication said at the time. Omitted when the crossing states
+    /// none of it — an observation, or a failure that touched nothing.
+    #[serde(default, skip_serializing_if = "PublishTransition::is_silent")]
+    pub transition: PublishTransition,
     /// Whether the destination may now differ from both its prior state and
     /// the complete intended state.
     pub ambiguous: bool,
@@ -1253,7 +1261,7 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             outcome: "observed".to_owned(),
             location: observation.source().root().display().to_string(),
             value: observation.tree().to_string(),
-            created: Vec::new(),
+            transition: PublishTransition::default(),
             ambiguous: false,
             guidance: None,
             authority: why_authority(continuation, observation.authority()),
@@ -1282,12 +1290,7 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             outcome: attempt.outcome().keyword().to_owned(),
             location: attempt.destination().root().display().to_string(),
             value: attempt.source().to_string(),
-            created: attempt
-                .outcome()
-                .created()
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect(),
+            transition: PublishTransition::of(attempt),
             ambiguous,
             guidance: ambiguous.then(|| AMBIGUITY_GUIDANCE.to_owned()),
             authority: why_authority(continuation, attempt.authority()),
@@ -1362,7 +1365,7 @@ fn terminal_only_boundary_failure(
         outcome: disposition.to_owned(),
         location: "not recorded".to_owned(),
         value: "not recorded".to_owned(),
-        created: Vec::new(),
+        transition: PublishTransition::default(),
         ambiguous: terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous,
         guidance: None,
         authority: WhyAuthority {
@@ -1402,11 +1405,14 @@ fn recorded_boundary_failure(
         // A crossing that did not resolve produced no immutable value, and a
         // value member that named one would be the answer inventing a fact.
         value: "none".to_owned(),
-        created: detail
-            .established()
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect(),
+        transition: PublishTransition {
+            created: detail
+                .established()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
+            ..PublishTransition::default()
+        },
         ambiguous,
         guidance: ambiguous.then(|| AMBIGUITY_GUIDANCE.to_owned()),
         authority: why_authority(continuation, detail.authority()),
@@ -1442,11 +1448,36 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
         format!("  at {}", answer.location),
         "  no Waking: the engine performed this crossing itself".to_owned(),
     ];
-    if !answer.created.is_empty() {
-        lines.push(format!("  created {} path(s):", answer.created.len()));
-        for path in &answer.created {
+    // Every fact the record carries about the transition, in the vocabulary the
+    // publication itself used. A destructive crossing is exactly the one an
+    // operator asks about, and an answer naming only what was created would
+    // leave out the whole of what they came to find out.
+    for (what, paths) in [
+        ("created", &answer.transition.created),
+        ("replaced", &answer.transition.replaced),
+        ("removed", &answer.transition.removed),
+        ("left as residue", &answer.transition.residue),
+        ("could not settle", &answer.transition.conflicts),
+        (
+            "displaced and still standing aside",
+            &answer.transition.displaced,
+        ),
+    ] {
+        if paths.is_empty() {
+            continue;
+        }
+        lines.push(format!("  {what} {} path(s):", paths.len()));
+        for path in paths {
             lines.push(format!("    {path}"));
         }
+    }
+    if let Some(tree) = &answer.transition.preserved_pre_state {
+        lines.push(format!(
+            "  the prior destination state is preserved as {tree}"
+        ));
+    }
+    if let Some(tree) = &answer.transition.merged_result {
+        lines.push(format!("  the three-way resolution produced {tree}"));
     }
     lines.push(format!(
         "  caused by the boundary Activation of continuation {}, under a {} principal ({}, {})",
@@ -4683,7 +4714,7 @@ mod tests {
         assert_eq!(capture.outcome, "observed");
         assert!(!capture.ambiguous);
         assert_eq!(capture.guidance, None);
-        assert!(capture.created.is_empty());
+        assert!(capture.transition.created.is_empty());
         assert!(capture.authority.executor.is_some());
         assert_eq!(capture.authority.principal, "unknown");
         let rendered = render_boundary(&capture);
@@ -4702,7 +4733,7 @@ mod tests {
         let publish = explain_boundary(&recorded, &published.to_string()).unwrap();
         assert_eq!(publish.kind, "publish");
         assert_eq!(publish.outcome, "created");
-        assert!(!publish.created.is_empty());
+        assert!(!publish.transition.created.is_empty());
         assert!(!publish.ambiguous);
         assert_eq!(publish.guidance, None);
         assert_eq!(
@@ -4749,7 +4780,7 @@ mod tests {
         assert_eq!(answer.state, "terminal_without_value");
         assert_eq!(answer.location, "incoming/");
         assert_eq!(answer.value, "none");
-        assert!(answer.created.is_empty());
+        assert!(answer.transition.created.is_empty());
         assert!(!answer.ambiguous);
         assert_eq!(answer.guidance, None);
         assert_eq!(answer.authority.principal, "unknown");
@@ -4904,7 +4935,7 @@ mod tests {
             .expect("the recorded failure detail answers");
         assert_eq!(answer.kind, "publish");
         assert_eq!(answer.outcome, "publish_ambiguous");
-        assert_eq!(answer.created, vec!["/p/released".to_owned()]);
+        assert_eq!(answer.transition.created, vec!["/p/released".to_owned()]);
         assert!(answer.ambiguous);
         let guidance = answer.guidance.as_ref().expect("an ambiguous crossing");
         assert!(guidance.contains("no automatic replay"), "{guidance}");
@@ -4994,6 +5025,93 @@ mod tests {
     /// empty field. An engine-executed boundary Activation always names one,
     /// so this is the rendering of a record that named none — a standalone
     /// operation's shape reaching a reader that asked about a crossing.
+    /// A destructive crossing's explanation carries the whole transition, on
+    /// both surfaces.
+    ///
+    /// `why boundary` is what an operator reaches for when a force or a merge
+    /// has to be understood or undone, so an answer naming only what was
+    /// created — no replacement, no removal, no residue, no conflict, no
+    /// displaced node still standing aside, and no recoverable pre-state —
+    /// would omit precisely what they came for. Both the machine envelope and
+    /// the human rendering are asserted, because an operator meets one or the
+    /// other and never both.
+    #[test]
+    fn why_boundary_states_every_transition_fact_on_both_surfaces() {
+        let transition = PublishTransition {
+            created: vec!["/p/out/new".to_owned()],
+            replaced: vec!["/p/out/old".to_owned()],
+            removed: vec!["/p/out/gone".to_owned()],
+            residue: vec!["/p/out/.giwri-publish.1.0.displaced.x".to_owned()],
+            conflicts: vec!["/p/out/both: both moved".to_owned()],
+            displaced: vec!["/p/out/held".to_owned()],
+            preserved_pre_state: Some("tree:blake3:aa".to_owned()),
+            merged_result: Some("tree:blake3:bb".to_owned()),
+        };
+        assert!(!transition.is_silent());
+        let answer = WhyBoundary {
+            activation: "an-activation".to_owned(),
+            kind: "publish".to_owned(),
+            record: "publish:an-id".to_owned(),
+            state: "boundary_resolved".to_owned(),
+            outcome: "applied".to_owned(),
+            location: "/p/out".to_owned(),
+            value: "tree:blake3:cc".to_owned(),
+            transition: transition.clone(),
+            ambiguous: false,
+            guidance: None,
+            authority: WhyAuthority {
+                continuation: "a-continuation".to_owned(),
+                principal: "unknown".to_owned(),
+                selection_source: "unknown".to_owned(),
+                assurance: "asserted".to_owned(),
+                executor: None,
+            },
+            statement: "the Activation published tree:blake3:cc to /p/out".to_owned(),
+        };
+
+        let rendered = render_boundary(&answer);
+        for needle in [
+            "created 1 path(s):",
+            "/p/out/new",
+            "replaced 1 path(s):",
+            "/p/out/old",
+            "removed 1 path(s):",
+            "/p/out/gone",
+            "left as residue 1 path(s):",
+            "could not settle 1 path(s):",
+            "/p/out/both: both moved",
+            "displaced and still standing aside 1 path(s):",
+            "/p/out/held",
+            "the prior destination state is preserved as tree:blake3:aa",
+            "the three-way resolution produced tree:blake3:bb",
+        ] {
+            assert!(
+                rendered.contains(needle),
+                "{needle} is missing:\n{rendered}"
+            );
+        }
+
+        let value = serde_json::to_value(&answer).expect("serializes");
+        assert_eq!(value["transition"]["removed"][0], "/p/out/gone");
+        assert_eq!(value["transition"]["displaced"][0], "/p/out/held");
+        assert_eq!(value["transition"]["merged_result"], "tree:blake3:bb");
+
+        // And a crossing that states none of it says nothing at all rather
+        // than a page of empty members.
+        let observed = WhyBoundary {
+            kind: "capture".to_owned(),
+            transition: PublishTransition::default(),
+            ..answer
+        };
+        assert!(PublishTransition::default().is_silent());
+        assert!(
+            serde_json::to_value(&observed)
+                .expect("serializes")
+                .get("transition")
+                .is_none()
+        );
+    }
+
     #[test]
     fn a_crossing_with_no_executor_renders_its_absence() {
         let rendered = render_boundary(&WhyBoundary {
@@ -5004,7 +5122,7 @@ mod tests {
             outcome: "observed".to_owned(),
             location: "/p/incoming".to_owned(),
             value: "tree-1".to_owned(),
-            created: Vec::new(),
+            transition: PublishTransition::default(),
             ambiguous: false,
             guidance: None,
             authority: WhyAuthority {

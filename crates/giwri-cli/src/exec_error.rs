@@ -94,6 +94,9 @@ pub enum ExecErrorKind {
     CaptureEncoding(String),
     /// A Capture observation could not become durable or authoritative.
     CaptureStorage(String),
+    /// The project root pathname stopped naming the directory the Capture
+    /// anchored itself to, so its stages did not describe one project.
+    CaptureDisplacedRoot(String),
     /// The immutable tree named for Publish could not be fully produced.
     PublishSource(String),
     /// The Publish destination could not be inspected.
@@ -277,6 +280,7 @@ impl fmt::Display for ExecErrorKind {
             | Self::CaptureObservation(message)
             | Self::CaptureEncoding(message)
             | Self::CaptureStorage(message)
+            | Self::CaptureDisplacedRoot(message)
             | Self::PublishSource(message)
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
@@ -533,6 +537,7 @@ mod tests {
             (ExecErrorKind::CaptureObservation("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureStorage("bad".to_owned()), "bad"),
+            (ExecErrorKind::CaptureDisplacedRoot("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishSource("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishDestination("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishEncoding("bad".to_owned()), "bad"),
