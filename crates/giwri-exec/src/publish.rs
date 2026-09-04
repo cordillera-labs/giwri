@@ -77,7 +77,7 @@
 //! than paths. There is no link, no shared inode, and no route from a published
 //! file back into engine-authoritative storage.
 
-use crate::anchored_walk::{Created, Directory, FileCreation, NodeState};
+use crate::anchored_walk::{Created, Directory, FileCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, path_array, paths,
@@ -87,8 +87,8 @@ use giwri_core::{
     TreeEntryKind,
 };
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Disposition, ENGINE_RESERVED_CAPTURE_SEGMENTS,
-    authority_envelope, read_authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope,
+    read_authority_envelope,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -1077,9 +1077,16 @@ fn require_available<P: PhysicalObjectStore>(
 /// beside the point, which is why this is answered from the spelling: an
 /// absent `.giwri` would otherwise be synthesized on the way to a leaf.
 ///
-/// The names are [`ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the one authored
-/// vocabulary the Capture walk consumes — read here rather than restated, and
-/// matched as whole segments, so an ordinary `.gitignore` stays ordinary.
+/// The names are [`giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the
+/// one authored vocabulary the Capture walk also consumes, via
+/// [`ReservedNamePolicy::EveryDepth`] — matched as whole segments, so an
+/// ordinary `.gitignore` stays ordinary. The component-level decision is
+/// asked of that shared policy rather than restated here, so Capture and
+/// Publish cannot silently diverge on which names are reserved; only the
+/// `.`/`..` lexical check and the refusal construction below are
+/// Publish-specific, because they answer a question `ReservedNamePolicy`
+/// never has to: whether the *spelling itself* — not its meaning to the
+/// anchored walk — is one this operation refuses.
 fn refuse_unpublishable_spelling(destination: &Path) -> Result<(), PublishFailure> {
     let refuse = |message: &str| {
         Err(PublishFailure::Destination(Refusal {
@@ -1095,10 +1102,11 @@ fn refuse_unpublishable_spelling(destination: &Path) -> Result<(), PublishFailur
         if segment == b"." || segment == b".." {
             return refuse("destination spells a `.` or `..` segment");
         }
-        if ENGINE_RESERVED_CAPTURE_SEGMENTS
-            .iter()
-            .any(|reserved| segment == reserved.as_bytes())
-        {
+        // A standalone Publish destination is the operator-anchored reading
+        // `ReservedNamePolicy::EveryDepth` documents: its anchor is never one
+        // project's root, so a reserved name at any depth is engine-private
+        // or repository state, not content.
+        if ReservedNamePolicy::EveryDepth.refuses_nested_bytes(segment) {
             return refuse("destination spells an engine-reserved segment");
         }
     }
