@@ -58,20 +58,58 @@ NOISE_FLOOR = 0.05
 CFG_ATTRIBUTE = re.compile(r"#\[\s*cfg\s*\(")
 STRING_LITERAL = re.compile(r'"[^"]*"')
 BARE_TEST_TOKEN = re.compile(r"\btest\b")
+NEGATION = re.compile(r"\bnot\s*\(")
 INLINE_MODULE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
 MODULE_DECLARATION = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 SKIPPABLE_BEFORE_ITEM = re.compile(r"^\s*(//|#\[|#!\[|$)")
 
 
+def without_negations(predicate: str) -> str:
+    """The predicate with every balanced `not(...)` group removed.
+
+    `#[cfg(not(test))]` reads as a test gate to anything that merely looks for
+    the word: the token is right there. It is the opposite of one — the item
+    exists in production builds and vanishes under `cargo test` — so treating it
+    as test code takes real production code out of both the denominator and the
+    ratchet, which is a hole in the guard rather than a rounding error.
+
+    Removing the whole group is deliberately blunt and deliberately
+    conservative: `not(not(test))` really is a test gate and is dropped anyway,
+    so such an item is counted as production. Over-counting production is the
+    safe direction for a duplication ceiling; under-counting it is the one that
+    lets duplication through.
+    """
+    while True:
+        found = NEGATION.search(predicate)
+        if not found:
+            return predicate
+        depth = 0
+        closed = None
+        for index in range(found.end() - 1, len(predicate)):
+            if predicate[index] == "(":
+                depth += 1
+            elif predicate[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    closed = index
+                    break
+        if closed is None:
+            # Unbalanced on this line, so nothing after the `not(` can be
+            # honestly read as outside it.
+            return predicate[: found.start()]
+        predicate = predicate[: found.start()] + predicate[closed + 1 :]
+
+
 def is_test_gate(line: str) -> bool:
-    """A `#[cfg(...)]` whose predicate carries a bare `test` token.
+    """A `#[cfg(...)]` whose predicate carries a bare, unnegated `test` token.
 
     String literals leave the predicate first, so `#[cfg(feature = "test-x")]`
-    is not a gate while `#[cfg(all(test, target_os = "linux"))]` is.
+    is not a gate while `#[cfg(all(test, target_os = "linux"))]` is. Negated
+    groups leave it too, so `#[cfg(not(test))]` is not one either.
     """
     if not CFG_ATTRIBUTE.search(line):
         return False
-    predicate = STRING_LITERAL.sub('""', line)
+    predicate = without_negations(STRING_LITERAL.sub('""', line))
     return bool(BARE_TEST_TOKEN.search(predicate))
 
 
@@ -92,7 +130,14 @@ def test_extent(lines: list[str]) -> int | None:
         for following in lines[index + 1:]:
             if SKIPPABLE_BEFORE_ITEM.match(following):
                 continue
-            return index + 1 if INLINE_MODULE.search(following) else None
+            if INLINE_MODULE.search(following):
+                return index + 1
+            # Some other gated item — a fixture constructor, an `impl` block.
+            # It says nothing about the rest of the file, so the scan carries on
+            # to the next gate rather than concluding the file has no test
+            # extent at all: the `mod tests` that opens one is very often
+            # further down, after exactly such an item.
+            break
     return None
 
 
@@ -133,8 +178,13 @@ class SourceTree:
                 with open(os.path.join(root, name), encoding="utf-8", errors="replace") as fh:
                     self.lines[name] = fh.read().splitlines()
             except OSError:
-                # A file the classifier cannot read counts as production: the
-                # failure mode is loud, never a quiet exemption.
+                # Recorded rather than classified. A file that cannot be opened
+                # has no lines to put in the production denominator and no
+                # regions to classify, so every number this check reports would
+                # be measured over a tree it did not actually see. The judge
+                # refuses to judge instead — see `main` — because the one thing
+                # a guard may never do is report a smaller percentage because it
+                # could not look.
                 self.unreadable.add(name)
         self.whole_file_test = self._whole_file_test()
         self.extent = {
@@ -208,7 +258,10 @@ class SourceTree:
 
     def side_is_test(self, name: str, start: int) -> bool:
         name = os.path.normpath(name)
-        if name in self.unreadable or name not in self.lines:
+        # A clone side the walk never saw — outside the scanned root, or ignored
+        # — is production: a name is not evidence of test code. An unreadable
+        # one never reaches here, because the run fails before it can.
+        if name not in self.lines:
             return False
         if name in self.whole_file_test:
             return True
@@ -330,25 +383,59 @@ def decide(raw_percentage: float, shown: float, previous: float | None, ceiling:
     return "steady"
 
 
+def visible(text: str) -> str:
+    """`text` as one printable line, whatever bytes a path name carries.
+
+    Repository paths are contributor-controlled, and this output goes straight
+    into a CI log and into a Markdown fence in the job summary. A name holding a
+    newline, a carriage return, a terminal escape, or a fence delimiter would
+    otherwise reshape output it merely appears in. JSON's escaping is the
+    familiar one and is total over control characters; the backtick is escaped
+    beyond it so no name can close the fence it is printed inside.
+    """
+    return json.dumps(text)[1:-1].replace("`", "\\u0060")
+
+
 def largest_pairs(pairs: dict[str, int], limit: int = 5) -> list[tuple[str, int]]:
     return sorted(pairs.items(), key=lambda entry: -entry[1])[:limit]
 
 
 def report_pairs(pairs: dict[str, int], stream) -> None:
     for pair, lines in largest_pairs(pairs):
-        print(f"  {lines:4d} lines  {pair}", file=stream)
+        print(f"  {lines:4d} lines  {visible(pair)}", file=stream)
 
 
-def read_baseline(path: str) -> dict | None:
+def read_baseline(path: str) -> tuple[dict | None, str | None]:
+    """The recorded baseline, or why there isn't one.
+
+    Missing and unreadable are different answers and must not be given the same
+    one. No baseline yet is an ordinary state — a fresh checkout, a new scanned
+    tree — and the check reports the number and carries on. A baseline that is
+    *there* and cannot be read is not: it silently disabled both ratchets, in a
+    run that otherwise looked entirely successful, and the next ``--update``
+    would have written over the record nobody noticed was broken. That includes
+    the baseline shape recorded before absolute production lines were tracked,
+    which is a migration rather than a corruption and says so.
+    """
+    if not os.path.exists(path):
+        return None, None
     try:
         with open(path, encoding="utf-8") as fh:
             baseline = json.load(fh)
-            return {
-                "production_percentage": float(baseline["production_percentage"]),
-                "production_lines": int(baseline["production_lines"]),
-            }
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
-        return None
+    except (OSError, json.JSONDecodeError) as error:
+        return None, f"the baseline at {visible(path)} could not be read: {error}"
+    try:
+        return {
+            "production_percentage": float(baseline["production_percentage"]),
+            "production_lines": int(baseline["production_lines"]),
+        }, None
+    except (KeyError, TypeError, ValueError) as error:
+        return None, (
+            f"the baseline at {visible(path)} is not one this check can read ({error}). "
+            "A baseline recorded before absolute production lines were tracked carries no "
+            "production_lines, and half a ratchet is worse than none: re-record it with "
+            "scripts/duplication.sh --update and include the file in the change."
+        )
 
 
 def record_baseline(path: str, current: dict, shown: float) -> None:
@@ -374,12 +461,26 @@ def main(argv: list[str]) -> int:
         os.environ["SOURCE_ROOT"],
         [pattern for pattern in os.environ.get("IGNORE", "").splitlines() if pattern.strip()],
     )
+    if tree.unreadable:
+        listed = ", ".join(visible(name) for name in sorted(tree.unreadable))
+        print(
+            "these source files under "
+            f"{visible(tree.root)} could not be read, so the production denominator and "
+            f"the classification would both be measured over a tree this run never saw: {listed}",
+            file=sys.stderr,
+        )
+        return 1
     report = load_report(os.environ["REPORT"])
     current, pairs = measure(report, tree)
 
     raw = current["raw_percentage"]
     shown = round(raw, 2)
-    baseline = read_baseline(baseline_path)
+    baseline, unreadable_baseline = read_baseline(baseline_path)
+    # `--update` is the migration route out of an unreadable baseline, so it is
+    # deliberately still allowed to run and re-record one.
+    if unreadable_baseline is not None and not update:
+        print(f"\nFAIL: {unreadable_baseline}", file=sys.stderr)
+        return 1
     previous = None if baseline is None else baseline["production_percentage"]
 
     print(
@@ -436,15 +537,22 @@ def main(argv: list[str]) -> int:
 
     delta = round(shown - previous, 2)
     absolute_rose = current["production_lines"] > baseline["production_lines"]
-    absolute_note = (
-        f"absolute production duplicate lines rose {baseline['production_lines']} -> "
-        f"{current['production_lines']}. "
-        if absolute_rose
-        else ""
-    )
-    if verdict == "rose" or absolute_rose:
+    # Two ratchets, two causes, stated separately. Either can trip on its own —
+    # the percentage can fall while the absolute count rises, because production
+    # grew — and folding them into one sentence made the warning claim the
+    # percentage rose whenever the line count had, printing the fall back as
+    # `(+-1.0)`.
+    causes = []
+    if verdict == "rose":
+        causes.append(f"production duplication rose {previous}% -> {shown}% (+{delta})")
+    if absolute_rose:
+        causes.append(
+            "absolute production duplicate lines rose "
+            f"{baseline['production_lines']} -> {current['production_lines']}"
+        )
+    if causes:
         print(
-            f"\nWARNING: {absolute_note}production duplication rose {previous}% -> {shown}% (+{delta}). "
+            f"\nWARNING: {'; '.join(causes)}. "
             f"Under the {ceiling}% ceiling, so this does not fail.\n"
             "The largest duplicated pairs:"
         )

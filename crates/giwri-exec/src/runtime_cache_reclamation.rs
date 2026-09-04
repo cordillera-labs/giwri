@@ -1414,7 +1414,7 @@ fn assess_materializations(
         if !path
             .directory
             .inspect(&path.name)
-            .is_ok_and(|entry| entry.state() == NodeState::Directory)
+            .is_ok_and(|entry| entry == NodeState::Directory)
         {
             assessed.push(standalone(
                 OCI_PROVIDER,

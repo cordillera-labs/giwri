@@ -251,10 +251,6 @@ for name in fixture_one fixture_two; do
     } > "${classify}/${name}.rs"
 done
 
-# A file the judge cannot read counts as production: the failure is loud.
-printf 'pub const UNREADABLE: usize = 0;\n' > "${classify}/sealed.rs"
-chmod 000 "${classify}/sealed.rs"
-
 classify_report="${tmp_dir}/classify-report.json"
 
 # Both sides past their files' `mod tests` gate → a test clone.
@@ -282,11 +278,113 @@ run_judge "${classify_report}" "${tmp_dir}/absent-baseline.json" 100 "${classify
 expect_status 0 'classify: one production side'
 expect_output 'test 0 lines' 'classify: one production side makes a production clone'
 
-# An unreadable file counts as production rather than becoming a quiet exemption.
-printf 'sealed.rs 1 11 fixture_one.rs 1 11\n' | write_report "${classify_report}"
+# A file the judge cannot read fails the run. Its lines cannot enter the
+# production denominator and its regions cannot be classified, so every number
+# the check would print is measured over a tree it did not see — and a guard
+# that reports a smaller percentage because it could not look is worse than no
+# guard at all.
+sealed="${tmp_dir}/sealed"
+filler "${sealed}/alpha.rs" 100
+printf 'pub const UNREADABLE: usize = 0;\n' > "${sealed}/sealed.rs"
+chmod 000 "${sealed}/sealed.rs"
+sealed_report="${tmp_dir}/sealed-report.json"
+printf 'alpha.rs 1 11 sealed.rs 1 11\n' | write_report "${sealed_report}"
+run_judge "${sealed_report}" "${tmp_dir}/absent-baseline.json" 100 "${sealed}"
+expect_status 1 'unreadable source'
+expect_output 'could not be read' 'unreadable source says what it could not read'
+expect_output 'sealed.rs' 'unreadable source names the file'
+
+# A `cfg(not(test))` module is production, declared separately or inline: the
+# item exists in production builds and vanishes under `cargo test`, which is the
+# opposite of a test gate.
+negated="${tmp_dir}/negated"
+mkdir -p "${negated}"
+{
+    printf 'pub mod separate;\n'
+    printf '#[cfg(not(test))]\nmod production_only;\n'
+} > "${negated}/lib.rs"
+{
+    printf '#[cfg(not(test))]\nmod inline {\n'
+    for i in $(seq 1 40); do printf '    pub const N%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+} > "${negated}/separate.rs"
+{
+    for i in $(seq 1 40); do printf 'pub const M%d: usize = %d;\n' "$i" "$i"; done
+} > "${negated}/production_only.rs"
+negated_report="${tmp_dir}/negated-report.json"
+printf 'production_only.rs 1 11 separate.rs 10 20\n' | write_report "${negated_report}"
+run_judge "${negated_report}" "${tmp_dir}/absent-baseline.json" 100 "${negated}"
+expect_status 0 'classify: cfg(not(test))'
+expect_output 'test 0 lines' 'classify: a cfg(not(test)) module is production on both sides'
+
+# A test module *after* an unrelated gated item is still found: the scan carries
+# on to the next gate rather than concluding the file has no test extent.
+printf 'gated_helper.rs 50 60 plain.rs 50 60\n' | write_report "${classify_report}"
 run_judge "${classify_report}" "${tmp_dir}/absent-baseline.json" 100 "${classify}"
-expect_status 0 'classify: unreadable file'
-expect_output 'test 0 lines' 'classify: an unreadable file counts as production'
+expect_status 0 'classify: trailing test module after a gated item'
+expect_output 'test 10 lines' 'classify: the trailing mod tests is test code'
+
+# ---------------------------------------------------------------------------
+# A baseline that is there and cannot be read is not the same answer as none.
+# ---------------------------------------------------------------------------
+legacy_baseline="${tmp_dir}/legacy.json"
+printf '{"production_percentage": 1.0, "recorded": "2026-08-01"}\n' > "${legacy_baseline}"
+run_judge "${simple_report}" "${legacy_baseline}" 1.5 "${simple}"
+expect_status 1 'legacy baseline'
+expect_output 'production_lines' 'legacy baseline names the missing field'
+expect_output '--update' 'legacy baseline names the migration route'
+
+# ...and --update is that route, so it still runs.
+run_judge "${simple_report}" "${legacy_baseline}" 1.5 "${simple}" --update
+expect_status 0 'legacy baseline, --update'
+run_judge "${simple_report}" "${legacy_baseline}" 1.5 "${simple}"
+expect_status 0 'legacy baseline, re-recorded'
+expect_output 'steady' 'legacy baseline, re-recorded reads as steady'
+
+corrupt_baseline="${tmp_dir}/corrupt.json"
+printf 'not json at all\n' > "${corrupt_baseline}"
+run_judge "${simple_report}" "${corrupt_baseline}" 1.5 "${simple}"
+expect_status 1 'corrupt baseline'
+expect_output 'could not be read' 'corrupt baseline says so'
+
+# ---------------------------------------------------------------------------
+# Report paths are contributor-controlled text and are rendered escaped.
+# ---------------------------------------------------------------------------
+hostile="${tmp_dir}/hostile"
+filler "${hostile}/alpha.rs" 1000
+filler "${hostile}/beta.rs" 1000
+hostile_report="${tmp_dir}/hostile-report.json"
+python3 - "${hostile_report}" <<'INNER'
+import json, sys
+name = "al\npha\u0007```.rs"
+report = {
+    "duplicates": [{
+        "format": "rust",
+        "firstFile": {"name": name, "start": 1, "end": 21},
+        "secondFile": {"name": "beta.rs", "start": 1, "end": 21},
+    }],
+    "statistics": {"total": {"clones": 1, "duplicatedLines": 20, "lines": 100000,
+                             "percentage": 1.91, "sources": 2}},
+}
+with open(sys.argv[1], "w") as fh:
+    json.dump(report, fh)
+INNER
+run_judge "${hostile_report}" "${tmp_dir}/absent-baseline.json" 0.5 "${hostile}"
+expect_status 1 'hostile path names'
+expect_output '\n' 'a newline in a path is escaped rather than printed'
+expect_output '\u0007' 'a control character in a path is escaped'
+expect_output '\u0060\u0060\u0060' 'a fence delimiter in a path cannot close the fence'
+# ---------------------------------------------------------------------------
+# The two ratchets state their causes independently.
+# ---------------------------------------------------------------------------
+run_judge "${simple_report}" "${absolute_baseline}" 1.5 "${simple}"
+expect_status 0 'absolute-only rise'
+if [[ "${out}" == *"+-"* ]]; then
+    fail "absolute-only rise: a percentage fall was printed as a rise: ${out}"
+fi
+if [[ "${out}" == *"production duplication rose"* ]]; then
+    fail "absolute-only rise: the percentage fell and the warning said it rose: ${out}"
+fi
 
 # ---------------------------------------------------------------------------
 # Nothing to judge beats judging stale data.

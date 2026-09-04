@@ -181,18 +181,6 @@ impl std::fmt::Display for NodeState {
     }
 }
 
-/// One node's kind together with the only mode bit a canonical tree record
-/// carries.
-///
-/// Owner-execute is the whole of the mode vocabulary a GIWRI tree admits, so it
-/// travels with the kind rather than sending the caller back to the filesystem
-/// for a second look at a node that may no longer be the one it inspected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Node {
-    state: NodeState,
-    executable: bool,
-}
-
 /// Kernel identity of one no-follow directory entry.
 ///
 /// It is deliberately available only inside this crate: callers use it to
@@ -223,22 +211,13 @@ impl NodeIdentity {
     }
 }
 
-impl Node {
-    /// What kind of node it is.
-    #[must_use]
-    pub const fn state(self) -> NodeState {
-        self.state
-    }
-
-    /// Whether the owner-execute bit is set.
-    #[must_use]
-    pub const fn executable(self) -> bool {
-        self.executable
-    }
-}
-
 /// The owner-execute bit, the only mode information a tree record carries.
 const OWNER_EXECUTE: u32 = 0o100;
+
+/// The access state a directory this crate creates lands with, independent of
+/// the process umask. `docs/portable-tree-and-effect-semantics.md` states it,
+/// and [`Directory::create_directory`] applies it.
+const FRESH_DIRECTORY_MODE: u32 = 0o755;
 
 /// Every access bit a node carries, the three permission triads and the three
 /// set-user/set-group/sticky bits above them. The whole of what a chmod says
@@ -405,7 +384,7 @@ impl Directory {
     }
 
     /// The no-follow identity of `name`, or `None` when it is absent.
-    pub(crate) fn identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
+    pub(crate) fn entry_identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
         match self.stat(name) {
             Ok(status) => Ok(Some(NodeIdentity {
                 state: NodeState::of(&status),
@@ -429,12 +408,14 @@ impl Directory {
     /// # Errors
     ///
     /// Returns the operating system's refusal, absence included.
-    pub fn inspect(&self, name: &OsStr) -> io::Result<Node> {
-        let status = self.stat(name)?;
-        Ok(Node {
-            state: NodeState::of(&status),
-            executable: status.st_mode & OWNER_EXECUTE != 0,
-        })
+    /// The answer is the kind alone. The owner-execute bit — the only mode
+    /// information a canonical tree record carries — deliberately does *not*
+    /// travel with it: carrying it here would invite a caller to record a mode
+    /// taken from this resolution beside bytes taken from a later one, which is
+    /// the very two-resolution seam this module closes. [`Directory::read_file`]
+    /// answers with the bit and the bytes from one descriptor instead.
+    pub fn inspect(&self, name: &OsStr) -> io::Result<NodeState> {
+        Ok(NodeState::of(&self.stat(name)?))
     }
 
     fn stat(&self, name: &OsStr) -> posix::Result<FileStat> {
@@ -475,15 +456,34 @@ impl Directory {
     /// Creates `name` as a directory, tolerating one that is already a
     /// directory.
     ///
+    /// A fresh directory is chmod-ed to [`FRESH_DIRECTORY_MODE`] through its own
+    /// descriptor, for the two reasons [`Self::create_file`] does the same. The
+    /// mode `mkdirat` is given is masked by whatever umask the process inherited
+    /// from whoever started it, and `docs/portable-tree-and-effect-semantics.md`
+    /// states the published mode as a fact about GIWRI rather than about the
+    /// caller's shell — a Publish that lands 0700 directories under one operator
+    /// and 0755 under another has made the tree's meaning depend on process
+    /// state no tree records. Applying it to the descriptor rather than to the
+    /// name is what keeps a link swapped in afterwards from receiving it.
+    ///
+    /// The already-present branch is deliberately left alone: §2.4 gives GIWRI
+    /// authority over the bits its flags speak to, and a tree records no flag
+    /// about a directory at all, so a directory the destination already held
+    /// keeps the access state its owner gave it.
+    ///
     /// # Errors
     ///
     /// Returns `EEXIST` when anything that is not a directory is already there
     /// — a symbolic link to a directory included, because a link is not the
     /// directory it names — and whatever else the operating system refuses
-    /// with.
+    /// with, the refusal of the fresh directory's own mode among them.
     pub fn create_directory(&self, name: &OsStr) -> io::Result<Created> {
         match mkdirat(self.fd(), name, Mode::from_bits_truncate(0o777)) {
-            Ok(()) => Ok(Created::Fresh),
+            Ok(()) => {
+                let fresh = self.descend(name)?;
+                fchmod(&fresh.held, Mode::from_bits_truncate(FRESH_DIRECTORY_MODE))?;
+                Ok(Created::Fresh)
+            }
             Err(posix::errno::Errno::EEXIST) if self.observe(name)? == NodeState::Directory => {
                 Ok(Created::AlreadyPresent)
             }
@@ -583,6 +583,43 @@ impl Directory {
         let mut bytes = Vec::new();
         File::from(fd).read_to_end(&mut bytes)?;
         Ok((bytes, executable))
+    }
+
+    /// The `(device, inode)` pair naming the directory this descriptor holds.
+    ///
+    /// Taken from the descriptor rather than from any pathname, so it names the
+    /// directory itself: whatever a path may come to mean later, this is the
+    /// object the walk is holding open.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the held descriptor cannot
+    /// be `fstat`ed.
+    pub fn identity(&self) -> io::Result<(u64, u64)> {
+        let status = fstat(self.fd())?;
+        Ok((status.st_dev, status.st_ino))
+    }
+
+    /// Whether `path` still resolves to the very directory this descriptor
+    /// holds.
+    ///
+    /// A held descriptor cannot be redirected, but a *pathname* can: any
+    /// component of it may be renamed or replaced, and every stage of an
+    /// operation that resolves the same path again may therefore be looking at
+    /// a different directory than the stage before it. Where a pathname must
+    /// still be handed to something that only takes one — an external program,
+    /// a store that opens its own files — this is what binds that stage back to
+    /// the anchor: the path is stated to name this directory, or the operation
+    /// refuses rather than describing two places as one.
+    ///
+    /// It is a point-in-time check and it says so: it closes the window between
+    /// stages, not the instant inside a stage that resolves the path itself.
+    /// A crossing that can hold the descriptor instead should hold it.
+    #[must_use]
+    pub fn still_names(&self, path: &Path) -> bool {
+        let held = self.identity();
+        let named = Self::open(path).and_then(|opened| opened.identity());
+        matches!((held, named), (Ok(held), Ok(named)) if held == named)
     }
 
     /// Reads `name`'s link target, verbatim and unresolved, through a
@@ -710,7 +747,7 @@ impl Directory {
     }
 
     fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
-        let identity = self.identity(name)?.ok_or_else(|| {
+        let identity = self.entry_identity(name)?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 "the entry disappeared before removal",
@@ -729,7 +766,7 @@ impl Directory {
     /// Refuses when `name` no longer names the object `expected` describes.
     fn confirmed_same(&self, name: &OsStr, expected: &NodeIdentity) -> io::Result<()> {
         if !self
-            .identity(name)?
+            .entry_identity(name)?
             .is_some_and(|current| current.same_object(expected))
         {
             return Err(io::Error::other(
@@ -754,7 +791,7 @@ impl AnchoredDirectory {
     pub(crate) fn descend(&self, name: &OsStr) -> io::Result<Self> {
         self.verify()?;
         let parent = self.last();
-        let identity = parent.identity(name)?.ok_or_else(|| {
+        let identity = parent.entry_identity(name)?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "the directory component is absent")
         })?;
         if identity.state != NodeState::Directory {
@@ -782,7 +819,7 @@ impl AnchoredDirectory {
     fn verify(&self) -> io::Result<()> {
         for (at, (name, identity)) in self.components.iter().enumerate() {
             if !self.directories[at]
-                .identity(name)?
+                .entry_identity(name)?
                 .is_some_and(|current| current.same_object(identity))
             {
                 return Err(io::Error::other(
@@ -798,7 +835,7 @@ impl AnchoredDirectory {
         self.last().entry_names()
     }
 
-    pub(crate) fn inspect(&self, name: &OsStr) -> io::Result<Node> {
+    pub(crate) fn inspect(&self, name: &OsStr) -> io::Result<NodeState> {
         self.verify()?;
         self.last().inspect(name)
     }
@@ -834,14 +871,16 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 #[cfg(test)]
 mod tests {
     use crate::anchored_walk::{
-        AnchoredDirectory, Created, Directory, NodeState, ReservedNamePolicy,
+        ACCESS_BITS, AnchoredDirectory, Created, Directory, NodeState, ReservedNamePolicy,
     };
     use posix::errno::Errno;
+    use posix::sys::stat::{Mode, umask};
     use std::ffi::OsStr;
     use std::ffi::OsString;
     use std::fs;
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
     use tempfile::TempDir;
 
     #[test]
@@ -875,7 +914,7 @@ mod tests {
         let anchor = Directory::open(root.path()).expect("the anchor opens");
         assert_eq!(
             anchor
-                .identity(OsStr::new("never"))
+                .entry_identity(OsStr::new("never"))
                 .expect("absence is an answer"),
             None
         );
@@ -889,7 +928,7 @@ mod tests {
         )
         .expect("sealed");
         let refused = held
-            .identity(OsStr::new("inside"))
+            .entry_identity(OsStr::new("inside"))
             .expect_err("a refusal is carried");
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         fs::set_permissions(
@@ -934,7 +973,7 @@ mod tests {
         fs::write(root.path().join("two"), b"2").expect("the fixture file");
         let anchor = Directory::open(root.path()).expect("the anchor opens");
         let one = anchor
-            .identity(OsStr::new("one"))
+            .entry_identity(OsStr::new("one"))
             .expect("read")
             .expect("present");
 
@@ -1024,7 +1063,7 @@ mod tests {
     }
 
     #[test]
-    fn inspection_carries_the_one_mode_bit_a_tree_records_and_refuses_absence() {
+    fn inspection_answers_the_kind_alone_and_refuses_absence() {
         let root = TempDir::new().expect("a temporary root");
         fs::write(root.path().join("plain"), b"").expect("the fixture file");
         fs::write(root.path().join("runnable"), b"").expect("the fixture file");
@@ -1035,15 +1074,18 @@ mod tests {
         .expect("the execute bit");
         let anchor = Directory::open(root.path()).expect("the anchor opens");
 
-        let plain = anchor.inspect(OsStr::new("plain")).expect("inspected");
-        assert_eq!(plain.state(), NodeState::File);
-        assert!(!plain.executable());
-        assert!(
-            anchor
-                .inspect(OsStr::new("runnable"))
-                .expect("inspected")
-                .executable()
+        assert_eq!(
+            anchor.inspect(OsStr::new("plain")).expect("inspected"),
+            NodeState::File
         );
+        let (_, executable) = anchor
+            .read_file(OsStr::new("runnable"))
+            .expect("the runnable file reads");
+        assert!(executable, "the execute bit travels with the bytes");
+        let (_, plain) = anchor
+            .read_file(OsStr::new("plain"))
+            .expect("the plain file reads");
+        assert!(!plain, "and a plain file carries none");
 
         let vanished = anchor
             .inspect(OsStr::new("never"))
@@ -1167,6 +1209,50 @@ mod tests {
             .create_directory(OsStr::new("aimed"))
             .expect_err("a symlink to a directory is not a directory");
         assert_eq!(redirected.raw_os_error(), Some(Errno::EEXIST as i32));
+    }
+
+    /// The published mode is a fact about GIWRI, not about whoever started the
+    /// process: a fresh directory lands at 0755 however narrow the inherited
+    /// umask is, and a directory that was already there keeps its owner's bits.
+    #[test]
+    fn a_fresh_directory_lands_at_its_stated_mode_whatever_the_umask_is() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        fs::create_dir(root.path().join("theirs")).expect("the fixture directory");
+        fs::set_permissions(
+            root.path().join("theirs"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .expect("the fixture mode");
+
+        // Restored before anything is asserted, so a failure cannot leave the
+        // rest of this process publishing under a mask it never chose.
+        let restrictive = Mode::from_bits_truncate(0o077);
+        let previous = umask(restrictive);
+        let fresh = anchor.create_directory(OsStr::new("fresh"));
+        let present = anchor.create_directory(OsStr::new("theirs"));
+        umask(previous);
+
+        assert_eq!(fresh.expect("created"), Created::Fresh);
+        assert_eq!(present.expect("coexists"), Created::AlreadyPresent);
+        assert_eq!(
+            fs::metadata(root.path().join("fresh"))
+                .expect("reads")
+                .permissions()
+                .mode()
+                & ACCESS_BITS,
+            0o755,
+            "the umask has no say in what a published directory carries"
+        );
+        assert_eq!(
+            fs::metadata(root.path().join("theirs"))
+                .expect("reads")
+                .permissions()
+                .mode()
+                & ACCESS_BITS,
+            0o700,
+            "a directory that was already there is its owner's, not this attempt's"
+        );
     }
 
     #[test]
@@ -1303,46 +1389,69 @@ mod tests {
     /// pins that it decides the same way the kernel's own beneath-and-no-links
     /// resolver does.
     ///
-    /// `openat2` is deliberately *not* production code: one resolver with one
-    /// behavior everywhere is worth more than a fallback matrix nobody can hold
-    /// in their head. It is used here, and only here, as an independent witness
-    /// — so this check skips cleanly rather than failing where the kernel has
-    /// no `openat2` to ask.
+    /// Where the kernel has no usable `openat2` there is no witness to ask, so
+    /// the check states its skip and stops rather than comparing a refusal
+    /// with a refusal and reporting that as agreement.
     #[test]
     fn the_component_walk_agrees_with_the_kernels_own_beneath_resolver() {
-        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
-        use posix::sys::stat::Mode;
-
         let root = TempDir::new().expect("a temporary root");
         fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
         std::os::unix::fs::symlink("real", root.path().join("aimed")).expect("the fixture link");
         std::os::unix::fs::symlink("/etc", root.path().join("outward")).expect("the fixture link");
-        let anchor = Directory::open(root.path()).expect("the anchor opens");
 
+        // The probe is the witness's own baseline: a kernel that admits the
+        // plainest possible descent has a usable `openat2` to be compared
+        // against, and one that refuses it has none.
+        let witnessed = openat2_admits(root.path(), "real");
+        assert_eq!(
+            compare_with_openat2(root.path(), witnessed),
+            witnessed,
+            "the comparison runs exactly where there is a witness to run it against"
+        );
+        // And the skip itself is walked on every host, witness or not, so the
+        // arm that carries this test through a kernel without `openat2` cannot
+        // rot unnoticed on the hosts that do have one.
+        assert!(
+            !compare_with_openat2(root.path(), false),
+            "an unwitnessed run compares nothing and says so"
+        );
+    }
+
+    /// Whether the kernel's own beneath-and-no-links resolver admits `path`
+    /// from an anchor at `root`.
+    ///
+    /// `openat2` is deliberately *not* production code: one resolver with one
+    /// behavior everywhere is worth more than a fallback matrix nobody can
+    /// hold in their head. It is used here, and only here, as an independent
+    /// witness.
+    fn openat2_admits(root: &Path, path: &str) -> bool {
+        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
+        use posix::sys::stat::Mode;
+
+        let anchor = Directory::open(root).expect("the anchor opens");
         let how = OpenHow::new()
             .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
             .mode(Mode::empty())
             .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
-        beneath_resolver_agreement(root.path(), &|path| openat2(anchor.fd(), path, how).is_ok());
+        openat2(anchor.fd(), path, how).is_ok()
     }
 
-    /// The agreement check, against whatever witness the kernel offers.
+    /// Compares the per-component descent against the witness at every fixture
+    /// path, and reports whether it compared anything at all.
     ///
-    /// Where the witness reports no usable `openat2` there is nothing to
-    /// compare against, and a check that quietly turned every comparison into
-    /// `false == false` would report a pass while checking nothing. The
-    /// absence is stated out loud and the check returns, so a run on such a
-    /// kernel says it skipped rather than saying the resolvers agree.
-    fn beneath_resolver_agreement(root: &std::path::Path, kernel_admits: &dyn Fn(&str) -> bool) {
-        if !kernel_admits("real") {
-            eprintln!(
-                "SKIPPED the beneath-resolver agreement: this kernel has no usable \
-                 openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS), so there is no \
-                 independent witness to compare the component walk against"
+    /// Returning that is what keeps the skip honest. Where there is no witness
+    /// there is nothing to disagree with, and folding the missing witness into
+    /// the assertion — `walked && witnessed == admitted && witnessed` — makes
+    /// both sides `false` and reports a pass nobody checked. The comparison is
+    /// asserted directly instead, and the absence of a witness leaves through
+    /// its own stated exit.
+    fn compare_with_openat2(root: &Path, witnessed: bool) -> bool {
+        if !witnessed {
+            println!(
+                "SKIPPED the openat2 agreement: this kernel has no usable openat2 to witness with"
             );
-            return;
+            return false;
         }
-
         for (path, components) in [
             ("real", vec!["real"]),
             ("real/deep", vec!["real", "deep"]),
@@ -1356,18 +1465,11 @@ mod tests {
             }
             assert_eq!(
                 cursor.is_some(),
-                kernel_admits(path),
+                openat2_admits(root, path),
                 "{path}: the component walk and openat2 disagree"
             );
         }
-    }
-
-    /// A kernel with no witness is a stated skip, not a silent pass.
-    #[test]
-    fn a_missing_beneath_witness_is_a_stated_skip_rather_than_a_silent_pass() {
-        let root = TempDir::new().expect("a temporary root");
-        fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
-        beneath_resolver_agreement(root.path(), &|_| false);
+        true
     }
 
     /// Reading a link that is not there is the operating system's own refusal,

@@ -128,4 +128,43 @@ git -C "${repo}" rm -q --cached crates/demo/src/double_sql.rs crates/demo/src/do
 rm "${repo}/crates/demo/src/double_sql.rs" "${repo}/crates/demo/src/double_method.rs"
 git -C "${repo}" add .
 
+# The platform crate's two workspace declarations must stay one package at one
+# version: Cargo cannot inherit a dependency under a second key, so the alias
+# is a second declaration nothing but this check holds together.
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace.dependencies]
+nix = { version = "0.31", features = [
+    "sched",
+] }
+posix = { package = "nix", version = "0.31" }
+MANIFEST
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+sed -i 's/posix = { package = "nix", version = "0.31" }/posix = { package = "nix", version = "0.32" }/' "${repo}/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'architecture-check test failed: a drifted platform alias version was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"must name one version"* ]]; then
+    echo 'architecture-check test failed: the alias drift diagnostic was not the expected one' >&2
+    exit 1
+fi
+
+sed -i 's/posix = { package = "nix", version = "0.32" }/posix = { package = "rustix", version = "0.31" }/' "${repo}/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'architecture-check test failed: a platform alias of another package was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"must stay an alias of the 'nix' package"* ]]; then
+    echo 'architecture-check test failed: the alias package diagnostic was not the expected one' >&2
+    exit 1
+fi
+
+rm "${repo}/Cargo.toml"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 printf 'GIWRI architecture-check tests passed.\n'

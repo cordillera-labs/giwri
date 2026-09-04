@@ -64,6 +64,36 @@ done < <(
     || true
 )
 
+# The platform crate is declared twice in the workspace manifest on purpose:
+# `giwri-exec` is the generic executor and its vocabulary rule keeps its
+# sources clear of every provider ecosystem's physical model, which the
+# platform crate's name collides with, so that one crate names it `posix`.
+# Cargo cannot inherit a workspace dependency under a different key, so the
+# second name has to be a second declaration — and two declarations of one
+# package can drift apart in version without anything noticing. Features
+# cannot: Cargo unions them across the two edges because it is one package.
+# The invariant enforced here is therefore exactly the one Cargo does not:
+# both declarations name the same package at the same version.
+manifest="${repo_root}/Cargo.toml"
+canonical_line=""
+alias_line=""
+if [[ -f "${manifest}" ]]; then
+    canonical_line="$(grep -m1 '^nix = {' "${manifest}" || true)"
+    alias_line="$(grep -m1 '^posix = {' "${manifest}" || true)"
+fi
+if [[ -n "${canonical_line}" && -n "${alias_line}" ]]; then
+    field() { printf '%s' "$2" | sed -n "s/.*$1 = \"\\([^\"]*\\)\".*/\\1/p"; }
+    canonical_version="$(field version "${canonical_line}")"
+    alias_version="$(field version "${alias_line}")"
+    alias_package="$(field package "${alias_line}")"
+    if [[ "${alias_package}" != "nix" ]]; then
+        violations+=("Cargo.toml: the 'posix' workspace dependency must stay an alias of the 'nix' package, not '${alias_package:-none}'")
+    fi
+    if [[ -z "${canonical_version}" || "${canonical_version}" != "${alias_version}" ]]; then
+        violations+=("Cargo.toml: 'nix' (${canonical_version:-absent}) and its 'posix' alias (${alias_version:-absent}) must name one version")
+    fi
+fi
+
 if (( ${#violations[@]} > 0 )); then
     printf 'GIWRI architecture check failed:\n' >&2
     for violation in "${violations[@]}"; do

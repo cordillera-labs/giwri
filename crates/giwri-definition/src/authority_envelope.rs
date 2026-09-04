@@ -43,49 +43,96 @@ use giwri_core::{
 use std::fmt;
 use std::str::FromStr;
 
+// # One vocabulary, spelled once
+//
+// Each closed vocabulary below is defined exactly once, by an exhaustive
+// `match` in its `*_keyword` function. Exhaustiveness is what makes the
+// compiler the guard: a variant added to a core enumeration stops the build
+// rather than quietly encoding as the empty string.
+//
+// The public tables beside them are *derived* from those functions rather than
+// restated. A table is what a decoder needs — it has to enumerate the
+// vocabulary to turn a recorded keyword back into a value, which a match on the
+// value cannot do — but a table written out by hand would be a second copy of
+// every spelling, free to drift from the encoder's copy the first time one of
+// them changed. Here the table lists only which variants exist; what each is
+// called comes from the one function that says so. The fixed-size array lengths
+// remain, so a variant added to the enumeration and forgotten here is a length
+// mismatch the compiler reports.
+
 /// The canonical spelling of every [`ClockQuality`].
 pub const CLOCK_QUALITIES: [(ClockQuality, &str); 3] = [
-    (ClockQuality::Synchronized, "synchronized"),
-    (ClockQuality::Unsynchronized, "unsynchronized"),
-    (ClockQuality::Unknown, "unknown"),
+    (
+        ClockQuality::Synchronized,
+        clock_quality_keyword(ClockQuality::Synchronized),
+    ),
+    (
+        ClockQuality::Unsynchronized,
+        clock_quality_keyword(ClockQuality::Unsynchronized),
+    ),
+    (
+        ClockQuality::Unknown,
+        clock_quality_keyword(ClockQuality::Unknown),
+    ),
 ];
 
 /// The canonical spelling of every [`PrincipalKind`].
 pub const PRINCIPAL_KINDS: [(PrincipalKind, &str); 4] = [
-    (PrincipalKind::Human, "human"),
-    (PrincipalKind::Agent, "agent"),
-    (PrincipalKind::Service, "service"),
-    (PrincipalKind::Unknown, "unknown"),
+    (
+        PrincipalKind::Human,
+        principal_kind_keyword(PrincipalKind::Human),
+    ),
+    (
+        PrincipalKind::Agent,
+        principal_kind_keyword(PrincipalKind::Agent),
+    ),
+    (
+        PrincipalKind::Service,
+        principal_kind_keyword(PrincipalKind::Service),
+    ),
+    (
+        PrincipalKind::Unknown,
+        principal_kind_keyword(PrincipalKind::Unknown),
+    ),
 ];
 
 /// The canonical spelling of every [`SelectionSource`].
 pub const SELECTION_SOURCES: [(SelectionSource, &str); 4] = [
-    (SelectionSource::InvocationOverride, "invocation_override"),
-    (SelectionSource::SessionContext, "session_context"),
-    (SelectionSource::ConfiguredDefault, "configured_default"),
-    (SelectionSource::Unknown, "unknown"),
+    (
+        SelectionSource::InvocationOverride,
+        selection_source_keyword(SelectionSource::InvocationOverride),
+    ),
+    (
+        SelectionSource::SessionContext,
+        selection_source_keyword(SelectionSource::SessionContext),
+    ),
+    (
+        SelectionSource::ConfiguredDefault,
+        selection_source_keyword(SelectionSource::ConfiguredDefault),
+    ),
+    (
+        SelectionSource::Unknown,
+        selection_source_keyword(SelectionSource::Unknown),
+    ),
 ];
 
 /// The canonical spelling of every [`Assurance`].
 pub const ASSURANCES: [(Assurance, &str); 2] = [
-    (Assurance::Asserted, "asserted"),
-    (Assurance::Authenticated, "authenticated"),
+    (Assurance::Asserted, assurance_keyword(Assurance::Asserted)),
+    (
+        Assurance::Authenticated,
+        assurance_keyword(Assurance::Authenticated),
+    ),
 ];
 
 /// The canonical spelling of every [`Interface`].
 pub const INTERFACES: [(Interface, &str); 3] = [
-    (Interface::Cli, "cli"),
-    (Interface::Api, "api"),
-    (Interface::Other, "other"),
+    (Interface::Cli, interface_keyword(Interface::Cli)),
+    (Interface::Api, interface_keyword(Interface::Api)),
+    (Interface::Other, interface_keyword(Interface::Other)),
 ];
 
-/// The spelling `value` encodes as, from a table that lists every variant.
-///
-/// A table missing a variant would return the empty string rather than panic,
-/// which is why each table above is a fixed-size array whose length the compiler
-/// checks against the enumeration it spells.
-/// Canonical keyword for a principal kind. Exhaustive so adding a core variant
-/// cannot silently serialize as an empty string.
+/// The canonical spelling of one principal kind.
 #[must_use]
 pub const fn principal_kind_keyword(value: PrincipalKind) -> &'static str {
     match value {
@@ -617,10 +664,17 @@ mod tests {
         assert!(rendered.contains(&rich.executor().expect("present").to_string()));
     }
 
-    /// Every closed vocabulary this envelope spells is listed by its table, so
-    /// no variant can encode as the empty string.
+    /// Every variant is spelled by the running program, not only by the
+    /// compiler.
+    ///
+    /// The tables are derived from these functions, so the agreement itself is
+    /// settled at compile time and this asserts nothing a build could get
+    /// wrong. What it does do is *call* each spelling at run time: a table
+    /// evaluated during constant folding leaves the arms it folded unexecuted,
+    /// and an arm no test ever runs is an arm nothing would notice going wrong
+    /// if it later stopped being const.
     #[test]
-    fn every_vocabulary_variant_has_a_spelling() {
+    fn every_vocabulary_variant_is_spelled_by_the_running_program() {
         for (value, name) in CLOCK_QUALITIES {
             assert_eq!(clock_quality_keyword(value), name);
         }
