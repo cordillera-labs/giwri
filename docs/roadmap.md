@@ -180,7 +180,7 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - ~~Add local CAS and Merkle-style directory/state trees.~~ **Done in Milestone 2.**
 - ~~Keep logical content identity independent of whole-file/chunk physical representation and physical location.~~ **Done in Milestone 2.**
 - Implement exact reuse for controlled contracts and recorded task records.
-- Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
+- Complete the deterministic typed **causal history/provenance** surface with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis; do not introduce one authoritative global event order where the causal fact graph is only partially ordered.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
 - Ensure repeated import/merge of the same immutable observation can be idempotent by stable identity even before network synchronization exists.
@@ -240,7 +240,7 @@ This milestone pulls forward the subset of the former general-control milestone 
 This milestone is intentionally **analysis-side rather than execution-kernel ontology**. It consumes GIWRI's retained immutable evidence and produces recomputable experimental datasets, statistics, and reports. Exact packaging may be a companion crate/CLI or ordinary analysis workflows; the architecture law remains **preserve observations; recompute interpretations**.
 
 - Define versioned experiment/treatment descriptions that reference exact workflow-definition revisions, workload/cohort membership, treatment configuration, Runtime/resource context, and predeclared outcome metrics without turning cohort or treatment into Waking semantics.
-- Derive machine-readable cohort tables from authoritative graph history, including relevant Activations, Wakings, mapped populations, control traversal, retries/revenance, outcomes, timing, resource observations, reuse/substitution, and exact definition/treatment identity.
+- Derive machine-readable cohort tables from the authoritative causal fact history, including relevant Activations, Wakings, mapped populations, control traversal, retries/revenance, outcomes, timing, resource observations, reuse/substitution, and exact definition/treatment identity.
 - Support longitudinal comparison across explicit workflow/project descendants so an intervention can be compared against its control/baseline without relying on mutable "current" state.
 - Support randomized, keyed, or explicitly matched treatment assignment where practical, retaining enough provenance to reconstruct cohort construction.
 - Provide basic repeated-cohort descriptive statistics and uncertainty estimates with the statistical method and assumptions recorded alongside the derived result.
