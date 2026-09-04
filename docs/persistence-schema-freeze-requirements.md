@@ -49,6 +49,7 @@ The following are established constraints rather than storage-format questions:
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
 - declared edges are one producer-to-consumer kind with optional value bindings; producer-side output policy activates edges from terminal dispositions;
+- **requests for additional authority, budget, review, clarification, or other judgment are ordinary typed result values routed by producer output policy and, where human judgment is required, a Vigil; there is no generic escalation operation, `EscalationId`, or escalation-specific durable record family, and a Vigil may select only among declared continuations rather than mutate an already-authorized Waking envelope;**
 - V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; compatible overlapping immutable projections may assert the same execution-view state, but fan-in never recursively merges divergent immutable tree values;
 - **Preserve** makes immutable semantic values durably available under their content identities;
 - **observation is not authority:** observed or preserved bytes acquire historical/semantic standing only through the authoritative record family that owns that meaning; CAS/capture/telemetry presence alone cannot imply success, output resolution, resource-limit cause, or external-effect outcome;
