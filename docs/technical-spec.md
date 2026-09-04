@@ -61,11 +61,11 @@ Facts should flow outward from authoritative execution and definition history in
 
 > **Every Waking is bounded work.**
 
-Before a command Waking may launch, GIWRI resolves a finite effective resource envelope for the generic machine-resource dimensions it claims to control. The envelope is part of the attempt contract and retained execution provenance. Omitted authoring resolves from pinned execution resource policy rather than becoming unlimited or adopting an executor's ambient defaults.
+Before a command Waking may launch, GIWRI resolves `EffectiveResourceCeilings`: the generic machine-resource-ceiling sub-component of the already-established effective Waking execution envelope. Every active dimension is finite. Omitted authoring resolves from pinned execution resource policy rather than becoming unlimited or adopting an executor's ambient defaults.
 
-The existing finite wall-clock ceiling is the first implemented member of this model. Additional generic dimensions are mechanism-gated: the current Linux sandbox has `setrlimit` seams for CPU, address space, file size, descriptors, processes, and core files, but their public semantic names are not frozen until real mechanism tests establish what each can honestly guarantee at Waking scope.
+The existing finite wall-clock ceiling is the first implemented member of this sub-component. Additional generic dimensions are mechanism-gated: the current Linux sandbox has `setrlimit` seams for CPU, address space, file size, descriptors, processes, and core files, but their public semantic names are not frozen until real mechanism tests establish what each can honestly guarantee at Waking scope.
 
-An executor that cannot enforce a required effective ceiling refuses before payload launch; it does not silently weaken or clamp the Waking's contract. Retry preserves the same effective envelope. Resource ceilings are separate from scheduler concurrency/capacity.
+An executor that cannot enforce required `EffectiveResourceCeilings` refuses before payload launch; it does not silently weaken or clamp the Waking's contract. Retry preserves the same ceilings. Workflow concurrent-execution limits are not part of the Waking envelope and are a separate later scheduler/admission design, to begin only after the single-Waking ceiling model is fully defined and implemented.
 
 GIWRI does not infer API request counts, model tokens, agent turns, provider credits, dollar costs, SaaS quotas, or similar application-specific economics from arbitrary commands. A future typed harness/interface may own such semantics; the generic execution kernel does not.
 

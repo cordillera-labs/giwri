@@ -1,14 +1,14 @@
-# Waking resource-envelope semantics
+# Waking resource-ceiling semantics
 
 **Status:** normative architecture decision; the bounded-work law is frozen, while the exact first post-timeout resource vocabulary and authored syntax remain gated on the mechanism-truth spike in §8 and the implementation plan  
-**Scope:** per-Waking generic machine-resource ceilings, effective resource-envelope resolution, retry/reuse consequences, executor enforcement/refusal, resource observations, and the boundary between per-Waking limits and scheduler capacity  
-**Non-goals:** API/provider dollar budgets, LLM token/turn/tool-call budgets, SaaS quotas or rate limits, service-specific request accounting, semantic interpretation of arbitrary commands, scheduler packing/reservations, GPU-specific accounting, or a general economic-budget system
+**Scope:** the `EffectiveResourceCeilings` sub-component of the already-established effective Waking execution envelope: per-Waking generic machine-resource ceilings, their resolution, retry/reuse consequences, executor enforcement/refusal, and resource observations  
+**Non-goals:** workflow concurrent-execution limits or their scheduler/admission design; scheduler packing, reservations, resource requests, aggregate capacity, or mapped-work throttling; API/provider dollar budgets, LLM token/turn/tool-call budgets, SaaS quotas or rate limits, service-specific request accounting, semantic interpretation of arbitrary commands, GPU-specific accounting, or a general economic-budget system
 
 GIWRI executes semantically opaque arbitrary commands. That does not mean one physical attempt is allowed to consume unbounded machine resources.
 
 > **Every Waking is bounded work.**
 
-For GIWRI, **bounded work** means that a Waking is authorized only under a fully resolved effective resource envelope whose supported dimensions have explicit finite ceilings. The envelope is part of the Waking's execution contract and retained provenance. It bounds generic machine resources GIWRI can state and enforce without knowing whether the command is an agent, compiler, renderer, test, simulator, HTTP client, or ordinary script.
+For GIWRI, **bounded work** means that before one physical Waking is authorized, the resource-ceiling component of its effective execution contract has been resolved to explicit finite values for every supported dimension. Those values are retained as part of the Waking's effective execution envelope and provenance. They bound generic machine resources GIWRI can state and enforce without knowing whether the command is an agent, compiler, renderer, test, simulator, HTTP client, or ordinary script.
 
 This is deliberately narrower than saying GIWRI can bound every externally observable cost a command might incur.
 
@@ -18,9 +18,11 @@ The existing wall-clock rule is the first implemented instance of this architect
 
 ---
 
-## 1. Effective Waking resource envelope
+## 1. `EffectiveResourceCeilings` within the effective Waking execution envelope
 
-The semantic object is the **EffectiveResourceEnvelope** for one physical Waking.
+GIWRI already has one broader semantic concept: the **effective Waking execution envelope**, containing the behavior-affecting execution facts that determine what a Waking can observe, execute, access, produce, or is permitted to do. Resource limits do not introduce a second peer envelope.
+
+The semantic resource sub-component is **`EffectiveResourceCeilings`** for one physical Waking.
 
 Conceptually:
 
@@ -32,9 +34,13 @@ pinned execution resource policy
     finite defaults for omitted dimensions
                  |
                  v
-EffectiveResourceEnvelope
+EffectiveResourceCeilings
     fully resolved
     finite on every active dimension
+                 |
+                 v
+resource-ceiling component of
+existing effective Waking execution envelope
                  |
                  v
 Waking authorization
@@ -43,25 +49,25 @@ Waking authorization
 executor enforcement
 ```
 
-The exact persisted type name is not frozen by this document, but the role is.
+`EffectiveResourceCeilings` is the architecture-facing name for this sub-component. Its exact durable field layout remains implementation work; it must integrate into the existing Waking execution-envelope/provenance model rather than create a second Waking-envelope authority.
 
 Required laws:
 
-1. no Waking is authorized until its effective resource envelope is resolved;
-2. every dimension present in the active resource-envelope schema has one explicit finite effective ceiling;
+1. no Waking is authorized until its `EffectiveResourceCeilings` are resolved;
+2. every dimension present in the active resource-ceiling schema has one explicit finite effective ceiling;
 3. omitted authoring means "use the pinned execution-policy default," never "unlimited";
-4. the effective envelope is retained or reconstructable as Waking provenance before later analysis or retry/reuse reasoning depends on it;
-5. an executor that cannot enforce a required effective ceiling refuses the Waking before payload launch rather than silently weakening the envelope;
-6. an executor or host policy that permits less than the resolved envelope refuses rather than silently clamping the attempt into a different execution contract;
+4. the `EffectiveResourceCeilings` are retained or reconstructable as Waking provenance before later analysis or retry/reuse reasoning depends on them;
+5. an executor that cannot enforce a required effective ceiling refuses the Waking before payload launch rather than silently weakening the ceilings;
+6. an executor or host policy that permits less than the resolved ceilings refuses rather than silently clamping the attempt into a different execution contract;
 7. implementation-specific enforcement knobs are not themselves the semantic vocabulary.
 
 The current one-hour default wall-clock ceiling is an implementation of these laws for one dimension, not a complete resource ontology.
 
 ---
 
-## 2. What belongs in the generic resource envelope
+## 2. What belongs in `EffectiveResourceCeilings`
 
-A resource dimension belongs in GIWRI's generic Waking envelope only when all of the following are true:
+A resource dimension belongs in GIWRI's generic Waking resource-ceiling set only when all of the following are true:
 
 - it has meaning for an arbitrary operating-system process without interpreting the command's purpose;
 - GIWRI can express it as an execution ceiling rather than an application-specific success criterion;
@@ -73,7 +79,7 @@ This intentionally excludes concepts whose meaning exists only inside a higher-l
 
 For example, an arbitrary command may invoke an LLM API, cloud database, paid build service, or proprietary simulator. GIWRI cannot generically know whether one request costs money, how many provider tokens it consumes, whether a response represents one "turn," or which subprocess actually owns that accounting.
 
-Therefore the generic Waking envelope does **not** include model tokens, agent turns, tool calls, API request counts, provider credits/dollar cost, SaaS quota state, or domain-specific work units. A future typed API or agent-harness integration could own such semantics because that integration would understand the operation it mediates. That would be a separate interface layered on GIWRI, not a reason for the generic command kernel to pretend arbitrary shell commands expose those concepts.
+Therefore the generic Waking resource-ceiling set does **not** include model tokens, agent turns, tool calls, API request counts, provider credits/dollar cost, SaaS quota state, or domain-specific work units. A future typed API or agent-harness integration could own such semantics because that integration would understand the operation it mediates. That would be a separate interface layered on GIWRI, not a reason for the generic command kernel to pretend arbitrary shell commands expose those concepts.
 
 ---
 
@@ -87,7 +93,7 @@ The existing `timeout` placement establishes the rule:
 
 A command Summon may eventually author resource ceilings beside `timeout`. Omitted ceilings are filled from pinned execution resource policy. The Runtime the Summon selects does not narrow or extend them.
 
-This keeps two independent questions separate: can this Runtime provide the userspace/authority required to run the command, and can this executor enforce the effective resource envelope required for this Waking? An executor must answer both before payload launch.
+This keeps two independent questions separate: can this Runtime provide the userspace/authority required to run the command, and can this executor enforce the effective resource ceilings required for this Waking? An executor must answer both before payload launch.
 
 ---
 
@@ -105,18 +111,18 @@ The effective value, not merely the authored spelling, is what later history mus
 
 The exact location and syntax of the execution resource policy remain an implementation-surface decision. Whatever surface is chosen must participate in the normalized/pinned effective execution configuration for the graph instance, and resume on another executor must not silently substitute that executor's local defaults for the already-resolved policy.
 
-A host may refuse work it cannot safely admit. It may not rewrite the resource envelope and then record the attempt as if the authored/pinned contract had been honored.
+A host may refuse work it cannot safely admit. It may not rewrite the resource ceilings and then record the attempt as if the authored/pinned contract had been honored.
 
 ---
 
-## 5. Retry, revenance, reuse, and resource-envelope changes
+## 5. Retry, revenance, reuse, and resource-ceiling changes
 
-A retry is another physical Waking of the **same Activation**. It therefore retains the exact effective resource envelope of that Activation's attempt contract.
+A retry is another physical Waking of the **same Activation**. It therefore retains the exact effective resource ceilings of that Activation's attempt contract.
 
 ```text
 Activation A
     immutable resolved inputs = X
-    effective resource envelope = R
+    effective resource ceilings = R
 
     Waking W0 -> retryable failure
     Waking W1 -> retry
@@ -126,13 +132,13 @@ W1 uses R again
 
 A retry that quietly receives more memory, more CPU time, or a longer wall-clock ceiling is not a faithful retry of the same execution contract.
 
-Changing the effective resource envelope is an explicit execution change. Depending on the future control/treatment surface, that may be represented as a new Activation, a new definition/configuration revision, or a declared intervention. It must not be smuggled into ordinary retry.
+Changing the effective resource ceilings is an explicit execution change. Depending on the future control/treatment surface, that may be represented as a new Activation, a new definition/configuration revision, or a declared intervention. It must not be smuggled into ordinary retry.
 
 A revenant Activation resolves its current execution contract in the ordinary way from the pinned definition/configuration that governs that visit.
 
-Exact substitution/reuse likewise evaluates compatibility against the effective execution contract. A prior result obtained under a materially different resource envelope must not be treated as automatically equivalent merely because command and input bytes match.
+Exact substitution/reuse likewise evaluates compatibility against the effective execution contract. A prior result obtained under a materially different resource ceilings must not be treated as automatically equivalent merely because command and input bytes match.
 
-Resource-envelope values also participate in the effective Waking fault locus: changing a ceiling may expose or hide failures, timing behavior, allocation strategies, process topology, or other observable execution behavior.
+Effective resource-ceiling values also participate in the effective Waking fault locus: changing a ceiling may expose or hide failures, timing behavior, allocation strategies, process topology, or other observable execution behavior.
 
 ---
 
@@ -140,7 +146,7 @@ Resource-envelope values also participate in the effective Waking fault locus: c
 
 The configured ceiling is authoritative execution policy. Observed usage is evidence.
 
-A Waking may therefore retain the effective resource envelope it was authorized under; terminal outcome/failure classification; a typed resource-ceiling-exceeded fact when the enforcement backend can establish that cause; and optional resource observations where a backend can measure them truthfully.
+A Waking may therefore retain the effective resource ceilings it was authorized under; terminal outcome/failure classification; a typed resource-ceiling-exceeded fact when the enforcement backend can establish that cause; and optional resource observations where a backend can measure them truthfully.
 
 Live counters, kernel accounting files, process statistics, or periodic samples are not resumable workflow state. They may be observed for telemetry and later analysis, but GIWRI resumes from durable graph facts rather than from a resource-usage stream.
 
@@ -148,17 +154,23 @@ GIWRI also must not infer a resource-limit cause from application prose. A comma
 
 ---
 
-## 7. Per-Waking ceilings are not scheduler concurrency
+## 7. Per-Waking ceilings are not workflow concurrent-execution limits
 
-Three concepts remain distinct:
+Three scopes must remain distinct:
 
-- **graph cardinality** — how many Activations/Wakings may exist;
-- **per-Waking resource envelope** — the maximum generic machine resources one physical attempt may consume;
-- **scheduler/executor capacity** — how much work may run concurrently.
+- **graph cardinality** — how many semantic Activations/Wakings exist or become eligible;
+- **`EffectiveResourceCeilings`** — the finite generic machine-resource ceilings applying to one physical Waking;
+- **workflow concurrent-execution limits** — a later scheduler/admission design controlling how many eligible Wakings may execute at once and under what aggregate execution policy.
 
-A graph with 20,000 eligible Wakings does not become operationally safe merely because each Waking has a resource ceiling. Likewise, a concurrency limit of four does not bound what one of those four processes can consume.
+This document defines only the second scope.
 
-V1 resource-envelope work therefore does not define scheduler packing, reservations, resource requests, worker bin-packing, or aggregate economic budgets. Those may later use the same resource vocabulary, but they are separate admission/scheduling semantics.
+A graph with 20,000 eligible Wakings is semantically valid merely because its cardinality is large. Finite ceilings on each individual Waking do not answer how many of those Wakings should run concurrently. Conversely, a future concurrent-execution limit cannot substitute for bounding each Waking individually.
+
+> **Per-Waking resource ceilings bound one physical Waking. They do not specify, reserve, or reason about concurrent workflow execution.**
+
+> **Workflow concurrent-execution limits are scheduler/admission semantics, not members of a Waking's execution envelope.**
+
+The later concurrency design begins only after the single-Waking `EffectiveResourceCeilings` vocabulary, enforcement, durable provenance, retry/reuse behavior, and conformance obligations in this document are fully defined and implemented. This work must not pre-design worker pools, resource requests, reservations, bin-packing, aggregate capacity, queue limits, mapped-work throttling, or other concurrency/admission semantics.
 
 ---
 
@@ -180,7 +192,7 @@ The initial candidate semantic dimensions are therefore:
 
 The spike may narrow or rename that set where the mechanism cannot support the claimed scope honestly. In particular, GIWRI must not label an address-space ceiling "memory" unless the enforcement backend actually provides the memory semantics the public field claims.
 
-A later cgroup-v2 backend may provide stronger whole-Waking CPU, memory, PID/task, and I/O semantics and accounting. That strengthens enforcement of the same generic resource-envelope architecture; it does not create a second resource ontology.
+A later cgroup-v2 backend may provide stronger whole-Waking CPU, memory, PID/task, and I/O semantics and accounting. That strengthens enforcement of the same `EffectiveResourceCeilings` sub-component; it does not create a second resource ontology or imply any workflow-concurrency semantics.
 
 ---
 
@@ -190,7 +202,7 @@ A later cgroup-v2 backend may provide stronger whole-Waking CPU, memory, PID/tas
 
 A weak Runtime realization may truthfully describe ambient userspace. An explicitly unsandboxed execution may truthfully describe weaker filesystem/process isolation. Neither fact grants permission to ignore a resource contract while claiming it was enforced.
 
-For every effective envelope dimension, an execution backend must either enforce the resolved ceiling with the semantics GIWRI records, or refuse before payload launch and explain that the required envelope cannot be established.
+For every effective resource-ceiling dimension, an execution backend must either enforce the resolved ceiling with the semantics GIWRI records, or refuse before payload launch and explain that the required resource ceilings cannot be established.
 
 There is no silent best-effort mode for a ceiling that participates in the effective execution contract.
 
@@ -198,9 +210,9 @@ There is no silent best-effort mode for a ceiling that participates in the effec
 
 ## 10. Persistence and explanation
 
-The effective resource envelope is part of the Waking's execution provenance.
+`EffectiveResourceCeilings` is the resource-ceiling sub-component of the Waking's effective execution envelope and retained execution provenance.
 
-History must be able to answer what ceilings were explicitly authored; what defaults came from pinned execution resource policy; what effective finite envelope the Waking actually ran under; which executor/backend enforced it; whether a terminal resource-limit fact was established; and what usage observations, if any, were retained.
+History must be able to answer what ceilings were explicitly authored; what defaults came from pinned execution resource policy; what effective finite resource ceilings the Waking actually ran under; which executor/backend enforced it; whether a terminal resource-limit fact was established; and what usage observations, if any, were retained.
 
 The exact record fields may evolve with the implementation plan, but later `why`/analysis must not need to read a current build's private default constants to explain a historical Waking.
 
@@ -210,19 +222,19 @@ This follows the same law already implemented for wall-clock timeout: effective 
 
 ## 11. V1 conformance obligations
 
-The first complete resource-envelope implementation must prove at minimum:
+The first complete `EffectiveResourceCeilings` implementation must prove at minimum:
 
 1. every Waking has a finite effective wall-clock ceiling;
-2. every additional resource dimension admitted to the active V1 envelope resolves to a finite effective ceiling before launch;
+2. every additional resource dimension admitted to the active V1 resource-ceiling set resolves to a finite effective ceiling before launch;
 3. omitted Summon authoring resolves from pinned execution policy rather than ambient executor defaults;
 4. an explicit authored ceiling survives normalization/elaboration into the effective Waking envelope;
-5. retries preserve the exact envelope;
-6. a changed resource envelope is not silently treated as the same execution contract for exact substitution;
+5. retries preserve the exact `EffectiveResourceCeilings`;
+6. changed resource ceilings are not silently treated as the same execution contract for exact substitution;
 7. an executor unable to enforce a required ceiling refuses before payload launch;
 8. resource-limit outcomes are typed only where the backend can establish them;
 9. sandboxed and explicitly weak/unsandboxed paths are truthful about enforcement;
 10. `why` can explain authored/default/effective values from retained facts;
-11. scheduler concurrency remains an independent control and no per-Waking field acquires concurrency semantics;
-12. no API/model/provider-specific economic vocabulary enters the generic command resource envelope.
+11. no workflow concurrent-execution semantics are introduced by this work, and no per-Waking field acquires concurrency/admission meaning;
+12. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
 
 The implementation sequence is tracked in [`../agent-plans/2026-09-03-waking-resource-envelope-plan.md`](../agent-plans/2026-09-03-waking-resource-envelope-plan.md).

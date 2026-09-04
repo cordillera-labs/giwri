@@ -69,12 +69,12 @@ Prefer composite fixtures only where they prove an interaction not already estab
 This plan reviews the resource implementation plan's tests rather than duplicating that implementation work.
 
 - [ ] R0 mechanism-truth specimens exercise actual kernel/process behavior rather than enum/configuration plumbing;
-- [ ] semantic tests prove every authorized Waking has a fully resolved finite effective envelope;
-- [ ] retry tests prove identical effective envelope across Wakings of one Activation;
-- [ ] end-to-end tests prove recorded effective envelope equals the enforced one;
+- [ ] semantic tests prove every authorized Waking has fully resolved finite `EffectiveResourceCeilings` as part of the existing effective Waking execution envelope;
+- [ ] retry tests prove identical `EffectiveResourceCeilings` across Wakings of one Activation;
+- [ ] end-to-end tests prove recorded `EffectiveResourceCeilings` equal the enforced ceilings;
 - [ ] unsupported enforcement proves pre-launch refusal rather than silent degradation;
 - [ ] resource-limit cause is typed only where backend evidence establishes it;
-- [ ] scheduler concurrency remains separately tested from per-Waking ceilings.
+- [ ] do not add scheduler/concurrency assertions here: workflow concurrent-execution limits have a separate later architecture/design pass after the single-Waking ceiling work is complete.
 
 ## 7. A6 — environment-qualified evidence
 

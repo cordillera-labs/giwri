@@ -64,15 +64,15 @@ The realized provenance graph remains acyclic because each Activation and Waking
 
 ### Every Waking is bounded work
 
-No command Waking is authorized without a fully resolved finite effective resource envelope.
+No command Waking is authorized without fully resolved finite `EffectiveResourceCeilings`.
 
-The resource envelope is part of the attempt contract, not the Runtime. Omitted authored ceilings resolve from pinned execution resource policy; they do not become unlimited or executor-local defaults. An executor that cannot enforce the required envelope refuses before payload launch rather than silently weakening or clamping it.
+`EffectiveResourceCeilings` is the resource-ceiling sub-component of the existing effective Waking execution envelope. It is part of the attempt contract, not the Runtime. Omitted authored ceilings resolve from pinned execution resource policy; they do not become unlimited or executor-local defaults. An executor that cannot enforce the required ceilings refuses before payload launch rather than silently weakening or clamping them.
 
-A retry is another physical attempt at the same Activation and therefore preserves the exact effective resource envelope. Giving a retry a different ceiling is an execution-contract change, not ordinary retry behavior.
+A retry is another physical attempt at the same Activation and therefore preserves the exact `EffectiveResourceCeilings`. Giving a retry a different ceiling is an execution-contract change, not ordinary retry behavior.
 
 Configured ceilings, observed resource use, and a proven resource-limit terminal fact are distinct observations. GIWRI records a typed resource-limit cause only where the enforcement backend can establish it; application output such as stderr is not proof of the cause.
 
-Per-Waking ceilings are independent from graph cardinality and scheduler concurrency. The full semantics and generic-resource boundary are owned by [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md).
+Per-Waking resource ceilings are independent from graph cardinality. Workflow concurrent-execution limits are a distinct future scheduler/admission design, are not members of the Waking execution envelope, and are intentionally left undesigned until the single-Waking ceiling model is complete. The full per-Waking semantics and generic-resource boundary are owned by [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md).
 
 ---
 

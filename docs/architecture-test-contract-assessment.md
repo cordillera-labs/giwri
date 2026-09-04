@@ -97,7 +97,7 @@ This is an initial cross-document inventory, not a declaration that every existi
 | ambiguous external effect recovery | effect ambiguity/retry semantics | launch/result crash matrix + safe/unsafe retry policy fixtures | **specified / executable-partial** — dedicated semantics/tests exist; composite Reference Ritual cases remain part of the current audit |
 | divergent continuation and copied-vs-independent observation identity | execution identity / decentralized state | replica/history divergence scenarios | **specified / audit-open** — architecture owns the distinction; central executable-evidence inventory is not yet complete |
 | STDIO crosses graph boundaries only through immutable values | state-transition/dataflow + control semantics | success/failure finalization + ambiguous interruption + stdin-from-immutable-value end-to-end | **open-gap on this branch** — semantics are explicit; live-stream/nonresume conformance must be implemented |
-| every Waking is bounded work | `waking-resource-envelope-semantics.md` | semantic envelope + real mechanism specimens + end-to-end recorded-envelope match/refusal | **executable-partial** — finite wall clock is real; additional generic ceilings require the R0 mechanism-truth spike and later enforcement slices |
+| every Waking is bounded work | `waking-resource-envelope-semantics.md` | resolved `EffectiveResourceCeilings` inside the existing Waking envelope + real mechanism specimens + end-to-end recorded-ceilings match/refusal | **executable-partial** — finite wall clock is real; additional generic ceilings require the R0 mechanism-truth spike and later enforcement slices; workflow concurrent-execution limits are outside this claim |
 | Capture/Publish boundary operations do not mint Wakings and preserve authority/ambiguity semantics | `boundary-summon-semantics.md` | behavioral boundary execution + recovery + provenance + ambiguity fixture | **representable / planned** — implementation plans exist; execution conformance is not yet complete |
 
 A later audit should add or split rows rather than forcing unrelated invariants into one line.
@@ -129,7 +129,7 @@ The architecture-freeze synthesis already names 17 fixtures. They remain histori
 This assessment does **not** rewrite those historical fixtures. It adds post-freeze obligations beside them:
 
 18. **STDIO immutable-value boundary:** successful capture becomes a declared immutable value; failed capture may become failure evidence; interruption leaves partial bytes non-authoritative; a later retry restarts from immutable inputs rather than stream/process state.
-19. **Bounded Waking envelope:** every launched Waking has a finite recorded effective envelope; retry preserves it; a real mechanism enforces each claimed resource dimension or launch refuses.
+19. **Bounded Waking resource ceilings:** every launched Waking has finite recorded `EffectiveResourceCeilings` as part of its existing effective execution envelope; retry preserves them; a real mechanism enforces each claimed resource dimension or launch refuses. This fixture does not test or define workflow concurrent-execution limits.
 20. **Boundary Capture/Publish execution:** a boundary Activation performs the trusted operation without minting a Waking, records authority/provenance, and recovery preserves resolved/failed/ambiguous outcomes without replaying an ambiguous Publish.
 
 These are additions to the architecture-test backlog, not changes to the specialist documents that define their behavior.
