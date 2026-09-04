@@ -417,3 +417,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The whole-history read is deliberate rather than accidental: a `why` answer is a statement about history, and answering one question out of a history that does not decode whole would present a partial reading as an authoritative one. Narrowing that has to decide which questions may be answered from an unverified history and which may not, which is a semantic decision about what a recorded explanation asserts — not a refactor. Making it now would settle that question by implementation convenience.
 - **Prerequisite:** A stated rule for which recorded-history answers survive an undecodable neighbouring family, in `docs/` rather than in the reader.
 - **Status:** Pending
+
+## Bounding the transport against a descendant that leaves the process group (2026-09-04)
+- **Deferred from:** PR #68 RRH-F1 follow-up, `hermetic_store_tooling.rs`.
+- **What remains:** A descendant of a provider tool that calls `setpgid` and leaves the tool's process group can hold the stdout write end where the group kill cannot reach it, so the reader join would block again. Closing this means the transport must stop joining the reader outright — for example, a shared buffer the invocation can take without waiting on the thread — so the read is bounded by the clock and not by the group's reachability.
+- **Why deferred:** The group-scoped kill closes every path a real provider's helpers take; a process that deliberately abandons its group to wedge a pipe is adversarial tooling, and the restructuring costs the partial statement the overdue case deliberately keeps. Recorded so the residue is a stated limit rather than an assumed absence.
+- **Status:** Pending
