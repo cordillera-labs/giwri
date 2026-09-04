@@ -139,9 +139,20 @@ pub enum ExecErrorKind {
     /// lands before any destination mutation and names the kind that was
     /// actually resolved.
     UnpublishableContentKind(String),
-    /// The `<content-ref>` argument to `publish` is neither a bare 64-hex
-    /// content id nor a canonical digest.
-    MalformedContentRef(String),
+    /// A `publish` operand — the positional `<content-ref>` or the `--base`
+    /// flag — is neither a bare 64-hex content id nor a canonical digest.
+    ///
+    /// Both operands are parsed by the same closure, and a message that always
+    /// named `<content-ref>` was the closure's own shape leaking into the
+    /// answer: a reader who typed a bad `--base` would be told the wrong
+    /// argument was at fault. `operand` is the flag name as the operator wrote
+    /// it, so the message names what they actually got wrong.
+    MalformedContentRef {
+        /// `"<content-ref>"` or `"--base"`.
+        operand: &'static str,
+        /// What the parser said.
+        message: String,
+    },
     /// `why waking`/`why activation`/`why input-conflict`: the given value is
     /// not a durable observation identity at all.
     MalformedObservationId {
@@ -336,8 +347,8 @@ impl fmt::Display for ExecErrorKind {
                     "safe Publish applies one immutable file or tree: {message}"
                 )
             }
-            Self::MalformedContentRef(message) => {
-                write!(f, "'<content-ref>' does not name a value: {message}")
+            Self::MalformedContentRef { operand, message } => {
+                write!(f, "'{operand}' does not name a value: {message}")
             }
             Self::MalformedObservationId { expected, value } => write!(
                 f,
@@ -598,8 +609,18 @@ mod tests {
                 "safe Publish applies one immutable file or tree: 'aa' resolved to record content",
             ),
             (
-                ExecErrorKind::MalformedContentRef("bad".to_owned()),
+                ExecErrorKind::MalformedContentRef {
+                    operand: "<content-ref>",
+                    message: "bad".to_owned(),
+                },
                 "'<content-ref>' does not name a value: bad",
+            ),
+            (
+                ExecErrorKind::MalformedContentRef {
+                    operand: "--base",
+                    message: "bad".to_owned(),
+                },
+                "'--base' does not name a value: bad",
             ),
         ];
         for (kind, message) in cases {
@@ -744,7 +765,10 @@ mod tests {
             ExecErrorKind::PublishUnrecorded("bad".to_owned()),
             ExecErrorKind::PublishModeUsage("bad".to_owned()),
             ExecErrorKind::UnpublishableContentKind("bad".to_owned()),
-            ExecErrorKind::MalformedContentRef("bad".to_owned()),
+            ExecErrorKind::MalformedContentRef {
+                operand: "<content-ref>",
+                message: "bad".to_owned(),
+            },
             ExecErrorKind::MalformedObservationId {
                 expected: "Waking",
                 value: "nope".to_owned(),

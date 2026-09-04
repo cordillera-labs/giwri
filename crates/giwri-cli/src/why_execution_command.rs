@@ -1379,6 +1379,7 @@ fn terminal_only_boundary_failure(
     }) {
         return Some(recorded_boundary_failure(detail, terminal, state));
     }
+    let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
     Some(WhyBoundary {
         activation: activation.to_string(),
         kind: "boundary".to_owned(),
@@ -1388,8 +1389,8 @@ fn terminal_only_boundary_failure(
         location: "not recorded".to_owned(),
         value: "not recorded".to_owned(),
         transition: PublishTransition::default(),
-        ambiguous: terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous,
-        guidance: None,
+        ambiguous,
+        guidance: ambiguous.then(|| AMBIGUITY_GUIDANCE.to_owned()),
         authority: WhyAuthority {
             continuation: "not recorded".to_owned(),
             principal: "not recorded".to_owned(),
@@ -1483,6 +1484,10 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
         (
             "displaced and still standing aside",
             &answer.transition.displaced,
+        ),
+        (
+            "could not be established beyond the first disagreement",
+            &answer.transition.unresolved,
         ),
     ] {
         if paths.is_empty() {
@@ -5166,6 +5171,8 @@ mod tests {
             "/p/out/both: both moved",
             "displaced and still standing aside 1 path(s):",
             "/p/out/held",
+            "could not be established beyond the first disagreement 1 path(s):",
+            "/p/out/other: a file is there",
             "the prior destination state is preserved as tree:blake3:aa",
             "the three-way resolution produced tree:blake3:bb",
         ] {
@@ -5292,6 +5299,12 @@ mod tests {
                 .statement
                 .contains("durable failure detail is not recorded")
         );
+        assert!(answer.ambiguous);
+        let guidance = answer
+            .guidance
+            .as_ref()
+            .expect("an ambiguous terminal-only answer still guides the operator");
+        assert_eq!(guidance, AMBIGUITY_GUIDANCE);
     }
 
     #[test]

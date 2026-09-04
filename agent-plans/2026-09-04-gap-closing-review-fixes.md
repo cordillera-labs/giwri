@@ -27,12 +27,12 @@
 ## Slice B — CLI diagnostics and plans (`giwri-cli`, `giwri-definition`, Sonnet)
 
 1. Tests first:
-   - [ ] `why_boundary_states_every_transition_fact_on_both_surfaces` gains the `unresolved` needle (CCD-F1).
-   - [ ] `why_boundary_truthfully_explains_an_ambiguous_publish_recorded_without_detail` asserts `ambiguous` and `guidance` (CCD-F2/M1).
-   - [ ] `a_base_that_does_not_resolve_is_refused_before_the_destination` asserts the rendered message names `--base` (PMA-F2).
-   - [ ] `boundary_summon_execution.rs` second-run `vigil-report` assertion (CCD-M9).
+   - [x] `why_boundary_states_every_transition_fact_on_both_surfaces` gains the `unresolved` needle (CCD-F1).
+   - [x] `why_boundary_truthfully_explains_an_ambiguous_publish_recorded_without_detail` asserts `ambiguous` and `guidance` (CCD-F2/M1).
+   - [x] `a_base_that_does_not_resolve_is_refused_before_the_destination` asserts the rendered message names `--base` (PMA-F2).
+   - [x] `boundary_summon_execution.rs` second-run `vigil-report` assertion (CCD-M9).
 2. Implementation:
-   - [ ] CCD-F1 render `unresolved`; CCD-F2/M1 `guidance: ambiguous.then(..)`; PMA-F2 labelled `resolve`.
+   - [x] CCD-F1 render `unresolved`; CCD-F2/M1 `guidance: ambiguous.then(..)`; PMA-F2 labelled `resolve`.
    - [ ] CCD-M2 `project_root`/`root` → `anchored`; CCD-M6 `find_map`; CCD-M3 `Engine::boundary_authority`; CCD-M5 shared failed-crossing constructor; CCD-M4 `BoundaryProgress::NONE`.
    - [ ] PMA-M8 `payload_of` helper; PMA-M14 rename `it`; PMA-M15 hoist the template location string.
    - [ ] APLN-F1/F2: tick the two stale checklist items (PR #66 was published with its summary; no worktree holds a `target/`), each with a one-line note.

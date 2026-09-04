@@ -165,6 +165,7 @@ fn the_boundary_example_runs_admission_capture_reobserve_vigil_and_publish() {
         "resolved",
         "the later Capture observes the project as it now stands"
     );
+    assert_eq!(disposition(&second, "vigil-report"), "resolved");
     assert_eq!(disposition(&second, "publish-report"), "execution_failed");
     assert_eq!(
         fs::read_to_string(&published).expect("still there"),

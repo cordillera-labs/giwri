@@ -215,7 +215,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishUnrecorded(_) => "publish_unrecorded_effect",
         ExecErrorKind::PublishModeUsage(_) => "publish_mode_usage",
         ExecErrorKind::UnpublishableContentKind(_) => "unpublishable_content_kind",
-        ExecErrorKind::MalformedContentRef(_) => "malformed_content_ref",
+        ExecErrorKind::MalformedContentRef { .. } => "malformed_content_ref",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
         ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
         ExecErrorKind::UnknownWaking(_) => "unknown_waking",
@@ -1098,7 +1098,10 @@ mod tests {
                 "unpublishable_content_kind",
             ),
             (
-                ExecErrorKind::MalformedContentRef(String::new()),
+                ExecErrorKind::MalformedContentRef {
+                    operand: "<content-ref>",
+                    message: String::new(),
+                },
                 "malformed_content_ref",
             ),
             (
