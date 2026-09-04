@@ -528,9 +528,19 @@ fn honours_an_attribute_source(program: &str, environment: &GitEnvironment) -> b
     // No directory at all: `--version` reads no repository, so there is nothing
     // for a working directory to decide, and asking this before any root is
     // held keeps the one safety question ahead of every question that is not.
-    let Some(reported) = ask(program, environment, &[], None, &["--version"]) else {
-        return false;
-    };
+    ask(program, environment, &[], None, &["--version"])
+        .is_some_and(|reported| reports_an_attribute_source(&reported))
+}
+
+/// Whether a `git --version` report names a version new enough to honour a
+/// configured attribute source.
+///
+/// Split from the asking so the reading can be established without running
+/// anything. What a report *means* is a decision about a trust boundary, and a
+/// decision about a trust boundary should be provable from the strings that can
+/// reach it rather than only from the ones a fixture managed to make a
+/// subprocess emit on the day.
+fn reports_an_attribute_source(reported: &str) -> bool {
     let Some(version) = reported.split_whitespace().nth(2) else {
         return false;
     };
@@ -743,6 +753,75 @@ mod tests {
         );
     }
 
+    /// What a `git --version` report is read to mean, over every shape one can
+    /// arrive in — asked of the reading directly, with nothing run.
+    ///
+    /// The end-to-end fixtures below prove that a real program's report reaches
+    /// this reading; what they cannot prove reliably is the reading itself,
+    /// because every one of them depends on a subprocess having been spawned
+    /// successfully, and a spawn is exactly the thing this module's fixtures
+    /// occasionally lose to `ETXTBSY`. A trust-boundary decision should not
+    /// have arms that are only exercised when the host cooperates.
+    #[test]
+    fn a_version_report_is_read_the_same_way_whatever_shape_it_arrives_in() {
+        // Too old, and the boundary either side of it.
+        for below in [
+            "git version 2.39.5",
+            "git version 2.40.0",
+            "git version 2.42.4",
+        ] {
+            assert!(!reports_an_attribute_source(below), "{below}");
+        }
+        for above in [
+            "git version 2.43.0",
+            "git version 2.51.0",
+            "git version 3.0.0",
+        ] {
+            assert!(reports_an_attribute_source(above), "{above}");
+        }
+
+        // And every shape that is not a version at all. A report this cannot
+        // read decides nothing, and deciding nothing about whether a protection
+        // is in force is the same as deciding it is not.
+        for unreadable in [
+            "",
+            "git",
+            "git version",
+            "git version next",
+            "git version 2.x",
+            "git version x.43",
+            "wholly unrelated output",
+        ] {
+            assert!(
+                !reports_an_attribute_source(unreadable),
+                "{unreadable:?} says nothing about `attr.tree`"
+            );
+        }
+    }
+
+    /// Writes an executable stand-in program and gives it a moment to settle.
+    ///
+    /// The pause is the point. A file written and made executable moments ago
+    /// can be refused with `ETXTBSY`: a concurrent test's `fork` inherits this
+    /// file's still-open write descriptor for the instant before its own `exec`
+    /// closes it, and for that instant the kernel calls this program open for
+    /// writing. Every stand-in in this module is written and then immediately
+    /// run — by this process or by Git — so every one of them is exposed to it,
+    /// and the pause is long enough for any fork already in flight to have
+    /// reached its own `exec`.
+    ///
+    /// A pause rather than a retry, deliberately: a retry only runs when the
+    /// race fires, so its own lines are covered only when the race fires, and a
+    /// coverage gate that passes or fails according to whether a race happened
+    /// is a worse problem than the race.
+    fn stand_in(program: &Path, script: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        fs::write(program, script).expect("the stand-in is written");
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755)).expect("the stand-in runs");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
     /// A repository decides its own configuration, and that configuration can
     /// name a program. Observing a project must not hand the observed directory
     /// the ability to choose what this process runs.
@@ -756,17 +835,10 @@ mod tests {
         let root = repository();
         let sentinel = root.path().join("fsmonitor-ran");
         let program = root.path().join("fsmonitor.sh");
-        fs::write(
+        stand_in(
             &program,
-            format!("#!/bin/sh\n: > '{}'\nprintf '/\\0'\n", sentinel.display()),
-        )
-        .expect("the hook program is written");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-                .expect("the hook program is executable");
-        }
+            &format!("#!/bin/sh\n: > '{}'\nprintf '/\\0'\n", sentinel.display()),
+        );
         run(
             root.path(),
             &["config", "core.fsmonitor", &program.display().to_string()],
@@ -905,16 +977,11 @@ mod tests {
             ("unnumbered", "git version next\n"),
             ("terse", "git\n"),
         ] {
-            use std::os::unix::fs::PermissionsExt as _;
-
             let program = bin.path().join(name);
-            fs::write(
+            stand_in(
                 &program,
-                format!("#!/bin/sh\nprintf '%s' '{reported}'\nexit 0\n"),
-            )
-            .expect("the stand-in is written");
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-                .expect("the stand-in runs");
+                &format!("#!/bin/sh\nprintf '%s' '{reported}'\nexit 0\n"),
+            );
 
             assert_eq!(
                 observe_using(program.to_str().expect("a UTF-8 fixture path"), real.path()),
@@ -1072,21 +1139,37 @@ mod tests {
     /// of a whole observation a stand-in could not complete.
     #[test]
     fn every_git_that_ignores_the_attribute_source_variable_is_below_the_floor() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let bin = TempDir::new().expect("a directory for the stand-ins");
         let ambient = GitEnvironment::of_this_process();
-        let reporting = |version: &str| {
-            let program = bin.path().join(format!("git-{version}"));
-            fs::write(
+        // Two stand-ins per version, on two inodes, each given a moment to
+        // settle before it is asked anything.
+        //
+        // A file written and made executable moments ago can be refused with
+        // `ETXTBSY`: a concurrent test's `fork` inherits this file's still-open
+        // write descriptor for the instant before its own `exec` closes it, and
+        // for that instant the kernel calls this program open for writing. The
+        // refused spawn reads as "the version could not be asked", which is
+        // `false` — the same answer a version below the floor gives.
+        //
+        // The pause is long enough for any fork already in flight to have
+        // reached its own `exec`, and the second stand-in is a *different*
+        // inode created afterwards, so no descriptor that could have spoiled
+        // the first can reach it. The flake can only ever turn a `true` into a
+        // `false` and never the reverse, so two independent stand-ins agreeing
+        // on `false` is the whole of what has to be established. Both asks run
+        // unconditionally for every version below the floor, which is what
+        // keeps this a fixture rather than a branch whose own coverage depends
+        // on whether the race happened to fire.
+        let ask = |version: &str, attempt: usize| {
+            let program = bin.path().join(format!("git-{version}-{attempt}"));
+            stand_in(
                 &program,
-                format!("#!/bin/sh\nprintf 'git version {version}\\n'\nexit 0\n"),
-            )
-            .expect("the stand-in is written");
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-                .expect("the stand-in runs");
-            honours_an_attribute_source(program.to_str().expect("a UTF-8 fixture path"), &ambient)
+                &format!("#!/bin/sh\nprintf 'git version {version}\\n'\nexit 0\n"),
+            );
+            let path = program.to_str().expect("a UTF-8 fixture path");
+            honours_an_attribute_source(path, &ambient)
         };
+        let reporting = |version: &str| ask(version, 0) || ask(version, 1);
 
         // The floor's own boundary, and either side of it. The last two are not
         // versions at all: a report this cannot read decides nothing, and

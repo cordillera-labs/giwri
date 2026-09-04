@@ -86,14 +86,43 @@ const STAGING: &str = ".giwri-publish.";
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The name a node wears beside its destination while it is being replaced.
+///
+/// Minted from the *destination* name rather than from whatever the node is
+/// standing under now: the acquire protocol stages a node that is already
+/// staged — a displaced occupant taken aside again so settlement can prove it
+/// under a name nothing else is racing for — and nesting one staging name
+/// inside another would grow the spelling by a whole prefix each time, with
+/// `NAME_MAX` at the end of that road. It would also make a name carry two
+/// purposes at once, so nothing could tell from a staging name what stage
+/// minted it.
 fn staging_name(name: &OsStr, purpose: &str) -> OsString {
     let mut staged = OsString::from(format!(
         "{STAGING}{}.{}.{purpose}.",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
-    staged.push(name);
+    staged.push(destination_name(name));
     staged
+}
+
+/// The destination name a staging name was minted from, or the name itself.
+///
+/// The grammar is `<prefix><pid>.<sequence>.<purpose>.<name>`, so the name is
+/// what remains after three dot-separated fields. A prefixed spelling this
+/// module did not mint — one whose fields are missing — is returned whole,
+/// because guessing at it would be worse than staging it under a longer name.
+fn destination_name(name: &OsStr) -> &OsStr {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Some(tail) = name.as_bytes().strip_prefix(STAGING.as_bytes()) else {
+        return name;
+    };
+    let mut fields = tail.splitn(4, |byte| *byte == b'.');
+    let (Some(_), Some(_), Some(_), Some(rest)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return name;
+    };
+    OsStr::from_bytes(rest)
 }
 
 /// Whether `name` is one of this module's staging names, whoever minted it.
@@ -1680,9 +1709,17 @@ impl Apply<'_> {
                 // this attempt displaced, whatever it was a moment ago. It is
                 // back where it was found and nothing removed it.
                 Ok(false) => {
+                    // Deliberately not the same sentence the proof above
+                    // raises. That one says the node was already a stranger's
+                    // when settlement looked; this one says it was *this
+                    // attempt's* when settlement looked and a stranger's by the
+                    // time it was taken aside — which is the window the acquire
+                    // protocol exists to close, and an operator reading a
+                    // recorded refusal should be able to tell the two apart.
                     unresolved.push(Refusal::at(
                         recorded,
-                        "the displaced node was replaced before settlement; it was left in place"
+                        "the displaced node was replaced after it was proved and before it \
+                         could be removed; it was put back and nothing removed it"
                             .to_owned(),
                     ));
                     continue;
@@ -1967,6 +2004,42 @@ mod tests {
             .iter()
             .map(|(path, node)| (PathBuf::from(path), node.clone()))
             .collect()
+    }
+
+    /// A staging name is minted from the destination name, not from whatever
+    /// the node is standing under now — so staging an already-staged node does
+    /// not nest one spelling inside another.
+    ///
+    /// Nesting is not only a `NAME_MAX` hazard. A nested name carries two
+    /// purposes at once, so nothing reading the directory can tell which stage
+    /// minted it, and anything looking for "the displaced entry" would find two
+    /// of them. The acquire protocol stages already-staged nodes as a matter of
+    /// course, so this is the ordinary case rather than a corner of one.
+    #[test]
+    fn a_staging_name_is_minted_from_the_destination_name_however_deeply_staged() {
+        let once = staging_name(OsStr::new("a.txt"), "displaced");
+        assert!(is_staging(&once));
+        assert!(once.to_string_lossy().ends_with(".displaced.a.txt"));
+
+        let twice = staging_name(&once, "acquired");
+        assert!(is_staging(&twice));
+        assert!(
+            twice.to_string_lossy().ends_with(".acquired.a.txt"),
+            "the second staging names the destination, not the first staging: {twice:?}"
+        );
+        assert_eq!(
+            twice.to_string_lossy().matches(STAGING).count(),
+            1,
+            "and it wears the prefix once: {twice:?}"
+        );
+
+        // An ordinary name is its own destination name, and a prefixed spelling
+        // this module did not mint — no sequence, no purpose — is returned
+        // whole rather than guessed at, so staging it is merely verbose and
+        // never wrong.
+        assert_eq!(destination_name(OsStr::new("a.txt")), OsStr::new("a.txt"));
+        let malformed = OsString::from(format!("{STAGING}nonsense"));
+        assert_eq!(destination_name(&malformed), malformed.as_os_str());
     }
 
     /// The resolution table of §13.2, row by row, over three operands and

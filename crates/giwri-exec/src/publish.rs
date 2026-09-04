@@ -5126,6 +5126,16 @@ mod tests {
         /// the restore that relies on it, which is the one way that reliance
         /// can be put to the test.
         exchanges_left: std::cell::Cell<Option<usize>>,
+        /// Replaces whatever stands at the *source* of the move numbered here,
+        /// immediately before that move runs.
+        ///
+        /// Named by move number and by the name the move itself addresses, so
+        /// there is nothing for it to pick wrongly. Its predecessor searched
+        /// the directory for an entry whose spelling looked displaced, which
+        /// stopped being a single entry the moment the acquire protocol staged
+        /// an already-staged node — and a seam that can select either of two
+        /// entries is a race written into the test rather than into the code.
+        replaced_before: std::cell::Cell<Option<usize>>,
         /// A directory this attempt created, removed and remade by somebody
         /// else before the next move — a different object standing at the same
         /// name, empty and therefore removable, which is the whole of the
@@ -5151,6 +5161,7 @@ mod tests {
                 swap_before_vacating: std::cell::Cell::new(false),
                 held_over: std::cell::Cell::new(None),
                 recreated_at: std::cell::Cell::new(None),
+                replaced_before: std::cell::Cell::new(None),
                 exchanges_left: std::cell::Cell::new(None),
             }
         }
@@ -5173,9 +5184,16 @@ mod tests {
         /// Shared by both primitives that move a name, so a script written in
         /// move numbers means the same thing whichever one the protocol
         /// reaches for.
-        fn claim(&self, directory: &Directory) -> usize {
+        fn claim(&self, directory: &Directory, source: &OsStr) -> usize {
             let index = self.seen.get();
             self.seen.set(index + 1);
+            if self.replaced_before.get() == Some(index) {
+                self.replaced_before.set(None);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.remove(source, false);
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                let _ = directory.create_file(source, b"a stranger's node\n", 0o644);
+            }
             if self.tamper_displaced_before.get() == Some(index) {
                 self.tamper_displaced_before.set(None);
                 let displaced = directory.entry_names().ok().and_then(|names| {
@@ -5289,7 +5307,7 @@ mod tests {
             // moves — so it takes its turn in the same sequence renames do, or
             // a script that stops the third move would stop a different third
             // move depending on which primitive the protocol reached for.
-            let index = self.claim(directory);
+            let index = self.claim(directory, a);
             if self.stops(index) {
                 return Err(io::Error::from_raw_os_error(self.errno));
             }
@@ -5334,7 +5352,7 @@ mod tests {
         }
 
         fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            let index = self.claim(directory);
+            let index = self.claim(directory, from);
             if self.stops(index) {
                 return Err(io::Error::from_raw_os_error(self.errno));
             }
@@ -7073,44 +7091,66 @@ mod tests {
     /// and reported, and the racer's bytes are still on disk.
     #[test]
     fn a_replacement_made_after_settlements_proof_is_not_the_node_it_removes() {
-        let bench = Bench::new();
-        let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
-        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
-        let scripted = Scripted::new();
-        // Move 0 displaces `a.txt`, move 1 places the incoming file, and move 2
-        // is settlement taking the staged node aside to remove it. The racer
-        // arrives immediately before that third move — after the proof.
-        scripted.tamper_displaced_before.set(Some(2));
-        let outcome = bench
-            .through(
-                PublicationMode::Force,
-                &target,
-                None,
-                &destination,
-                &scripted,
-            )
-            .expect("an unsettleable attempt is still an outcome");
-        let reported = outcome.outcome();
-        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
-        assert!(
-            reported.refusal().is_some_and(|refusal| refusal
-                .message()
-                .contains("replaced before settlement; it was left in place")),
-            "{reported:?}"
-        );
-        assert_eq!(
-            fs::read(destination.join("a.txt")).unwrap(),
-            b"target\n",
-            "the destination still reached the intended state"
-        );
-        let held = contents(&destination);
-        assert!(
-            held.iter().any(
-                |(path, entry)| path.to_string_lossy().contains(".displaced.")
-                    && entry.2 == b"a stranger's node\n"
-            ),
-            "the stranger's node is back under the name it was swapped into: {held:?}"
-        );
+        for without_exchange in [false, true] {
+            let bench = Bench::new();
+            let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+            let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+            let mut scripted = Scripted::new();
+            if without_exchange {
+                scripted = scripted.without_exchange();
+            }
+            // Three moves, and the same three whichever protocol is running:
+            // move 0 displaces `a.txt`, move 1 places the incoming file, and
+            // move 2 is settlement taking the staged node aside so it can be
+            // proved somewhere nothing is racing for it. The racer arrives
+            // immediately before that third move — which is after settlement's
+            // proof has already cleared the staged node and before anything is
+            // removed, the exact window the protocol exists to close.
+            scripted.replaced_before.set(Some(2));
+
+            let outcome = bench
+                .through(
+                    PublicationMode::Force,
+                    &target,
+                    None,
+                    &destination,
+                    &scripted,
+                )
+                .expect("an unsettleable attempt is still an outcome");
+            let reported = outcome.outcome();
+            assert_eq!(
+                reported.keyword(),
+                "ambiguous",
+                "{without_exchange}: {reported:?}"
+            );
+            assert!(
+                reported.refusal().is_some_and(|refusal| refusal
+                    .message()
+                    .contains("replaced after it was proved and before it could be removed")),
+                "the refusal is the post-proof one, not the proof's own: \
+                 {without_exchange}: {reported:?}"
+            );
+            assert_eq!(
+                fs::read(destination.join("a.txt")).unwrap(),
+                b"target\n",
+                "{without_exchange}: the destination still reached the intended state"
+            );
+            let held = contents(&destination);
+            let stranger: Vec<_> = held
+                .iter()
+                .filter(|(_, entry)| entry.2 == b"a stranger's node\n")
+                .map(|(path, _)| path.clone())
+                .collect();
+            assert_eq!(
+                stranger.len(),
+                1,
+                "{without_exchange}: the stranger's node stands, and exactly once: {held:?}"
+            );
+            assert!(
+                stranger[0].to_string_lossy().contains(".displaced."),
+                "{without_exchange}: back under the name it was swapped into: {stranger:?}"
+            );
+        }
     }
 
     /// Rollback removes only the inode it placed. A concurrent replacement is
