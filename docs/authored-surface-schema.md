@@ -67,7 +67,7 @@ giwri_schema = "0.3.0"
 
 No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. Each declared Summon carries **at most one** fault rule — a second rule over the same target is a validation error, because ordering competing rules would be an implicit precedence rule — and rule order is therefore not meaningful: normalization sorts the rule list.
 
-The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its accepted shape is `root_seed`, `derivation`, and zero or more rules containing `target`, `family`, and `probability`; unknown fields require a future schema-version change rather than being silently accepted. This small surface exists now so overlays can be validated and canonically identified before the fault engine ships. It does **not** settle the Milestone-5 fault engine: the `family` vocabulary remains open, and concrete fault families, intervention behavior, richer policies, and execution semantics remain deferred.
+The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its accepted shape is `root_seed`, `derivation`, and zero or more rules containing `target`, `family`, and `probability`; unknown fields require a future schema-version change rather than being silently accepted. This small surface exists now so overlays can be validated and canonically identified before the fault engine ships. It does **not** settle the Milestone-7 fault engine: the `family` vocabulary remains open, and concrete fault families, intervention behavior, richer policies, and execution semantics remain deferred.
 
 ## Schema versions
 
@@ -597,7 +597,7 @@ tags      = ["ci", "demo"]
 - per-Summon narrowing or extension of a selected Runtime's authority, which is deliberately excluded rather than deferred;
 - the full runtime/capability/resource vocabulary beyond the closed V1 `{ network }` capability set and the settled `timeout` grammar — compound durations, sub-second precision, and units beyond `s` / `m` / `h` are all additive and none is offered;
 - the typed result-envelope contract (reserved for future policy predicates);
-- the fault-family vocabulary and Milestone-5 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
+- the fault-family vocabulary and Milestone-7 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
 - the default-Ritual pointer in `giwri.toml` — the tracked-Ritual registry itself is settled as `[ritual.<alias>]` above;
 - richer Gather projection authoring syntax beyond the `0.0.1` single `member-slot` projection, including multiple projected member slots, selected disposition/count facts, and selected retained evidence;
 - JSONL acceptance as a producer convenience for collection slots;

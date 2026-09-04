@@ -298,6 +298,14 @@ A reasonable minimum milestone is:
 - at least one graph ablation where removing or moving structure produces a measurable difference;
 - at least one negative or null result where a seemingly useful structure does **not** justify itself empirically.
 
+Roadmap alignment is explicit:
+
+- **Milestone 5** supplies the bounded conditional/recurrent control needed by the paper's reference workflows.
+- **Milestone 6** is the research-capable longitudinal boundary: pilot cohorts, treatment comparisons, basic uncertainty, and recomputable experimental reports can begin there.
+- **Milestone 7** is the intended publication-readiness tooling boundary because it adds the controlled fault campaigns already present in this minimum evidentiary bar.
+
+This is a sequencing claim about tooling, not a claim that milestone completion automatically produces publishable results. The paper still waits on the actual evidence corpus.
+
 ---
 
 ## 9. Statistical and experimental posture
@@ -496,45 +504,41 @@ This outline is provisional and should evolve around actual evidence rather than
 
 ## 14. Near-term execution plan
 
-The research sequence should prioritize evidence generation over further free-form architecture growth.
+The research sequence should prioritize evidence generation over infrastructure breadth.
 
-### Step 1 — complete current architecture blockers
+### Step 1 — finish the V1 execution substrate through Milestone 4
 
-Resolve the persistence/schema questions that directly affect experimental identity, especially mapped collection/gather occurrence semantics and remaining durable record identities.
+Close the remaining execution-contract/reuse work, implement declared mapped expansion/Gather, and keep the exact execution/evidence identities used by experiments stable enough that later cohorts retain one interpretation.
 
-### Step 2 — implement the minimal local evidence substrate
+### Step 2 — land Milestone 5 research-capable control flow
 
-Build enough of GIWRI to execute reference graphs and retain exact machine-readable observations.
+Implement conditional routing/recovery and bounded revenance so the reference suite can represent evaluator-driven correction, recovery paths, and recurrence-budget interventions rather than restricting the paper to DAG-shaped specimens.
 
-### Step 3 — formalize the motif taxonomy against the literature corpus
+### Step 3 — land Milestone 6 longitudinal analysis and run pilot cohorts
 
-Code existing and newly surfaced agentic systems by recurring structural motifs and experimental intervention families. Revise the vocabulary when real systems expose missing distinctions rather than forcing examples into the initial taxonomy.
+Build the analysis path from authoritative GIWRI evidence to versioned cohorts, treatments, metrics, uncertainty estimates, and longitudinal comparisons. Implement the initial reference workflows and use small cohorts to validate instrumentation, dependence assumptions, treatment assignment, failure classification, and the practical 3 x N design.
 
-### Step 4 — implement three reference workflows as executable specimens
+### Step 4 — formalize the motif/intervention taxonomy against the literature corpus
 
-Select workflows spanning substantially different motif compositions, with one rich enough to support the deep multi-intervention campaign.
+In parallel with implementation and pilots, code existing and newly surfaced agentic systems by recurring structural motifs and experimental intervention families. Revise the vocabulary when real systems expose missing distinctions rather than forcing examples into the initial taxonomy.
 
-### Step 5 — run pilot cohorts
+### Step 5 — land Milestone 7 fault campaigns and select publication-grade interventions
 
-Use small cohorts to validate metrics, treatment assignment, instrumentation, failure classification, and the practical 3 x N design before expensive experiments.
+Add reproducible controlled-fault campaigns, then choose a set of intervention families that exercise different structural mechanisms and evidence requirements. Ordinary graph edits such as ablation, evaluator movement, repartitioning, component replacement, retry changes, and recurrence-budget changes remain explicit versioned treatment revisions rather than requiring bespoke kernel primitives.
 
-### Step 6 — select publication-grade intervention families
+### Step 6 — run confirmatory cohorts
 
-Prefer interventions already grounded in prior literature and which exercise different structural mechanisms/evidence requirements. Novel intervention results are welcome but not required.
+Freeze definitions, treatment assignments, runtime/resource conditions, and primary metrics sufficiently to produce reproducible tables and plots. Include the required controlled fault campaign, multiple intervention families on the primary workflow, cross-workflow demonstrations, and at least one useful null/negative result.
 
-### Step 7 — run confirmatory cohorts
+### Step 7 — draft the EAGE paper around actual results
 
-Freeze definitions/treatments sufficiently to produce reproducible tables and plots.
-
-### Step 8 — draft the EAGE paper around actual results
-
-Use the provisional outline above, but let the evidence corpus determine which experiments deserve prominence.
+Milestone 7 is the intended tooling cutoff for the first result paper. Subsequent storage/lifecycle/gate/daemon/self-hosting milestones are not publication prerequisites unless the experiments expose a concrete dependency on them.
 
 ---
 
 ## 15. Publication-readiness criterion
 
-Treat the EAGE paper as ready to move from planning into serious drafting when all of the following are true:
+**Roadmap Milestone 6 is the research-capable boundary; Milestone 7 is the intended publication-readiness tooling boundary.** Treat the EAGE paper as ready to move from planning into serious drafting when Milestone 7's relevant tooling is available **and** all of the following evidence conditions are true:
 
 1. GIWRI's relevant execution/evidence semantics are stable enough that reported identities will not be reinterpreted by an imminent architecture rewrite.
 2. Reference workflows execute under versioned definitions with retained immutable evidence.
