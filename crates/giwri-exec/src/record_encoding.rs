@@ -487,7 +487,20 @@ const HEX: [u8; 16] = *b"0123456789ABCDEF";
 /// decoded and refuses a body whose text is not the spelling this function would
 /// have produced, so `%41` is not a second way of writing `A`.
 pub(crate) fn paths(paths: &[PathBuf]) -> CanonicalJson {
-    CanonicalJson::array(paths.iter().map(|path| CanonicalJson::string(spell(path))))
+    CanonicalJson::array(paths.iter().map(|path| path_value(path)))
+}
+
+/// One filesystem path, as the single canonical string [`paths`] would spell it
+/// inside its array.
+///
+/// A record member naming *one* path — a collision's path, a refusal's path, a
+/// destination's root — is the same question as a member naming several, asked
+/// once. Spelling it here rather than beside each family is what keeps the
+/// answer one answer: a second `to_string_lossy` beside a single-path member
+/// would be a second, lossy encoding of the very same durable evidence, and it
+/// would disagree with the array form on the first non-UTF-8 name either met.
+pub(crate) fn path_value(path: &Path) -> CanonicalJson {
+    CanonicalJson::string(spell(path))
 }
 
 /// One path's canonical recorded spelling.
@@ -548,12 +561,31 @@ pub(crate) fn path_array(
                 member: member.to_owned(),
                 expected: "an array of strings",
             })?;
-            spelled(text).ok_or_else(|| RecordDecodeError::UnreadableValue {
-                member: member.to_owned(),
-                value: text.to_owned(),
-            })
+            read_spelling(member, text)
         })
         .collect()
+}
+
+/// The single filesystem path one member states, inverting [`path_value`].
+///
+/// # Errors
+///
+/// Returns [`RecordDecodeError`] when the member is absent, is not a string, or
+/// is not the canonical spelling of any path.
+pub(crate) fn path_member(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<PathBuf, RecordDecodeError> {
+    read_spelling(member, reader.text(member)?)
+}
+
+/// The one place a recorded spelling becomes a path, however many of them the
+/// member carries.
+fn read_spelling(member: &'static str, text: &str) -> Result<PathBuf, RecordDecodeError> {
+    spelled(text).ok_or_else(|| RecordDecodeError::UnreadableValue {
+        member: member.to_owned(),
+        value: text.to_owned(),
+    })
 }
 
 /// A wall-clock observation as the timing model states it.

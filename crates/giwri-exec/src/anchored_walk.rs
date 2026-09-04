@@ -202,6 +202,11 @@ pub(crate) struct NodeIdentity {
 /// The owner-execute bit, the only mode information a tree record carries.
 const OWNER_EXECUTE: u32 = 0o100;
 
+/// The access state a directory this crate creates lands with, independent of
+/// the process umask. `docs/portable-tree-and-effect-semantics.md` states it,
+/// and [`Directory::create_directory`] applies it.
+const FRESH_DIRECTORY_MODE: u32 = 0o755;
+
 /// Every access bit a node carries, the three permission triads and the three
 /// set-user/set-group/sticky bits above them. The whole of what a chmod says
 /// and the whole of what a mode read reports, kept apart from the kind bits
@@ -427,15 +432,34 @@ impl Directory {
     /// Creates `name` as a directory, tolerating one that is already a
     /// directory.
     ///
+    /// A fresh directory is chmod-ed to [`FRESH_DIRECTORY_MODE`] through its own
+    /// descriptor, for the two reasons [`Self::create_file`] does the same. The
+    /// mode `mkdirat` is given is masked by whatever umask the process inherited
+    /// from whoever started it, and `docs/portable-tree-and-effect-semantics.md`
+    /// states the published mode as a fact about GIWRI rather than about the
+    /// caller's shell — a Publish that lands 0700 directories under one operator
+    /// and 0755 under another has made the tree's meaning depend on process
+    /// state no tree records. Applying it to the descriptor rather than to the
+    /// name is what keeps a link swapped in afterwards from receiving it.
+    ///
+    /// The already-present branch is deliberately left alone: §2.4 gives GIWRI
+    /// authority over the bits its flags speak to, and a tree records no flag
+    /// about a directory at all, so a directory the destination already held
+    /// keeps the access state its owner gave it.
+    ///
     /// # Errors
     ///
     /// Returns `EEXIST` when anything that is not a directory is already there
     /// — a symbolic link to a directory included, because a link is not the
     /// directory it names — and whatever else the operating system refuses
-    /// with.
+    /// with, the refusal of the fresh directory's own mode among them.
     pub fn create_directory(&self, name: &OsStr) -> io::Result<Created> {
         match mkdirat(self.fd(), name, Mode::from_bits_truncate(0o777)) {
-            Ok(()) => Ok(Created::Fresh),
+            Ok(()) => {
+                let fresh = self.descend(name)?;
+                fchmod(&fresh.held, Mode::from_bits_truncate(FRESH_DIRECTORY_MODE))?;
+                Ok(Created::Fresh)
+            }
             Err(posix::errno::Errno::EEXIST) if self.observe(name)? == NodeState::Directory => {
                 Ok(Created::AlreadyPresent)
             }
@@ -701,8 +725,9 @@ impl Directory {
 
 #[cfg(test)]
 mod tests {
-    use crate::anchored_walk::{Created, Directory, NodeState, ReservedNamePolicy};
+    use crate::anchored_walk::{ACCESS_BITS, Created, Directory, NodeState, ReservedNamePolicy};
     use posix::errno::Errno;
+    use posix::sys::stat::{Mode, umask};
     use std::ffi::OsStr;
     use std::ffi::OsString;
     use std::fs;
@@ -949,6 +974,50 @@ mod tests {
             .create_directory(OsStr::new("aimed"))
             .expect_err("a symlink to a directory is not a directory");
         assert_eq!(redirected.raw_os_error(), Some(Errno::EEXIST as i32));
+    }
+
+    /// The published mode is a fact about GIWRI, not about whoever started the
+    /// process: a fresh directory lands at 0755 however narrow the inherited
+    /// umask is, and a directory that was already there keeps its owner's bits.
+    #[test]
+    fn a_fresh_directory_lands_at_its_stated_mode_whatever_the_umask_is() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        fs::create_dir(root.path().join("theirs")).expect("the fixture directory");
+        fs::set_permissions(
+            root.path().join("theirs"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .expect("the fixture mode");
+
+        // Restored before anything is asserted, so a failure cannot leave the
+        // rest of this process publishing under a mask it never chose.
+        let restrictive = Mode::from_bits_truncate(0o077);
+        let previous = umask(restrictive);
+        let fresh = anchor.create_directory(OsStr::new("fresh"));
+        let present = anchor.create_directory(OsStr::new("theirs"));
+        umask(previous);
+
+        assert_eq!(fresh.expect("created"), Created::Fresh);
+        assert_eq!(present.expect("coexists"), Created::AlreadyPresent);
+        assert_eq!(
+            fs::metadata(root.path().join("fresh"))
+                .expect("reads")
+                .permissions()
+                .mode()
+                & ACCESS_BITS,
+            0o755,
+            "the umask has no say in what a published directory carries"
+        );
+        assert_eq!(
+            fs::metadata(root.path().join("theirs"))
+                .expect("reads")
+                .permissions()
+                .mode()
+                & ACCESS_BITS,
+            0o700,
+            "a directory that was already there is its owner's, not this attempt's"
+        );
     }
 
     #[test]

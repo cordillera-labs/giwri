@@ -84,7 +84,7 @@ use crate::publish_mutation::{
     preserve_destination, preserve_projection, projected, refuse_engine_root, residue, three_way,
 };
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, path_array, paths,
+    BodyReader, RecordDecodeError, body, member, parsed, path_array, path_member, path_value, paths,
 };
 use giwri_core::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
@@ -212,14 +212,14 @@ impl Collision {
         CanonicalJson::object_of_distinct_members(vec![
             member("found", CanonicalJson::string(self.found.keyword())),
             member("needed", CanonicalJson::string(self.needed.keyword())),
-            member("path", CanonicalJson::string(self.path.to_string_lossy())),
+            member("path", path_value(&self.path)),
         ])
     }
 
     /// The collision one recorded object states.
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         Ok(Self {
-            path: PathBuf::from(reader.text("path")?),
+            path: path_member(reader, "path")?,
             found: reader.named("found", node_state_of)?,
             needed: reader.named("needed", node_state_of)?,
         })
@@ -270,14 +270,14 @@ impl Refusal {
     fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("message", CanonicalJson::string(&self.message)),
-            member("path", CanonicalJson::string(self.path.to_string_lossy())),
+            member("path", path_value(&self.path)),
         ])
     }
 
     /// The refusal one recorded object states.
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         Ok(Self {
-            path: PathBuf::from(reader.text("path")?),
+            path: path_member(reader, "path")?,
             message: reader.text("message")?.to_owned(),
         })
     }
@@ -523,12 +523,18 @@ impl PublishAttemptOutcome {
             // free, and what the attempt met instead is a state it cannot
             // describe as untouched.
             Self::Partial { .. } | Self::Ambiguous { .. } => true,
+            // Residue is deliberately not among them. It is what an *earlier*
+            // owner left standing at this destination, reported by this attempt
+            // and never touched by it, so an apply whose only content is
+            // residue changed nothing at all — and calling that a mutation
+            // would turn a persistence failure into a claim of an external
+            // effect this attempt did not have.
             Self::Applied {
                 created,
                 replaced,
                 removed,
-                residue,
-            } => [created, replaced, removed, residue]
+                residue: _,
+            } => [created, replaced, removed]
                 .into_iter()
                 .any(|paths| !paths.is_empty()),
         }
@@ -719,17 +725,14 @@ fn conflict_value(conflict: &MergeConflict) -> CanonicalJson {
         .into_iter()
         .map(|(side, state)| member(side, CanonicalJson::string(state.keyword())))
         .collect();
-    members.push(member(
-        "path",
-        CanonicalJson::string(conflict.path().to_string_lossy()),
-    ));
+    members.push(member("path", path_value(conflict.path())));
     CanonicalJson::object_of_distinct_members(members)
 }
 
 /// The conflict one recorded object states.
 fn decode_conflict(reader: &BodyReader<'_>) -> Result<MergeConflict, RecordDecodeError> {
     Ok(MergeConflict::restored(
-        PathBuf::from(reader.text("path")?),
+        path_member(reader, "path")?,
         reader.named("base", node_state_of)?,
         reader.named("destination", node_state_of)?,
         reader.named("target", node_state_of)?,
@@ -767,14 +770,14 @@ impl DestinationEvidence {
     fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("pre_state", CanonicalJson::string(self.pre_state.keyword())),
-            member("root", CanonicalJson::string(self.root.to_string_lossy())),
+            member("root", path_value(&self.root)),
         ])
     }
 
     /// The evidence one recorded `destination` object states.
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         Ok(Self {
-            root: PathBuf::from(reader.text("root")?),
+            root: path_member(reader, "root")?,
             pre_state: reader.named("pre_state", node_state_of)?,
         })
     }
@@ -1643,7 +1646,7 @@ where
     } = operands;
 
     let Reached {
-        root,
+        ancestry,
         pre_state,
         ancestors,
         target,
@@ -1660,6 +1663,8 @@ where
         cache,
     )?;
 
+    let root = ancestry.destination();
+
     // 4. Resolve, purely. A conflict mutates nothing.
     let (transition, merged_result) =
         match resolve(mode, &target, based.as_ref(), &current, content)? {
@@ -1673,7 +1678,15 @@ where
                         pre_state,
                         preserved,
                         merged: None,
-                        outcome: PublishAttemptOutcome::MergeConflicted { conflicts },
+                        // The conflict itself is the outcome only while the
+                        // destination really is as it was found, which is what
+                        // the unwind establishes for the ancestors this attempt
+                        // created reaching it.
+                        outcome: untouched(
+                            PublishAttemptOutcome::MergeConflicted { conflicts },
+                            &ancestry,
+                            ops,
+                        ),
                     },
                     authority,
                     content,
@@ -1683,10 +1696,12 @@ where
         };
 
     // 5. Apply, and 6. verify.
-    let residue = sweep(&root, destination, ops);
-    let mut apply = Apply::new(&root, destination);
+    let residue = sweep(root, destination, ops);
+    let mut apply = Apply::new(root, destination);
     let outcome = match apply.run(content, cache, &transition, &current, ops) {
-        Err(Halted::RolledBack(refusal)) => PublishAttemptOutcome::Reverted { refusal },
+        Err(Halted::RolledBack(refusal)) => {
+            untouched(PublishAttemptOutcome::Reverted { refusal }, &ancestry, ops)
+        }
         Err(Halted::Unestablished {
             refusal,
             rollback,
@@ -1696,25 +1711,7 @@ where
             unresolved: rollback,
             displaced,
         },
-        Ok(()) => {
-            let disagreements = apply.verify(&transition);
-            match disagreements.split_first() {
-                None => PublishAttemptOutcome::Applied {
-                    created: ancestors
-                        .into_iter()
-                        .chain(std::mem::take(&mut apply.created))
-                        .collect(),
-                    replaced: std::mem::take(&mut apply.replaced),
-                    removed: std::mem::take(&mut apply.removed),
-                    residue,
-                },
-                Some((first, rest)) => PublishAttemptOutcome::Ambiguous {
-                    refusal: first.clone(),
-                    unresolved: rest.to_vec(),
-                    displaced: Vec::new(),
-                },
-            }
-        }
+        Ok(()) => established(&mut apply, &transition, ancestors, residue),
     };
 
     record_displacing(
@@ -1731,6 +1728,69 @@ where
         content,
         registry,
     )
+}
+
+/// What an apply that ran to completion leaves, once §15's fifth property has
+/// re-observed the destination.
+///
+/// The verification is a second, independent reading rather than a restatement
+/// of what the apply believes it did, so a disagreement here is not a failure of
+/// the apply — it is a destination something else changed underneath it, which
+/// is exactly the ambiguity the outcome vocabulary has a word for.
+fn established(
+    apply: &mut Apply<'_>,
+    transition: &Transition,
+    ancestors: Vec<PathBuf>,
+    residue: Vec<PathBuf>,
+) -> PublishAttemptOutcome {
+    match apply.verify(transition).split_first() {
+        None => PublishAttemptOutcome::Applied {
+            created: ancestors
+                .into_iter()
+                .chain(std::mem::take(&mut apply.created))
+                .collect(),
+            replaced: std::mem::take(&mut apply.replaced),
+            removed: std::mem::take(&mut apply.removed),
+            // The staging this settlement could not clear joins what an earlier
+            // owner left standing: both are occupants nobody proved removable,
+            // and an outcome naming only one of them would hide the one this
+            // attempt is answerable for.
+            residue: residue
+                .into_iter()
+                .chain(std::mem::take(&mut apply.residue))
+                .collect(),
+        },
+        Some((first, rest)) => PublishAttemptOutcome::Ambiguous {
+            refusal: first.clone(),
+            unresolved: rest.to_vec(),
+            displaced: Vec::new(),
+        },
+    }
+}
+
+/// `outcome`, once the destination it claims to have left alone really is.
+///
+/// Two outcomes say the destination is exactly as the attempt found it: a merge
+/// that resolved to nothing appliable, and an apply whose rollback restored
+/// everything. Both are stated *after* `reach` may already have created the
+/// destination's missing ancestors, so the claim is only true once those are
+/// gone again. An ancestor that cannot be removed makes the claim false, and
+/// the honest reading of a destination this attempt changed and could not
+/// restore is the ambiguous one — with the paths named, so an operator knows
+/// which directories are the attempt's rather than theirs.
+fn untouched(
+    outcome: PublishAttemptOutcome,
+    ancestry: &Ancestry,
+    ops: &dyn Mutations,
+) -> PublishAttemptOutcome {
+    match ancestry.unwind(ops).split_first() {
+        None => outcome,
+        Some((refusal, rest)) => PublishAttemptOutcome::Ambiguous {
+            refusal: refusal.clone(),
+            unresolved: rest.to_vec(),
+            displaced: Vec::new(),
+        },
+    }
 }
 
 /// What a resolution produced.
@@ -1786,8 +1846,9 @@ fn resolve<P: PhysicalObjectStore>(
 /// Everything the transition needs before it can decide what to do, obtained
 /// in the one order §15 admits.
 struct Reached {
-    /// The destination directory, held open.
-    root: Directory,
+    /// The chain the destination was reached through, still holding every
+    /// descriptor it opened — the destination's own among them.
+    ancestry: Ancestry,
     /// What stood at the destination root before the attempt began.
     pre_state: NodeState,
     /// Ancestor directories this attempt created to reach the destination.
@@ -1833,7 +1894,7 @@ fn reach<P: PhysicalObjectStore>(
     // The ancestor chain is reached create-only, exactly as safe Publish
     // reaches it: creating a missing parent displaces nothing, so it owes no
     // preservation and needs no separate walk.
-    let (descent, collisions) = preflight(&anchor, &steps)?;
+    let (mut descent, collisions) = preflight(&anchor, &steps)?;
     let pre_state = destination_state(&anchor, &descent, chain)
         .refused_at(destination)
         .map_err(PublishFailure::Destination)?;
@@ -1846,6 +1907,24 @@ fn reach<P: PhysicalObjectStore>(
             ),
         }));
     }
+    // The destination's own descriptor, acquired from the parent the pre-flight
+    // is already holding, and acquired exactly once. Everything after this —
+    // preservation, the creation of what is missing, the transition, its
+    // verification and its rollback — goes through this descriptor or one
+    // descended from it, so the destination the attempt changes is provably the
+    // destination it inspected. Resolving the pathname again here instead is
+    // what would reopen the window the descent exists to close: the checked
+    // name can be renamed and replaced with a symbolic link in between, and a
+    // fresh `Directory::open` follows one.
+    //
+    // An existing destination is acquired now, because preservation has to read
+    // through it. An absent one has no descriptor to acquire until `place_all`
+    // below creates it.
+    let deepest = chain.checked_sub(1);
+    if pre_state != NodeState::Absent {
+        acquire(&anchor, &steps, &mut descent.open, deepest, destination)?;
+    }
+
     // 3. Preserve. The data-loss law is absolute and grant-independent: the
     //    project's authored `[capture]` boundary governs what a Capture of the
     //    project takes and has no authority to make somebody else's file
@@ -1853,7 +1932,7 @@ fn reach<P: PhysicalObjectStore>(
     let preserved = if pre_state == NodeState::Absent {
         None
     } else {
-        Some(preserve_destination(content, destination)
+        Some(preserve_destination(content, held(&anchor, &descent.open, deepest), destination)
             .map_err(|error| {
                 PublishFailure::Destination(Refusal::at(
                     destination.to_path_buf(),
@@ -1870,12 +1949,31 @@ fn reach<P: PhysicalObjectStore>(
     };
 
     let mut ancestors = Vec::new();
-    place_all(content, cache, &anchor, &steps, descent, &mut ancestors)
-        .map_err(PublishFailure::Destination)?;
-    let root = open_destination(destination)?;
+    let mut fresh = Vec::new();
+    place_all(
+        content,
+        cache,
+        &anchor,
+        &steps,
+        &mut descent,
+        &mut ancestors,
+        &mut fresh,
+    )
+    .map_err(PublishFailure::Destination)?;
+    // Acquired again rather than assumed: an absent destination has only just
+    // been created, and this is where its descriptor joins the chain. For one
+    // that already existed it is the descriptor preservation read through, and
+    // asking for it a second time returns that same held capability.
+    acquire(&anchor, &steps, &mut descent.open, deepest, destination)?;
     let _ = mode;
     Ok(Reached {
-        root,
+        ancestry: Ancestry {
+            anchor,
+            steps,
+            open: descent.open,
+            created: fresh,
+            deepest,
+        },
         pre_state,
         ancestors,
         target,
@@ -1885,22 +1983,103 @@ fn reach<P: PhysicalObjectStore>(
     })
 }
 
-/// The engine-private directory a project's own state lives in.
-const ENGINE_ROOT: &str = ".giwri";
-
-/// The destination directory itself, opened once.
+/// The chain of descriptors one attempt reached its destination through.
 ///
-/// This is the one path resolution the transition performs, and it is the same
-/// one `preserve_anchored` performs to read the destination at all: an anchor
-/// has to be opened by name before anything can be resolved against it.
-/// Everything beneath it — every observation, every creation, every rename,
-/// every rollback — goes through this descriptor or one descended from it, so
-/// no component below the root is ever resolved twice.
-fn open_destination(destination: &Path) -> Result<Directory, PublishFailure> {
-    Directory::open(destination)
-        .refused_at(destination)
+/// It is kept for two reasons that are really one. The destination's own
+/// descriptor lives here, so the transition mutates the directory the
+/// pre-flight inspected rather than whatever the pathname names by the time it
+/// is asked again. And every ancestor this attempt *created* on the way is
+/// named here beside the descriptor of the directory it was created in, so an
+/// attempt that ends up reporting an untouched destination can put that claim
+/// beyond doubt by removing them — with no path resolution anywhere in the
+/// unwind either.
+struct Ancestry {
+    /// Where the descent started: `/`, or the process working directory.
+    anchor: Directory,
+    /// The ancestor chain, parents before children.
+    steps: Vec<Step>,
+    /// The descriptor each step is held open by, once it has been reached.
+    open: Vec<Option<Directory>>,
+    /// The steps this attempt brought into existence, outermost first.
+    created: Vec<usize>,
+    /// Which step is the destination itself, or `None` when the destination is
+    /// the anchor.
+    deepest: Option<usize>,
+}
+
+impl Ancestry {
+    /// The destination directory itself, held open.
+    fn destination(&self) -> &Directory {
+        held(&self.anchor, &self.open, self.deepest)
+    }
+
+    /// Removes the ancestors this attempt created, deepest first.
+    ///
+    /// Called only where the outcome says the destination was left as it was
+    /// found: a merge that resolved to nothing appliable, and an apply whose
+    /// rollback restored everything. Creating the parents of a destination that
+    /// was never written to is still a change to somebody's filesystem, and an
+    /// outcome that says "nothing happened" while empty directories stand where
+    /// there were none is the same false claim of restoration this module
+    /// refuses everywhere else.
+    ///
+    /// Each removal is non-recursive, so an ancestor something else has since
+    /// put content into is refused rather than emptied — preservation-first
+    /// applies to a directory this attempt made no less than to one it found.
+    /// What could not be removed is returned, named, and reported.
+    fn unwind(&self, ops: &dyn Mutations) -> Vec<Refusal> {
+        let mut refused = Vec::new();
+        for &index in self.created.iter().rev() {
+            let step = &self.steps[index];
+            let parent = held(&self.anchor, &self.open, step.parent);
+            if let Err(error) = ops.remove(parent, &step.name, true) {
+                refused.push(Refusal::at(
+                    step.recorded.clone(),
+                    format!(
+                        "this attempt created it to reach the destination and could not remove \
+                         it again: {error}"
+                    ),
+                ));
+            }
+        }
+        refused
+    }
+}
+
+/// The descriptor step `index` is held open by, or the anchor when the chain
+/// names no step at all.
+///
+/// One spelling of "the directory this index means", because the anchor is a
+/// held capability exactly like the steps below it and the two are asked for in
+/// the same breath — a destination that *is* the anchor, and a created ancestor
+/// whose parent is.
+fn held<'a>(
+    anchor: &'a Directory,
+    open: &'a [Option<Directory>],
+    index: Option<usize>,
+) -> &'a Directory {
+    index
+        .and_then(|index| open[index].as_ref())
+        .unwrap_or(anchor)
+}
+
+/// Opens the descriptor for step `index`, so that [`held`] can answer with it.
+///
+/// The anchor needs no acquiring, which is what the absent index means.
+fn acquire(
+    anchor: &Directory,
+    steps: &[Step],
+    open: &mut [Option<Directory>],
+    index: Option<usize>,
+    blame: &Path,
+) -> Result<(), PublishFailure> {
+    descriptor(anchor, steps, open, index, blame)
+        .map(|_| ())
         .map_err(PublishFailure::Destination)
 }
+
+/// The engine-private directory a project's own state lives in.
+const ENGINE_ROOT: &str = ".giwri";
 
 /// Reports staging-shaped occupants from an earlier publish without removing
 /// them. A name cannot prove GIWRI ownership, so cleanup belongs to the
@@ -2355,25 +2534,44 @@ fn apply<P: PhysicalObjectStore>(
     cache: &MaterializationCache,
     anchor: &Directory,
     steps: &[Step],
-    descent: Descent,
+    mut descent: Descent,
 ) -> PublishAttemptOutcome {
     let mut created = Vec::new();
-    match place_all(content, cache, anchor, steps, descent, &mut created) {
+    // Safe Publish never rolls back: what it created it reports and keeps, so
+    // it has no use for the steps it made.
+    let mut fresh = Vec::new();
+    match place_all(
+        content,
+        cache,
+        anchor,
+        steps,
+        &mut descent,
+        &mut created,
+        &mut fresh,
+    ) {
         Ok(()) => PublishAttemptOutcome::Created { created },
         Err(refusal) => PublishAttemptOutcome::Partial { created, refusal },
     }
 }
 
+/// `descent` is borrowed rather than consumed because the descriptors it holds
+/// outlive the creation: the destination this reaches — or brings into
+/// existence — is the very descriptor a displacing transition then mutates
+/// through, and re-resolving the pathname to get it back would reopen the
+/// check-then-use window the whole descent exists to close. `fresh` collects the
+/// steps this call really created, which is what an attempt that has to undo its
+/// own destination setup unwinds.
 fn place_all<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     cache: &MaterializationCache,
     anchor: &Directory,
     steps: &[Step],
-    descent: Descent,
+    descent: &mut Descent,
     created: &mut Vec<PathBuf>,
+    fresh: &mut Vec<usize>,
 ) -> Result<(), Refusal> {
     let Descent {
-        mut open,
+        open,
         presence,
         found: _,
     } = descent;
@@ -2384,7 +2582,7 @@ fn place_all<P: PhysicalObjectStore>(
         if presence[index] == Presence::Directory {
             continue;
         }
-        let parent = descriptor(anchor, steps, &mut open, step.parent, &step.recorded)?;
+        let parent = descriptor(anchor, steps, open, step.parent, &step.recorded)?;
         match &step.node {
             PlannedNode::Directory => {
                 if parent
@@ -2393,6 +2591,7 @@ fn place_all<P: PhysicalObjectStore>(
                     == Created::Fresh
                 {
                     created.push(step.recorded.clone());
+                    fresh.push(index);
                 }
                 // Held now, because whatever the tree puts beneath it is
                 // created through this descriptor rather than through the name
@@ -4818,6 +5017,10 @@ mod tests {
         occupy_on_stop: bool,
         occupy_restores: std::cell::Cell<bool>,
         refuse_removals: std::cell::Cell<bool>,
+        /// Refuses only the removal of directories, which is what an unwind of
+        /// created destination ancestors is made of — while leaving a
+        /// rollback's own removal of the leaves it placed alone.
+        refuse_directory_removals: std::cell::Cell<bool>,
         /// Before performing rename `index`, replace whatever displaced
         /// staging node stands in the destination — the settlement window's
         /// concurrent writer.
@@ -4836,6 +5039,7 @@ mod tests {
                 occupy_on_stop: false,
                 occupy_restores: std::cell::Cell::new(false),
                 refuse_removals: std::cell::Cell::new(false),
+                refuse_directory_removals: std::cell::Cell::new(false),
                 tamper_displaced_before: std::cell::Cell::new(None),
                 swap_at: std::cell::Cell::new(None),
                 swap_before_displace: std::cell::Cell::new(None),
@@ -4947,7 +5151,7 @@ mod tests {
         }
 
         fn remove(&self, directory: &Directory, name: &OsStr, is: bool) -> io::Result<()> {
-            if self.refuse_removals.get() {
+            if self.refuse_removals.get() || (is && self.refuse_directory_removals.get()) {
                 return Err(io::Error::from_raw_os_error(ENOTEMPTY));
             }
             directory.remove(name, is)
@@ -5161,6 +5365,380 @@ mod tests {
             fs::read(destination.join("dir.moved/two.txt")).unwrap(),
             b"target\n",
             "the transition landed in the directory the apply was holding open"
+        );
+    }
+
+    /// The destination is acquired from the parent the pre-flight is already
+    /// holding, so a concurrent swap of its own name for a symbolic link is
+    /// refused rather than followed.
+    ///
+    /// This is the window the transition used to leave open: it inspected the
+    /// destination through the descent and then, after preserving and creating,
+    /// reopened the *pathname* to get the directory to mutate. A rename and a
+    /// link in between made those two different directories, and the second one
+    /// is the one that got the transition. Nothing here resolves the name a
+    /// second time, so the swap can only be refused.
+    #[test]
+    fn a_destination_swapped_for_a_link_after_the_preflight_is_refused_not_followed() {
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let destination = workspace.path().join("out");
+        fs::create_dir(&destination).expect("the fixture destination");
+        let elsewhere = workspace.path().join("elsewhere");
+        fs::create_dir(&elsewhere).expect("the fixture directory");
+        fs::write(elsewhere.join("theirs.txt"), b"untouched\n").expect("the fixture file");
+
+        let Approach {
+            anchor,
+            steps,
+            chain,
+        } = approach(&destination, &[]).expect("the chain resolves");
+        let (mut descent, collisions) =
+            preflight(&anchor, &steps).expect("the pre-flight completes");
+        assert!(
+            collisions.is_empty(),
+            "an empty directory collides with nothing"
+        );
+
+        // The swap, exactly where the old reopening would have met it.
+        fs::rename(&destination, workspace.path().join("moved")).expect("the swap moves it");
+        std::os::unix::fs::symlink(&elsewhere, &destination).expect("the swap links it");
+
+        let refused = acquire(
+            &anchor,
+            &steps,
+            &mut descent.open,
+            chain.checked_sub(1),
+            &destination,
+        )
+        .expect_err("a link is not the directory the pre-flight inspected");
+        assert_eq!(failure(&refused), "destination");
+        assert_eq!(
+            fs::read_dir(&elsewhere).expect("reads").count(),
+            1,
+            "nothing was resolved through the link"
+        );
+    }
+
+    /// And the same law once the transition is running: the destination root
+    /// swapped for a link to somewhere else cannot redirect a single write,
+    /// because every one of them goes through the descriptor the descent
+    /// acquired rather than through the name.
+    #[test]
+    fn a_destination_root_swapped_mid_apply_cannot_redirect_the_transition() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("one.txt", Laid::File(b"target\n")),
+                ("two.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination(
+            "out",
+            &[
+                ("one.txt", Laid::File(b"before\n")),
+                ("two.txt", Laid::File(b"before\n")),
+            ],
+        );
+        let outside = bench.workspace.path().join("elsewhere");
+        fs::create_dir(&outside).expect("the outside directory");
+
+        let scripted = Scripted::new();
+        scripted
+            .swap_at
+            .set(Some((destination.clone(), outside.clone())));
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("the attempt completes");
+
+        assert!(
+            fs::symlink_metadata(&destination)
+                .expect("the swapped node")
+                .is_symlink(),
+            "the swap really happened"
+        );
+        assert_eq!(
+            fs::read_dir(&outside).expect("reads").count(),
+            0,
+            "the link's target received nothing at all"
+        );
+        assert_eq!(outcome.outcome().keyword(), "applied");
+        assert_eq!(
+            fs::read(bench.workspace.path().join("out.moved/one.txt")).unwrap(),
+            b"target\n",
+            "the transition landed in the directory the descent was holding open"
+        );
+    }
+
+    /// A directory the intended state turns into a leaf is emptied of what the
+    /// transition removes before the leaf replaces it.
+    ///
+    /// Both displacing modes can ask for this, and both used to fail it: the
+    /// intended state is keyed by path, so the leaf was placed at `a` first and
+    /// the removal of `a/inner` then had to descend through a file. The kernel
+    /// answers that with ENOTDIR, and a perfectly valid transition rolled back.
+    #[test]
+    fn a_directory_that_becomes_a_leaf_is_emptied_before_it_is_replaced() {
+        for leaf in [Laid::File(b"a leaf now\n"), Laid::Link("elsewhere")] {
+            let bench = Bench::new();
+            let base = tree_of(&bench.store, &[("a/inner.txt", Laid::File(b"before\n"))]);
+            let target = tree_of(&bench.store, &[("a", leaf)]);
+
+            for (mode, applied) in [
+                (
+                    PublicationMode::Force,
+                    bench.destination("forced", &[("a/inner.txt", Laid::File(b"before\n"))]),
+                ),
+                (
+                    PublicationMode::Merge,
+                    bench.destination("merged", &[("a/inner.txt", Laid::File(b"before\n"))]),
+                ),
+            ] {
+                let outcome = bench
+                    .through(mode, &target, Some(&base), &applied, &HostMutations)
+                    .expect("the attempt completes");
+                let reported = outcome.outcome();
+                assert_eq!(
+                    reported.keyword(),
+                    "applied",
+                    "{mode} of a directory into a leaf: {reported:?}"
+                );
+                let held: Vec<(String, NodeState)> = state(&applied)
+                    .into_iter()
+                    .map(|(path, (kind, _, _))| (path, kind))
+                    .collect();
+                assert_eq!(
+                    held,
+                    [(
+                        "a".to_owned(),
+                        match leaf {
+                            Laid::Link(_) => NodeState::Symlink,
+                            _ => NodeState::File,
+                        }
+                    )],
+                    "{mode} left the destination holding exactly the leaf and nothing beneath it"
+                );
+                assert!(verify(&bench.store, &bench.registry).is_clean());
+            }
+        }
+    }
+
+    /// Staging left under a *child* of the destination is reported at the path
+    /// it actually stands at.
+    ///
+    /// Staging is always beside the node it replaces, so a settlement refused
+    /// deep in a tree strands its occupant deep in that tree. Listing only the
+    /// destination's immediate names made whether an operator was told about
+    /// stranded state a function of how far down it happened to be.
+    #[test]
+    fn nested_staging_residue_is_reported_at_the_path_it_stands_at() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("deep/one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination(
+            "out",
+            &[
+                ("deep/one.txt", Laid::File(b"before\n")),
+                (
+                    "deep/.giwri-publish.1.0.displaced.stranded",
+                    Laid::File(b"left behind\n"),
+                ),
+            ],
+        );
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "applied", "{reported:?}");
+        assert!(
+            reported
+                .residue()
+                .contains(&destination.join("deep/.giwri-publish.1.0.displaced.stranded")),
+            "the nested occupant is named where it stands"
+        );
+        assert!(
+            destination
+                .join("deep/.giwri-publish.1.0.displaced.stranded")
+                .exists(),
+            "and it is reported rather than removed"
+        );
+    }
+
+    /// A settlement removal the host refuses leaves a node under a staging name,
+    /// and the outcome says so.
+    ///
+    /// The intended state is established either way, which is why this is not a
+    /// failure of the transition. But it is not silence either: the staging node
+    /// is this attempt's own, and an applied outcome that named no residue would
+    /// leave the operator unable to find the one occupant GIWRI is answerable
+    /// for.
+    #[test]
+    fn a_settlement_removal_the_host_refuses_is_reported_as_this_attempts_residue() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+
+        // Renames 0 and 1 displace and place `one.txt`; every removal after
+        // that — which is settlement's whole work — is refused.
+        let scripted = Scripted::new();
+        scripted.refuse_removals.set(true);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("the attempt completes");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "applied", "{reported:?}");
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"target\n",
+            "everything the caller asked for is true at the destination"
+        );
+        let stranded = reported
+            .residue()
+            .iter()
+            .filter(|path| path.to_string_lossy().contains(".displaced."))
+            .count();
+        assert_eq!(
+            stranded, 1,
+            "the staging this settlement could not clear is named"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A node this attempt placed, chmod-ed by somebody else before the
+    /// rollback reaches it, is that somebody's node now.
+    ///
+    /// The ownership proof is the value *and* the access state §2.4 gives GIWRI
+    /// authority over. Proving by content alone would have this rollback delete
+    /// a file whose bytes happen to match and whose mode nobody here chose.
+    #[test]
+    fn a_placed_node_whose_mode_changed_is_left_rather_than_removed() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("a.txt", Laid::File(b"target\n")),
+                ("b.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+
+        // Rename 0 displaces `a.txt` and rename 1 places this attempt's own
+        // node there — which a racer then makes executable. Rename 2, for
+        // `b.txt`, is where the apply stops and the rollback begins.
+        let scripted = Scripted {
+            stop_at: Some(2),
+            after: Some((1, After::MakeExecutable)),
+            ..Scripted::new()
+        };
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an unestablishable rollback is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        assert!(
+            reported
+                .unresolved()
+                .iter()
+                .any(|refusal| { refusal.message().contains("replaced before rollback") }),
+            "the rollback names the node it would not remove: {reported:?}"
+        );
+        assert_eq!(
+            fs::metadata(destination.join("a.txt"))
+                .expect("reads")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755,
+            "and the racer's node is still standing exactly as they left it"
+        );
+    }
+
+    /// Ancestors created to reach an absent destination are removed again when
+    /// the apply rolls back.
+    ///
+    /// "Reverted" says the destination is exactly as the attempt found it, and
+    /// it was found not existing at all. Empty directories standing where there
+    /// were none is the same false claim of restoration this module refuses
+    /// everywhere else.
+    #[test]
+    fn ancestors_created_to_reach_an_absent_destination_are_unwound_on_a_rollback() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.workspace.path().join("absent/deep/out");
+
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::refusing_every_rename(),
+            )
+            .expect("a rolled-back attempt is still an outcome");
+        assert_eq!(outcome.outcome().keyword(), "reverted");
+        assert!(
+            !bench.workspace.path().join("absent").exists(),
+            "the chain this attempt created to reach a destination it never wrote to is gone"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// An ancestor this attempt created and cannot remove again makes the
+    /// "nothing happened" claim false, and the outcome says so instead.
+    ///
+    /// Reverted means the destination is exactly as it was found. Where the
+    /// unwind is refused it is not, so the honest reading is the ambiguous one
+    /// — with the directories named, so an operator knows which are the
+    /// attempt's rather than theirs.
+    #[test]
+    fn an_ancestor_that_cannot_be_unwound_is_named_rather_than_claimed_restored() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.workspace.path().join("absent/deep/out");
+
+        // The first rename is refused, so the apply rolls back — and every
+        // removal, the unwind's included, is refused too.
+        let scripted = Scripted::refusing_every_rename();
+        scripted.refuse_directory_removals.set(true);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an unestablishable unwind is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        let named = reported
+            .refusal()
+            .is_some_and(|refusal| refusal.message().contains("could not remove it again"));
+        assert!(
+            named,
+            "the unwind names what it could not clear: {reported:?}"
+        );
+        assert!(
+            destination.exists(),
+            "and the directories it could not remove are still there"
         );
     }
 
@@ -5386,6 +5964,81 @@ mod tests {
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }
 
+    /// Every path-bearing member of a recorded attempt gets its bytes back.
+    ///
+    /// A destination is external mutable state and a Unix name in it is a byte
+    /// string, so the durable evidence of which paths a crossing touched has to
+    /// be reversible or it is not evidence. This exercises every member that
+    /// names one: the destination root, a collision, a refusal, a merge
+    /// conflict, and the four path lists an applied transition carries — with a
+    /// name no encoding can read as text, so a lossy spelling anywhere among
+    /// them fails here rather than in somebody's recovery.
+    #[test]
+    fn every_recorded_path_member_gets_its_bytes_back() {
+        let raw = |suffix: &[u8]| {
+            let mut bytes = b"out/\xff\xfe".to_vec();
+            bytes.extend_from_slice(suffix);
+            PathBuf::from(std::ffi::OsString::from_vec(bytes))
+        };
+        let refusal = || Refusal {
+            path: raw(b"refused"),
+            message: "refused".to_owned(),
+        };
+        for outcome in [
+            PublishAttemptOutcome::RefusedCollision {
+                collisions: vec![Collision {
+                    path: raw(b"collided"),
+                    found: NodeState::File,
+                    needed: NodeState::Directory,
+                }],
+            },
+            PublishAttemptOutcome::Partial {
+                created: vec![raw(b"created")],
+                refusal: refusal(),
+            },
+            PublishAttemptOutcome::MergeConflicted {
+                conflicts: vec![MergeConflict::restored(
+                    raw(b"conflicted"),
+                    NodeState::File,
+                    NodeState::Directory,
+                    NodeState::Symlink,
+                )],
+            },
+            PublishAttemptOutcome::Applied {
+                created: vec![raw(b"created")],
+                replaced: vec![raw(b"replaced")],
+                removed: vec![raw(b"removed")],
+                residue: vec![raw(b"residue")],
+            },
+            PublishAttemptOutcome::Ambiguous {
+                refusal: refusal(),
+                unresolved: vec![refusal()],
+                displaced: vec![raw(b"displaced")],
+            },
+        ] {
+            let shape = outcome.keyword();
+            let record = PublishAttempt {
+                attempt: PublishAttemptId::generate(),
+                source: ContentDigest::compute(DigestDomain::Tree, b"source"),
+                destination: DestinationEvidence {
+                    root: raw(b""),
+                    pre_state: NodeState::Directory,
+                },
+                mode: PublicationMode::Force,
+                outcome,
+                authority: authority(),
+                preserved_pre_state: None,
+                merged_result: None,
+            };
+            let bytes = record.to_canonical_bytes().expect("encodes");
+            assert_eq!(
+                PublishAttempt::decode(&bytes).expect("decodes"),
+                record,
+                "the round trip is byte-exact for {shape}"
+            );
+        }
+    }
+
     /// Every displacing outcome shape survives the round trip, and every one of
     /// them maps to exactly one disposition. The mapping is exhaustive over the
     /// whole vocabulary, which is what makes a future variant fail to compile
@@ -5413,6 +6066,18 @@ mod tests {
                     replaced: Vec::new(),
                     removed: Vec::new(),
                     residue: Vec::new(),
+                },
+                Disposition::ContractFailed,
+                false,
+            ),
+            // Residue alone is somebody else's leftover, reported and untouched:
+            // an apply carrying nothing else mutated nothing.
+            (
+                PublishAttemptOutcome::Applied {
+                    created: Vec::new(),
+                    replaced: Vec::new(),
+                    removed: Vec::new(),
+                    residue: vec![PathBuf::from("out/.giwri-publish.1.0.displaced.x")],
                 },
                 Disposition::ContractFailed,
                 false,

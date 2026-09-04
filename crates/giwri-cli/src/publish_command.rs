@@ -26,13 +26,24 @@ use giwri_store::{ContentKind, DurabilityObservation, DurableRecordRegistry, res
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// The `--json` payload of a `publish` invocation, whichever outcome it reached.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PublishPayload {
-    pub outcome: String,
+/// What one recorded attempt did to the destination, as every surface that
+/// reports a publication states it.
+///
+/// One conversion and one vocabulary, because there is more than one surface:
+/// `giwri publish` reports the transition it has just made, and
+/// `giwri why boundary` reports the same transition from the record long
+/// afterwards, which is the surface an operator reaches for precisely when
+/// something has to be understood or recovered. Stating these facts twice would
+/// let the two drift, and the way that drift showed up was the explanation
+/// omitting everything except what was created — no replacement, no removal, no
+/// residue, no conflict, no displaced node still standing under a staging name,
+/// and no recoverable pre-state — for exactly the destructive transitions where
+/// those are the whole story.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PublishTransition {
+    /// Every destination path the attempt brought into existence.
+    #[serde(default)]
     pub created: Vec<String>,
-    pub collisions: Vec<String>,
-    pub refusal: Option<String>,
     /// Every path whose prior content was replaced. Its prior content is in
     /// `preserved_pre_state`.
     #[serde(default)]
@@ -40,9 +51,9 @@ pub struct PublishPayload {
     /// Every managed path removed. Only ever non-empty with an explicit base.
     #[serde(default)]
     pub removed: Vec<String>,
-    /// Every staging-shaped occupant found at the destination, reported for
-    /// the operator and left in place rather than removed on the strength of
-    /// a name.
+    /// Every staging-shaped occupant at the destination, reported for the
+    /// operator and left in place rather than removed on the strength of a
+    /// name.
     #[serde(default)]
     pub residue: Vec<String>,
     /// Every path the three-way resolution could not settle.
@@ -62,6 +73,54 @@ pub struct PublishPayload {
     pub merged_result: Option<String>,
 }
 
+impl PublishTransition {
+    /// Every transition fact one recorded attempt carries.
+    #[must_use]
+    pub fn of(attempt: &giwri_exec::PublishAttempt) -> Self {
+        let outcome = attempt.outcome();
+        Self {
+            created: rendered(outcome.created()),
+            replaced: rendered(outcome.replaced()),
+            removed: rendered(outcome.removed()),
+            residue: rendered(outcome.residue()),
+            conflicts: outcome
+                .conflicts()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            displaced: rendered(outcome.displaced()),
+            preserved_pre_state: attempt.preserved_pre_state().map(|tree| tree.to_string()),
+            merged_result: attempt.merged_result().map(|tree| tree.to_string()),
+        }
+    }
+
+    /// Whether the attempt stated nothing about the destination beyond its
+    /// outcome keyword — an observation, or a refusal that touched nothing.
+    #[must_use]
+    pub fn is_silent(&self) -> bool {
+        self.created.is_empty()
+            && self.replaced.is_empty()
+            && self.removed.is_empty()
+            && self.residue.is_empty()
+            && self.conflicts.is_empty()
+            && self.displaced.is_empty()
+            && self.preserved_pre_state.is_none()
+            && self.merged_result.is_none()
+    }
+}
+
+/// The `--json` payload of a `publish` invocation, whichever outcome it reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishPayload {
+    pub outcome: String,
+    pub collisions: Vec<String>,
+    pub refusal: Option<String>,
+    /// What the attempt did to the destination, spelled as every surface
+    /// spells it. Flattened, so the payload's own members are unchanged.
+    #[serde(flatten)]
+    pub transition: PublishTransition,
+}
+
 fn rendered(paths: &[std::path::PathBuf]) -> Vec<String> {
     paths
         .iter()
@@ -73,31 +132,23 @@ fn attempt_payload(attempt: &giwri_exec::PublishAttempt) -> PublishPayload {
     let outcome = attempt.outcome();
     PublishPayload {
         outcome: outcome.keyword().to_owned(),
-        created: rendered(outcome.created()),
         collisions: outcome
             .collisions()
             .iter()
             .map(ToString::to_string)
             .collect(),
         refusal: outcome.refusal().map(ToString::to_string),
-        replaced: rendered(outcome.replaced()),
-        removed: rendered(outcome.removed()),
-        residue: rendered(outcome.residue()),
-        conflicts: outcome
-            .conflicts()
-            .iter()
-            .map(ToString::to_string)
-            .collect(),
-        displaced: rendered(outcome.displaced()),
-        preserved_pre_state: attempt.preserved_pre_state().map(|tree| tree.to_string()),
-        merged_result: attempt.merged_result().map(|tree| tree.to_string()),
+        transition: PublishTransition::of(attempt),
     }
 }
 
 fn summary_line(payload: &PublishPayload) -> String {
     let refusal = || payload.refusal.clone().unwrap_or_default();
     match payload.outcome.as_str() {
-        "created" => format!("published: created {} path(s)", payload.created.len()),
+        "created" => format!(
+            "published: created {} path(s)",
+            payload.transition.created.len()
+        ),
         "refused_collision" => format!(
             "refused: {} collision(s):\n{}",
             payload.collisions.len(),
@@ -105,16 +156,16 @@ fn summary_line(payload: &PublishPayload) -> String {
         ),
         "applied" => format!(
             "published: created {}, replaced {}, removed {} path(s){}",
-            payload.created.len(),
-            payload.replaced.len(),
-            payload.removed.len(),
+            payload.transition.created.len(),
+            payload.transition.replaced.len(),
+            payload.transition.removed.len(),
             preserved_note(payload)
         ),
         "merge_conflicted" => format!(
             "conflicted: {} path(s) neither side can settle, and the destination was not \
              touched:\n{}",
-            payload.conflicts.len(),
-            indented(&payload.conflicts)
+            payload.transition.conflicts.len(),
+            indented(&payload.transition.conflicts)
         ),
         "reverted" => format!(
             "reverted: the destination holds exactly what it held before, and nothing was \
@@ -125,19 +176,19 @@ fn summary_line(payload: &PublishPayload) -> String {
             "ambiguous: {}{}\nNothing is retried automatically. The destination's prior state \
              is recoverable by publishing the preserved pre-state back{}.",
             refusal(),
-            if payload.displaced.is_empty() {
+            if payload.transition.displaced.is_empty() {
                 String::new()
             } else {
                 format!(
                     "\nStill intact beside their paths under a staging name:\n{}",
-                    indented(&payload.displaced)
+                    indented(&payload.transition.displaced)
                 )
             },
             preserved_note(payload)
         ),
         _ => format!(
             "partial after {} path(s): {}",
-            payload.created.len(),
+            payload.transition.created.len(),
             refusal()
         ),
     }
@@ -146,6 +197,7 @@ fn summary_line(payload: &PublishPayload) -> String {
 /// The recoverable pre-state, named where a reader needs it and nowhere else.
 fn preserved_note(payload: &PublishPayload) -> String {
     payload
+        .transition
         .preserved_pre_state
         .as_ref()
         .map(|tree| format!("; the prior destination state is preserved as {tree}"))
@@ -639,8 +691,15 @@ mod tests {
             })
             .unwrap();
         assert_eq!(payload.outcome, "applied");
-        assert_eq!(payload.removed.len(), 1, "{payload:?}");
-        assert!(payload.removed[0].ends_with("file.txt"), "{payload:?}");
+        assert_eq!(payload.transition.removed.len(), 1, "{payload:?}");
+        assert!(
+            payload.transition.removed[0].ends_with("file.txt"),
+            "{payload:?}"
+        );
+        assert!(
+            !payload.transition.is_silent(),
+            "a force that applied states its transition: {payload:?}"
+        );
         assert!(!destination.path().join("file.txt").exists());
         assert!(
             destination.path().join("mine.txt").exists(),
@@ -675,10 +734,13 @@ mod tests {
             })
             .unwrap();
         assert_eq!(payload.outcome, "merge_conflicted");
-        assert_eq!(payload.conflicts.len(), 1);
-        assert!(payload.conflicts[0].starts_with("file.txt:"), "{payload:?}");
-        assert!(payload.preserved_pre_state.is_some());
-        assert!(payload.merged_result.is_none());
+        assert_eq!(payload.transition.conflicts.len(), 1);
+        assert!(
+            payload.transition.conflicts[0].starts_with("file.txt:"),
+            "{payload:?}"
+        );
+        assert!(payload.transition.preserved_pre_state.is_some());
+        assert!(payload.transition.merged_result.is_none());
         assert_eq!(
             fs::read(destination.path().join("file.txt")).unwrap(),
             b"local\n",
@@ -726,8 +788,12 @@ mod tests {
             })
             .unwrap();
         assert_eq!(payload.outcome, "applied");
-        assert_eq!(payload.replaced.len(), 1);
-        assert!(payload.merged_result.is_some(), "{payload:?}");
+        assert_eq!(payload.transition.replaced.len(), 1);
+        assert!(payload.transition.merged_result.is_some(), "{payload:?}");
+        assert!(
+            !payload.transition.is_silent(),
+            "a merge that applied states its transition: {payload:?}"
+        );
         assert_eq!(
             fs::read(destination.path().join("file.txt")).unwrap(),
             b"target\n"
@@ -836,16 +902,16 @@ mod tests {
     fn every_outcome_keyword_renders_a_summary_that_says_what_happened() {
         let base = PublishPayload {
             outcome: String::new(),
-            created: vec!["out/a".to_owned()],
             collisions: vec!["out/a: occupied".to_owned()],
             refusal: Some("out/a: refused".to_owned()),
-            replaced: vec!["out/b".to_owned()],
-            removed: vec!["out/c".to_owned()],
-            residue: vec!["out/staging".to_owned()],
-            conflicts: vec!["out/d: both moved".to_owned()],
-            displaced: Vec::new(),
-            preserved_pre_state: None,
-            merged_result: None,
+            transition: PublishTransition {
+                created: vec!["out/a".to_owned()],
+                replaced: vec!["out/b".to_owned()],
+                removed: vec!["out/c".to_owned()],
+                residue: vec!["out/staging".to_owned()],
+                conflicts: vec!["out/d: both moved".to_owned()],
+                ..PublishTransition::default()
+            },
         };
         for (keyword, expected) in [
             ("created", "published: created 1 path(s)"),
@@ -868,8 +934,11 @@ mod tests {
         // says how the prior state is recovered.
         let stranded = PublishPayload {
             outcome: "ambiguous".to_owned(),
-            displaced: vec!["out/e".to_owned()],
-            preserved_pre_state: Some("tree:blake3:ab".to_owned()),
+            transition: PublishTransition {
+                displaced: vec!["out/e".to_owned()],
+                preserved_pre_state: Some("tree:blake3:ab".to_owned()),
+                ..base.transition.clone()
+            },
             ..base
         };
         let line = summary_line(&stranded);

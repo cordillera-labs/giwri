@@ -57,7 +57,7 @@
 //! besides.
 
 use crate::anchored_walk::{Directory, NodeIdentity, NodeState, ReservedNamePolicy};
-use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored};
+use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored_at};
 use crate::materialization_cache::MaterializationCache;
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
 use giwri_core::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
@@ -490,13 +490,21 @@ fn resolved_prefix(path: &Path) -> PathBuf {
 /// Returns [`CaptureError`] when the destination cannot be read, or holds a
 /// node — a fifo, a socket, a device — no tree can represent. That refusal
 /// arrives before any mutation, which is the point of preserving first.
+/// `held` is the destination's own descriptor, opened once by the attempt that
+/// is about to mutate it and never resolved again: preserving through a second
+/// resolution of the pathname would let a rename between the two make the
+/// preserved pre-state a picture of a different directory from the one the
+/// transition goes on to change, which is the one thing a recoverable pre-state
+/// may not be. `destination` names it for diagnostics only.
 pub(crate) fn preserve_destination<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
+    held: &Directory,
     destination: &Path,
 ) -> Result<Preserved, CaptureError> {
     let whole = Capture::default();
-    preserve_anchored(
+    preserve_anchored_at(
         content,
+        held,
         destination,
         CaptureBoundary::new(&whole),
         ReservedNamePolicy::EveryDepth,
@@ -611,17 +619,50 @@ pub(crate) const fn fresh_mode(executable: bool) -> u32 {
     }
 }
 
-/// Every staging-shaped path at this destination, reported but never removed.
+/// Every staging-shaped path at this destination, reported but never removed,
+/// as paths relative to the directory the walk started at.
 ///
 /// A name is not durable ownership evidence: it may have been minted by a
 /// person, reused by another process, or left by an attempt whose history is
 /// unavailable. Callers must therefore leave every such occupant in place.
-pub(crate) fn residue(directory: &Directory) -> io::Result<Vec<OsString>> {
-    Ok(directory
-        .entry_names()?
-        .into_iter()
-        .filter(|name| is_staging(name))
-        .collect())
+///
+/// The walk is recursive because staging is: a leaf is always staged in the
+/// directory it is going into, so an attempt whose settlement was refused deep
+/// in a tree leaves its occupant deep in that tree. Listing only the immediate
+/// names would have made whether an operator is told about stranded state a
+/// function of how far down it happens to be — and the nested case is exactly
+/// the one nobody would find by looking.
+///
+/// It is a descriptor walk like every other in this module: each directory is
+/// descended from the one holding it, so no name below the start is resolved
+/// twice, and a symbolic link is never followed out of the tree.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal when a directory beneath the start
+/// cannot be listed, inspected, or descended.
+pub(crate) fn residue(directory: &Directory) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    gather_residue(directory, Path::new(""), &mut found)?;
+    Ok(found)
+}
+
+/// One directory's staging-shaped occupants and those of everything beneath it.
+fn gather_residue(
+    directory: &Directory,
+    prefix: &Path,
+    found: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    for name in directory.entry_names()? {
+        let path = prefix.join(&name);
+        if is_staging(&name) {
+            found.push(path.clone());
+        }
+        if directory.observe(&name)? == NodeState::Directory {
+            gather_residue(&directory.descend(&name)?, &path, found)?;
+        }
+    }
+    Ok(())
 }
 
 /// Sorted destination-relative directory paths, so the walk opens each once.
@@ -642,6 +683,20 @@ pub(crate) struct Apply<'a> {
     pub(crate) replaced: Vec<PathBuf>,
     /// The managed paths this attempt removed.
     pub(crate) removed: Vec<PathBuf>,
+    /// The staging names this attempt's own settlement could not clear, as the
+    /// paths an operator would find them at.
+    pub(crate) residue: Vec<PathBuf>,
+    /// Whether the refusal that stopped the apply was the displacement race:
+    /// a preserved occupant replaced between the preservation walk and the
+    /// rename that was to move it aside.
+    ///
+    /// A typed signal rather than a reading of the refusal's own words. The
+    /// rollback has to treat that one refusal differently from every other —
+    /// it is the only one naming a node the attempt never got to touch — and a
+    /// classification made by searching the message for a phrase would change
+    /// meaning the next time somebody improves the wording, silently and with
+    /// nothing to fail.
+    occupant_replaced: bool,
 }
 
 /// One leaf about to be written beside where it is going, and the access state
@@ -662,6 +717,26 @@ struct Staging<'a> {
     recorded: &'a Path,
 }
 
+/// What a node must still hold for this attempt to be its owner.
+///
+/// Ownership is never asserted from a name: a staging name can be minted by
+/// anyone and a destination name belongs to whoever last wrote it. Before this
+/// module removes anything it therefore proves that what stands there is still
+/// the very thing it put there — the value, and the access state §2.4 gives
+/// GIWRI authority over. The execute bit is part of the proof rather than an
+/// afterthought: a file whose bytes are identical but whose mode somebody
+/// changed is that somebody's file, and deleting it as this attempt's own would
+/// be exactly the silent data loss the module exists to prevent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Witness {
+    /// The immutable value it holds: a file's bytes, or a link's target.
+    value: ContentDigest,
+    /// Whether it is a symbolic link, which holds no access state at all.
+    symlink: bool,
+    /// The owner-execute bit a file must still carry. Always false for a link.
+    executable: bool,
+}
+
 /// One thing the apply did, in the order it did it, so undoing is reading the
 /// list backwards.
 enum Step {
@@ -670,12 +745,12 @@ enum Step {
         at: PathBuf,
         name: OsString,
         directory: bool,
-        /// The value the leaf holds — its proof of ownership at rollback,
-        /// compared by content rather than by a device/inode pair a remove
-        /// and recreate can hand straight back. A directory carries none:
-        /// it rolls back with a non-recursive remove that refuses anything
-        /// left inside it.
-        holds: Option<(ContentDigest, bool)>,
+        /// What the leaf holds — its proof of ownership at rollback, compared
+        /// by value and access state rather than by a device/inode pair a
+        /// remove and recreate can hand straight back. A directory carries
+        /// none: it rolls back with a non-recursive remove that refuses
+        /// anything left inside it.
+        holds: Option<Witness>,
     },
     /// A node that was already there, renamed aside to `staged`.
     Displaced {
@@ -685,11 +760,12 @@ enum Step {
         recorded: PathBuf,
         directory: bool,
         identity: NodeIdentity,
-        /// The value the preserved occupant held, for leaves — settlement's
-        /// proof of ownership by content rather than by an identity a
-        /// same-tick recreation can be handed straight back. A directory
-        /// carries none and keeps its identity witness.
-        held_value: Option<(ContentDigest, bool)>,
+        /// What the preserved occupant held, for leaves. Settlement proves
+        /// ownership by *both* this and `identity`: the identity alone could be
+        /// a freed inode handed straight back, and the value alone could be a
+        /// stranger's byte-identical file, so the removal waits on the two
+        /// answers agreeing. A directory carries none and keeps its identity.
+        held_value: Option<Witness>,
     },
 }
 
@@ -719,6 +795,8 @@ impl<'a> Apply<'a> {
             created: Vec::new(),
             replaced: Vec::new(),
             removed: Vec::new(),
+            residue: Vec::new(),
+            occupant_replaced: false,
         }
     }
 
@@ -810,6 +888,41 @@ impl Apply<'_> {
         current: &Projection,
         ops: &dyn Mutations,
     ) -> Result<(), Refusal> {
+        // A directory the intended state turns into a leaf is the one place
+        // where the two loops below cannot simply run in their own orders. The
+        // intended state is keyed by path, so an ancestor is placed before its
+        // descendants; the removals run children-first, which is right for
+        // everything else. Together they would put the leaf at `a` and only
+        // then go looking for `a/inner` — a descent the kernel answers with
+        // ENOTDIR, rolling back a transition that was perfectly valid.
+        //
+        // So the descendants of a collapsing directory are removed while their
+        // parent is still a directory, and everything else keeps the order it
+        // had. Both loops go through the same `remove`, so the ownership proofs
+        // and the rollback records are the ones they always were.
+        let collapsing: Vec<&Path> = transition
+            .intended
+            .iter()
+            .filter(|(path, node)| {
+                **node != PlannedNode::Directory
+                    && current.get(*path) == Some(&PlannedNode::Directory)
+            })
+            .map(|(path, _)| path.as_path())
+            .collect();
+        let beneath = |path: &PathBuf| {
+            collapsing
+                .iter()
+                .any(|ancestor| path.starts_with(ancestor) && path.as_path() != *ancestor)
+        };
+
+        for path in transition
+            .removals
+            .iter()
+            .rev()
+            .filter(|path| beneath(path))
+        {
+            self.remove(path, current, ops)?;
+        }
         for (path, node) in &transition.intended {
             let found = current.get(path);
             if found == Some(node) {
@@ -817,13 +930,30 @@ impl Apply<'_> {
             }
             self.place(content, cache, path, node, found, ops)?;
         }
-        for path in transition.removals.iter().rev() {
-            let Some(node) = current.get(path) else {
-                continue;
-            };
-            self.displace(path, node, *node == PlannedNode::Directory, ops)?;
-            self.removed.push(self.recorded(path));
+        for path in transition
+            .removals
+            .iter()
+            .rev()
+            .filter(|path| !beneath(path))
+        {
+            self.remove(path, current, ops)?;
         }
+        Ok(())
+    }
+
+    /// Renames one path the transition removes aside, if the destination still
+    /// holds what the transition planned against.
+    fn remove(
+        &mut self,
+        path: &Path,
+        current: &Projection,
+        ops: &dyn Mutations,
+    ) -> Result<(), Refusal> {
+        let Some(node) = current.get(path) else {
+            return Ok(());
+        };
+        self.displace(path, node, *node == PlannedNode::Directory, ops)?;
+        self.removed.push(self.recorded(path));
         Ok(())
     }
 
@@ -950,11 +1080,16 @@ impl Apply<'_> {
                 recorded: &recorded,
             },
         )?;
+        let witness = Witness {
+            value: *value,
+            symlink,
+            executable: !symlink && executable,
+        };
         self.done.push(Step::Placed {
             at: directory.clone(),
             name: staged.clone(),
             directory: false,
-            holds: Some((*value, symlink)),
+            holds: Some(witness),
         });
         let anchored = self.open(&directory)?;
         ops.rename(anchored, &staged, &name).refused_at(&recorded)?;
@@ -969,7 +1104,7 @@ impl Apply<'_> {
             at: directory,
             name,
             directory: false,
-            holds: Some((*value, symlink)),
+            holds: Some(witness),
         });
         if found.is_some() {
             self.replaced.push(recorded);
@@ -1030,6 +1165,7 @@ impl Apply<'_> {
         ops.before_displace(held, &name);
         let observed = observed_node(held, &name).refused_at(&recorded)?;
         if &observed != expected {
+            self.occupant_replaced = true;
             return Err(Refusal::at(
                 recorded.clone(),
                 format!(
@@ -1050,8 +1186,19 @@ impl Apply<'_> {
             })?;
         let held_value = match expected {
             PlannedNode::Directory => None,
-            PlannedNode::File { content, .. } => Some((*content, false)),
-            PlannedNode::Symlink { target } => Some((*target, true)),
+            PlannedNode::File {
+                content,
+                executable,
+            } => Some(Witness {
+                value: *content,
+                symlink: false,
+                executable: *executable,
+            }),
+            PlannedNode::Symlink { target } => Some(Witness {
+                value: *target,
+                symlink: true,
+                executable: false,
+            }),
         };
         self.done.push(Step::Displaced {
             at: within,
@@ -1073,6 +1220,16 @@ impl Apply<'_> {
     /// next publish to this destination sweeps and reports.
     fn settle(&mut self, ops: &dyn Mutations) -> Vec<Refusal> {
         let mut unresolved = Vec::new();
+        let mut residue = Vec::new();
+
+        // Proved first, all of it, before anything is removed. Ownership is a
+        // question about the state this attempt left behind, and the answer has
+        // to be taken from that state rather than from one settlement's own
+        // removals have already begun changing: emptying a displaced directory
+        // of the staging inside it moves that directory's own change time, and
+        // a proof taken afterwards would read this attempt's tidying as a
+        // stranger's tampering.
+        let mut proved: Vec<(PathBuf, OsString, bool)> = Vec::new();
         for step in std::mem::take(&mut self.done).into_iter().rev() {
             if let Step::Displaced {
                 at,
@@ -1085,36 +1242,51 @@ impl Apply<'_> {
             } = step
             {
                 let held = self.held.get(&at).unwrap_or(self.root);
-                let proved = match &held_value {
-                    Some((value, symlink)) => holds_exactly(held, &staged, value, *symlink),
-                    // A displaced directory has no single value to hold; its
-                    // witness stays the recorded identity.
-                    None => held.entry_identity(&staged).ok().flatten() == Some(identity),
-                };
-                if !proved {
+                // Both answers, for a leaf. The identity alone could be a freed
+                // inode the kernel handed straight back to a recreation, and
+                // the value alone could be a stranger's byte-identical file
+                // standing where this attempt's used to — with a mode nobody
+                // here chose. A displaced directory holds no single value, so
+                // its witness is the identity by itself.
+                let owned = held.entry_identity(&staged).ok().flatten() == Some(identity)
+                    && held_value.is_none_or(|witness| holds_exactly(held, &staged, witness));
+                if owned {
+                    proved.push((at, staged, directory));
+                } else {
                     unresolved.push(Refusal::at(
                         recorded,
                         "the displaced node was replaced before settlement; it was left in place"
                             .to_owned(),
                     ));
-                    continue;
                 }
-                // Deliberately discarded, and the discard is the honest
-                // outcome. Everything the caller asked for is already true at
-                // the destination; this removal only clears the node that used
-                // to be there, whose state is immutable in the CAS under this
-                // attempt's preserved pre-state. A removal the host refuses
-                // therefore loses nothing and changes nothing about what
-                // happened — it leaves a node under a staging name that the
-                // next publish to this destination sweeps and reports.
-                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                let _ = if directory {
-                    remove_subtree(held, &staged, ops)
-                } else {
-                    ops.remove(held, &staged, false)
-                };
             }
         }
+
+        // Deepest staging first. A directory renamed aside can hold staging of
+        // its own — a descendant displaced before its parent collapsed into a
+        // leaf — and this module removes no directory it cannot see the whole
+        // of, so a parent reached before its children would simply be refused.
+        proved.sort_by_key(|(at, ..)| std::cmp::Reverse(at.components().count()));
+        for (at, staged, directory) in proved {
+            let held = self.held.get(&at).unwrap_or(self.root);
+            let removal = if directory {
+                remove_subtree(held, &staged, ops)
+            } else {
+                ops.remove(held, &staged, false)
+            };
+            // Not a failure of the transition — everything the caller asked for
+            // is already true at the destination, and what this removal would
+            // have cleared is immutable in the CAS under the attempt's
+            // preserved pre-state. But it is not nothing either: a node still
+            // stands under a staging name, and an applied outcome naming no
+            // residue would leave the operator unable to find the one occupant
+            // this attempt is answerable for. So the path is reported rather
+            // than the error discarded.
+            if removal.is_err() {
+                residue.push(self.recorded_root.join(&at).join(&staged));
+            }
+        }
+        self.residue = residue;
         unresolved
     }
 
@@ -1128,10 +1300,11 @@ impl Apply<'_> {
     fn roll_back(&mut self, refusal: Refusal, ops: &dyn Mutations) -> Halted {
         let mut rollback = Vec::new();
         let mut stranded = Vec::new();
-        if refusal
-            .message()
-            .contains("preserved occupant was replaced before displacement")
-        {
+        // The displacement race is the one refusal naming a node this attempt
+        // never touched, so it belongs in the unresolved list rather than only
+        // at the head of the outcome. Asked of the typed signal the refusal was
+        // raised with, never of its wording.
+        if self.occupant_replaced {
             rollback.push(refusal.clone());
         }
         for step in std::mem::take(&mut self.done).into_iter().rev() {
@@ -1143,14 +1316,11 @@ impl Apply<'_> {
                     holds,
                 } => {
                     let held = self.held.get(&at).unwrap_or(self.root);
-                    let owned = match &holds {
-                        // A directory's proof is the removal itself: it was
-                        // created empty, its placed children were undone
-                        // first, and the non-recursive remove below refuses
-                        // anything someone else has put inside since.
-                        None => true,
-                        Some((value, symlink)) => holds_exactly(held, &name, value, *symlink),
-                    };
+                    // A directory's proof is the removal itself: it was
+                    // created empty, its placed children were undone first, and
+                    // the non-recursive remove below refuses anything someone
+                    // else has put inside since.
+                    let owned = holds.is_none_or(|witness| holds_exactly(held, &name, witness));
                     if !owned {
                         rollback.push(Refusal::at(
                             self.recorded(&at.join(&name)),
@@ -1331,14 +1501,17 @@ fn name_of(path: &Path) -> OsString {
 /// change time, under a coarse file clock) can be handed straight back to a
 /// same-tick recreation. Content is the one witness a swap cannot carry over,
 /// and a byte-identical occupant is semantically lossless to remove.
-fn holds_exactly(held: &Directory, name: &OsStr, value: &ContentDigest, symlink: bool) -> bool {
-    let read = if symlink {
+fn holds_exactly(held: &Directory, name: &OsStr, witness: Witness) -> bool {
+    let read = if witness.symlink {
         held.read_symlink(name)
-            .map(std::os::unix::ffi::OsStringExt::into_vec)
+            .map(|target| (std::os::unix::ffi::OsStringExt::into_vec(target), false))
     } else {
-        held.read_file(name).map(|(bytes, _)| bytes)
+        held.read_file(name)
     };
-    read.is_ok_and(|bytes| &ContentDigest::compute(value.domain(), &bytes) == value)
+    read.is_ok_and(|(bytes, executable)| {
+        ContentDigest::compute(witness.value.domain(), &bytes) == witness.value
+            && executable == witness.executable
+    })
 }
 
 /// Removes only an empty directory or one non-directory node.
@@ -1617,6 +1790,50 @@ mod tests {
         assert!(
             first.to_string_lossy().ends_with("one.txt"),
             "and it still says which node it is: {first:?}"
+        );
+    }
+
+    /// Which refusal the rollback treats as the displacement race is a typed
+    /// question, asked of the signal the refusal was raised with.
+    ///
+    /// It used to be asked of the refusal's own words, by searching the message
+    /// for a phrase. That made an operator-facing sentence load-bearing: the
+    /// next person to improve the wording would have silently dropped the race
+    /// from the ambiguous outcome's unresolved list, with nothing to fail.
+    #[test]
+    fn the_displacement_race_is_classified_by_its_signal_rather_than_its_wording() {
+        let root = tempfile::TempDir::new().expect("a temporary root");
+        let held = Directory::open(root.path()).expect("the anchor opens");
+        let recorded = Path::new("out");
+
+        // How many refusals a halt carries into the unresolved list, which is
+        // the whole of what the classification decides.
+        let unresolved = |halted: &Halted| match halted {
+            Halted::RolledBack(_) => 0,
+            Halted::Unestablished { rollback, .. } => rollback.len(),
+        };
+
+        let mut raced = Apply::new(&held, recorded);
+        raced.occupant_replaced = true;
+        let carried = raced.roll_back(
+            Refusal::at(PathBuf::from("out/one"), "any wording at all".to_owned()),
+            &HostMutations,
+        );
+        assert_eq!(
+            unresolved(&carried),
+            1,
+            "the signal is what puts the race in the unresolved list"
+        );
+
+        let mut ordinary = Apply::new(&held, recorded);
+        let worded = Refusal::at(
+            PathBuf::from("out/one"),
+            "its preserved occupant was replaced before displacement (found a file)".to_owned(),
+        );
+        assert_eq!(
+            unresolved(&ordinary.roll_back(worded, &HostMutations)),
+            0,
+            "and the old phrase is just words: nothing classifies by it"
         );
     }
 
