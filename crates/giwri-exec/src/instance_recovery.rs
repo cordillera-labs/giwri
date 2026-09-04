@@ -945,7 +945,9 @@ mod tests {
     use super::*;
     use crate::activation::{ActivationPlan, AttemptCoordinates};
     use crate::dataflow_fixture as fixture;
-    use crate::exec_records::{CleanupOutcome, EvidenceRetention, WakingResult, record_terminal};
+    use crate::exec_records::{
+        CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult, record_terminal,
+    };
     use crate::input_conflict::record_input_conflict;
     use crate::materialization_cache::{CopyMechanism, MaterializationCache};
     use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
@@ -1995,8 +1997,14 @@ mod tests {
         // the attempt: the hole where a forged terminal became durable and was
         // only caught on the next recovery is closed at the write.
         project.with(|open| {
-            let refused = record_terminal(open.content(), open.registry(), &result, None)
-                .expect_err("an unauthorized terminal is refused before it is recorded");
+            let refused = record_terminal(
+                open.content(),
+                open.registry(),
+                &WakingAdmissions::new(),
+                &result,
+                None,
+            )
+            .expect_err("an unauthorized terminal is refused before it is recorded");
             assert!(
                 refused
                     .to_string()

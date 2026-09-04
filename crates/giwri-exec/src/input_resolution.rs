@@ -60,7 +60,9 @@ use std::fmt;
 
 use crate::input_conflict::{InputConflictFact, OverlapWitness, WitnessedOverlap};
 use crate::projection::{Coherence, ImmutableValue, Projection, compose};
-use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+};
 
 /// The record family whose recorded fact makes a value of one source class
 /// authoritative.
@@ -463,7 +465,7 @@ impl ResolvedInputSet {
         let body = parsed(bytes)?;
         BodyReader::of_record(&body, |reader| {
             Ok(Self {
-                id: reader.named("id", |id| id.parse().ok())?,
+                id: record_identity(reader, RecordKind::ResolvedInputSet)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 inputs: reader
                     .array("inputs")?
@@ -596,6 +598,27 @@ mod tests {
         let round_trip = ResolvedInputSet::decode(&set.to_canonical_bytes())
             .expect("what was written reads back");
         assert_eq!(round_trip, set);
+
+        // And the body's own identity is held to this family. The registry is
+        // content-opaque by contract, so a body admitted under another family's
+        // name is exactly as durable as a truthful one; the decoder is where
+        // that pairing is checked at all, and it used to accept any identity
+        // that merely parsed.
+        let written = String::from_utf8(set.to_canonical_bytes()).expect("canonical JSON is UTF-8");
+        for foreign in [
+            RecordKind::InputConflict,
+            RecordKind::Capture,
+            RecordKind::WakingResult,
+        ] {
+            let substituted = written.replace(
+                &set.id().to_string(),
+                &RecordId::generate(foreign).to_string(),
+            );
+            assert!(
+                ResolvedInputSet::decode(substituted.as_bytes()).is_err(),
+                "a {foreign} identity was read as a resolved input set"
+            );
+        }
 
         let misattributed = CanonicalJson::object_of_distinct_members(vec![
             member("access", CanonicalJson::string(AccessMode::Read.keyword())),

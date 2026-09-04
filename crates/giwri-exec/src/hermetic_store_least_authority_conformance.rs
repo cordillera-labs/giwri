@@ -107,6 +107,7 @@
 //! this lineage states: a process that legitimately receives a credential may
 //! still leak it by its own means, and nothing here claims otherwise.
 
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::hermetic_provider::{NixRuntimeProvider, tests::authority_for, tests::graph as ritual};
 use crate::hermetic_store_fixture::{ScriptedNix, authorized_waking};
 use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};
@@ -255,7 +256,8 @@ fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
     NixRuntimeProvider::composing(
         Box::new(Arc::clone(nix)),
         nix.store().to_path_buf(),
-        nix.roots().to_path_buf(),
+        EnginePrivateLocation::named(nix.roots()),
+        nix.configuration().to_path_buf(),
     )
 }
 
@@ -437,7 +439,8 @@ impl AuthenticatedHost {
                 ),
             ),
             store.path().to_path_buf(),
-            engine.path().join("held-roots"),
+            EnginePrivateLocation::named(engine.path().join("held-roots")),
+            engine.path().to_path_buf(),
         );
         Self {
             engine,
@@ -667,7 +670,8 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     let provider = NixRuntimeProvider::composing(
         Box::new(HostNix::searching(NixSearch::new(Some(nix), Vec::new()))),
         engine.path().join("store"),
-        engine.path().join("held-roots"),
+        EnginePrivateLocation::named(engine.path().join("held-roots")),
+        engine.path().to_path_buf(),
     );
     let graph = separated_graph();
     let summon_name = name("agent");

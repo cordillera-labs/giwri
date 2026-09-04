@@ -76,7 +76,7 @@
 //! `ambiguous_retry` recovery, whichever of these it recorded; ordinary retry
 //! policy decides whether another attempt follows.
 
-use crate::record_encoding::member;
+use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::slot_observation::{SlotFailure, SlotObservation};
 use giwri_definition::{CanonicalJson, Disposition, Name};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
@@ -327,6 +327,133 @@ impl TerminalEvidence {
                 CanonicalJson::array(bindings.iter().map(ConflictBinding::to_canonical_value)),
             )]),
         }
+    }
+
+    /// The evidence one recorded `terminal_evidence` member states, read
+    /// against the shape its code registers.
+    ///
+    /// The shape is not guessed from the value: it comes from the code, which
+    /// is the whole point of a registry that pairs the two. A body whose
+    /// evidence does not match its own code's registered shape is refused
+    /// rather than read as whatever it happens to look like, because a reader
+    /// that accepted it would be reporting evidence GIWRI never wrote.
+    fn decode(
+        shape: EvidenceShape,
+        member_name: &str,
+        value: &CanonicalJson,
+    ) -> Result<Self, RecordDecodeError> {
+        // One match over the registered shapes, so every arm is a shape some
+        // code actually carries. Absent is answered here rather than ahead of
+        // the others because `null` is not an object and must not be read as
+        // one: it is the spelling a code that registers no evidence writes, and
+        // anything else under such a code is evidence GIWRI never recorded.
+        match shape {
+            EvidenceShape::Absent => {
+                if *value == CanonicalJson::null() {
+                    Ok(Self::Absent)
+                } else {
+                    Err(RecordDecodeError::Malformed(format!(
+                        "{member_name} states evidence for a code that registers none"
+                    )))
+                }
+            }
+            EvidenceShape::ExitCode => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::ExitCode(narrow(evidence, "exit_code")?))
+            }),
+            EvidenceShape::Signal => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Signal(narrow(evidence, "signal")?))
+            }),
+            EvidenceShape::Slot => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Slot(
+                    evidence.named("slot", |slot| Name::new(slot).ok())?,
+                ))
+            }),
+            EvidenceShape::Bindings => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Bindings(
+                    evidence
+                        .array("bindings")?
+                        .iter()
+                        .map(|binding| {
+                            BodyReader::item("bindings", binding, |one| {
+                                Ok(ConflictBinding::new(one.text("from")?, one.text("target")?))
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ))
+            }),
+        }
+    }
+}
+
+/// One evidence number, refused when it is outside what the encoder can write.
+///
+/// [`CanonicalJson::integer`] takes an [`i32`], so a wider value in a body did
+/// not come from this encoder and reading it would mean inventing a number
+/// GIWRI never recorded.
+fn narrow(reader: &BodyReader<'_>, member_name: &str) -> Result<i32, RecordDecodeError> {
+    i32::try_from(reader.integral(member_name)?).map_err(|_| {
+        RecordDecodeError::Malformed(format!(
+            "{member_name} is outside the range this encoder can write"
+        ))
+    })
+}
+
+impl DispositionDetail {
+    /// The detail one recorded `disposition_detail` object states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] when the code names nothing this build
+    /// registers, when the evidence does not match that code's registered
+    /// shape, or when the object states a member this envelope never wrote.
+    pub fn decode(member_name: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        BodyReader::item(member_name, value, |detail| {
+            let code = detail.named("code", DetailCode::of_keyword)?;
+            let evidence = TerminalEvidence::decode(
+                code.evidence_shape(),
+                "terminal_evidence",
+                detail.required_member("terminal_evidence")?,
+            )?;
+            Ok(Self { code, evidence })
+        })
+    }
+}
+
+impl TerminalClassification {
+    /// The classification one recorded body's `disposition` and
+    /// `disposition_detail` members state.
+    ///
+    /// `null` is how a resolved attempt states that it carries no detail, so
+    /// absence is read from that exact spelling and from nothing else.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] when either member is missing or misshapen,
+    /// or when the detail's code does not belong to the stated disposition —
+    /// the registry assigns each code to exactly one class, so a body pairing
+    /// them differently is one this engine never wrote.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let disposition = reader.named("disposition", Disposition::from_key)?;
+        let stated = reader.required_member("disposition_detail")?;
+        if *stated == CanonicalJson::null() {
+            return Ok(Self {
+                disposition,
+                detail: None,
+            });
+        }
+        let detail = DispositionDetail::decode("disposition_detail", stated)?;
+        if detail.disposition() != disposition {
+            return Err(RecordDecodeError::Malformed(format!(
+                "the detail code '{}' belongs to '{}' and the body states '{}'",
+                detail.code(),
+                detail.disposition().key(),
+                disposition.key()
+            )));
+        }
+        Ok(Self {
+            disposition,
+            detail: Some(detail),
+        })
     }
 }
 
@@ -599,6 +726,39 @@ impl AttemptOutcome {
             member("kind", CanonicalJson::string(kind)),
             member("detail", detail),
         ])
+    }
+}
+
+impl AttemptOutcome {
+    /// States that one recorded `outcome` member is a shape this encoder writes.
+    ///
+    /// Validation rather than decoding, and the module doc says why:
+    /// [`Self::NeverLaunched`] records what the sandbox *said*, as prose the
+    /// sandbox wrote, and no reader can turn a rendered message back into the
+    /// [`SandboxError`] it came from. Inventing one would put a fabricated
+    /// refusal into a value the engine then treats as observed. What can
+    /// honestly be checked is checked: the kind is one of the four this encoder
+    /// writes, and its detail is the shape that kind carries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] when the member is not an object, states a
+    /// kind this build does not write, carries a detail of the wrong shape, or
+    /// states anything else at all.
+    pub fn validate(member_name: &str, value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+        BodyReader::item(member_name, value, |outcome| {
+            let numeric = outcome.named("kind", |kind| match kind {
+                "exited" | "signalled" | "timed_out" => Some(true),
+                "never_launched" => Some(false),
+                _ => None,
+            })?;
+            if numeric {
+                outcome.integral("detail")?;
+            } else {
+                outcome.text("detail")?;
+            }
+            Ok(())
+        })
     }
 }
 

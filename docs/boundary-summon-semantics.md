@@ -119,7 +119,7 @@ A Capture Summon:
 - is distinguished from a command or Publish Summon by a mutually exclusive `capture` key;
 - executes in the engine, under the invoking host credentials, with no Runtime, sandbox, Waking, filesystem binding, timeout, `ambiguous_retry`, or reuse substitution;
 - performs a fresh Capture for every Activation because observing current mutable state is the operation's purpose;
-- in 0.3.0 produces exactly one immutable `tree` slot for the implemented tree path; a file-valued slot/source remains authored-valid but is refused at execution and deferred;
+- produces exactly one immutable `tree` slot, whatever kind the source names: a directory source produces the tree beneath it, and a file source produces the single-entry tree holding exactly that file (§4.1). A source that is neither — a symbolic link above all — is refused at execution by kind, before a byte of it is read;
 - records a real `CaptureRecord` caused by the boundary Activation;
 - may be an entry or may occur later in the graph after ordinary control dependencies;
 - resolves `resolved` when the Capture observation is durably recorded, or `execution_failed` when the source cannot be observed/imported under the declared authority.
@@ -271,6 +271,18 @@ The preservation is also **grant-independent**. The project's authored `[capture
 If preservation cannot be completed, destructive mutation must not begin.
 
 Safe Publish is different: because it never overwrites or deletes existing state, there is no displaced pre-state to preserve.
+
+### 7.1 Concurrent writers, and what the destination protocol closes
+
+A Publish destination is an ordinary directory on somebody's filesystem, and other processes may write to it while an attempt is running. The threat model is bounded and worth stating exactly.
+
+**Out of model: a same-user adversary.** A hostile process running as the invoking user can attach a debugger to the engine, read and write its memory, replace the binary it re-executes, and rewrite the destination after the attempt finishes. Nothing a filesystem protocol does inside the engine is a defence against that, and this document does not claim one.
+
+**In model: an uncoordinated concurrent writer.** Editors, build tools, sync daemons, and a second GIWRI invocation all write to shared directories without malice and without coordination. Against those, the obligation is the preservation-first law above: GIWRI must not delete, displace, or settle away a node it cannot prove is the one it is answerable for.
+
+Proving that a name still refers to the intended node and then acting on that name are two operations, and a replacement made between them is acted on instead — so no ownership check placed before a destructive step closes the gap, because the check and the step address the same *name*. The engine therefore takes the contested name under a private one first, in a single atomic kernel operation, and proves what it took under that private name: the object proved and the object acted on are the same object by construction. Proven, it is removed or staged under the private name. Not proven, it is put back exactly where it was found and the entry is reported retained.
+
+Where the host filesystem has no atomic exchange, the engine falls back to a plain no-replace move aside. The move is still atomic and still destroys nothing, but the restore can be refused by a name a concurrent writer has retaken in the meantime. That case degrades to preservation-first ambiguity: the entry is retained under an engine-private staging name, that path is named in the outcome, and the attempt reports `publish_ambiguous` rather than a clean result. A degraded protocol may report less certainty; it may never report more.
 
 ---
 

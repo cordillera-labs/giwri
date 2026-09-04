@@ -163,6 +163,74 @@ if [[ "${output}" != *"must stay an alias of the 'nix' package"* ]]; then
     exit 1
 fi
 
+# A missing alias declaration must fail loudly rather than skip validation:
+# the prior check only validated when both anchored greps matched, so a
+# manifest missing one side of the pair passed with no violation at all.
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace.dependencies]
+nix = { version = "0.31", features = ["sched"] }
+MANIFEST
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'architecture-check test failed: a missing posix alias declaration was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"'posix'"*"missing"* ]]; then
+    echo 'architecture-check test failed: the missing-alias diagnostic was not the expected one' >&2
+    exit 1
+fi
+
+# A missing canonical declaration must equally fail loudly, naming that side.
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace.dependencies]
+posix = { package = "nix", version = "0.31" }
+MANIFEST
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'architecture-check test failed: a missing canonical nix declaration was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"'nix'"*"missing"* ]]; then
+    echo 'architecture-check test failed: the missing-canonical diagnostic was not the expected one' >&2
+    exit 1
+fi
+
+# The canonical `nix` key must itself resolve to package `nix`. Redirecting
+# it (e.g. to `rustix`) while the alias still faithfully names `nix` at a
+# matching version must still fail: the alias would then be tracking the
+# wrong package, and the version-equality check alone cannot see that.
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace.dependencies]
+nix = { package = "rustix", version = "0.31" }
+posix = { package = "nix", version = "0.31" }
+MANIFEST
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'architecture-check test failed: a redirected canonical nix package was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"canonical"*"'nix'"* ]]; then
+    echo 'architecture-check test failed: the canonical-redirect diagnostic was not the expected one' >&2
+    exit 1
+fi
+
+# Both declarations may be validly split across multiple lines at once; the
+# parser must read each one through to its own closing brace independently
+# rather than only tolerating a multiline canonical beside a single-line
+# alias.
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace.dependencies]
+nix = { version = "0.31", features = [
+    "sched",
+] }
+posix = {
+    package = "nix",
+    version = "0.31",
+}
+MANIFEST
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 rm "${repo}/Cargo.toml"
 git -C "${repo}" add .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null

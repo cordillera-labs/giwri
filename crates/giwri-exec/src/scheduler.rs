@@ -356,20 +356,36 @@ pub fn reachable_from<'graph>(
     let Ok(entries) = resolve_selection::<()>(graph, selected) else {
         return BTreeSet::new();
     };
-    let mut reached = entries;
-    loop {
-        let widened: BTreeSet<&Name> = graph
-            .edges()
-            .iter()
-            .filter(|edge| reached.contains(&edge.producer))
-            .map(|edge| &edge.consumer)
-            .filter(|consumer| !reached.contains(*consumer))
-            .collect();
-        if widened.is_empty() {
-            return reached;
-        }
-        reached.extend(widened);
+    // Consumers by producer, built once, then one visit per reached Summon.
+    //
+    // The obvious spelling — rescan every edge, collect whatever is newly
+    // reachable, repeat until nothing is — is quadratic in the shape rituals
+    // actually have: a dependency chain discovers exactly one Summon per pass,
+    // so a graph of V Summons and O(V) edges walks every edge V times and
+    // allocates a fresh set on each of them. This is a *preflight*, run before
+    // the traversal has done any of its own work, so a long honest chain would
+    // pay that cost before anything happened at all. An adjacency map and a
+    // worklist visit each edge once and each Summon once instead.
+    let mut consumers: BTreeMap<&Name, Vec<&Name>> = BTreeMap::new();
+    for edge in graph.edges() {
+        consumers
+            .entry(&edge.producer)
+            .or_default()
+            .push(&edge.consumer);
     }
+
+    let mut pending: Vec<&Name> = entries.iter().copied().collect();
+    let mut reached = entries;
+    while let Some(producer) = pending.pop() {
+        for consumer in consumers.get(producer).map_or(&[][..], Vec::as_slice) {
+            // `insert` answers whether it was new, so membership is asked once
+            // rather than once to filter and again to extend.
+            if reached.insert(consumer) {
+                pending.push(consumer);
+            }
+        }
+    }
+    reached
 }
 
 /// The entries this invocation activates.
