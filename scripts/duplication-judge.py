@@ -33,8 +33,14 @@ Interface (environment, so tests can point it at a scratch tree):
 
     REPORT       a jscpd JSON report
     BASELINE     the baseline path, which need not exist yet
-    CEILING      the production ceiling, in percent
+    CEILING      the production ceiling, in percent (must be finite, >= 0)
     SOURCE_ROOT  the directory the report's file names resolve against
+    REPORT_ROOT  optional: the directory the scan was actually invoked from,
+                 when that differs from SOURCE_ROOT. A jscpd report names each
+                 clone's file relative to the scan's invocation directory, not
+                 necessarily SOURCE_ROOT; a name that does not resolve under
+                 SOURCE_ROOT directly is retried against this root. Defaults to
+                 SOURCE_ROOT.
     IGNORE       optional newline-separated globs excluded from the scan, which
                  must therefore also leave the production denominator
 
@@ -62,28 +68,12 @@ INLINE_MODULE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
 MODULE_DECLARATION = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 SKIPPABLE_BEFORE_ITEM = re.compile(r"^\s*(//|#\[|#!\[|$)")
 
-
-def cfg_predicate(line: str) -> str | None:
-    """The text inside a line's `#[cfg(...)]`, or None when there is no gate.
-
-    Balanced on the line it starts on. A predicate that runs past the end of its
-    line leaves no honest reading here, and the answer to that is `None`: an
-    unreadable gate must not be reported as a proven one, because the whole
-    point of the evaluation below is that only *proof* of absence from
-    production builds reclassifies code.
-    """
-    found = CFG_ATTRIBUTE.search(line)
-    if not found:
-        return None
-    depth = 0
-    for index in range(found.end() - 1, len(line)):
-        if line[index] == "(":
-            depth += 1
-        elif line[index] == ")":
-            depth -= 1
-            if depth == 0:
-                return line[found.end():index]
-    return None
+# A raw string opener: an optional byte prefix, `r`, zero or more `#`, then the
+# opening quote. The same run of `#` closes it, so the count is captured.
+RAW_STRING_START = re.compile(r'b?r(#*)"')
+# A char literal: one escape sequence or one ordinary character between quotes.
+# `'a` (a lifetime) never matches this — nothing closes it with a second `'`.
+CHAR_LITERAL = re.compile(r"'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\.|[^'\\\n])'")
 
 
 def split_arguments(predicate: str) -> list[str]:
@@ -152,18 +142,142 @@ def _any_of(answers: list[bool | None]) -> bool | None:
     return None if any(answer is None for answer in answers) else False
 
 
-def is_test_gate(line: str) -> bool:
-    """A `#[cfg(...)]` whose predicate is provably false outside a test build.
+def _blank(segment: str) -> str:
+    """`segment` with every character replaced by a space, newlines excepted.
 
-    Asked as a boolean evaluation rather than as a search for the word `test`,
-    because the word is not the question. `#[cfg(not(test))]` carries it and
-    gates production code; `#[cfg(any(test, feature = "x"))]` carries it and
-    compiles in a feature build; `#[cfg(feature = "test-x")]` carries it only
-    inside a string. What makes an item test code is that no build without
-    `test` can contain it, and that is exactly what [`evaluate_cfg`] answers.
+    Newlines survive so a blanked multi-line comment or string still leaves the
+    same number of lines behind it — every downstream index is a line number,
+    and re-numbering the file out from under them would be its own bug.
     """
-    predicate = cfg_predicate(line)
-    return predicate is not None and evaluate_cfg(predicate) is False
+    return "".join("\n" if character == "\n" else " " for character in segment)
+
+
+def strip_non_code(text: str) -> str:
+    """`text` with every comment, string, char literal, and raw string blanked.
+
+    Brace and paren counting downstream (`scope_end`, `find_cfg_attributes`) has
+    to see only Rust syntax that is actually code: a `}` inside a string ends a
+    scanned test region early, a `{` inside a comment or string extends it past
+    the module's real close, and a `#[cfg(` spelled out only inside either is not
+    a gate at all. Blanking here — once, before any of that counting starts —
+    means every consumer reads the file the way `rustc`'s lexer would, without
+    each one growing its own ad hoc awareness of Rust's quoting rules.
+
+    Block comments nest, because Rust's do. An unterminated string, raw string,
+    or block comment blanks through the end of the file rather than raising:
+    this judge already treats an unbalanced file as one to read conservatively,
+    not one to guess about or crash on.
+    """
+    out: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        two = text[index : index + 2]
+        if two == "//":
+            end = text.find("\n", index)
+            end = length if end == -1 else end
+            out.append(_blank(text[index:end]))
+            index = end
+            continue
+        if two == "/*":
+            depth = 1
+            cursor = index + 2
+            while cursor < length and depth > 0:
+                if text[cursor : cursor + 2] == "/*":
+                    depth += 1
+                    cursor += 2
+                elif text[cursor : cursor + 2] == "*/":
+                    depth -= 1
+                    cursor += 2
+                else:
+                    cursor += 1
+            out.append(_blank(text[index:cursor]))
+            index = cursor
+            continue
+        raw_start = RAW_STRING_START.match(text, index)
+        if raw_start:
+            closer = '"' + raw_start.group(1)
+            cursor = raw_start.end()
+            while cursor < length and text[cursor : cursor + len(closer)] != closer:
+                cursor += 1
+            cursor = min(cursor + len(closer), length)
+            out.append(_blank(text[index:cursor]))
+            index = cursor
+            continue
+        if text[index] == '"':
+            cursor = index + 1
+            while cursor < length and text[cursor] != '"':
+                cursor += 2 if text[cursor] == "\\" and cursor + 1 < length else 1
+            cursor = min(cursor + 1, length)
+            out.append(_blank(text[index:cursor]))
+            index = cursor
+            continue
+        char_literal = CHAR_LITERAL.match(text, index)
+        if char_literal:
+            out.append(_blank(char_literal.group(0)))
+            index = char_literal.end()
+            continue
+        out.append(text[index])
+        index += 1
+    return "".join(out)
+
+
+def find_cfg_attributes(code_lines: list[str]) -> dict[int, tuple[str, int]]:
+    """Every `#[cfg(...)]` in lexically-stripped `code_lines`.
+
+    Maps the 0-based index of the line a gate *opens* on to its predicate text
+    and the 0-based index of the line its `)` *closes* on — the same line for
+    the ordinary single-line gate, and a later one for a `#[cfg(\n test \n)]`
+    spread across several. Balanced by counting parens across line boundaries
+    rather than assuming one line holds the whole attribute, so a predicate
+    split onto several lines is read exactly like the one-line form: neither
+    invisible to `evaluate_cfg` nor mistaken for production code.
+
+    `code_lines` must already be lexically stripped ([`strip_non_code`]): this
+    function's own paren counting would otherwise be exactly as foolable by a
+    `)` in a string or comment as the brace counting it exists to feed.
+
+    An attribute that never closes gets no entry — that unreadable a gate is
+    not proof of anything, and only proof reclassifies production code as test.
+    """
+    attributes: dict[int, tuple[str, int]] = {}
+    for start in range(len(code_lines)):
+        found = CFG_ATTRIBUTE.search(code_lines[start])
+        if not found:
+            continue
+        depth = 0
+        parts: list[str] = []
+        cursor_line = start
+        cursor = found.end() - 1  # the opening '(' itself
+        segment_start = cursor
+        closed_at: int | None = None
+        while cursor_line < len(code_lines):
+            line = code_lines[cursor_line]
+            closed_here = False
+            while cursor < len(line):
+                character = line[cursor]
+                if character == "(":
+                    if depth == 0:
+                        segment_start = cursor + 1
+                    depth += 1
+                elif character == ")":
+                    depth -= 1
+                    if depth == 0:
+                        parts.append(line[segment_start:cursor])
+                        closed_at = cursor_line
+                        closed_here = True
+                        break
+                cursor += 1
+            if closed_here:
+                break
+            parts.append(line[segment_start:])
+            parts.append("\n")
+            segment_start = 0
+            cursor = 0
+            cursor_line += 1
+        if closed_at is not None:
+            attributes[start] = ("".join(parts), closed_at)
+    return attributes
 
 
 def scope_end(lines: list[str], opens_at: int) -> int:
@@ -172,6 +286,10 @@ def scope_end(lines: list[str], opens_at: int) -> int:
     Counted over braces rather than assumed, and `len(lines) - 1` when the file
     ends before the scope does — an unbalanced file is one this judge reads
     conservatively rather than one it guesses about.
+
+    `lines` must already be lexically stripped ([`strip_non_code`]): otherwise a
+    `}` inside a string or comment closes the region early, and an unmatched `{`
+    in one extends it past the module's real close.
     """
     depth = 0
     seen = False
@@ -185,6 +303,29 @@ def scope_end(lines: list[str], opens_at: int) -> int:
                 if seen and depth == 0:
                     return index
     return len(lines) - 1
+
+
+def merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """`spans` (1-based, inclusive) with overlapping and adjacent runs merged.
+
+    A nested `#[cfg(test)] mod outer { ... #[cfg(test)] mod inner { ... } ... }`
+    produces one span for each module, and the inner one is wholly contained in
+    the outer one. Summing raw span lengths would subtract those lines from the
+    production denominator twice for one line each actually occupies; merging
+    first makes the subtracted total the size of the union, which is what a line
+    count of "how much of this file is test code" has to mean.
+    """
+    if not spans:
+        return []
+    ordered = sorted(spans)
+    merged = [ordered[0]]
+    for start, end in ordered[1:]:
+        last_start, last_end = merged[-1]
+        if start <= last_end + 1:
+            merged[-1] = (last_start, max(last_end, end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def test_regions(lines: list[str]) -> list[tuple[int, int]]:
@@ -203,14 +344,20 @@ def test_regions(lines: list[str]) -> list[tuple[int, int]]:
     A test-gated *item* that is not a module (a fixture constructor, an `impl`
     block) contributes no region: its extent is one item, this judge does not
     parse items, and over-counting production is the safe direction.
+
+    Overlapping and nested regions are merged before being returned, so a
+    caller summing span lengths never double-counts a line two gated modules
+    both claim.
     """
+    code_lines = strip_non_code("\n".join(lines)).split("\n")
+    attributes = find_cfg_attributes(code_lines)
     regions: list[tuple[int, int]] = []
-    for index, line in enumerate(lines):
-        if not is_test_gate(line):
+    for start, (predicate, end_line) in attributes.items():
+        if evaluate_cfg(predicate) is not False:
             continue
-        opens = index if INLINE_MODULE.search(line) else None
+        opens = end_line if INLINE_MODULE.search(code_lines[end_line]) else None
         if opens is None:
-            for offset, following in enumerate(lines[index + 1:], start=index + 1):
+            for offset, following in enumerate(code_lines[end_line + 1 :], start=end_line + 1):
                 if SKIPPABLE_BEFORE_ITEM.match(following):
                     continue
                 if INLINE_MODULE.search(following):
@@ -218,8 +365,8 @@ def test_regions(lines: list[str]) -> list[tuple[int, int]]:
                 break
         if opens is None:
             continue
-        regions.append((index + 1, scope_end(lines, opens) + 1))
-    return regions
+        regions.append((start + 1, scope_end(code_lines, opens) + 1))
+    return merge_spans(regions)
 
 
 def gated_module_declarations(lines: list[str], gated_only: bool) -> list[str]:
@@ -230,27 +377,55 @@ def gated_module_declarations(lines: list[str], gated_only: bool) -> list[str]:
     file that is already test code, every module it declares is test code too,
     gate or no gate, so the caller asks for all of them.
     """
+    code_lines = strip_non_code("\n".join(lines)).split("\n")
+    attributes = find_cfg_attributes(code_lines)
     names: list[str] = []
     gate_open = False
-    for line in lines:
+    index = 0
+    while index < len(code_lines):
+        attribute = attributes.get(index)
+        if attribute is not None:
+            predicate, end_line = attribute
+            is_gate = evaluate_cfg(predicate) is False
+            end_text = code_lines[end_line]
+            declared = MODULE_DECLARATION.search(end_text)
+            if declared:
+                if not gated_only or gate_open or is_gate:
+                    names.append(declared.group(1))
+                gate_open = False
+            elif is_gate:
+                gate_open = True
+            elif not SKIPPABLE_BEFORE_ITEM.match(end_text):
+                gate_open = False
+            index = end_line + 1
+            continue
+        line = code_lines[index]
         declared = MODULE_DECLARATION.search(line)
         if declared:
-            if not gated_only or gate_open or is_test_gate(line):
+            if not gated_only or gate_open:
                 names.append(declared.group(1))
             gate_open = False
+            index += 1
             continue
-        if is_test_gate(line):
-            gate_open = True
-        elif not SKIPPABLE_BEFORE_ITEM.match(line):
+        if not SKIPPABLE_BEFORE_ITEM.match(line):
             gate_open = False
+        index += 1
     return names
 
 
 class SourceTree:
     """Every `.rs` file under the scanned root, classified and line-counted."""
 
-    def __init__(self, root: str, ignore: list[str]):
+    def __init__(self, root: str, ignore: list[str], invocation_root: str | None = None):
         self.root = root
+        # jscpd's report names a clone's file relative to wherever the scan was
+        # invoked from, not necessarily SOURCE_ROOT: the wrapper runs it against
+        # a `crates` argument relative to the repository root, not against an
+        # absolute SOURCE_ROOT path, so a reported name can arrive prefixed with
+        # `crates/...` while every key this tree builds is relative to
+        # SOURCE_ROOT directly. `side_is_test` tries both roots before treating
+        # a name as unseen.
+        self.invocation_root = invocation_root or root
         self.ignore = ignore
         self.lines: dict[str, list[str]] = {}
         self.unreadable: set[str] = set()
@@ -337,17 +512,42 @@ class SourceTree:
                         resolved.append(candidate)
         return resolved
 
+    def _resolve_report_name(self, name: str) -> str | None:
+        """The tree key `name` refers to, or `None` if it names nothing scanned.
+
+        Tried two ways, resolved to one absolute path each time so only a name
+        that actually lands inside `SOURCE_ROOT` is accepted: first as already
+        relative to `SOURCE_ROOT` (the ordinary case, and the only shape the
+        hand-written test fixtures use), then as relative to
+        `invocation_root` — the directory jscpd was actually run from, which a
+        report name is relative to when that differs from `SOURCE_ROOT`. A name
+        that resolves outside `SOURCE_ROOT` under either reading, or matches
+        neither, names nothing this tree saw.
+        """
+        normalized = os.path.normpath(name)
+        if normalized in self.lines:
+            return normalized
+        if os.path.isabs(name):
+            return None
+        absolute = os.path.normpath(os.path.join(self.invocation_root, name))
+        root = os.path.normpath(self.root)
+        if os.path.commonpath([absolute, root]) != root:
+            return None
+        relative = os.path.relpath(absolute, root)
+        return relative if relative in self.lines else None
+
     def side_is_test(self, name: str, start: int) -> bool:
-        name = os.path.normpath(name)
-        # A clone side the walk never saw — outside the scanned root, or ignored
-        # — is production: a name is not evidence of test code. An unreadable
-        # one never reaches here, because the run fails before it can.
-        if name not in self.lines:
+        # A clone side the walk never saw — outside the scanned root, ignored,
+        # or named relative to neither known root — is production: a name is
+        # not evidence of test code. An unreadable one never reaches here,
+        # because the run fails before it can.
+        resolved = self._resolve_report_name(name)
+        if resolved is None:
             return False
-        if name in self.whole_file_test:
+        if resolved in self.whole_file_test:
             return True
         return any(
-            opens <= start <= closes for opens, closes in self.regions.get(name, [])
+            opens <= start <= closes for opens, closes in self.regions.get(resolved, [])
         )
 
     def production_denominator(self) -> int:
@@ -550,11 +750,28 @@ def record_baseline(path: str, current: dict, shown: float) -> None:
 
 def main(argv: list[str]) -> int:
     update = "--update" in argv[1:]
-    ceiling = float(os.environ["CEILING"])
+    ceiling_text = os.environ["CEILING"]
+    try:
+        ceiling = float(ceiling_text)
+    except ValueError as error:
+        print(f"CEILING '{ceiling_text}' is not a number: {error}", file=sys.stderr)
+        return 1
+    # Python's float() accepts "nan" and "inf" (case-insensitively, with an
+    # optional sign) as well as ordinary numbers. A NaN ceiling makes
+    # `raw_percentage > ceiling` false for every measured percentage, and an
+    # infinite one has no practical upper bound either — both silently turn
+    # the ceiling off in a run that otherwise looks like it enforced one.
+    if not math.isfinite(ceiling) or ceiling < 0:
+        print(
+            f"CEILING '{ceiling_text}' must be a finite, non-negative percentage",
+            file=sys.stderr,
+        )
+        return 1
     baseline_path = os.environ["BASELINE"]
     tree = SourceTree(
         os.environ["SOURCE_ROOT"],
         [pattern for pattern in os.environ.get("IGNORE", "").splitlines() if pattern.strip()],
+        os.environ.get("REPORT_ROOT") or None,
     )
     if tree.unreadable:
         listed = ", ".join(visible(name) for name in sorted(tree.unreadable))

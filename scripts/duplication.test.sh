@@ -83,6 +83,18 @@ run_judge() {
     set -e
 }
 
+# As run_judge, but also sets REPORT_ROOT — the directory a scan was actually
+# invoked from, when it differs from SOURCE_ROOT.
+run_judge_rooted() {
+    local report="$1" baseline="$2" ceiling="$3" source_root="$4" report_root="$5"
+    shift 5
+    set +e
+    out="$(REPORT="${report}" BASELINE="${baseline}" CEILING="${ceiling}" \
+        SOURCE_ROOT="${source_root}" REPORT_ROOT="${report_root}" python3 "${judge}" "$@" 2>&1)"
+    status=$?
+    set -e
+}
+
 expect_status() {
     local want="$1" what="$2"
     if [[ "${status}" != "${want}" ]]; then
@@ -504,6 +516,207 @@ expect_output 'nothing to judge' 'missing report'
 run_judge "${tmp_dir}/empty-report.json" "${tmp_dir}/absent-baseline.json" 1.5 "${simple}"
 expect_status 1 'empty report'
 expect_output 'nothing to judge' 'empty report'
+
+# ---------------------------------------------------------------------------
+# Lexical scanning: a `}` inside a string or comment must not close a test
+# region early, a `{` inside one must not extend it, and a raw string's own
+# braces are just text. Each fixture places the lexical trap inside a
+# `#[cfg(test)]` module and clones lines from *after* the trap: the naive
+# brace counter this replaces would misjudge the module's own extent, so a
+# clone that is actually still (or no longer) inside the module would be
+# misclassified.
+# ---------------------------------------------------------------------------
+lexical="${tmp_dir}/lexical"
+mkdir -p "${lexical}"
+
+# A `}` inside a string literal must not close the module early: if it did,
+# the clone below (still genuinely inside the module) would read as
+# production instead of test.
+{
+    printf '#[cfg(test)]\nmod fixtures {\n'
+    printf '    const TRAP: &str = "}";\n'
+    for i in $(seq 1 20); do printf '    pub const X%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${lexical}/string_brace.rs"
+
+# A `{` inside a line comment must not extend the module past its real close:
+# if it did, the production clone below would read as test.
+{
+    printf '#[cfg(test)]\nmod fixtures {\n'
+    printf '    // a stray brace in a comment: {\n'
+    for i in $(seq 1 20); do printf '    pub const X%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    printf '// another stray brace outside any module: {\n'
+    for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${lexical}/comment_brace.rs"
+
+# A raw string's own braces are just text, on both sides of the module.
+{
+    printf '#[cfg(test)]\nmod fixtures {\n'
+    printf '    const TRAP: &str = r"{ not real } { still not }";\n'
+    for i in $(seq 1 20); do printf '    pub const X%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${lexical}/raw_string_brace.rs"
+
+lexical_report="${tmp_dir}/lexical-report.json"
+for name in string_brace comment_brace raw_string_brace; do
+    # Inside the module, past the trap line: still test code.
+    printf '%s.rs 5 15 %s.rs 5 15\n' "${name}" "${name}" | write_report "${lexical_report}"
+    run_judge "${lexical_report}" "${tmp_dir}/absent-baseline.json" 100 "${lexical}"
+    expect_status 0 "lexical: ${name} inside the module"
+    expect_output 'test 10 lines' "lexical: ${name} inside the module is still test code"
+
+    # After the module's real close: production, not swallowed by a
+    # comment-extended or string-shortened region.
+    printf '%s.rs 27 37 %s.rs 27 37\n' "${name}" "${name}" | write_report "${lexical_report}"
+    run_judge "${lexical_report}" "${tmp_dir}/absent-baseline.json" 100 "${lexical}"
+    expect_status 0 "lexical: ${name} after the module"
+    expect_output 'test 0 lines' "lexical: ${name} after the module is production"
+done
+
+# ---------------------------------------------------------------------------
+# A `#[cfg(` attribute split across lines is tracked, not lost: the module (or
+# separately-declared file) it gates is still recognized as test code.
+# ---------------------------------------------------------------------------
+multiline_cfg="${tmp_dir}/multiline_cfg"
+mkdir -p "${multiline_cfg}"
+
+# Multiline inline module gate.
+{
+    printf '#[cfg(\n    test\n)]\nmod fixtures {\n'
+    for i in $(seq 1 20); do printf '    pub const X%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${multiline_cfg}/inline.rs"
+
+# Multiline separately-declared module gate.
+{
+    printf '#[cfg(\n    test\n)]\nmod fixture_mod;\n'
+    for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${multiline_cfg}/declared.rs"
+for i in $(seq 1 30); do printf 'pub const F%d: usize = %d;\n' "$i" "$i"; done \
+    > "${multiline_cfg}/fixture_mod.rs"
+
+multiline_cfg_report="${tmp_dir}/multiline-cfg-report.json"
+
+printf 'inline.rs 6 16 inline.rs 6 16\n' | write_report "${multiline_cfg_report}"
+run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${multiline_cfg}"
+expect_status 0 'multiline cfg: inline module body is test code'
+expect_output 'test 10 lines' 'multiline cfg: inline module body is test code'
+
+printf 'inline.rs 27 37 inline.rs 27 37\n' | write_report "${multiline_cfg_report}"
+run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${multiline_cfg}"
+expect_status 0 'multiline cfg: production after the inline module'
+expect_output 'test 0 lines' 'multiline cfg: production after the inline module'
+
+printf 'fixture_mod.rs 1 11 fixture_mod.rs 1 11\n' | write_report "${multiline_cfg_report}"
+run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${multiline_cfg}"
+expect_status 0 'multiline cfg: separately-declared module is test code throughout'
+expect_output 'test 10 lines' 'multiline cfg: separately-declared module is test code throughout'
+
+# ---------------------------------------------------------------------------
+# Nested `#[cfg(test)]` modules must have their line spans merged before being
+# subtracted from the production denominator, or the inner module's lines are
+# subtracted twice — enough nesting relative to file size drives the
+# denominator non-positive and makes the judge refuse to run at all.
+# ---------------------------------------------------------------------------
+nested="${tmp_dir}/nested"
+mkdir -p "${nested}"
+{
+    printf '#[cfg(test)]\nmod outer {\n'
+    for i in $(seq 1 10); do printf '    pub const O%d: usize = %d;\n' "$i" "$i"; done
+    printf '    #[cfg(test)]\n    mod inner {\n'
+    for i in $(seq 1 10); do printf '        pub const I%d: usize = %d;\n' "$i" "$i"; done
+    printf '    }\n'
+    printf '}\n'
+    for i in $(seq 1 5); do printf 'pub const P%d: usize = %d;\n' "$i" "$i"; done
+} > "${nested}/lib.rs"
+# 26 lines of nested #[cfg(test)] module (outer, containing inner), then 5
+# production lines: 31 lines total. Summing the outer and inner spans
+# independently (26 + 13 = 39) would exceed the file's own 31 lines, driving
+# the denominator negative; merged, the union is exactly the outer span (26),
+# leaving the 5 production lines it should.
+nested_report="${tmp_dir}/nested-report.json"
+
+# A clone in the real production tail (lines 27-31, outside both nested
+# spans) is production. This is also the denominator witness: merged, the 5
+# production lines (31 total - 26 merged test lines) give a computable,
+# positive percentage; summed independently, the spans would total 39 lines
+# subtracted from a 31-line file and the judge would refuse to run at all.
+printf 'lib.rs 28 30 lib.rs 28 30\n' | write_report "${nested_report}"
+run_judge "${nested_report}" "${tmp_dir}/absent-baseline.json" 100 "${nested}"
+expect_status 0 'nested cfg(test): does not refuse to judge'
+if [[ "${out}" == *"no production lines"* ]]; then
+    fail "nested cfg(test): denominator went non-positive from double-subtracted overlap: ${out}"
+fi
+expect_output 'production 40.0% (2 lines)' 'nested cfg(test): the production tail is measured against the merged 5-line denominator'
+
+# A clone inside the inner module is still test code, and is not counted as
+# production mass alongside it.
+printf 'lib.rs 16 18 lib.rs 16 18\n' | write_report "${nested_report}"
+run_judge "${nested_report}" "${tmp_dir}/absent-baseline.json" 100 "${nested}"
+expect_status 0 'nested cfg(test): the inner module is still test code'
+expect_output 'test 2 lines' 'nested cfg(test): the inner module is still test code'
+expect_output 'production 0.0% (0 lines)' 'nested cfg(test): the inner module is not counted as production'
+
+# ---------------------------------------------------------------------------
+# jscpd names a clone's file relative to wherever it was actually invoked
+# from, not necessarily SOURCE_ROOT: the real wrapper scans a `crates`-
+# relative path from the repository root while SOURCE_ROOT is
+# `${repo_root}/crates`, so a report name can arrive as `crates/foo.rs` while
+# this tree's own keys are `foo.rs`. Without REPORT_ROOT telling the judge
+# where the scan actually ran from, that lookup misses and a test-only clone
+# is silently counted as production instead.
+# ---------------------------------------------------------------------------
+prefixed_root="${tmp_dir}/prefixed_root"
+mkdir -p "${prefixed_root}/crates"
+{
+    printf '#[cfg(test)]\nmod fixtures {\n'
+    for i in $(seq 1 20); do printf '    pub const X%d: usize = %d;\n' "$i" "$i"; done
+    printf '}\n'
+    for i in $(seq 1 40); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
+} > "${prefixed_root}/crates/fixtures_one.rs"
+cp "${prefixed_root}/crates/fixtures_one.rs" "${prefixed_root}/crates/fixtures_two.rs"
+prefixed_report="${tmp_dir}/prefixed-report.json"
+printf 'crates/fixtures_one.rs 5 15 crates/fixtures_two.rs 5 15\n' | write_report "${prefixed_report}"
+
+# REPORT_ROOT set to the actual invocation directory: names resolve, and the
+# test-gated clone is correctly excluded from production.
+run_judge_rooted "${prefixed_report}" "${tmp_dir}/absent-baseline.json" 100 \
+    "${prefixed_root}/crates" "${prefixed_root}"
+expect_status 0 'report-root: prefixed names resolve with REPORT_ROOT set'
+expect_output 'test 10 lines' 'report-root: a prefixed test clone is recognized as test'
+expect_output 'production 0.0% (0 lines)' 'report-root: a prefixed test clone is not counted as production'
+
+# Without REPORT_ROOT (defaulting to SOURCE_ROOT), the same prefixed names do
+# not resolve against the tree's un-prefixed keys, and the safe fallback for
+# an unrecognized name is production — demonstrating why REPORT_ROOT has to be
+# wired up in scripts/duplication.sh, not merely available.
+run_judge "${prefixed_report}" "${tmp_dir}/absent-baseline.json" 100 "${prefixed_root}/crates"
+expect_status 0 'report-root: prefixed names miss without REPORT_ROOT'
+expect_output 'production' 'report-root: an unresolved name falls back to production'
+if [[ "${out}" == *'test 10 lines'* ]]; then
+    fail "report-root: prefixed names resolved without REPORT_ROOT being set: ${out}"
+fi
+
+# ---------------------------------------------------------------------------
+# The ceiling must be a finite, non-negative number. Python's float() accepts
+# "nan" and "inf" like any other numeric text; a NaN ceiling makes the
+# over-ceiling comparison false for every measured percentage, and an
+# infinite one has no practical bound either — both would silently turn the
+# ceiling off in a run that otherwise looks like it enforced one.
+# ---------------------------------------------------------------------------
+for bad_ceiling in NaN Infinity -Infinity -1 -0.5; do
+    run_judge "${simple_report}" "${tmp_dir}/absent-baseline.json" "${bad_ceiling}" "${simple}"
+    expect_status 1 "ceiling ${bad_ceiling}"
+    expect_output 'finite' "ceiling ${bad_ceiling} says why"
+done
+
+run_judge "${simple_report}" "${tmp_dir}/absent-baseline.json" 'not-a-number' "${simple}"
+expect_status 1 'ceiling not a number'
+expect_output 'is not a number' 'ceiling not a number says why'
 
 if (( failures > 0 )); then
     printf '\n%d duplication judge test(s) failed.\n' "${failures}" >&2

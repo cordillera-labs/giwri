@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="${GIWRI_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 violations=()
 
@@ -70,58 +71,23 @@ done < <(
 # platform crate's name collides with, so that one crate names it `posix`.
 # Cargo cannot inherit a workspace dependency under a different key, so the
 # second name has to be a second declaration — and two declarations of one
-# package can drift apart in version without anything noticing. Features
-# cannot: Cargo unions them across the two edges because it is one package.
-# The invariant enforced here is therefore exactly the one Cargo does not:
-# both declarations name the same package at the same version.
+# package can drift apart in version, or resolve from a different source
+# entirely, without anything noticing. Features cannot: Cargo unions them
+# across the two edges because it is one package. The invariant enforced here
+# is therefore exactly the one Cargo does not: both declarations name the same
+# package, at the same version, from crates.io.
+#
+# scripts/alias-check.py owns the actual parsing, with a real TOML reader
+# (stdlib `tomllib`) rather than a line-oriented scan: a scanner anchored to
+# specific formatting cannot tell a `[workspace.dependencies]` declaration
+# from a same-named key in an unrelated table, or a brace inside a comment or
+# string from one that closes a table.
 manifest="${repo_root}/Cargo.toml"
-canonical_block=""
-alias_block=""
 if [[ -f "${manifest}" ]]; then
-    # A declaration may span multiple lines (e.g. a `features = [...]` array
-    # broken across lines, or the whole table written one field per line), so
-    # this reads from the `key = {` line through the first line that closes
-    # it with `}`, inclusive, rather than trusting one line to hold the whole
-    # table the way a single `grep -m1` does.
-    block() {
-        awk -v key="$1" '
-            !found && $0 ~ ("^" key " = \\{") { found = 1 }
-            found { print; if ($0 ~ /\}/) exit }
-        ' "${manifest}"
-    }
-    canonical_block="$(block nix)"
-    alias_block="$(block posix)"
-fi
-if [[ -f "${manifest}" ]]; then
-    field() { printf '%s' "$2" | tr '\n' ' ' | sed -n "s/.*$1 = \"\\([^\"]*\\)\".*/\\1/p"; }
-    if [[ -z "${canonical_block}" ]]; then
-        violations+=("Cargo.toml: the canonical 'nix' workspace dependency is missing its declaration")
-    fi
-    if [[ -z "${alias_block}" ]]; then
-        violations+=("Cargo.toml: the 'posix' workspace dependency alias is missing its declaration")
-    fi
-    if [[ -n "${canonical_block}" && -n "${alias_block}" ]]; then
-        canonical_version="$(field version "${canonical_block}")"
-        alias_version="$(field version "${alias_block}")"
-        alias_package="$(field package "${alias_block}")"
-        # The canonical key has no reason to redirect its own package, but
-        # nothing stops it from spelling one: `package =` is valid on any
-        # workspace dependency, including one whose key already names the
-        # package. Left unchecked, that redirection changes what the `nix`
-        # key resolves to while the alias's own package/version comparison
-        # still lines up against it, so the drift the alias-package check
-        # exists to catch would slip through on the canonical side instead.
-        canonical_package="$(field package "${canonical_block}")"
-        if [[ -n "${canonical_package}" && "${canonical_package}" != "nix" ]]; then
-            violations+=("Cargo.toml: the canonical 'nix' workspace dependency must resolve to package 'nix', not '${canonical_package}'")
-        fi
-        if [[ "${alias_package}" != "nix" ]]; then
-            violations+=("Cargo.toml: the 'posix' workspace dependency must stay an alias of the 'nix' package, not '${alias_package:-none}'")
-        fi
-        if [[ -z "${canonical_version}" || "${canonical_version}" != "${alias_version}" ]]; then
-            violations+=("Cargo.toml: 'nix' (${canonical_version:-absent}) and its 'posix' alias (${alias_version:-absent}) must name one version")
-        fi
-    fi
+    while IFS= read -r violation; do
+        [[ -z "${violation}" ]] && continue
+        violations+=("${violation}")
+    done < <(python3 "${script_dir}/alias-check.py" "${manifest}" || true)
 fi
 
 if (( ${#violations[@]} > 0 )); then
