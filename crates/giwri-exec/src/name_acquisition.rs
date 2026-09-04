@@ -69,6 +69,25 @@ pub(crate) trait Mutations {
     fn remove(&self, directory: &Directory, name: &OsStr, is_directory: bool) -> io::Result<()> {
         directory.remove(name, is_directory)
     }
+
+    /// The no-follow identity of `name` in `directory`, or `None` for a name
+    /// that holds nothing.
+    ///
+    /// Behind the seam for the reason the renames are: this is a read the
+    /// acquisition has to *survive*, not merely perform. The occupant's
+    /// identity is what the fallback compares across its unprotected window and
+    /// what the exchange path records for the placeholder, and a refusal of
+    /// either read puts the protocol in a state it has to report honestly
+    /// rather than propagate. No permission a test can set refuses one `fstat`
+    /// in a directory it can otherwise write, so the case arrives here or it is
+    /// never exercised at all.
+    ///
+    /// The placeholder bookkeeping deliberately stays outside this seam — see
+    /// [`vacate`] — so what travels through it is the identity of the
+    /// *occupant*, which is the transition's own business.
+    fn identity(&self, directory: &Directory, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
+        directory.entry_identity(name)
+    }
 }
 
 /// The operations as the operating system performs them.
@@ -112,6 +131,18 @@ pub(crate) enum Acquired {
     /// Exchanged. This attempt's placeholder stands at the contested name,
     /// with the identity recorded here — `None` where even that could not be
     /// read, which makes the placeholder unprovable and therefore unremovable.
+    ///
+    /// The unreadable case is reached two ways and means the same thing in
+    /// both. The name may hold nothing, which is a racer that removed the
+    /// placeholder between the exchange and the read. Or the read itself may
+    /// have been refused and the exchange that would have undone it refused
+    /// too, in which case the acquisition *completed* and could not be taken
+    /// back: the occupant is staged under the private name and the placeholder
+    /// stands at the contested one. Reporting that as a clean refusal would
+    /// hide filesystem state the caller is now answerable for, so it is
+    /// reported as what it is — an acquisition whose placeholder cannot be
+    /// proved, which [`vacate`] refuses to remove rather than deleting
+    /// something it cannot identify.
     Placeheld(Option<NodeIdentity>),
     /// Moved aside. The contested name is free.
     Vacated,
@@ -131,8 +162,12 @@ pub(crate) const PLACEHOLDER_MODE: u32 = 0o600;
 /// # Errors
 ///
 /// Returns the operating system's refusal, `ENOENT` for a contested name that
-/// holds nothing among them. Nothing is left behind by a refusal: the
-/// placeholder is cleared on every path out that is not a successful acquire.
+/// holds nothing among them, and a refusal of its own on the fallback path for
+/// an occupant a racer replaced in the unprotected window — see [`vacated`].
+/// Nothing is left behind by a refusal: the placeholder is cleared on every
+/// path out that is not a successful acquire. The one case where an acquisition
+/// cannot be undone is reported as the acquisition it is rather than as a
+/// refusal, which [`Acquired::Placeheld`] states.
 pub(crate) fn acquire(
     held: &Directory,
     contested: &OsStr,
@@ -142,18 +177,124 @@ pub(crate) fn acquire(
     held.create_file(private, &[], PLACEHOLDER_MODE)
         .map_err(|refused| io::Error::other(refused.error().to_string()))?;
     match ops.exchange(held, contested, private) {
-        Ok(Exchanged::Performed) => Ok(Acquired::Placeheld(held.entry_identity(contested)?)),
-        Ok(Exchanged::Unsupported) => {
-            held.remove(private, false)?;
-            ops.rename(held, contested, private)?;
-            Ok(Acquired::Vacated)
-        }
+        Ok(Exchanged::Performed) => placeheld(held, contested, private, ops),
+        Ok(Exchanged::Unsupported) => vacated(held, contested, private, ops),
         Err(error) => {
-            #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-            let _ = held.remove(private, false);
+            discard_placeholder(held, private);
             Err(error)
         }
     }
+}
+
+/// Removes a placeholder whose refusal there is nothing left to do about.
+///
+/// Every caller is already on its way out with a refusal of its own, and one
+/// that swapped its own error for the cleanup's would be reporting the
+/// janitor's complaint instead of what actually went wrong.
+fn discard_placeholder(held: &Directory, private: &OsStr) {
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+    let _ = held.remove(private, false);
+}
+
+/// Finishes an exchange that has already happened, by reading what it took.
+///
+/// The exchange is the acquisition: once it returns, the occupant is under the
+/// private name and this attempt's placeholder stands at the contested one,
+/// and that is true whether or not the read that follows succeeds. So the read
+/// cannot be allowed to `?` its way out. Doing that returned the operating
+/// system's refusal to a caller whose documented reading of a refusal is that
+/// nothing happened — while a staged occupant and a live placeholder stood in
+/// the directory, invisible to the rollback the caller never got to record.
+///
+/// What is attempted first is the undo, and it is attempted with the same
+/// operation that did the deed: exchanging the two names back puts the occupant
+/// where it was found and the placeholder back under the private name, and
+/// cannot be refused for occupancy because both names exist. That succeeding
+/// makes the refusal honest again — nothing happened, and the original error is
+/// what the caller hears.
+///
+/// Where the undo cannot be established the acquisition stands, and saying so
+/// is the only truthful answer left. See [`Acquired::Placeheld`].
+fn placeheld(
+    held: &Directory,
+    contested: &OsStr,
+    private: &OsStr,
+    ops: &dyn Mutations,
+) -> io::Result<Acquired> {
+    let error = match ops.identity(held, contested) {
+        Ok(identity) => return Ok(Acquired::Placeheld(identity)),
+        Err(error) => error,
+    };
+    if matches!(
+        ops.exchange(held, contested, private),
+        Ok(Exchanged::Performed)
+    ) {
+        discard_placeholder(held, private);
+        return Err(error);
+    }
+    Ok(Acquired::Placeheld(None))
+}
+
+/// Takes the occupant aside where the filesystem has no atomic exchange.
+///
+/// The move itself is safe — `RENAME_NOREPLACE` destroys nothing — but the
+/// contested name stands unprotected between clearing the placeholder and the
+/// rename, and that gap is a window a concurrent writer can remove and refill.
+/// The rename would then take the *replacement* aside and report a clean
+/// `Vacated`, and the caller would go on to remove or restore it on the
+/// strength of a proof about the node it saw before. Which is the exact
+/// substitution this whole protocol exists to refuse, arriving by the one path
+/// the exchange does not cover.
+///
+/// It cannot be closed — there is no atomic primitive here to close it with —
+/// so it is *detected* instead. The occupant is identified before the window
+/// opens and the node that arrived under the private name is identified after
+/// it, and the two must be the same object. Sameness of the object and not of
+/// the leaf, because this caller moved the node itself and a rename moves a
+/// change time by definition; [`NodeIdentity::same_object`] states that rule.
+///
+/// A mismatch is somebody else's node under this attempt's staging name, so it
+/// goes back: renamed to the contested name it came from, which restores the
+/// directory and leaves the refusal clean. Where the contested name has been
+/// re-occupied again the restore is refused, and then the node is *retained* —
+/// named by its staging path in the refusal, in the protocol's own vocabulary
+/// for a fallback restore a racer took the path back from, rather than deleted
+/// on a guess about whose it was.
+fn vacated(
+    held: &Directory,
+    contested: &OsStr,
+    private: &OsStr,
+    ops: &dyn Mutations,
+) -> io::Result<Acquired> {
+    let observed = match ops.identity(held, contested) {
+        Ok(Some(identity)) => identity,
+        Ok(None) => {
+            discard_placeholder(held, private);
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the contested name held nothing to take aside",
+            ));
+        }
+        Err(error) => {
+            discard_placeholder(held, private);
+            return Err(error);
+        }
+    };
+    held.remove(private, false)?;
+    ops.rename(held, contested, private)?;
+    let staged = ops.identity(held, private)?;
+    if staged.is_some_and(|moved| moved.same_object(&observed)) {
+        return Ok(Acquired::Vacated);
+    }
+    Err(match ops.rename(held, private, contested) {
+        Ok(()) => io::Error::other(
+            "the entry at the contested name was replaced between observing it and taking it              aside, so what moved was not what was observed and it was put back",
+        ),
+        Err(refused) => io::Error::other(format!(
+            "the entry at the contested name was replaced between observing it and taking it              aside, and the replacement could not be put back, so it is retained at {}: {refused}",
+            private.to_string_lossy()
+        )),
+    })
 }
 
 /// Puts an acquired occupant back where it was found.
@@ -222,5 +363,336 @@ pub(crate) fn performed(answer: io::Result<Exchanged>) -> io::Result<()> {
             "the atomic exchange that took this entry is no longer available, so it could not be \
              put back the same way",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use posix::errno::Errno;
+    use std::cell::Cell;
+    use tempfile::TempDir;
+
+    /// A directory with one occupant standing at the contested name, and a
+    /// second node standing aside for the scripts that need a racer's own.
+    ///
+    /// The racer's node exists from the start rather than being written in the
+    /// window it is used in, and that is the point: a node created where one
+    /// was just removed can be handed the freed inode back in the same tick,
+    /// and a test whose two nodes might share an inode would be asking the
+    /// identity comparison a question it cannot answer. Two nodes that existed
+    /// at once are two objects, always.
+    fn occupied(root: &TempDir, contested: &str) -> Directory {
+        std::fs::write(root.path().join(contested), b"the occupant\n").expect("the occupant");
+        std::fs::write(root.path().join(DECOY), b"a racer's own file\n").expect("the racer's own");
+        Directory::open(root.path()).expect("the directory opens")
+    }
+
+    /// The name the racer's node waits under until a script moves it into
+    /// place.
+    const DECOY: &str = "the-racers-own";
+
+    /// What stands at `name`, as bytes, or nothing.
+    fn standing(held: &Directory, name: &str) -> Option<Vec<u8>> {
+        held.read_file(OsStr::new(name))
+            .ok()
+            .map(|(bytes, _)| bytes)
+    }
+
+    /// A script that refuses the identity reads, and optionally the exchange
+    /// that would undo an acquisition those reads could not finish.
+    ///
+    /// The first exchange is the acquisition and always happens: the point of
+    /// the script is a protocol standing *after* a completed exchange with no
+    /// way to read what it took. The second is the undo.
+    struct RefusedIdentity {
+        undo: bool,
+        exchanges: Cell<usize>,
+    }
+
+    impl RefusedIdentity {
+        fn new(undo: bool) -> Self {
+            Self {
+                undo,
+                exchanges: Cell::new(0),
+            }
+        }
+    }
+
+    impl Mutations for RefusedIdentity {
+        fn exchange(&self, directory: &Directory, a: &OsStr, b: &OsStr) -> io::Result<Exchanged> {
+            let index = self.exchanges.get();
+            self.exchanges.set(index + 1);
+            if index == 1 && !self.undo {
+                return Err(io::Error::from_raw_os_error(Errno::EIO as i32));
+            }
+            directory.exchange_within(a, b)
+        }
+
+        fn identity(
+            &self,
+            _directory: &Directory,
+            _name: &OsStr,
+        ) -> io::Result<Option<NodeIdentity>> {
+            Err(io::Error::from_raw_os_error(Errno::EIO as i32))
+        }
+    }
+
+    /// An acquisition whose identity read is refused, and whose undo works, is
+    /// a refusal that left the directory as it found it.
+    #[test]
+    fn an_undone_acquisition_is_a_clean_refusal() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &RefusedIdentity::new(true),
+        )
+        .expect_err("the identity read was refused");
+
+        assert_eq!(refused.raw_os_error(), Some(Errno::EIO as i32));
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "the occupant is back where it was found"
+        );
+        assert!(
+            standing(&held, "private").is_none(),
+            "and the placeholder was cleared"
+        );
+    }
+
+    /// One whose undo is refused too *completed*, and says so, because the
+    /// caller is answerable for the state it left standing.
+    #[test]
+    fn an_acquisition_that_cannot_be_undone_reports_itself() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let acquired = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &RefusedIdentity::new(false),
+        )
+        .expect("the acquisition stands and is reported rather than refused");
+
+        assert_eq!(
+            acquired,
+            Acquired::Placeheld(None),
+            "an unprovable placeholder, which vacate refuses to remove"
+        );
+        assert_eq!(
+            standing(&held, "private").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "the occupant is staged under the private name"
+        );
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b""[..]),
+            "and this attempt's placeholder stands at the contested name"
+        );
+
+        let refused = vacate(&held, OsStr::new("contested"), acquired, &HostMutations)
+            .expect_err("a placeholder that cannot be proved is never removed");
+        assert!(
+            refused.to_string().contains("replaced"),
+            "and the refusal says why: {refused}"
+        );
+    }
+
+    /// The fallback path, scripted: no exchange, and a writer who replaces the
+    /// occupant in the window the fallback cannot close.
+    struct Fallback {
+        replace: bool,
+        refuse_restore: Cell<bool>,
+        renames: Cell<usize>,
+    }
+
+    impl Mutations for Fallback {
+        fn exchange(
+            &self,
+            _directory: &Directory,
+            _a: &OsStr,
+            _b: &OsStr,
+        ) -> io::Result<Exchanged> {
+            Ok(Exchanged::Unsupported)
+        }
+
+        fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            let index = self.renames.get();
+            self.renames.set(index + 1);
+            if index == 0 && self.replace {
+                // The concurrent writer, in the gap between the observation
+                // and the move: the name is emptied and refilled, so what the
+                // rename below takes aside is somebody else's node.
+                directory.remove(from, false)?;
+                directory.rename_within(OsStr::new(DECOY), from)?;
+            }
+            if index == 1 && self.refuse_restore.get() {
+                return Err(io::Error::from_raw_os_error(Errno::EXDEV as i32));
+            }
+            directory.rename_within(from, to)
+        }
+    }
+
+    impl Fallback {
+        fn new(replace: bool, refuse_restore: bool) -> Self {
+            Self {
+                replace,
+                refuse_restore: Cell::new(refuse_restore),
+                renames: Cell::new(0),
+            }
+        }
+    }
+
+    /// Undisturbed, the fallback takes the occupant aside and says so.
+    #[test]
+    fn the_fallback_takes_the_observed_occupant_aside() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let acquired = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &Fallback::new(false, false),
+        )
+        .expect("the fallback acquires");
+
+        assert_eq!(acquired, Acquired::Vacated);
+        assert_eq!(
+            standing(&held, "private").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "the node that was observed is the node that moved"
+        );
+        assert!(
+            standing(&held, "contested").is_none(),
+            "and the name is free"
+        );
+    }
+
+    /// Disturbed, it refuses and puts the stranger's node back.
+    #[test]
+    fn a_replacement_taken_by_the_fallback_is_put_back() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &Fallback::new(true, false),
+        )
+        .expect_err("what moved was not what was observed");
+
+        assert!(
+            refused.to_string().contains("put back"),
+            "the refusal says what became of it: {refused}"
+        );
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b"a racer's own file\n"[..]),
+            "the racer's node is back under the name it was written at"
+        );
+        assert!(
+            standing(&held, "private").is_none(),
+            "and nothing is left under this attempt's staging name"
+        );
+    }
+
+    /// Disturbed, and refused the restore, it retains rather than deletes.
+    #[test]
+    fn a_replacement_that_cannot_be_put_back_is_retained_by_name() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &Fallback::new(true, true),
+        )
+        .expect_err("what moved was not what was observed");
+
+        assert!(
+            refused.to_string().contains("retained at private"),
+            "the refusal names the staging path it is retained at: {refused}"
+        );
+        assert_eq!(
+            standing(&held, "private").as_deref(),
+            Some(&b"a racer's own file\n"[..]),
+            "the racer's node is retained rather than deleted on a guess"
+        );
+    }
+
+    /// A contested name holding nothing is refused before the placeholder is
+    /// cleared, and the placeholder goes with the refusal.
+    #[test]
+    fn a_contested_name_holding_nothing_is_refused_cleanly() {
+        let root = TempDir::new().expect("a temporary root");
+        let held = Directory::open(root.path()).expect("the directory opens");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &Fallback::new(false, false),
+        )
+        .expect_err("there was nothing to take aside");
+
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+        assert!(
+            standing(&held, "private").is_none(),
+            "and the placeholder was cleared"
+        );
+    }
+
+    /// A refused identity read on the fallback path clears the placeholder too.
+    #[test]
+    fn a_refused_observation_on_the_fallback_path_leaves_nothing() {
+        struct Unreadable;
+        impl Mutations for Unreadable {
+            fn exchange(
+                &self,
+                _directory: &Directory,
+                _a: &OsStr,
+                _b: &OsStr,
+            ) -> io::Result<Exchanged> {
+                Ok(Exchanged::Unsupported)
+            }
+            fn identity(
+                &self,
+                _directory: &Directory,
+                _name: &OsStr,
+            ) -> io::Result<Option<NodeIdentity>> {
+                Err(io::Error::from_raw_os_error(Errno::EIO as i32))
+            }
+        }
+
+        let root = TempDir::new().expect("a temporary root");
+        let held = occupied(&root, "contested");
+
+        let refused = acquire(
+            &held,
+            OsStr::new("contested"),
+            OsStr::new("private"),
+            &Unreadable,
+        )
+        .expect_err("the occupant could not be observed");
+
+        assert_eq!(refused.raw_os_error(), Some(Errno::EIO as i32));
+        assert!(
+            standing(&held, "private").is_none(),
+            "and the placeholder was cleared"
+        );
+        assert_eq!(
+            standing(&held, "contested").as_deref(),
+            Some(&b"the occupant\n"[..]),
+            "and the occupant was never moved"
+        );
     }
 }

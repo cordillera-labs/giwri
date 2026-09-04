@@ -78,7 +78,6 @@ use giwri_definition::{
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };
-use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -422,7 +421,7 @@ impl CaptureRecord {
                 .expect("a record identity is already a version 7 UUID");
             Ok(Self {
                 observation,
-                tree: reader.named("tree", |tree| tree.parse().ok())?,
+                tree: reader.digest("tree", DigestDomain::Tree)?,
                 source: reader.object("source", SourceRootEvidence::decode)?,
                 selection: match reader.optional_member("selection") {
                     None => None,
@@ -635,14 +634,35 @@ impl ProjectAnchor {
     /// observed, and reading it by pathname would let the authority and the
     /// content come from two different directories.
     ///
+    /// `name` is one entry directly beneath the root and is checked to be one.
+    /// The held descriptor bounds every component it *resolves*, and a name is
+    /// not a component: `openat` given `../elsewhere/secret` resolves it from
+    /// the parent of the held directory, and given an absolute path ignores the
+    /// descriptor altogether. Both read a file this anchor was never opened
+    /// over, and the regular-file check that follows does not put it back
+    /// inside. Since this is public and the caller's string travels to the
+    /// syscall unchanged, the containment the anchor exists for is only real if
+    /// the name is proved to be a single ordinary component first.
+    ///
     /// # Errors
     ///
-    /// Returns the operating system's refusal, including a refusal to read a
-    /// name that is a symbolic link or is not a regular file.
+    /// Returns an `InvalidInput` refusal for a name that is not exactly one
+    /// ordinary component — a traversal, a separator, `.` or `..`, an absolute
+    /// path, or nothing at all — and the operating system's refusal otherwise,
+    /// including a refusal to read a name that is a symbolic link or is not a
+    /// regular file.
     pub fn read(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.held
-            .read_file(OsStr::new(name))
-            .map(|(bytes, _)| bytes)
+        let mut components = Path::new(name).components();
+        let (Some(std::path::Component::Normal(single)), None) =
+            (components.next(), components.next())
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a name read through a project anchor is one entry directly beneath the held \
+                 root, and this one is not",
+            ));
+        };
+        self.held.read_file(single).map(|(bytes, _)| bytes)
     }
 
     /// The held root itself, for the walk that resolves through it.
@@ -901,6 +921,63 @@ where
 }
 
 #[cfg(test)]
+mod anchoring {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A name that is not one entry beneath the root is refused before it
+    /// reaches a syscall.
+    ///
+    /// The specimen puts a real, readable file outside the anchor and aims
+    /// every rejected spelling at it, so a refusal here is the validation and
+    /// not the absence of something to read.
+    #[test]
+    fn only_one_ordinary_component_is_read_through_an_anchor() {
+        let ground = TempDir::new().expect("a temporary ground");
+        let outside = ground.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("a directory beside the project");
+        std::fs::write(outside.join("secret"), b"not this project's\n").expect("a readable file");
+        let root = ground.path().join("project");
+        std::fs::create_dir_all(root.join("nested")).expect("the project root");
+        std::fs::write(root.join("giwri.toml"), b"[capture]\n").expect("the project's own file");
+        std::fs::write(root.join("nested/deep"), b"beneath\n").expect("a nested file");
+        let anchor = ProjectAnchor::open(&root).expect("the root opens");
+
+        assert_eq!(
+            anchor.read("giwri.toml").expect("the project's own file"),
+            b"[capture]\n"
+        );
+
+        for refused in [
+            "../outside/secret",
+            "nested/deep",
+            "nested/../giwri.toml",
+            ".",
+            "..",
+            "",
+            "/etc/hostname",
+        ] {
+            let error = anchor
+                .read(refused)
+                .expect_err("a name that is not one entry beneath the root");
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::InvalidInput,
+                "{refused} is refused as a name rather than by the filesystem"
+            );
+        }
+
+        assert_eq!(
+            anchor
+                .read(&format!("{}/secret", outside.display()))
+                .expect_err("an absolute path ignores the descriptor entirely")
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use giwri_core::{
@@ -1098,6 +1175,15 @@ mod tests {
             (
                 r#""clock":"synchronized""#.to_owned(),
                 r#""clock":"sundial""#.to_owned(),
+            ),
+            // A well-formed identity in the wrong domain. What a Capture
+            // preserves is a tree, and a file-content identity here parses
+            // perfectly and names something this record cannot mean — so it is
+            // refused at the decoder rather than at whichever consumer later
+            // looks it up as a tree and does not find one.
+            (
+                r#""tree":"tree:"#.to_owned(),
+                r#""tree":"file-content:"#.to_owned(),
             ),
         ] {
             let corrupted = text.replace(&from, &to);

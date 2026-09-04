@@ -105,9 +105,29 @@ impl BlobCache {
     /// documentation), and the directories themselves are created by the first
     /// write that needs them, where a failure can become a refusal a caller
     /// can read.
+    ///
+    /// The sweep is destructive, though, and every other destructive act
+    /// beneath this cache happens under the shared reclamation hold. It used to
+    /// be the exception, and being opportunistic did not excuse it: a
+    /// reclamation moving entries aside under its exclusive hold is exactly
+    /// what a sweep deciding a name is dead residue should not be running
+    /// beside. So the hold is taken here too, and where it cannot be taken the
+    /// sweep simply does not happen — which is what "opportunistic" is supposed
+    /// to mean, and costs nothing beyond leaving residue for the next open.
     pub(crate) fn open(root: EnginePrivateLocation) -> Self {
         let cache = Self { root };
-        cache.sweep();
+        // Asked of a cache that is already there, and only of one. Taking the
+        // hold creates the lock entry, and creating the lock entry creates the
+        // directories around it — which is exactly what this constructor is
+        // documented not to do, and what the first write is for. A cache that
+        // does not exist has no residue to sweep and no writer to be raced by,
+        // so there is nothing on this path that wanted the hold anyway.
+        if cache.root.open().is_ok()
+            && let Ok(held) = cache.held_against_reclamation()
+        {
+            cache.sweep();
+            drop(held);
+        }
         cache
     }
 
@@ -188,6 +208,26 @@ impl BlobCache {
     /// An entry that disagrees with its own name is removed before answering
     /// `false`, so the next acquisition is a clean write rather than a link
     /// beside corruption.
+    ///
+    /// # Why the removal is decided twice
+    ///
+    /// The first read is unheld on purpose: the overwhelmingly common answer is
+    /// "the bytes are there and they are right", and taking a lock to say so
+    /// would put every cache hit behind the reclamation hold for nothing.
+    ///
+    /// The removal is another matter. [`Self::store`] publishes under the
+    /// shared hold, and a caller that read corrupt bytes, waited, and then
+    /// deleted "the corrupt entry" would be deleting whatever is standing there
+    /// *now* — including a valid blob a locked writer published in between,
+    /// which this cache then reports as absent and the realization that needed
+    /// it re-fetches or fails over. The decision would be about bytes nobody
+    /// holds any more.
+    ///
+    /// So the hold is taken and the question is asked again beneath it, and
+    /// only an entry that is still wrong under the hold is removed. Where the
+    /// hold cannot be taken nothing is deleted at all: answering `None` is
+    /// already correct — these bytes are not the blob — and a cache miss costs
+    /// a re-fetch, while a wrong deletion costs somebody else's correct entry.
     pub(crate) fn held(&self, digest: &OciDigest) -> Option<PathBuf> {
         let path = self.blob(digest);
         let Ok(bytes) = fs::read(&path) else {
@@ -196,7 +236,12 @@ impl BlobCache {
         if sha256_of(&bytes) == digest.as_str() {
             return Some(path);
         }
-        drop(fs::remove_file(&path));
+        if let Ok(held) = self.held_against_reclamation() {
+            if fs::read(&path).is_ok_and(|bytes| sha256_of(&bytes) != digest.as_str()) {
+                drop(fs::remove_file(&path));
+            }
+            drop(held);
+        }
         None
     }
 
@@ -559,6 +604,40 @@ mod tests {
 
         assert!(cache.store(&digest, b"layer bytes").is_ok());
         assert_eq!(cache.held(&digest), Some(stored));
+    }
+
+    /// A corrupt entry the reclamation hold cannot cover is answered for but
+    /// never deleted.
+    ///
+    /// The deletion is the act that can go wrong: what it removes is whatever
+    /// stands at the name when it runs, and only the hold makes that the same
+    /// thing the corruption was read from. Without it the honest answer is
+    /// still `None` — these bytes are not the blob — and the entry is left for
+    /// whoever can take the hold.
+    #[test]
+    fn a_corrupt_entry_is_left_standing_when_the_hold_cannot_be_taken() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"layer bytes");
+        let stored = cache
+            .store(&digest, b"layer bytes")
+            .expect("a writable cache");
+        fs::write(&stored, b"layer bytes tampered").expect("the entry is writable");
+        let lock = cache
+            .root
+            .path()
+            .join(crate::runtime_cache_reclamation::RECLAMATION_LOCK);
+        fs::remove_file(&lock).expect("the lock entry an earlier store created");
+        fs::create_dir(&lock).expect("something that is not a lock file stands at the lock name");
+
+        assert_eq!(
+            cache.held(&digest),
+            None,
+            "the entry is still not the blob it promises"
+        );
+        assert!(
+            stored.exists(),
+            "but nothing was deleted on a decision the hold could not cover"
+        );
     }
 
     /// A name already holding the very bytes being stored is the ordinary

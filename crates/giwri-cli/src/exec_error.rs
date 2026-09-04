@@ -208,6 +208,15 @@ pub enum ExecErrorKind {
     /// `reclaim runtime-cache`: the recorded history explaining the cache
     /// could not be read, so nothing may be released.
     ReclaimHistoryUnreadable(String),
+    /// `reclaim runtime-cache`: the exclusive hold that keeps a reclamation
+    /// from overlapping a provider write could not be taken, so nothing was
+    /// assessed and nothing was staged.
+    ///
+    /// Its own code rather than the unreadable-history one, because the two
+    /// send an operator to different places: a history that will not read is a
+    /// question about the project's records, and a hold that will not be taken
+    /// is a question about the lock entry in the cache directory.
+    ReclaimUnsynchronized(String),
 }
 
 impl fmt::Display for ExecErrorKind {
@@ -319,7 +328,8 @@ impl fmt::Display for ExecErrorKind {
             // -explanatory prose, so they render the same way for the same
             // reason: this module adds nothing beyond `ExecError`'s location.
             | Self::IdleThresholdRefused(message)
-            | Self::ReclaimHistoryUnreadable(message) => write!(f, "{message}"),
+            | Self::ReclaimHistoryUnreadable(message)
+            | Self::ReclaimUnsynchronized(message) => write!(f, "{message}"),
             Self::UnpublishableContentKind(message) => {
                 write!(
                     f,

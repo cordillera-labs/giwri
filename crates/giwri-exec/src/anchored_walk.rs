@@ -272,6 +272,24 @@ impl NodeIdentity {
     /// no caller has to remember the rule: a directory is confirmed as an
     /// object, because emptying it is what moves its change time, and
     /// everything else is confirmed as a leaf.
+    /// Whether this identity names the object `held` — a device and inode pair
+    /// read from a descriptor rather than from a name.
+    ///
+    /// The pairing is what makes it worth having. A caller comparing against a
+    /// pair it read from an *open descriptor* is comparing against an inode
+    /// that cannot be recycled underneath it, because a descriptor keeps its
+    /// inode alive through an unlink. So the weaker of the two predicates is
+    /// the complete one there, and the change time this deliberately does not
+    /// read would have been evidence of nothing: the object is held, and being
+    /// held is the whole proof.
+    ///
+    /// The kind is not compared because a descriptor that answered is a
+    /// directory already, and a device and inode name one object on one
+    /// filesystem whatever a second reading calls it.
+    pub(crate) const fn names_object(&self, held: (u64, u64)) -> bool {
+        self.device == held.0 && self.inode == held.1
+    }
+
     pub(crate) fn still_the_same(&self, other: &Self) -> bool {
         if self.state == NodeState::Directory {
             self.same_object(other)
@@ -2113,6 +2131,38 @@ mod tests {
             .read_file(OsStr::new("aimed"))
             .expect_err("a link is never read as the file it names");
         assert_eq!(refused.raw_os_error(), Some(Errno::ELOOP as i32));
+    }
+
+    /// One held directory, listed twice, answers the same both times.
+    ///
+    /// The listing is taken through a duplicate of the held descriptor, and a
+    /// duplicate shares the *open file description* — the directory offset
+    /// included. A listing that walked that offset to the end and left it there
+    /// would make the second call on the same handle answer with nothing, and
+    /// silently: a caller listing a directory twice would see its work
+    /// disappear rather than fail. So the invariant is pinned here rather than
+    /// left to the iterator's own habits.
+    #[test]
+    fn one_held_directory_lists_the_same_entries_every_time() {
+        let root = TempDir::new().expect("a temporary root");
+        for name in ["a", "b", "c"] {
+            fs::write(root.path().join(name), b"").expect("the fixture file");
+        }
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        let mut first = anchor.entry_names().expect("the first listing");
+        let mut second = anchor.entry_names().expect("the second listing");
+        first.sort_unstable();
+        second.sort_unstable();
+        assert_eq!(
+            first,
+            [std::ffi::OsString::from("a"), "b".into(), "c".into()],
+            "the first listing answers with what stands there"
+        );
+        assert_eq!(
+            second, first,
+            "and so does the second, through the same held descriptor"
+        );
     }
 
     #[test]

@@ -2063,11 +2063,50 @@ impl Ancestry {
     /// put content into is refused rather than emptied — preservation-first
     /// applies to a directory this attempt made no less than to one it found.
     /// What could not be removed is returned, named, and reported.
+    ///
+    /// # Why the name is proved before it is unlinked
+    ///
+    /// A removal by name is the one act in this module that a concurrent writer
+    /// can redirect. `unlinkat(…, RemoveDir)` removes whatever empty directory
+    /// stands at the name, and an ancestor this attempt created and is about to
+    /// take away again is exactly the kind of node another process removes and
+    /// remakes — it is empty, it is newly there, and it is on somebody else's
+    /// path too. Unlinking the replacement would destroy state this attempt
+    /// never made, under an outcome whose whole claim is that it left the
+    /// filesystem as it found it. That is the same false restoration the
+    /// displacement path refuses, arriving by the one route the acquire
+    /// protocol does not cover, because a created ancestor was never acquired.
+    ///
+    /// So the name is proved to still mean the object first, and the proof is
+    /// the descriptor the descent is already holding open on that very
+    /// directory. Holding it is what makes the proof complete rather than
+    /// merely likely: an inode a racer unlinked is not freed while a descriptor
+    /// still refers to it, so the device-and-inode pair a replacement could
+    /// otherwise be handed back is unavailable for as long as this comparison
+    /// has any use for it. A directory is confirmed as an *object* and not as a
+    /// leaf — [`NodeIdentity::same_object`] states why — which is the right
+    /// question here for the same reason: what moves a directory's change time
+    /// is entries going in and out of it, which is not evidence of anything.
+    ///
+    /// A name that cannot be proved is left standing and reported. That is a
+    /// residue this attempt made and could not honestly take back, which is
+    /// what the ambiguity the caller renders is for.
     fn unwind(&self, ops: &dyn Mutations) -> Vec<Refusal> {
         let mut refused = Vec::new();
         for &index in self.created.iter().rev() {
             let step = &self.steps[index];
             let parent = held(&self.anchor, &self.open, step.parent);
+            if let Err(error) = self.still_what_was_created(index, parent, &step.name) {
+                refused.push(Refusal::at(
+                    step.recorded.clone(),
+                    format!(
+                        "this attempt created it to reach the destination and the name no longer \
+                         provably means what it created, so it was left standing rather than \
+                         removed: {error}"
+                    ),
+                ));
+                continue;
+            }
             if let Err(error) = ops.remove(parent, &step.name, true) {
                 refused.push(Refusal::at(
                     step.recorded.clone(),
@@ -2079,6 +2118,29 @@ impl Ancestry {
             }
         }
         refused
+    }
+
+    /// Refuses when `name` in `parent` is no longer the directory this attempt
+    /// created at step `index` and has held open ever since.
+    fn still_what_was_created(
+        &self,
+        index: usize,
+        parent: &Directory,
+        name: &OsStr,
+    ) -> io::Result<()> {
+        let made = held(&self.anchor, &self.open, Some(index)).identity()?;
+        let standing = parent.entry_identity(name)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the name holds nothing, so something else already removed it",
+            )
+        })?;
+        if standing.names_object(made) {
+            return Ok(());
+        }
+        Err(io::Error::other(
+            "the name holds a different object, so a concurrent writer replaced it",
+        ))
     }
 }
 
@@ -7883,5 +7945,100 @@ mod tests {
             assert_eq!(published.outcome().keyword(), "created", "{spelled}");
             assert_eq!(fs::read(&destination).expect("the file reads"), b"bytes\n");
         }
+    }
+}
+
+/// The unwind's proof that a created ancestor is still the one it created.
+///
+/// These drive [`Ancestry::unwind`] directly rather than through a whole
+/// publication, because what is being pinned is a race: the state the unwind
+/// has to distinguish is one no ordinary Publish can be persuaded to produce,
+/// since producing it means another process acting between two syscalls of
+/// this one.
+#[cfg(test)]
+mod unwinding {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    /// One created ancestor, held open exactly as the descent holds it.
+    fn ancestry(root: &TempDir, name: &str) -> Ancestry {
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        anchor
+            .create_directory(OsStr::new(name))
+            .expect("the ancestor is created");
+        let made = anchor.descend(OsStr::new(name)).expect("and held open");
+        Ancestry {
+            anchor,
+            steps: vec![Step {
+                recorded: PathBuf::from(name),
+                name: OsString::from(name),
+                parent: None,
+                node: PlannedNode::Directory,
+            }],
+            open: vec![Some(made)],
+            created: vec![0],
+            deepest: Some(0),
+        }
+    }
+
+    /// Undisturbed, the ancestor this attempt made goes away again.
+    #[test]
+    fn a_created_ancestor_is_removed() {
+        let root = TempDir::new().expect("a temporary root");
+        let ancestry = ancestry(&root, "made");
+
+        assert!(
+            ancestry.unwind(&HostMutations).is_empty(),
+            "nothing was refused"
+        );
+        assert!(
+            !root.path().join("made").exists(),
+            "and the directory this attempt created is gone"
+        );
+    }
+
+    /// A replacement standing under the name is left exactly where it is.
+    #[test]
+    fn a_replaced_ancestor_is_left_standing_and_reported() {
+        let root = TempDir::new().expect("a temporary root");
+        let ancestry = ancestry(&root, "made");
+        // A directory that existed alongside the one this attempt created, so
+        // the two are two objects however the allocator would have reused an
+        // inode freed between a removal and a creation.
+        fs::create_dir(root.path().join("theirs")).expect("the racer's own directory");
+        fs::rename(root.path().join("made"), root.path().join("taken")).expect("the racer moves");
+        fs::rename(root.path().join("theirs"), root.path().join("made")).expect("and replaces");
+
+        let refused = ancestry.unwind(&HostMutations);
+
+        assert_eq!(refused.len(), 1, "the one ancestor was refused");
+        assert_eq!(refused[0].path, PathBuf::from("made"));
+        let message = &refused[0].message;
+        assert!(
+            message.contains("a concurrent writer replaced it"),
+            "and the refusal says why: {message}"
+        );
+        assert!(
+            root.path().join("made").is_dir(),
+            "the replacement is still standing rather than deleted as this attempt's own"
+        );
+    }
+
+    /// A name something else already emptied is reported, not re-removed.
+    #[test]
+    fn an_ancestor_already_gone_is_reported() {
+        let root = TempDir::new().expect("a temporary root");
+        let ancestry = ancestry(&root, "made");
+        fs::remove_dir(root.path().join("made")).expect("the racer removes it first");
+
+        let refused = ancestry.unwind(&HostMutations);
+
+        assert_eq!(refused.len(), 1);
+        let message = &refused[0].message;
+        assert!(
+            message.contains("already removed it"),
+            "the refusal says the name holds nothing: {message}"
+        );
     }
 }

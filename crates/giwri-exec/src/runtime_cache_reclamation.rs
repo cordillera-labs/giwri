@@ -131,6 +131,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -542,6 +543,10 @@ pub enum ReclamationError {
     /// Storage could not answer, so what is held is unknown rather than
     /// releasable.
     Unreadable(RecoveryFailure),
+    /// The exclusive hold that serializes this work against provider writes
+    /// could not be established, so nothing was assessed and nothing was
+    /// staged.
+    Unsynchronized(io::Error),
 }
 
 impl fmt::Display for ReclamationError {
@@ -552,6 +557,12 @@ impl fmt::Display for ReclamationError {
                 "the recorded history that explains this cache could not be read, so nothing \
                  may be released: {failure}"
             ),
+            Self::Unsynchronized(error) => write!(
+                f,
+                "the exclusive hold that keeps this reclamation from overlapping a provider \
+                 write could not be taken, so nothing was assessed and nothing was staged: \
+                 {error}"
+            ),
         }
     }
 }
@@ -560,6 +571,7 @@ impl std::error::Error for ReclamationError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Unreadable(failure) => Some(failure),
+            Self::Unsynchronized(error) => Some(error),
         }
     }
 }
@@ -675,6 +687,55 @@ where
     })
 }
 
+/// The exclusive hold a staging reclamation owns from the assessment through
+/// the removal, or nothing at all where there is no cache to hold.
+///
+/// # Why a refused lock is a refusal and not a shrug
+///
+/// Everything between reading what stands in the cache and deleting it is one
+/// stretch no other GIWRI process may write into, and this lock is the only
+/// thing that makes that true. Provider writes take the same lock in shared
+/// mode through [`hold_for_provider_write`], so a writer that holds it and a
+/// reclamation that could not get it are not two processes being careful — they
+/// are the exact race the protocol exists to prevent, with one side unaware.
+///
+/// The earlier shape discarded both failures with `ok()` and carried an
+/// `Option` forward, and nothing downstream consulted it: [`stage`] renamed
+/// every releasable entry and [`StagedReclamation::remove`] deleted them
+/// afterwards whether the hold was `Some` or `None`. So the one condition under
+/// which the work is unsafe was the one condition that changed nothing about
+/// whether it ran. A refusal to open or lock the entry is an actionable fault —
+/// a lock name that is a directory or a symbolic link, a filesystem that
+/// refuses the open, a wait interrupted — and hiding it also hid the fault.
+///
+/// The cache that will not open is the one case that legitimately proceeds
+/// without a hold, and it proceeds to stage nothing. A lock refused on a cache
+/// that *did* open is the case that stops the operation, and the two are kept
+/// apart deliberately: the first is an answer about the cache and the second is
+/// the absence of the only guarantee the work needs.
+fn exclusive_hold(
+    cache_root: &EnginePrivateLocation,
+) -> Result<Option<Flock<File>>, ReclamationError> {
+    // A cache root that will not open is the case that legitimately proceeds
+    // without a hold, and it proceeds to do nothing: `assess_cache` opens the
+    // same location by the same anchored rules a moment later and answers with
+    // an empty assessment when it cannot, so a staging that reaches here with
+    // no hold has nothing to stage and stages nothing. That covers both the
+    // project that has never run a provider and the engine-private path
+    // somebody substituted a link at — the second refuses to be followed, which
+    // is the anchoring doing its job rather than a synchronization failure.
+    let Ok(cache) = cache_root.create() else {
+        return Ok(None);
+    };
+    // The lock is a different matter. The cache opened, so there is something
+    // to assess and something a provider could be writing into it, and the one
+    // thing that would have kept the two apart was refused.
+    cache
+        .lock(OsStr::new(RECLAMATION_LOCK), true)
+        .map(Some)
+        .map_err(ReclamationError::Unsynchronized)
+}
+
 /// Recomputes eligibility from scratch and renames every releasable entry out
 /// of the adapters' way, ready to be deleted once the caller has dropped the
 /// registry handle.
@@ -684,7 +745,9 @@ where
 ///
 /// # Errors
 ///
-/// Returns [`ReclamationError::Unreadable`] when storage could not answer.
+/// Returns [`ReclamationError::Unreadable`] when storage could not answer, and
+/// [`ReclamationError::Unsynchronized`] when the exclusive hold this work is
+/// only safe beneath could not be taken — see [`exclusive_hold`].
 pub fn stage_reclamation<P, R>(
     content: &ContentStore<P>,
     registry: &R,
@@ -696,14 +759,7 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    // Taken before the assessment and carried through the removal: everything
-    // between reading what stands in the cache and deleting it is one stretch
-    // no other GIWRI process may write into. A cache that cannot be opened at
-    // all is a project holding nothing, and holds no lock either.
-    let held = cache_root
-        .create()
-        .and_then(|cache| cache.lock(OsStr::new(RECLAMATION_LOCK), true))
-        .ok();
+    let held = exclusive_hold(cache_root)?;
     let (assessed, abandoned) = assess_cache(content, registry, cache_root, threshold, now)?;
     Ok(stage(assessed, abandoned, threshold, held, &HostMutations))
 }
@@ -3005,6 +3061,48 @@ mod tests {
             "nothing named by an adapter is left where the adapter looks"
         );
         assert_eq!(staged.remove().counted(Disposition::Released), 1);
+    }
+
+    /// A hold that cannot be taken stops the operation, rather than being
+    /// carried forward as an absence nothing consults.
+    ///
+    /// The lock name is made a directory, which is a refusal of the *open*
+    /// rather than of the wait — the wait itself is blocking and an ordinary
+    /// contender would simply queue behind it. What matters is that the cache
+    /// beside it is perfectly readable and holds a releasable entry, so the
+    /// assessment and the staging would both have succeeded and would both
+    /// have run with no exclusion at all.
+    #[test]
+    fn a_refused_hold_stages_nothing() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        let cache = project.cache();
+        std::fs::create_dir_all(cache.path().join(RECLAMATION_LOCK))
+            .expect("something that is not a lock file stands at the lock name");
+
+        let refused = stage_reclamation(&project.content, &project.registry, &cache, week(), now())
+            .expect_err("the hold could not be taken");
+
+        assert!(
+            matches!(refused, ReclamationError::Unsynchronized(_)),
+            "and it is reported as the synchronization failure it is: {refused}"
+        );
+        assert!(
+            refused.to_string().contains("nothing was staged"),
+            "the refusal says what did not happen: {refused}"
+        );
+        assert!(
+            std::error::Error::source(&refused).is_some(),
+            "and it carries the operating system's own refusal beneath it"
+        );
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("the held-roots directory lists")
+                .count(),
+            1,
+            "the entry an unheld reclamation would have renamed away is untouched"
+        );
     }
 
     /// The descriptor chain is checked again after staging: exchanging the

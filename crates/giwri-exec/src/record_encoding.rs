@@ -34,7 +34,9 @@
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
-use giwri_core::{ClockQuality, ObservationTimestamp, RecordId, RecordKind};
+use giwri_core::{
+    ClockQuality, ContentDigest, DigestDomain, ObservationTimestamp, RecordId, RecordKind,
+};
 use giwri_definition::{
     CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader,
 };
@@ -286,6 +288,16 @@ impl<'body> BodyReader<'body> {
         }
     }
 
+    /// The same refusal, for a caller that read a member's shape correctly and
+    /// then found its *value* outside the domain the encoder writes.
+    ///
+    /// One spelling of "this member is not what this build can have written",
+    /// so a validator narrowing a numeric domain says it the same way the
+    /// readers above do rather than inventing a second vocabulary for it.
+    pub(crate) fn wrong_shape(member: &str, expected: &'static str) -> RecordDecodeError {
+        Self::shape(member, expected)
+    }
+
     /// The string this member is.
     pub(crate) fn text(&self, member: &str) -> Result<&'body str, RecordDecodeError> {
         self.required(member)?
@@ -393,6 +405,37 @@ impl<'body> BodyReader<'body> {
         of(value).ok_or_else(|| RecordDecodeError::UnreadableValue {
             member: member.to_owned(),
             value: value.to_owned(),
+        })
+    }
+
+    /// The content identity this member is, in the one domain the record's
+    /// shape admits here.
+    ///
+    /// # Why the domain is part of the read
+    ///
+    /// A [`ContentDigest`] parses from any registered [`DigestDomain`], so a
+    /// member read with [`Self::named`] and `parse` accepts a file-content
+    /// identity where the record means a tree, or a tree where it means a
+    /// runtime definition. The value is well-formed and it is the wrong kind of
+    /// thing, which is precisely the shape a decoder is supposed to catch: the
+    /// record is then re-encoded unchanged and the mistake surfaces much later,
+    /// at whichever consumer looks the identity up in the wrong store or
+    /// interprets it as something it is not.
+    ///
+    /// The domain is carried in the identity itself, so checking it costs one
+    /// comparison and is the only place it can be done once for every member
+    /// that needs it — which is why this lives here rather than being spelled
+    /// out again beside each decoder.
+    pub(crate) fn digest(
+        &self,
+        member: &str,
+        domain: DigestDomain,
+    ) -> Result<ContentDigest, RecordDecodeError> {
+        self.named(member, |digest| {
+            digest
+                .parse::<ContentDigest>()
+                .ok()
+                .filter(|parsed| parsed.domain() == domain)
         })
     }
 }

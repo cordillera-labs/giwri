@@ -225,6 +225,8 @@ use std::io::Read as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The environment variable that states where this host's `nix` is.
@@ -660,6 +662,16 @@ const SAID_FLUSH_GRACE: Duration = Duration::from_secs(5);
 /// coarse costs nothing against it and costs no core to wait out an hour.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// How much of the tool's statement the reader takes in one read.
+///
+/// The reader appends to a shared buffer as it goes rather than answering once
+/// at the end, so the size is the granularity at which the invocation can see
+/// what has arrived — and the interval over which the lock is held. A pipe's
+/// own buffer is 64 KiB on Linux and everything this transport reads is far
+/// smaller than that, so this is one read in practice and a bound on the lock
+/// hold in principle.
+const READ_CHUNK: usize = 8_192;
+
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
 /// ambient environment" section; everything absent from this list is scrubbed
@@ -847,34 +859,74 @@ impl LocatedNix for HostInstallation<'_> {
         // `u64` a bounded reader counts in, on this or any target GIWRI runs
         // on, so the bound is exactly what it says.
         let bound = said_ceiling.saturating_add(1) as u64;
-        let breached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let raising = std::sync::Arc::clone(&breached);
+        let breached = Arc::new(AtomicBool::new(false));
+        let raising = Arc::clone(&breached);
+        // What the tool has said *so far*, shared rather than returned. The
+        // reader appends to it as the bytes arrive, so the invocation can take
+        // what was read at any moment without waiting for the read to finish —
+        // which is the whole of the redesign below.
+        let collected: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+        let collecting = Arc::clone(&collected);
         let reading = std::thread::spawn(move || {
-            let mut said = Vec::new();
             let mut bounded = stream.take(bound);
+            let mut chunk = [0_u8; READ_CHUNK];
+            let mut total = 0_usize;
             // A stream this process cannot finish reading leaves what it read,
             // and the status below is what the answer is judged on either way.
             // Nothing downstream trusts a partial statement: an output list, a
             // closure, and a provenance line are each accepted only in an
             // exact shape `crate::hermetic_store_resolution` checks, so a
             // truncated one is refused there rather than believed here.
-            #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-            let _ = bounded.read_to_end(&mut said);
-            if said.len() > said_ceiling {
-                raising.store(true, std::sync::atomic::Ordering::SeqCst);
+            while let Ok(read) = bounded.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                total += read;
+                collecting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend_from_slice(&chunk[..read]);
+                if total > said_ceiling {
+                    raising.store(true, Ordering::SeqCst);
+                    break;
+                }
             }
-            said
         });
 
         let ended = self.wait(&mut child, &breached, &reading);
-        // The tool and everything it started are gone by now in the overdue
-        // and oversaid cases; in every other the tool ended on its own and the
-        // wait then made sure of the stream too, ending the group if anything
-        // the tool started was still holding the write end past the grace. So
-        // the write end is closed either way and this read has reached its
-        // end, which is the whole reason this join is not the wait it looks
-        // like.
-        let said = reading.join().unwrap_or_default();
+        // Taken rather than joined, and that is the point.
+        //
+        // The join this replaced was documented as "not the wait it looks
+        // like", on the reasoning that the write end is closed by the time it
+        // runs: the group is dead in the overdue and oversaid cases, and in
+        // every other the tool exited and `settle` ended the group if anything
+        // it started was still holding the pipe. The reasoning had one hole,
+        // and it is a hole an arbitrary executable can walk through. A
+        // descendant that calls `setsid` before the tool exits is in a session
+        // and a group the kill never addressed, and it holds the inherited
+        // write end for as long as it likes. `settle` returned at its grace,
+        // and then the join waited out that descendant's entire life with no
+        // ceiling watching at all — a provider resolution with no wall-clock
+        // bound, holding a worker for as long as somebody else's process chose
+        // to live.
+        //
+        // So nothing is joined. What the invocation answers with is what the
+        // reader had appended by the time the wait ended, which in every
+        // ordinary case is everything the tool said, and in the escaped case is
+        // everything it said up to the grace. The thread is abandoned there:
+        // one thread blocked in a read costs one thread until the descendant
+        // that holds the pipe finally dies, which is a bounded cost paid by the
+        // engine rather than an unbounded one paid by the invocation.
+        //
+        // The answer stays truthful because a partial statement was already
+        // never believed. `crate::hermetic_store_resolution` accepts an output
+        // list, a closure, and a provenance line only in an exact shape, so a
+        // statement cut short at the grace is refused there — and the status
+        // below is judged on the child's own exit either way.
+        let said = collected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         // A breach outranks whatever the wait saw. The group was killed for
         // it, so the exit status is this transport's own doing rather than
         // anything the tool decided, and reporting it as a signal or an exit
@@ -906,26 +958,31 @@ impl HostInstallation<'_> {
     /// spent on a process already known to be unusable.
     ///
     /// `reading` is the thread draining the tool's standard output, and it is
-    /// consulted here rather than merely joined afterwards: the tool's exit
-    /// ends neither the group nor the stream, so a child that has ended while
-    /// the read has not is [`Self::settle`]'s case rather than an answer
-    /// already.
+    /// consulted here and never joined anywhere: the tool's exit ends neither
+    /// the group nor the stream, so a child that has ended while the read has
+    /// not is [`Self::settle`]'s case rather than an answer already — and a
+    /// read that never ends is a thread this transport abandons rather than a
+    /// wait it takes on.
     ///
     /// A wait that cannot be answered is read as "not yet", so a ceiling
     /// remains the one thing that always ends this loop.
     fn wait(
         &self,
         child: &mut Child,
-        breached: &std::sync::atomic::AtomicBool,
-        reading: &std::thread::JoinHandle<Vec<u8>>,
+        breached: &AtomicBool,
+        reading: &std::thread::JoinHandle<()>,
     ) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + self.ceiling;
         loop {
-            if let Some(ended) = child.try_wait().ok().flatten() {
+            if exited(child) {
+                // The leader is a zombie and stays one until the `wait` below.
+                // Everything between here and there — the grace, and the group
+                // kill that may end it — therefore addresses a process
+                // identifier the kernel cannot have handed to anybody else.
                 Self::settle(child, reading);
-                return Some(ended);
+                return child.wait().ok();
             }
-            if breached.load(std::sync::atomic::Ordering::SeqCst) || Instant::now() >= deadline {
+            if breached.load(Ordering::SeqCst) || Instant::now() >= deadline {
                 terminate_group(child);
                 // The direct child is reaped so the ceiling leaves no zombie;
                 // the rest of its group is already unreachable from here.
@@ -952,7 +1009,15 @@ impl HostInstallation<'_> {
     /// outranks, and a child that exited cleanly before its descendants were
     /// ended is still an invocation that exited cleanly. What was read is
     /// judged on its shape downstream either way.
-    fn settle(child: &Child, reading: &std::thread::JoinHandle<Vec<u8>>) {
+    ///
+    /// What this does *not* reach is a descendant that left the group before
+    /// the tool ended — one that called `setsid` or `setpgid` and took the
+    /// inherited write end with it. The kill is addressed to a group that
+    /// process is no longer in, and no signal sent from here will reach it. So
+    /// this bounds the *grace* and not the descendant, and the invocation is
+    /// bounded regardless because nothing downstream waits on the read: see the
+    /// take that replaced the reader's join in [`HostInstallation::invoke`].
+    fn settle(child: &Child, reading: &std::thread::JoinHandle<()>) {
         let grace = Instant::now() + SAID_FLUSH_GRACE;
         while !reading.is_finished() {
             if Instant::now() >= grace {
@@ -964,12 +1029,57 @@ impl HostInstallation<'_> {
     }
 }
 
+/// Whether the direct child has ended — asked without reaping it.
+///
+/// # Why this is not `try_wait`
+///
+/// [`Child::try_wait`] answers the same question and *collects* the child while
+/// doing so, and collecting it is what made the answer dangerous. The child was
+/// spawned into a process group of its own, so the group identifier this
+/// transport later signals is the child's own process identifier. A reaped
+/// process identifier is free for the kernel to hand out again, and everything
+/// that happens after the exit — the whole of [`HostInstallation::settle`]'s
+/// grace, and the [`terminate_group`] that may end it — used to run holding
+/// nothing but that recycled number. A host busy enough to wrap around inside
+/// the grace would have had an unrelated process group killed by a `nix`
+/// invocation that had already finished, which is about as far from this
+/// transport's business as a signal can land.
+///
+/// `waitid` with `WNOWAIT` reports the exit and leaves the child a zombie. A
+/// zombie still owns its process identifier — that is what a zombie *is* — so
+/// the group identifier derived from it cannot be reused by anybody while this
+/// transport still has a use for it. The reap happens afterwards, once the
+/// group is settled and there is nothing left to address.
+///
+/// An unanswerable wait is read as "not yet", so a ceiling remains the one
+/// thing that always ends the loop above.
+fn exited(child: &Child) -> bool {
+    // A process identifier always fits a signed integer on Linux, where
+    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
+    // rather than a case that could be taken.
+    let pid = posix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+    // `WEXITED` states which transition is being asked about, `WNOWAIT` leaves
+    // it standing for the reap that follows, and `WNOHANG` is what makes this a
+    // question rather than a wait.
+    let flags = posix::sys::wait::WaitPidFlag::WEXITED
+        | posix::sys::wait::WaitPidFlag::WNOWAIT
+        | posix::sys::wait::WaitPidFlag::WNOHANG;
+    !matches!(
+        posix::sys::wait::waitid(posix::sys::wait::Id::Pid(pid), flags),
+        Ok(posix::sys::wait::WaitStatus::StillAlive) | Err(_)
+    )
+}
+
 /// Kills everything the invocation started.
 ///
 /// Addressed to the negated group identifier rather than to the child, because
 /// `nix` shells out and a fetcher left behind would outlive the ceiling that
 /// ended its parent — and would hold the standard-error-free pipe this
 /// transport is still reading.
+///
+/// Every caller holds the child *unreaped* when it calls this — see [`exited`]
+/// — so the identifier negated below still belongs to this invocation's group
+/// and to nothing else.
 fn terminate_group(child: &Child) {
     // A process identifier always fits a signed integer on Linux, where
     // pid_max is bounded far below `i32::MAX`, so this is a total conversion
@@ -1531,6 +1641,96 @@ mod tests {
             fs::read(&beats).expect("the file outlives the group").len(),
             at_kill,
             "the group ends with the stream rather than merely with the tool"
+        );
+    }
+
+    /// A descendant that leaves the process group entirely still cannot hold
+    /// the invocation open.
+    ///
+    /// This is the case the group kill cannot reach and the reader join could
+    /// not survive. The tool forks two things and exits: one that stays in the
+    /// group, and one that calls `setsid` and is therefore in a session and a
+    /// process group of its own. Both inherited the write end of the pipe this
+    /// side reads, so the stream stays open after the group is ended, and the
+    /// join that used to follow would have waited out the escapee's whole life
+    /// with no ceiling watching.
+    ///
+    /// So the three things worth pinning are pinned separately: the invocation
+    /// comes back inside the grace and with the tool's own status, the group
+    /// minus the escapee really is dead, and the escapee really is beyond
+    /// reach. The escapee is given a life of its own that ends well after the
+    /// grace and well before any patience a suite has, because a specimen about
+    /// a process that cannot be killed must not leave one behind — and this
+    /// test never waits on it, which is the very property under test.
+    #[test]
+    fn a_descendant_that_leaves_the_group_cannot_hold_the_invocation_open() {
+        let root = temporary();
+        let escaped = root.path().join("escaped-beats");
+        let grouped = root.path().join("grouped-beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "echo early
+                 setsid sh -c 'i=0; while [ $i -lt 1500 ]; do printf x >> {escaped};                  sleep 0.02; i=$((i+1)); done' &
+                 ( while : ; do printf y >> {grouped} ; sleep 0.02 ; done ) &
+                 exit 0",
+                escaped = escaped.display(),
+                grouped = grouped.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(600));
+
+        let began = Instant::now();
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        let took = began.elapsed();
+
+        assert!(
+            took < SAID_FLUSH_GRACE * 4,
+            "the invocation is bounded by the grace and not by the escapee's lifetime: {took:?}"
+        );
+        assert_eq!(
+            answered.status(),
+            NixStatus::Succeeded,
+            "the answer is the tool's own exit, not this transport's decision about its children"
+        );
+        assert_eq!(
+            answered.stdout().trim(),
+            "early",
+            "and what the tool said before it ended was read"
+        );
+
+        // The group really did end: the sibling that stayed in it stops.
+        let grouped_at_kill = fs::read(&grouped).expect("the grouped fork ran").len();
+        assert!(
+            grouped_at_kill > 0,
+            "the grouped fork must have been running"
+        );
+        // The escapee really did escape: it is still writing.
+        let escaped_at_kill = fs::read(&escaped).expect("the escaped fork ran").len();
+        assert!(
+            escaped_at_kill > 0,
+            "the escaped fork must have been running"
+        );
+
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            fs::read(&grouped)
+                .expect("the file outlives the group")
+                .len(),
+            grouped_at_kill,
+            "the sibling inside the group was ended with it"
+        );
+        assert!(
+            fs::read(&escaped)
+                .expect("the file outlives the group")
+                .len()
+                > escaped_at_kill,
+            "and the one that left the group was not, which is exactly why the invocation must              not have been waiting on it"
         );
     }
 

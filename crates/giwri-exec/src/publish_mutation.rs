@@ -679,7 +679,43 @@ pub(crate) fn preserve_projection<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     projection: &Projection,
 ) -> Result<ContentDigest, StoreError> {
-    preserve_directory_of(content, projection, Path::new("")).map(|preserved| preserved.digest())
+    preserve_directory_of(content, &children_by_parent(projection), Path::new(""))
+        .map(|preserved| preserved.digest())
+}
+
+/// The projection's direct children, grouped once by the directory they belong
+/// to.
+///
+/// The projection is a map keyed by whole path, so "the direct children of this
+/// directory" is a question it cannot answer without being read end to end.
+/// [`preserve_directory_of`] asks it once per directory and used to answer it
+/// by scanning the whole projection each time, which made preserving a tree
+/// quadratic in the number of nodes for no reason but the shape of the lookup:
+/// a hundred-node tree ten deep read the hundred nodes ten times over.
+///
+/// Grouping is done once instead, and the ordering the preservation depends on
+/// survives it. A [`BTreeMap`] iterates in key order, and a path sorts after
+/// its own parent and beside its siblings, so pushing each entry onto its
+/// parent's list in that order leaves every list in the canonical order
+/// [`TreeRecord::new`] requires — the same order the repeated scan produced,
+/// arrived at once.
+type ChildIndex<'projection> =
+    BTreeMap<&'projection Path, Vec<(&'projection Path, &'projection PlannedNode)>>;
+
+fn children_by_parent(projection: &Projection) -> ChildIndex<'_> {
+    let mut index: ChildIndex<'_> = BTreeMap::new();
+    for (path, node) in projection {
+        // A projection path came from a tree entry name or from a walk that
+        // already validated one, so it always has a parent — the root's own
+        // children have the empty one, which is the prefix the walk starts at.
+        if let Some(parent) = path.parent() {
+            index
+                .entry(parent)
+                .or_default()
+                .push((path.as_path(), node));
+        }
+    }
+    index
 }
 
 /// Preserves the subtree of `projection` rooted at `prefix`, children first.
@@ -689,27 +725,25 @@ pub(crate) fn preserve_projection<P: PhysicalObjectStore>(
 /// Cannot panic. Every name here came from a tree entry a
 /// [`giwri_core::TreeRecord`] already admitted, and every child digest from the
 /// domain its kind requires, so [`TreeEntry::new`] has nothing left to refuse.
-/// The direct children of one prefix are the keys of a [`BTreeMap`], so they
-/// are distinct and already in canonical order, which is the whole of what
-/// [`TreeRecord::new`] asks.
+/// The direct children of one prefix were distinct keys of a [`BTreeMap`] and
+/// were grouped in that map's own order, so they remain distinct and in
+/// canonical order — which is the whole of what [`TreeRecord::new`] asks. See
+/// [`children_by_parent`].
 fn preserve_directory_of<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
-    projection: &Projection,
+    index: &ChildIndex<'_>,
     prefix: &Path,
 ) -> Result<Preserved, StoreError> {
     let mut entries = Vec::new();
     let mut children = Vec::new();
-    for (path, node) in projection {
-        if path.parent() != Some(prefix) {
-            continue;
-        }
+    for (path, node) in index.get(prefix).into_iter().flatten().copied() {
         // A projection path came from a tree entry name or from a walk that
         // already validated one, so it always has a final component.
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let (kind, proof) = match node {
             PlannedNode::Directory => (
                 TreeEntryKind::Directory,
-                preserve_directory_of(content, projection, path)?,
+                preserve_directory_of(content, index, path)?,
             ),
             PlannedNode::File {
                 content: value,

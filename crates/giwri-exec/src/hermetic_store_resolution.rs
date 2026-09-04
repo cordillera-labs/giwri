@@ -152,9 +152,10 @@
 //! contributing a `PATH` into a userspace nothing has projected yet would be a
 //! statement this slice cannot make truthfully.
 
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::anchored_walk::{Directory, EnginePrivateLocation, NodeState};
 use crate::hermetic_resolution::Unrealized;
 use crate::hermetic_store_tooling::{LocatedNix, NixInvocation, NixStatus, NixTool, NixTooling};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 /// No Nix could be located, or the located tool would not run. Distinct from a
@@ -256,6 +257,29 @@ const ISOLATION_REFUSED: [&str; 2] = ["false", "relaxed"];
 /// The realization was refused because the installation's own configuration
 /// states the build boundary off, and the client cannot turn it back on.
 pub(crate) const ISOLATION_DISABLED: &str = "nix_build_isolation_disabled";
+
+/// The realization was refused because a configuration file that *is there*
+/// could not be read, so what it states about the build boundary is unknown.
+pub(crate) const CONFIGURATION_UNREADABLE: &str = "nix_configuration_unreadable";
+
+/// The realization was refused because the configuration reaches for another
+/// file this attestation does not follow, so the effective setting is not in
+/// front of it.
+pub(crate) const CONFIGURATION_UNATTESTABLE: &str = "nix_configuration_unattestable";
+
+/// The directives that pull another file into a configuration: the ordinary
+/// one, and the one whose failure to resolve is tolerated.
+///
+/// Both are refused, and the tolerant spelling no less than the other: what
+/// makes a file unattestable here is that a setting may arrive from somewhere
+/// this parser is not looking, and `!include` reaching a file that does exist
+/// carries a setting exactly as `include` does.
+const INCLUSION_DIRECTIVES: [&str; 2] = ["include", "!include"];
+
+/// The realization was refused because a path the provider named is not the
+/// real directory in the store that its spelling claims — a symbolic link, or
+/// something that is not a directory at all.
+pub(crate) const STORE_PATH_UNREAL: &str = "nix_store_path_unreal";
 
 /// The subdirectory that makes a realized output an executable *environment*
 /// rather than an arbitrary package.
@@ -404,16 +428,77 @@ pub(crate) fn realize(
 /// configuration states the boundary off or relaxed. A configuration that
 /// states nothing is not a refusal: the setting's documented default is `true`
 /// on Linux, and an absent statement is the default standing.
+///
+/// Returns [`CONFIGURATION_UNREADABLE`] naming the file or directory when a
+/// configuration layer exists and cannot be read, and
+/// [`CONFIGURATION_UNATTESTABLE`] naming the directive and the file when one
+/// reaches into another file. Both are the same refusal in different clothes:
+/// the attestation could not see the configuration it is attesting, and an
+/// attestation that says `Ok` when it has seen nothing is worth nothing.
+///
+/// # Why an include is refused rather than followed
+///
+/// Nix's configuration can pull in another file with `include` or `!include`,
+/// and a `sandbox = false` one include away is as effective as one stated
+/// outright. Following the chain is the obvious answer and is deliberately not
+/// the one taken. Doing it correctly means resolving paths relative to the
+/// including file, bounding recursion, detecting cycles, and deciding what an
+/// unreadable or absent included file means — which is a second, larger
+/// reimplementation of somebody else's configuration format on top of the small
+/// one [`last_stated`] already admits to being, and every gap in *it* would be
+/// another silent false attestation of exactly this kind.
+///
+/// So the directive is read as what it honestly is: a statement that the
+/// effective configuration is not in front of this parser. That is
+/// unattestable, and unattestable fails closed. The remedy is one line and is
+/// named in the refusal — state the setting in the attested file itself, where
+/// the last statement wins anyway.
 fn attest_build_isolation(configuration: &Path) -> Result<(), Unrealized> {
     let mut stated: Option<(PathBuf, String)> = None;
-    for file in configuration_files(configuration) {
-        // A file that cannot be read states nothing. It is not evidence of
-        // disablement, and refusing over an unreadable `/etc/nix` on a host
-        // with no Nix at all would refuse every realization for a file that
-        // was never going to matter.
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
+    for file in configuration_files(configuration)? {
+        // A file that is not there states nothing, and that is the ordinary
+        // case: a host with no Nix installed at all has no `/etc/nix`, and
+        // refusing every realization over a file that was never going to
+        // matter would be refusing the absence of a problem.
+        //
+        // A file that *is* there and cannot be read is the opposite. This
+        // attestation exists for the daemon case — where the build obeys a
+        // configuration the client cannot override — and a system file the
+        // daemon reads as root and this process cannot read is precisely where
+        // a `sandbox = false` would sit unseen. Treating that like absence
+        // returned `Ok` for the one arrangement the check was written against,
+        // and the realization was then recorded as isolated on the strength of
+        // having looked at nothing. So it fails closed, and names the file, so
+        // the remedy is visible.
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(Unrealized::new(
+                    CONFIGURATION_UNREADABLE,
+                    format!(
+                        "{} is there and could not be read, so whether it states \
+                         {BUILD_ISOLATION_SETTING} off is unknown and this engine will not \
+                         record a realization as isolated on a configuration it could not \
+                         inspect: {error}",
+                        file.display()
+                    ),
+                ));
+            }
         };
+        if let Some(directive) = reaches_elsewhere(&text) {
+            return Err(Unrealized::new(
+                CONFIGURATION_UNATTESTABLE,
+                format!(
+                    "{} states `{directive}`, and this engine does not follow a configuration \
+                     into another file, so it cannot say what {BUILD_ISOLATION_SETTING} \
+                     effectively is; state {BUILD_ISOLATION_SETTING} = true in {} itself, or \
+                     remove the directive",
+                    file.display(),
+                    file.display()
+                ),
+            ));
+        }
         if let Some(value) = last_stated(&text, BUILD_ISOLATION_SETTING) {
             stated = Some((file, value));
         }
@@ -440,12 +525,35 @@ fn attest_build_isolation(configuration: &Path) -> Result<(), Unrealized> {
 ///
 /// The base file first, then the drop-ins in lexicographic order — see
 /// [`attest_build_isolation`] for whose ordering that is. A drop-in directory
-/// that cannot be listed contributes nothing, which is the same answer as one
-/// that is empty.
-fn configuration_files(configuration: &Path) -> Vec<PathBuf> {
+/// that is not there contributes nothing, which is the same answer as one that
+/// is empty and is the ordinary case on a host that ships no drop-ins.
+///
+/// A drop-in directory that *is* there and will not list is a different answer
+/// and is refused, for [`attest_build_isolation`]'s reason: a directory this
+/// process cannot read is where a disabling drop-in the daemon reads perfectly
+/// well would sit, and answering "empty" for it is answering for files nobody
+/// looked at.
+///
+/// # Errors
+///
+/// Returns [`CONFIGURATION_UNREADABLE`] naming the directory.
+fn configuration_files(configuration: &Path) -> Result<Vec<PathBuf>, Unrealized> {
     let mut files = vec![configuration.join(NIX_CONFIGURATION_FILE)];
-    let Ok(entries) = std::fs::read_dir(configuration.join(NIX_CONFIGURATION_DROP_INS)) else {
-        return files;
+    let directory = configuration.join(NIX_CONFIGURATION_DROP_INS);
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => {
+            return Err(Unrealized::new(
+                CONFIGURATION_UNREADABLE,
+                format!(
+                    "{} is there and could not be listed, so whether a drop-in states \
+                     {BUILD_ISOLATION_SETTING} off is unknown and this engine will not record a \
+                     realization as isolated on a configuration it could not inspect: {error}",
+                    directory.display()
+                ),
+            ));
+        }
     };
     let mut drop_ins: Vec<PathBuf> = entries
         .flatten()
@@ -457,7 +565,23 @@ fn configuration_files(configuration: &Path) -> Vec<PathBuf> {
         .collect();
     drop_ins.sort();
     files.extend(drop_ins);
-    files
+    Ok(files)
+}
+
+/// The first directive in one configuration file's text that pulls in another
+/// file, spelled as it was written.
+///
+/// The same small grammar [`last_stated`] reads: a `#` begins a comment, so a
+/// commented-out directive is not one, and what remains is a directive when its
+/// first word is one of [`INCLUSION_DIRECTIVES`]. The word has to *be* the
+/// first word rather than merely begin the line, so a setting whose name starts
+/// with those letters is not mistaken for one.
+fn reaches_elsewhere(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| {
+        let statement = line.split('#').next().unwrap_or(line).trim();
+        let word = statement.split_whitespace().next()?;
+        INCLUSION_DIRECTIVES.contains(&word).then_some(statement)
+    })
 }
 
 /// The last value `setting` is given in one configuration file's text, when it
@@ -466,9 +590,15 @@ fn configuration_files(configuration: &Path) -> Vec<PathBuf> {
 /// The grammar read here is the small part of the file format this question
 /// needs: a `#` begins a comment, a statement is `name = value`, and a later
 /// statement of one name replaces an earlier one. Nothing else is interpreted —
-/// no `include`, no `extra-` accumulation — because nothing else can turn a
-/// boolean off, and a parser that guessed at more of somebody else's format
-/// would be claiming to understand a file it only needs one line of.
+/// no `extra-` accumulation among it — because nothing else can turn a boolean
+/// off, and a parser that guessed at more of somebody else's format would be
+/// claiming to understand a file it only needs one line of.
+///
+/// The one construct that *can* turn the setting off from outside this grammar
+/// is a directive pulling in another file, and it does not reach here: it is
+/// found by [`reaches_elsewhere`] and refused before this is asked, because a
+/// value this could not have seen is not a value it should be answering `None`
+/// about.
 fn last_stated(text: &str, setting: &str) -> Option<String> {
     let mut stated = None;
     for line in text.lines() {
@@ -577,6 +707,13 @@ fn build(root: &Path, installable: &str) -> NixInvocation {
 /// this engine records as isolated rested either on the forced option, or on a
 /// daemon whose own configuration was read and found not to have turned the
 /// boundary off — and the provenance says so.
+///
+/// "Was read" is meant strictly, and is the whole strength of the claim. A
+/// configuration layer that exists and cannot be read, and one that reaches
+/// into a file this attestation does not follow, are both refusals rather than
+/// silence — see [`attest_build_isolation`] for each. An attestation is only
+/// worth what it looked at, so the cases where it looked at nothing are the
+/// cases it must not pass.
 const BUILD_ISOLATION_SETTING: &str = "sandbox";
 
 /// Nix's own runtime-closure query.
@@ -699,15 +836,69 @@ fn sole_statement(said: &str, about: &str) -> Result<String, Unrealized> {
 /// *inside* a member, anything shallower is not a member, and a traversal
 /// component means the text is not a store path at all however it prints.
 fn is_store_member(store: &Path, path: &Path) -> bool {
-    path.strip_prefix(store).is_ok_and(|relative| {
-        let mut components = relative.components();
-        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+    store_member_name(store, path).is_some()
+}
+
+/// The single component `path` names beneath `store`, when it names one.
+///
+/// The same question [`is_store_member`] asks, answered with the name rather
+/// than with a yes — because every caller that wants the yes then wants to look
+/// the name up through a descriptor held on the store itself, and re-deriving
+/// it from the pathname afterwards would be resolving the same text twice.
+fn store_member_name<'path>(store: &Path, path: &'path Path) -> Option<&'path OsStr> {
+    let relative = path.strip_prefix(store).ok()?;
+    let mut components = relative.components();
+    let Some(Component::Normal(name)) = components.next() else {
+        return None;
+    };
+    components.next().is_none().then_some(name)
+}
+
+/// The store itself, held open, so that every name checked below is checked
+/// against the directory this realization is really talking about.
+///
+/// # Errors
+///
+/// Returns [`STORE_PATH_UNREAL`] when the store cannot be opened at all.
+fn held_store(store: &Path) -> Result<Directory, Unrealized> {
+    Directory::open(store).map_err(|error| {
+        Unrealized::new(
+            STORE_PATH_UNREAL,
+            format!(
+                "{} could not be opened, so no path this realization printed could be checked \
+                 against it: {error}",
+                store.display()
+            ),
+        )
     })
+}
+
+/// Whether `name` is a real directory in `held` — a link is not.
+///
+/// # Why the lexical check is not the whole check
+///
+/// Every acceptance below used to be a comparison of *text*: a path printed by
+/// the provider was a store member if it spelled one. Text is not what a
+/// projection binds and not what a `PATH` lookup reads. A symbolic link
+/// standing at a store name spells a store member exactly and resolves
+/// anywhere, so a provider answer naming one — or an output whose `bin` is one
+/// — put content from outside the store boundary into the environment a Waking
+/// then runs inside, with the boundary's own check having agreed it was inside.
+///
+/// So the name is looked up with no-follow metadata through a descriptor held
+/// on the store, which answers about the entry rather than about whatever it
+/// points at, and about *this* store rather than whatever the pathname would
+/// resolve to now. A link is refused, and so is anything that is not a
+/// directory: a store member and an executable environment's `bin` are both
+/// directories or they are not what the provider said they were.
+fn real_directory(held: &Directory, name: &OsStr) -> bool {
+    held.observe(name)
+        .is_ok_and(|state| state == NodeState::Directory)
 }
 
 /// Refuses a realized output this provider cannot accept.
 fn accept(store: &Path, output: &Path) -> Result<(), Unrealized> {
-    if !is_store_member(store, output) {
+    let Some(name) = store_member_name(store, output) else {
         return Err(Unrealized::new(
             UNUSABLE_OUTPUT,
             format!(
@@ -716,13 +907,34 @@ fn accept(store: &Path, output: &Path) -> Result<(), Unrealized> {
                 store.display()
             ),
         ));
+    };
+    let held = held_store(store)?;
+    if !real_directory(&held, name) {
+        return Err(Unrealized::new(
+            STORE_PATH_UNREAL,
+            format!(
+                "{} spells a member of {} but is not a directory there — a link standing at a \
+                 store name resolves outside the store this engine agreed to run inside",
+                output.display(),
+                store.display()
+            ),
+        ));
     }
-    if !output.join(EXECUTABLE_DIRECTORY).is_dir() {
+    // Descended rather than joined, so `bin` is looked up inside the member
+    // that was just proved rather than beneath a pathname that could mean
+    // something else by now.
+    let member = held.descend(name).map_err(|error| {
+        Unrealized::new(
+            STORE_PATH_UNREAL,
+            format!("{} could not be opened: {error}", output.display()),
+        )
+    })?;
+    if !real_directory(&member, OsStr::new(EXECUTABLE_DIRECTORY)) {
         return Err(Unrealized::new(
             UNUSABLE_OUTPUT,
             format!(
-                "{} has no {EXECUTABLE_DIRECTORY}/, so it is not the executable environment a \
-                 Nix Runtime source names",
+                "{} has no {EXECUTABLE_DIRECTORY}/ directory of its own, so it is not the \
+                 executable environment a Nix Runtime source names",
                 output.display()
             ),
         ));
@@ -751,6 +963,23 @@ fn closure(store: &Path, output: &Path, said: &str) -> Result<Vec<PathBuf>, Unre
             ),
         ));
     }
+    // Every member, and not only the output: N3 projects the closure member by
+    // member, so a link anywhere in it is a projection source pointing out of
+    // the store just as surely as the output would have been.
+    let held = held_store(store)?;
+    if let Some(unreal) = stated.iter().find(|member| {
+        !store_member_name(store, member).is_some_and(|name| real_directory(&held, name))
+    }) {
+        return Err(Unrealized::new(
+            STORE_PATH_UNREAL,
+            format!(
+                "the stated closure names {}, which spells a member of {} but is not a \
+                 directory there",
+                unreal.display(),
+                store.display()
+            ),
+        ));
+    }
     if !stated.iter().any(|member| member == output) {
         return Err(Unrealized::new(
             CLOSURE_UNSTATED,
@@ -768,6 +997,7 @@ fn closure(store: &Path, output: &Path, said: &str) -> Result<Vec<PathBuf>, Unre
 mod tests {
     use super::*;
     use crate::hermetic_store_fixture::ScriptedNix;
+    use std::os::unix::fs::PermissionsExt as _;
 
     /// What a caller keys one realization's engine-held root by. The engine
     /// keys it by the durable operation that authorized the realization; a
@@ -837,24 +1067,225 @@ mod tests {
             PROVENANCE_UNSTATED
         );
 
-        let store = Path::new(NIX_STORE_DIRECTORY);
-        let output = Path::new("/nix/store/aaa-env");
+        // The scripted store rather than `/nix/store`: what the closure check
+        // asks is no longer answerable from the text alone — every member is
+        // looked up through a descriptor held on the store — so the store the
+        // question is asked of has to be one this test made.
+        let scripted = ScriptedNix::start();
+        let store = scripted.store();
+        let output = store.join("aaa-env");
+        let library = store.join("b-lib");
+        for member in [&output, &library] {
+            std::fs::create_dir_all(member).expect("a member standing in the store");
+        }
+        let stated = format!("{}\n{}\n", library.display(), output.display());
         assert_eq!(
-            closure(store, output, "/nix/store/b-lib\n/nix/store/aaa-env\n").expect("a closure"),
-            vec![PathBuf::from("/nix/store/b-lib"), output.to_path_buf()]
+            closure(store, &output, &stated).expect("a closure"),
+            vec![library.clone(), output.clone()]
         );
         assert_eq!(
-            closure(store, output, "/nix/store/b-lib\n/etc/passwd\n")
-                .expect_err("that is not a store path")
-                .code(),
+            closure(
+                store,
+                &output,
+                &format!("{}\n/etc/passwd\n", library.display())
+            )
+            .expect_err("that is not a store path")
+            .code(),
             CLOSURE_UNSTATED
         );
         assert_eq!(
-            closure(store, output, "/nix/store/b-lib\n")
+            closure(store, &output, &format!("{}\n", library.display()))
                 .expect_err("that is not this output's closure")
                 .code(),
             CLOSURE_UNSTATED
         );
+    }
+
+    /// The realization this attestation guards, so a specimen states only the
+    /// configuration it is about.
+    fn attesting(nix: &ScriptedNix) -> Result<(), Unrealized> {
+        realize(
+            nix,
+            nix.store(),
+            &EnginePrivateLocation::named(nix.roots()),
+            nix.configuration(),
+            HELD_AS,
+            "./runtime#anything",
+        )
+        .map(|_| ())
+    }
+
+    /// A configuration layer that exists and cannot be read refuses the
+    /// realization instead of being read as silence.
+    ///
+    /// Both layers are exercised, and both are made unreadable by standing
+    /// something of the wrong kind at the name rather than by permissions: a
+    /// directory where the base file goes, and a file where the drop-in
+    /// directory goes. That reaches the same branch a root-owned unreadable
+    /// file reaches on a real host, without a specimen that passes or fails
+    /// depending on who is running it.
+    #[test]
+    fn a_configuration_layer_that_cannot_be_read_refuses_the_realization() {
+        let nix = ScriptedNix::start();
+        std::fs::create_dir_all(nix.configuration().join(NIX_CONFIGURATION_FILE))
+            .expect("something that is not a readable file stands at the base file's name");
+
+        let refusal = attesting(&nix).expect_err("what it states is unknown");
+        assert_eq!(refusal.code(), CONFIGURATION_UNREADABLE);
+        let detail = refusal.detail();
+        assert!(
+            detail.contains(NIX_CONFIGURATION_FILE),
+            "the refusal names the file: {detail}"
+        );
+        assert_eq!(nix.located(), 0, "and nothing was located or built");
+
+        let nix = ScriptedNix::start();
+        nix.stating(NIX_CONFIGURATION_FILE, "");
+        std::fs::write(
+            nix.configuration().join(NIX_CONFIGURATION_DROP_INS),
+            b"not a directory",
+        )
+        .expect("something that is not a directory stands at the drop-in directory's name");
+
+        let refusal = attesting(&nix).expect_err("what the drop-ins state is unknown");
+        assert_eq!(refusal.code(), CONFIGURATION_UNREADABLE);
+        let detail = refusal.detail();
+        assert!(
+            detail.contains(NIX_CONFIGURATION_DROP_INS),
+            "the refusal names the directory: {detail}"
+        );
+    }
+
+    /// A configuration that reaches into another file is unattestable, and a
+    /// commented-out directive is not a directive.
+    #[test]
+    fn a_configuration_that_reaches_into_another_file_is_unattestable() {
+        for directive in INCLUSION_DIRECTIVES {
+            let nix = ScriptedNix::start();
+            nix.stating(
+                NIX_CONFIGURATION_FILE,
+                &format!(
+                    "{BUILD_ISOLATION_SETTING} = true
+{directive} /etc/nix/elsewhere.conf
+"
+                ),
+            );
+
+            let refusal = attesting(&nix).expect_err("the effective setting is not in front of it");
+            assert_eq!(refusal.code(), CONFIGURATION_UNATTESTABLE);
+            let detail = refusal.detail();
+            assert!(
+                detail.contains(directive) && detail.contains(NIX_CONFIGURATION_FILE),
+                "the refusal names the directive and the file it is in: {detail}"
+            );
+            assert!(
+                detail.contains(BUILD_ISOLATION_SETTING),
+                "and the one line that would settle it: {detail}"
+            );
+            assert_eq!(nix.located(), 0, "and nothing was located or built");
+        }
+
+        // A directive inside a comment states nothing, and a setting whose name
+        // merely begins with those letters is not one either.
+        let nix = ScriptedNix::start();
+        nix.stating(
+            NIX_CONFIGURATION_FILE,
+            &format!(
+                "# include /etc/nix/elsewhere.conf
+included-something = yes
+                 {BUILD_ISOLATION_SETTING} = true
+"
+            ),
+        );
+        nix.realizing("aaa-env", 0);
+        assert!(
+            attesting(&nix).is_ok(),
+            "a commented-out directive is not one"
+        );
+    }
+
+    /// A store that cannot be opened, and a member that cannot be entered, are
+    /// refusals of their own rather than acceptances by default.
+    ///
+    /// Both sit behind the lexical check, which agrees with each of them: the
+    /// text spells a store member perfectly. What the descriptor-anchored
+    /// lookup adds is that a name it cannot ask about is a name it does not
+    /// vouch for.
+    #[test]
+    fn a_store_or_a_member_that_cannot_be_opened_is_refused() {
+        let absent = Path::new("/nonexistent-store");
+        let refusal = accept(absent, &absent.join("aaa-env"))
+            .expect_err("nothing about that path can be checked");
+        assert_eq!(refusal.code(), STORE_PATH_UNREAL);
+        let detail = refusal.detail();
+        assert!(
+            detail.contains("could not be opened"),
+            "the refusal says the store itself is the problem: {detail}"
+        );
+
+        let scripted = ScriptedNix::start();
+        let store = scripted.store();
+        let shut = store.join("ccc-env");
+        std::fs::create_dir_all(&shut).expect("a real member");
+        // A directory the parent can describe and this process cannot enter:
+        // `observe` answers from the parent and says "directory", and the
+        // descend that follows is refused.
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000))
+            .expect("the member is ours to shut");
+
+        let refusal = accept(store, &shut).expect_err("its bin cannot be looked for");
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755))
+            .expect("and ours to open again, so the fixture can be cleaned up");
+        assert_eq!(refusal.code(), STORE_PATH_UNREAL);
+    }
+
+    /// A path that spells a store member and is a link is refused, for the
+    /// output itself and for any member of its stated closure.
+    ///
+    /// The lexical check agrees with both — they spell store members exactly —
+    /// which is the whole point: what a projection binds and what a `PATH`
+    /// lookup reads is the object, and the object is somewhere else.
+    #[test]
+    fn a_store_path_that_is_a_link_is_refused() {
+        let scripted = ScriptedNix::start();
+        let store = scripted.store();
+        let outside = scripted.roots().join("outside");
+        std::fs::create_dir_all(outside.join(EXECUTABLE_DIRECTORY))
+            .expect("a directory outside the store");
+        std::fs::create_dir_all(store).expect("the store");
+
+        let aimed = store.join("aaa-env");
+        std::os::unix::fs::symlink(&outside, &aimed).expect("a link wearing a store name");
+        let refusal = accept(store, &aimed).expect_err("a link is not a store member");
+        assert_eq!(refusal.code(), STORE_PATH_UNREAL);
+        let detail = refusal.detail();
+        assert!(
+            detail.contains("resolves outside the store"),
+            "the refusal says what is wrong with it: {detail}"
+        );
+
+        // A real member whose `bin` is a link out of the store is refused too,
+        // and as the environment failure it is.
+        let real = store.join("bbb-env");
+        std::fs::create_dir_all(&real).expect("a real member");
+        std::os::unix::fs::symlink(
+            outside.join(EXECUTABLE_DIRECTORY),
+            real.join(EXECUTABLE_DIRECTORY),
+        )
+        .expect("a link wearing the executable directory's name");
+        assert_eq!(
+            accept(store, &real)
+                .expect_err("a linked bin is not an executable environment")
+                .code(),
+            UNUSABLE_OUTPUT
+        );
+
+        // And a closure member, which N3 projects one by one. The closure
+        // check asks about the members themselves, so the linked `bin` above is
+        // beside the point here: what is refused is the linked member.
+        let stated = format!("{}\n{}\n", aimed.display(), real.display());
+        let refusal = closure(store, &real, &stated).expect_err("a linked member is not a member");
+        assert_eq!(refusal.code(), STORE_PATH_UNREAL);
     }
 
     /// A realization whose stated runtime closure is only the output itself

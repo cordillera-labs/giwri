@@ -743,19 +743,60 @@ impl AttemptOutcome {
     /// # Errors
     ///
     /// Returns [`RecordDecodeError`] when the member is not an object, states a
-    /// kind this build does not write, carries a detail of the wrong shape, or
-    /// states anything else at all.
+    /// kind this build does not write, carries a detail of the wrong shape or
+    /// outside the numeric domain that kind's encoder can produce, or states
+    /// anything else at all.
+    ///
+    /// The domains are checked and not merely the shapes, because a whole
+    /// number is not one kind of thing here. An `exited` or `signalled` detail
+    /// comes from an `i32`, and a `timed_out` one from a saturating
+    /// non-negative millisecond count, so a stored `i64` outside either range
+    /// describes an outcome this runtime cannot construct. This is the whole
+    /// trust check a `WakingResult` gets before its projections are used, so a
+    /// value it waves through is a value the engine goes on to treat as
+    /// observed.
     pub fn validate(member_name: &str, value: &CanonicalJson) -> Result<(), RecordDecodeError> {
         BodyReader::item(member_name, value, |outcome| {
-            let numeric = outcome.named("kind", |kind| match kind {
-                "exited" | "signalled" | "timed_out" => Some(true),
-                "never_launched" => Some(false),
+            // The kind decides which of the encoder's three numeric domains
+            // the detail has to fall in, so it is carried rather than collapsed
+            // to "is it a number".
+            let kind = outcome.named("kind", |kind| match kind {
+                "exited" | "signalled" | "timed_out" | "never_launched" => Some(kind.to_owned()),
                 _ => None,
             })?;
-            if numeric {
-                outcome.integral("detail")?;
-            } else {
-                outcome.text("detail")?;
+            match kind.as_str() {
+                // `TerminalOutcome`'s exit code and signal number are both
+                // `i32` (`giwri_sandbox::boundary`), and `CanonicalJson::integer`
+                // takes exactly that. A stored `i64` outside the range is a
+                // shape this runtime cannot construct and therefore cannot have
+                // written, so admitting it would be admitting a record from
+                // somewhere else as one of ours.
+                "exited" | "signalled" => {
+                    i32::try_from(outcome.integral("detail")?)
+                        .map(drop)
+                        .map_err(|_| {
+                            BodyReader::wrong_shape(
+                                "detail",
+                                "a whole number an exit status can be",
+                            )
+                        })?;
+                }
+                // The timed-out detail is a duration in milliseconds, encoded
+                // with `CanonicalJson::saturating_integer` from a `u128` count:
+                // never negative, and never past the safe-integer bound the
+                // clamp enforces. `integral` already refuses anything outside
+                // that bound, so what is left to say is the sign.
+                "timed_out" => {
+                    if outcome.integral("detail")? < 0 {
+                        return Err(BodyReader::wrong_shape(
+                            "detail",
+                            "a non-negative whole number of milliseconds",
+                        ));
+                    }
+                }
+                _ => {
+                    outcome.text("detail")?;
+                }
             }
             Ok(())
         })
@@ -921,6 +962,78 @@ mod tests {
 
     fn name(value: &str) -> Name {
         Name::new(value).expect("a canonical slot name")
+    }
+
+    /// One `outcome` member, as a stored history would hold it.
+    fn outcome(kind: &str, detail: CanonicalJson) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string(kind)),
+            member("detail", detail),
+        ])
+    }
+
+    /// The validator admits exactly the numeric domains the encoder writes,
+    /// and no wider.
+    ///
+    /// This is the whole trust check a stored `WakingResult` gets before its
+    /// projections are used, so a number it lets through is a number the engine
+    /// then treats as an observed exit status, signal, or elapsed interval. An
+    /// exit status and a signal are `i32` where they are produced; a timed-out
+    /// detail is a saturating non-negative millisecond count. A stored value
+    /// outside either describes an outcome this runtime cannot construct and
+    /// therefore cannot have written.
+    #[test]
+    fn the_outcome_validator_admits_only_what_its_encoder_can_write() {
+        for kind in ["exited", "signalled"] {
+            AttemptOutcome::validate("outcome", &outcome(kind, CanonicalJson::integer(i32::MAX)))
+                .expect("the widest status this runtime can produce");
+            AttemptOutcome::validate("outcome", &outcome(kind, CanonicalJson::integer(i32::MIN)))
+                .expect("and the narrowest");
+            for beyond in [i128::from(i32::MAX) + 1, i128::from(i32::MIN) - 1] {
+                assert!(
+                    AttemptOutcome::validate(
+                        "outcome",
+                        &outcome(kind, CanonicalJson::saturating_integer(beyond)),
+                    )
+                    .is_err(),
+                    "{beyond} is not a status a {kind} outcome can carry"
+                );
+            }
+        }
+
+        AttemptOutcome::validate(
+            "outcome",
+            &outcome("timed_out", CanonicalJson::saturating_integer(0)),
+        )
+        .expect("an interval of no length is still an interval");
+        assert!(
+            AttemptOutcome::validate("outcome", &outcome("timed_out", CanonicalJson::integer(-1)),)
+                .is_err(),
+            "a ceiling is never a negative number of milliseconds"
+        );
+
+        // The shapes the validator already refused, still refused.
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("exited", CanonicalJson::string("nought")),
+            )
+            .is_err(),
+            "a numeric kind carries a number"
+        );
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("never_launched", CanonicalJson::integer(1)),
+            )
+            .is_err(),
+            "and a never-launched one carries the sandbox's own prose"
+        );
+        assert!(
+            AttemptOutcome::validate("outcome", &outcome("vanished", CanonicalJson::integer(0)))
+                .is_err(),
+            "a kind this build does not write is not a kind"
+        );
     }
 
     fn digest(bytes: &[u8]) -> ContentDigest {

@@ -197,10 +197,21 @@ fn busy_or(error: GiwriError) -> GiwriError {
     }
 }
 
+/// The library's reclamation refusal, as this surface reports it.
+///
+/// The two refusals keep their own codes. One says the project's recorded
+/// history could not be read; the other says the exclusive hold over the cache
+/// could not be taken. Both leave the cache untouched, and an operator acting
+/// on either looks somewhere different, so collapsing them into one code would
+/// cost the only thing the code is for.
 fn unreadable(project_root: &Path, error: &ReclamationError) -> GiwriError {
+    let kind = match error {
+        ReclamationError::Unreadable(_) => ExecErrorKind::ReclaimHistoryUnreadable,
+        ReclamationError::Unsynchronized(_) => ExecErrorKind::ReclaimUnsynchronized,
+    };
     GiwriError::from(ExecError::new(
         project_root.display().to_string(),
-        ExecErrorKind::ReclaimHistoryUnreadable(error.to_string()),
+        kind(error.to_string()),
     ))
 }
 
@@ -447,6 +458,20 @@ mod tests {
         );
         assert_eq!(code(&error), "reclaim_history_unreadable");
         assert!(error.to_string().contains("nothing may be released"));
+    }
+
+    /// A hold that could not be taken is its own refusal, and not the
+    /// unreadable-history one.
+    #[test]
+    fn a_refused_hold_is_its_own_refusal() {
+        let error = unreadable(
+            Path::new("/project"),
+            &ReclamationError::Unsynchronized(std::io::Error::other(
+                "the lock name is a directory",
+            )),
+        );
+        assert_eq!(code(&error), "reclaim_unsynchronized");
+        assert!(error.to_string().contains("nothing was staged"));
     }
 
     /// The human report names what went, what stayed, and why — and carries

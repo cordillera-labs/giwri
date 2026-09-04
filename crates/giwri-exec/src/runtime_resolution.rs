@@ -261,7 +261,7 @@ impl RuntimeResolution {
             Ok(Self {
                 id: record_identity(reader, RecordKind::RuntimeResolution)?,
                 runtime: reader.named("runtime", |runtime| Name::new(runtime).ok())?,
-                definition: reader.named("runtime_definition", |digest| digest.parse().ok())?,
+                definition: reader.digest("runtime_definition", DigestDomain::RuntimeDefinition)?,
                 provider: reader.named("provider", |provider| Name::new(provider).ok())?,
                 continuation: reader.named("continuation", |id| id.parse().ok())?,
                 executor: reader.named("executor", |id| id.parse().ok())?,
