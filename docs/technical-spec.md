@@ -18,6 +18,8 @@ The generic substrate is intentionally mundane: shell commands connected by a de
 
 GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
 
+GIWRI is equally opaque to semantic identity **inside** arbitrary artifacts. It does not define a generic “same meaningful sub-artifact” relation for source spans, symbols, mesh regions, image regions, model components, or binary structure. Domain analyzers such as a future Woundkeeping source-correspondence tool may derive those relations and emit ordinary immutable artifacts; GIWRI preserves, routes, and records provenance for those outputs without turning their ontology into an execution primitive.
+
 GIWRI governs declared inputs, outputs, private filesystem bindings, resources, external-effect authority, reuse, scheduling, gates, attention, and provenance.
 
 Its runtime boundary is:
@@ -655,7 +657,7 @@ The **Bell Tower** is a separate future attention system:
 
 - event log: what happened;
 - Bell Tower: what deserves attention;
-- Vigil/escalation: what human decision or authority is required.
+- request value + Vigil: what human judgment or material input is requested; any later authority comes from that continuation's declared execution contract.
 
 Delivery mechanisms must remain pluggable and non-authoritative.
 
