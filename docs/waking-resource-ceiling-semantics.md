@@ -237,4 +237,4 @@ The first complete `EffectiveResourceCeilings` implementation must prove at mini
 11. no workflow concurrent-execution semantics are introduced by this work, and no per-Waking field acquires concurrency/admission meaning;
 12. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
 
-The implementation sequence is tracked in [`../agent-plans/2026-09-03-waking-resource-envelope-plan.md`](../agent-plans/2026-09-03-waking-resource-envelope-plan.md).
+The implementation sequence is tracked in [`../agent-plans/2026-09-03-waking-resource-ceiling-plan.md`](../agent-plans/2026-09-03-waking-resource-ceiling-plan.md).

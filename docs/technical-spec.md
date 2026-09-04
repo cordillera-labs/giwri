@@ -69,7 +69,7 @@ An executor that cannot enforce required `EffectiveResourceCeilings` refuses bef
 
 GIWRI does not infer API request counts, model tokens, agent turns, provider credits, dollar costs, SaaS quotas, or similar application-specific economics from arbitrary commands. A future typed harness/interface may own such semantics; the generic execution kernel does not.
 
-See [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md) for the normative model and [`execution-sandbox-isolation.md`](execution-sandbox-isolation.md) for backend enforcement mechanics.
+See [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md) for the normative model and [`execution-sandbox-isolation.md`](execution-sandbox-isolation.md) for backend enforcement mechanics.
 
 A later system may use historical evidence to propose a new Ritual revision, retry policy, evaluator placement, recovery path, or other graph change. That proposal becomes a new explicit definition revision and, when executed, a new experiment. The scheduler does not silently mutate the graph because an analytical layer decided a prior choice looked inefficient.
 

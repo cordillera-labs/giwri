@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -72,7 +72,7 @@ A retry is another physical attempt at the same Activation and therefore preserv
 
 Configured ceilings, observed resource use, and a proven resource-limit terminal fact are distinct observations. GIWRI records a typed resource-limit cause only where the enforcement backend can establish it; application output such as stderr is not proof of the cause.
 
-Per-Waking resource ceilings are independent from graph cardinality. Workflow concurrent-execution limits are a distinct future scheduler/admission design, are not members of the Waking execution envelope, and are intentionally left undesigned until the single-Waking ceiling model is complete. The full per-Waking semantics and generic-resource boundary are owned by [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md).
+Per-Waking resource ceilings are independent from graph cardinality. Workflow concurrent-execution limits are a distinct future scheduler/admission design, are not members of the Waking execution envelope, and are intentionally left undesigned until the single-Waking ceiling model is complete. The full per-Waking semantics and generic-resource boundary are owned by [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md).
 
 ---
 
