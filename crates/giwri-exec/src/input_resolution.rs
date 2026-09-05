@@ -1178,12 +1178,8 @@ mod tests {
         assert_eq!(stdin.slot(), &fixture::name("value"));
         assert_eq!(stdin.value(), fixture::file_value(payload));
 
-        let Resolution::Coherent(set) =
-            resolve_inputs(&content, ActivationId::generate(), &[], Some(stdin.clone()))
-                .expect("the store answers")
-        else {
-            panic!("one value with no target contradicts nothing");
-        };
+        let set = fixture::reading(&content, &[], Some(stdin.clone()))
+            .expect("one value with no target contradicts nothing");
 
         let rendered = String::from_utf8(set.to_canonical_bytes()).expect("canonical bytes");
         assert!(rendered.contains(r#""stdin":{"provenance""#), "{rendered}");

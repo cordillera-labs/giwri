@@ -1202,15 +1202,18 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             // bytes held are one past a ceiling rather than the whole of what
             // the payload said, and observing them would offer part of a
             // statement as the statement.
-            let candidate = match plan.stream_slot(stream) {
-                Some((name, slot)) if !capture.breached() => Some(observe_stream(
-                    self.content,
-                    name,
-                    slot.kind,
-                    &resident(&capture)?,
-                )?),
-                Some(_) | None => None,
-            };
+            // A breached capture is no value, so it is no candidate whether or
+            // not a slot claimed the stream: the bytes held are one past a
+            // ceiling rather than the whole of what the payload said, and
+            // observing them would offer part of a statement as the statement.
+            let candidate = plan
+                .stream_slot(stream)
+                .filter(|_| !capture.breached())
+                .map(|(name, slot)| {
+                    let bytes = resident(capture.head())?;
+                    observe_stream(self.content, name, slot.kind, &bytes)
+                })
+                .transpose()?;
             observed.push((stream, ObservedStream::drained(capture, candidate)));
         }
         Ok(observed)
@@ -1229,10 +1232,17 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         observed: &[(StreamName, ObservedStream)],
         retains: bool,
     ) -> Result<StdioFacts, ObservationFailure> {
-        let mut facts = BTreeMap::new();
+        // Both streams start as the undrained fact and are overwritten by
+        // whatever their reader observed. Total over the two rather than
+        // assembled from whatever the loop happened to insert: every command
+        // Waking has exactly two streams, and a reader of the record should
+        // never have to decide what an absent entry meant.
+        let mut facts = BTreeMap::from([
+            (StreamName::Stdout, StreamFact::undrained()),
+            (StreamName::Stderr, StreamFact::undrained()),
+        ]);
         for (stream, observed) in observed {
             let Some(capture) = observed.capture.as_ref() else {
-                facts.insert(*stream, StreamFact::undrained());
                 continue;
             };
             let (retention, limit) = match capture.mode() {
@@ -1260,7 +1270,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 // evidence and nothing else*, under this attempt's ordinary
                 // evidence retention.
                 (CaptureRetention::Semantic, None) if retains && capture.retained() > 0 => (
-                    Some(self.kept(&resident(capture)?)?),
+                    Some(self.kept(&resident(capture.head())?)?),
                     None,
                     capture.retained(),
                 ),
@@ -1271,7 +1281,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                         Some(self.kept(capture.tail())?)
                     };
                     (
-                        Some(self.kept(&resident(capture)?)?),
+                        Some(self.kept(&resident(capture.head())?)?),
                         tail,
                         capture.retained(),
                     )
@@ -1300,12 +1310,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             );
         }
         Ok(StdioFacts::new(
-            facts
-                .remove(&StreamName::Stdout)
-                .unwrap_or_else(StreamFact::undrained),
-            facts
-                .remove(&StreamName::Stderr)
-                .unwrap_or_else(StreamFact::undrained),
+            facts[&StreamName::Stdout].clone(),
+            facts[&StreamName::Stderr].clone(),
         ))
     }
 
@@ -1383,8 +1389,8 @@ impl ObservedStream {
 }
 
 /// The bytes a capture holds, read back from its spill when it has one.
-fn resident(capture: &StreamCapture) -> Result<Vec<u8>, SlotObservationError> {
-    match capture.head() {
+fn resident(head: &CapturedBytes) -> Result<Vec<u8>, SlotObservationError> {
+    match head {
         CapturedBytes::Resident(bytes) => Ok(bytes.clone()),
         CapturedBytes::Spilled(path) => {
             std::fs::read(path).map_err(|source| SlotObservationError::Unreadable {
@@ -1798,6 +1804,7 @@ mod tests {
     };
     use std::collections::{BTreeMap, BTreeSet};
     use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
@@ -1861,6 +1868,11 @@ mod tests {
         timeline: Timeline,
         stop_at: Option<RegistryFailPoint>,
         armed: Mutex<bool>,
+        /// When set, every *physical* insertion is refused once this is
+        /// raised. It is raised at launch, so the Waking that authorized the
+        /// attempt becomes durable and everything the terminal boundary tries
+        /// to preserve afterwards does not.
+        refusing_after: Option<Arc<AtomicBool>>,
     }
 
     impl Watching {
@@ -1869,6 +1881,7 @@ mod tests {
                 timeline: Arc::clone(timeline),
                 stop_at: None,
                 armed: Mutex::new(false),
+                refusing_after: None,
             })
         }
 
@@ -1877,11 +1890,31 @@ mod tests {
                 timeline: Arc::clone(timeline),
                 stop_at: Some(point),
                 armed: Mutex::new(true),
+                refusing_after: None,
+            })
+        }
+
+        /// An observer that refuses every physical insertion once `arm` is
+        /// raised.
+        fn refusing_after(timeline: &Timeline, arm: &Arc<AtomicBool>) -> Arc<Self> {
+            Arc::new(Self {
+                timeline: Arc::clone(timeline),
+                stop_at: None,
+                armed: Mutex::new(false),
+                refusing_after: Some(Arc::clone(arm)),
             })
         }
     }
 
     impl DurabilityObserver for Watching {
+        fn reach(&self, point: giwri_store::FailPoint) -> Continue {
+            note(&self.timeline, format!("content:{point:?}"));
+            match &self.refusing_after {
+                Some(arm) if arm.load(Ordering::SeqCst) => Continue::Abort,
+                Some(_) | None => Continue::Proceed,
+            }
+        }
+
         fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
             note(&self.timeline, format!("registry:{}", point.as_str()));
             let mut armed = self.armed.lock().expect("the arming is not poisoned");
@@ -1919,6 +1952,10 @@ mod tests {
         behaviour: Behaviour,
         kind: SandboxKind,
         inner: Unsandboxed,
+        /// Raised the moment a payload is launched, so a durability observer
+        /// can refuse everything the *terminal boundary* preserves without
+        /// refusing the Waking that authorized it.
+        arm: Option<Arc<AtomicBool>>,
         /// The last specification this sandbox was asked to realize, so a test
         /// can assert what the payload would have been given without having to
         /// run one on a host that cannot sandbox.
@@ -1932,7 +1969,16 @@ mod tests {
                 behaviour: Behaviour::Run,
                 kind: SandboxKind::Unsandboxed,
                 inner: Unsandboxed::new(),
+                arm: None,
                 last: Mutex::new(None),
+            }
+        }
+
+        /// The same sandbox, raising `arm` when it launches.
+        fn arming(timeline: &Timeline, arm: &Arc<AtomicBool>) -> Self {
+            Self {
+                arm: Some(Arc::clone(arm)),
+                ..Self::running(timeline)
             }
         }
 
@@ -1970,6 +2016,9 @@ mod tests {
         fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
             note(&self.timeline, format!("launch:{}", spec.argv().join(" ")));
             *self.last.lock().expect("the capture is not poisoned") = Some(spec.clone());
+            if let Some(arm) = &self.arm {
+                arm.store(true, Ordering::SeqCst);
+            }
             match self.behaviour {
                 Behaviour::Run => self.inner.launch(spec),
                 Behaviour::Refuse => Err(SandboxError::Refused(
@@ -5210,6 +5259,80 @@ mod tests {
                 .expect("the registry answers")
                 .is_empty(),
             "nothing was drained, so there is nothing to say"
+        );
+    }
+
+    /// A capture the engine cannot keep is the engine failing to observe, not
+    /// the payload failing: no terminal fact is invented, and the diagnostic
+    /// write that would have explained it is attempted and its own failure
+    /// swallowed rather than escalated.
+    #[test]
+    fn a_capture_the_store_will_not_keep_leaves_the_attempt_unobserved() {
+        let engine = engine();
+        let armed = Arc::new(AtomicBool::new(false));
+        let timeline: Timeline = Arc::default();
+        // Refusing everything preserved *after* the launch: the Waking that
+        // authorized the attempt is durable, and the terminal boundary's own
+        // writes are not.
+        let store = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            DurabilityObservation::by(Watching::refusing_after(&timeline, &armed)),
+        );
+        let cache = MaterializationCache::with_mechanism(&engine.root, CopyMechanism::Copying);
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::arming(&timeline, &armed);
+        let executor = Executor::new(
+            &store,
+            &registry,
+            &sandbox,
+            &cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .retaining(EvidenceRetention::Always);
+
+        let plan = shell("printf 'why it failed' >&2 ; exit 3", "");
+        let failure = executor
+            .execute(&plan, any_effective_runtime())
+            .expect_err("the engine could not keep what it observed");
+
+        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
+        assert!(failure.may_have_executed());
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .expect("the registry answers")
+                .is_empty(),
+            "no terminal fact is invented for an attempt the engine could not observe"
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::StdioFragment))
+                .expect("the registry answers")
+                .is_empty(),
+            "and the fragment that would have explained it could not be kept either, \
+             which is logged rather than escalated: the ambiguity is unchanged"
+        );
+    }
+
+    /// A spilled capture the engine cannot read back is an engine-side fault
+    /// located at the spill, rather than a value quietly reported as empty.
+    #[test]
+    fn a_spill_that_cannot_be_read_back_is_the_engine_failing_to_observe() {
+        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let absent = scratch.path().join("no-such-spill");
+
+        assert_eq!(
+            resident(&CapturedBytes::Resident(b"held".to_vec())).unwrap(),
+            b"held",
+            "a resident capture is already in hand"
+        );
+
+        let refused = resident(&CapturedBytes::Spilled(absent.clone()))
+            .expect_err("there is no spill to read");
+        assert!(
+            matches!(&refused, SlotObservationError::Unreadable { path, .. } if path == &absent),
+            "{refused}"
         );
     }
 }

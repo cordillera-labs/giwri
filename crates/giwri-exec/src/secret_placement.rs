@@ -360,10 +360,7 @@ impl EphemeralSecretDirectory {
     /// the record carries".
     #[must_use]
     pub fn discard(self) -> CleanupOutcome {
-        self.directory.close().map_or_else(
-            |error| CleanupOutcome::Failed(error.to_string()),
-            |()| CleanupOutcome::Removed,
-        )
+        removed(self.directory)
     }
 }
 
@@ -468,11 +465,21 @@ impl EphemeralCaptureDirectory {
     /// Removes the directory and everything in it, reporting what happened.
     #[must_use]
     pub fn discard(self) -> CleanupOutcome {
-        self.directory.close().map_or_else(
-            |error| CleanupOutcome::Failed(error.to_string()),
-            |()| CleanupOutcome::Removed,
-        )
+        removed(self.directory)
     }
+}
+
+/// Removes one ephemeral directory, reporting what happened.
+///
+/// One implementation for both of them. The two directories differ in what
+/// they hold and in where they may be placed; what "removed" means, and what a
+/// refused removal is recorded as, is the same question, and answering it twice
+/// would let the two answers drift.
+fn removed(directory: TempDir) -> CleanupOutcome {
+    directory.close().map_or_else(
+        |error| CleanupOutcome::Failed(error.to_string()),
+        |()| CleanupOutcome::Removed,
+    )
 }
 
 #[cfg(test)]

@@ -259,28 +259,36 @@ impl Sink for SemanticSink {
         // at the terminal boundary. The already-resident bytes go through the
         // same write as everything after them, so there is one place a refused
         // spill is recorded rather than two that could disagree.
-        if self.spill.is_none() {
-            match File::create(&self.spill_at) {
-                Ok(file) => {
-                    self.spill = Some((self.spill_at.clone(), file));
-                    let flushed = std::mem::take(&mut self.resident);
-                    self.spilling(&flushed);
-                }
-                Err(error) => {
-                    // A spill this side cannot open is recorded and the read
-                    // continues: stopping would turn an engine-side storage
-                    // fault into a payload's truncated statement, and the
-                    // caller refuses the capture on the error instead.
-                    self.refused = Some(error);
-                    return;
-                }
-            }
+        if self.spill.is_none() && !self.opened() {
+            return;
         }
         self.spilling(bytes);
     }
 }
 
 impl SemanticSink {
+    /// Opens the spill and moves what is already resident into it, answering
+    /// whether there is now somewhere to write.
+    ///
+    /// A spill this side cannot open is recorded and the read continues:
+    /// stopping would turn an engine-side storage fault into a payload's
+    /// truncated statement, and the caller refuses the capture on the recorded
+    /// error instead.
+    fn opened(&mut self) -> bool {
+        match File::create(&self.spill_at) {
+            Ok(file) => {
+                self.spill = Some((self.spill_at.clone(), file));
+                let flushed = std::mem::take(&mut self.resident);
+                self.spilling(&flushed);
+                true
+            }
+            Err(error) => {
+                self.refused = Some(error);
+                false
+            }
+        }
+    }
+
     /// Writes into the spill, recording a refusal rather than raising one.
     fn spilling(&mut self, bytes: &[u8]) {
         if let Some((_, file)) = self.spill.as_mut()

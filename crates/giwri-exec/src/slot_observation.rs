@@ -977,11 +977,9 @@ mod tests {
         for malformed in [b"not an array".as_slice(), b"{\"a\":1}".as_slice()] {
             let refused = observe_stream(&store, &name("said"), SlotKind::Collection, malformed)
                 .expect("the engine observed it");
-            assert!(
-                matches!(
-                    refused.unsatisfied(),
-                    Some((_, SlotFailure::AdapterRefused(_)))
-                ),
+            assert_eq!(
+                refused.unsatisfied().map(|(_, failure)| failure.keyword()),
+                Some(SlotFailure::AdapterRefused(String::new()).keyword()),
                 "for {malformed:?}"
             );
         }
@@ -990,10 +988,30 @@ mod tests {
         // would mean rather than pretending it could happen.
         let treeless = observe_stream(&store, &name("said"), SlotKind::Tree, b"anything")
             .expect("the engine observed it");
-        assert!(matches!(
-            treeless.unsatisfied(),
-            Some((_, SlotFailure::AdapterRefused(_)))
-        ));
+        assert_eq!(
+            treeless.unsatisfied().map(|(_, failure)| failure.keyword()),
+            Some(SlotFailure::AdapterRefused(String::new()).keyword())
+        );
+    }
+
+    /// A command Summon slot declares one adapter, and definition validation
+    /// refuses one that declares neither. The arm says so rather than
+    /// inventing a path.
+    #[test]
+    #[should_panic(expected = "a command Summon slot declares one adapter")]
+    fn a_command_slot_with_no_adapter_is_a_state_validation_excludes() {
+        let store = store();
+        let scratch = tempfile::tempdir().unwrap();
+        let view = ExecutionView::new(scratch.path().to_path_buf(), Vec::new(), Vec::new());
+        let mut slots = BTreeMap::new();
+        slots.insert(
+            name("said"),
+            SummonSlot {
+                adapter: None,
+                kind: SlotKind::File,
+            },
+        );
+        drop(observe_slots(&store, &view, &slots));
     }
 
     /// A stream slot is absent from the path-slot observations: its value was

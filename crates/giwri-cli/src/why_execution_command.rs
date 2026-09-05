@@ -4262,6 +4262,14 @@ mod tests {
         let answer = explain_waking(&recorded, &ambiguous.to_string()).unwrap();
         assert!(answer.result.is_none());
         let ambiguity = answer.ambiguity.as_ref().expect("an unreported attempt");
+        assert!(
+            ambiguity
+                .no_fragment
+                .as_deref()
+                .is_some_and(|why| why.contains("died with the engine")),
+            "why there is no fragment is said, not left as an absence: {ambiguity:?}"
+        );
+        assert!(ambiguity.fragment.is_none());
         assert_eq!(ambiguity.ambiguous_retry, "safe");
         assert!(ambiguity.replays);
         assert_eq!(ambiguity.successor_ordinal, Some(1));
@@ -5610,6 +5618,14 @@ mod tests {
         );
 
         let rendered = fragment_of(&fragment);
+        // Through the machine surface as well as the value: `--json` is how an
+        // operator's tooling reads this, and a shape that only serializes is
+        // half a surface.
+        let json = serde_json::to_string(&rendered).expect("it serializes");
+        assert_eq!(
+            serde_json::from_str::<WhyFragment>(&json).expect("and reads back"),
+            rendered
+        );
         assert_eq!(rendered.record, id.to_string());
         assert_eq!(
             rendered.stderr.head.as_deref(),
@@ -5678,5 +5694,83 @@ mod tests {
             claimed.contains("a declared slot would have claimed"),
             "a Waking whose slot claimed a stream lost a value as well as a diagnosis: {claimed}"
         );
+    }
+
+    /// A fragment recorded beside an ambiguous Waking is rendered beside it,
+    /// and changes nothing about the ambiguity: the same replay decision, the
+    /// same absent result.
+    #[test]
+    fn a_fragment_recorded_for_an_ambiguous_attempt_is_rendered_beside_it() {
+        use giwri_exec::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
+
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let ambiguous = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+        );
+
+        // The bytes its readers had, preserved and then named by a fragment of
+        // this Waking — exactly what the executor writes from `finish`'s error
+        // paths. The handles are dropped before the project is reopened,
+        // because the registry handle is exclusive.
+        let (record, said) = {
+            let objects = LocalObjectStore::create(root.path()).unwrap();
+            let content = Arc::new(ContentStore::new(objects));
+            let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+            let said = content
+                .preserve(
+                    giwri_core::DigestDomain::FileContent,
+                    b"what it managed to say",
+                )
+                .expect("the bytes are preserved");
+            let fragment = StdioFragment::new(
+                RecordId::generate(RecordKind::StdioFragment),
+                ambiguous,
+                &StdioFacts::new(
+                    StreamFact::new(CaptureRetention::Discard, false, false, 0, 0, None, None),
+                    StreamFact::new(
+                        CaptureRetention::Diagnostic,
+                        false,
+                        false,
+                        22,
+                        131_072,
+                        Some(said.digest()),
+                        None,
+                    ),
+                ),
+            );
+            giwri_exec::record_stdio_fragment(content.as_ref(), &registry, &fragment)
+                .expect("the fragment becomes authoritative");
+            (fragment.id(), said.digest())
+        };
+
+        let recorded = reopen(root.path());
+        let answer = explain_waking(&recorded, &ambiguous.to_string()).unwrap();
+        let ambiguity = answer.ambiguity.as_ref().expect("an unreported attempt");
+
+        let rendered = ambiguity.fragment.as_ref().expect("the fragment is found");
+        assert_eq!(rendered.record, record.to_string());
+        assert_eq!(
+            rendered.stderr.head.as_deref(),
+            Some(said.to_string().as_str())
+        );
+        assert!(rendered.stderr.statement.contains("failure evidence"));
+        assert!(
+            ambiguity.no_fragment.is_none(),
+            "there is one, so nothing explains its absence"
+        );
+
+        assert!(answer.result.is_none(), "the ambiguity is untouched");
+        assert!(ambiguity.replays, "and so is the replay decision");
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 }

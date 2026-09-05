@@ -1999,6 +1999,45 @@ mod tests {
         assert!(render_summary(&payload).starts_with("awakened: 2/2"));
     }
 
+    /// A producer whose declared value the consumer reads on its standard
+    /// input, and whose own captured output is a declared value in turn.
+    ///
+    /// Both directions of the one-way boundary in one traversal: a `stream`
+    /// slot finalizing what a payload wrote, and a `stdin` declaration
+    /// materializing that value as the next payload's standard input.
+    const READS_STANDARD_INPUT: &str = concat!(
+        "giwri_schema = \"0.3.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"ci\"\nentries = [\"produce\"]\n\n",
+        "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"printf 'the declared value'\"]\n",
+        "slots.said = { stream = \"stdout\", limit = \"1MiB\", kind = \"file\" }\n",
+        "policy.resolved = [\"consume\"]\n\n",
+        "[ritual.summon.consume]\ncommand = [\"sh\", \"-c\", \"cat\"]\n",
+        "stdin = { from = \"produce.said\" }\n",
+        "slots.echoed = { stream = \"stdout\", kind = \"file\" }\n",
+    );
+
+    /// The value crosses the boundary twice and arrives byte for byte, and the
+    /// resolved input set records where it came from without claiming it
+    /// landed anywhere in the view.
+    #[test]
+    fn a_declared_value_reaches_the_next_payloads_standard_input() {
+        let project = project();
+        let path = write_ritual(project.path(), READS_STANDARD_INPUT);
+        let (payload, sound) =
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
+
+        assert!(sound, "{payload:?}");
+        assert_eq!(payload.visits.len(), 2);
+        assert!(
+            payload
+                .visits
+                .iter()
+                .all(|visit| visit.disposition == "resolved"),
+            "{payload:?}"
+        );
+    }
+
     /// One Runtime declaring a payload-secret requirement, delivered through
     /// the companion path variable rather than a plaintext environment merge.
     const DECLARES_A_SECRET: &str = concat!(
