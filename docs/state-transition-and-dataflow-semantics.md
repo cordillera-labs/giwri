@@ -786,7 +786,7 @@ Before the first durable state-transition schema is frozen, executable fixtures 
 29. a crash at every preservation/application boundary cannot make GIWRI-displaced bytes unrecoverable;
 30. Publish failure/ambiguity does not invalidate or mutate the immutable source/merge result;
 31. project-root and reserved-path containment for Capture/Publish is race-resistant against mutable symlink/path aliases, including refusal of `.giwri`, `.git`, and engine-private state;
-32. future merge/force Publish does not create Waking filesystem authority or Waking credential provenance;
+32. merge/force Publish does not create Waking filesystem authority or Waking credential provenance;
 33. physical storage/materialization backend changes do not alter resolved input/dataflow identity or input-coherence decisions.
 
 ---

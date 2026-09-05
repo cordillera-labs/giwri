@@ -316,7 +316,7 @@ The schema must represent, as applicable:
 - immutable source state/value;
 - external destination/scope and executor locality;
 - semantic mode;
-- expected/common base where required by a future merge mode;
+- expected/common base where required by merge mode;
 - captured destination pre-state for modes that can displace existing state;
 - merge result identity where applicable;
 - independent `PublishAttempt` identity;
