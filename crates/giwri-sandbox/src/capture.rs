@@ -372,7 +372,14 @@ pub fn capture<S: Read + AsFd>(
         CaptureMode::Semantic { limit } => {
             let mut sink = SemanticSink::new(limit, spill_at);
             let mut outcome = read_through(&mut stream, &mut sink, give_up);
-            if outcome == ReadOutcome::Breached {
+            // This stream's own fact, decided by this stream's own read. The
+            // flag is shared by every reader of one attempt, because the
+            // group is ended for whichever of them breached — but a neighbour
+            // ended by that is incomplete, not overlong, and reading the
+            // shared flag back here would record one stream's excess against
+            // another.
+            let breached_here = outcome == ReadOutcome::Breached;
+            if breached_here {
                 // Raised at once, because ending the process group is the
                 // supervisor's job and a payload this side has stopped keeping
                 // would otherwise block on a full pipe until the wall-clock
@@ -401,13 +408,13 @@ pub fn capture<S: Read + AsFd>(
                 // A breach is the observation that there was more, so what was
                 // written is stated as more than what is held whatever the
                 // discarded remainder came to.
-                if breached.load(Ordering::SeqCst) {
+                if breached_here {
                     sink.taken.saturating_add(1)
                 } else {
                     sink.taken
                 },
-                outcome == ReadOutcome::Ended && !breached.load(Ordering::SeqCst),
-                breached.load(Ordering::SeqCst),
+                outcome == ReadOutcome::Ended && !breached_here,
+                breached_here,
             ))
         }
         CaptureMode::Diagnostic => {
@@ -897,6 +904,102 @@ mod tests {
             "the writer finished on its own terms: this side kept reading rather than \
              closing the read end and breaking its pipe"
         );
+    }
+
+    /// A breach is one stream's own fact. Every reader of one attempt shares
+    /// the flag that asks the supervisor to end the group, and the group is
+    /// ended for all of them — but the stream that exceeded its ceiling is the
+    /// only one that breached. A stream that finished on its own while the
+    /// group was coming down said everything it had to say, and a stream the
+    /// give-up ended is incomplete without having been overlong: recording
+    /// either as a breach would attribute one stream's excess to another.
+    #[test]
+    fn a_breach_on_one_stream_is_not_recorded_against_the_others() {
+        let scratch = tempfile::tempdir().unwrap();
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+        let reading = |name: &str, limit: u64| {
+            let (reader, writer) = std::io::pipe().expect("a pipe");
+            let spill = scratch.path().join(name);
+            let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
+            let thread = std::thread::spawn(move || {
+                capture(
+                    reader,
+                    CaptureMode::Semantic { limit },
+                    spill,
+                    &raising,
+                    &giving_up,
+                )
+                .expect("nothing to spill")
+            });
+            (thread, writer)
+        };
+        let (overlong, mut overlong_writer) = reading("overlong", 16);
+        let (finished, mut finished_writer) = reading("finished", 1_024);
+        let (cut_short, mut cut_short_writer) = reading("cut-short", 1_024);
+
+        finished_writer
+            .write_all(b"whole")
+            .expect("a writable pipe");
+        cut_short_writer
+            .write_all(b"so far")
+            .expect("a writable pipe");
+        overlong_writer
+            .write_all(&[b'x'; 64])
+            .expect("a writable pipe");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !breached.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "the overlong stream never breached"
+            );
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        // The group is coming down. One neighbour's writer closes on its own
+        // before the give-up reaches its reader; the other's is still open
+        // when it does, which is the supervisor ending the attempt.
+        drop(finished_writer);
+        let finished = finished.join().expect("the reader thread");
+        drop(overlong_writer);
+        give_up.store(true, Ordering::SeqCst);
+        let overlong = overlong.join().expect("the reader thread");
+        let cut_short = cut_short.join().expect("the reader thread");
+        drop(cut_short_writer);
+
+        assert!(
+            overlong.breached(),
+            "the stream that had more than its contract"
+        );
+        assert!(!overlong.complete());
+        assert_eq!(overlong.retained(), 17);
+        assert!(
+            overlong.truncated(),
+            "more was written than is held: there was more"
+        );
+
+        assert!(
+            !finished.breached(),
+            "a neighbour that stayed under its own ceiling"
+        );
+        assert!(
+            finished.complete(),
+            "and reached its own end before the give-up"
+        );
+        assert!(!finished.truncated());
+        assert_eq!(captured(&finished), b"whole");
+        assert_eq!(finished.retained(), 5);
+
+        assert!(
+            !cut_short.breached(),
+            "a neighbour the give-up ended did not breach"
+        );
+        assert!(
+            !cut_short.complete(),
+            "though it is not the whole of what was said"
+        );
+        assert!(!cut_short.truncated(), "and nothing it said was dropped");
+        assert_eq!(captured(&cut_short), b"so far");
+        assert_eq!(cut_short.retained(), 6);
     }
 
     /// The diagnostic window: a bounded head, a bounded tail, and a

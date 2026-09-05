@@ -160,6 +160,8 @@ GIWRI also must not infer a resource-limit cause from application prose. A comma
 
 One consequence is mechanical and is stated so nobody has to rediscover it: the reader **keeps its read end open until the process group has ended**. A reader that closed early would leave the payload writing into an endpoint with no reader, and the payload would take `SIGPIPE` — turning "GIWRI stopped reading" into a recorded `Signalled(13)` that looks like the command's own fault. Holding the descriptor until the group is gone is what makes the breach the only fact that gets recorded.
 
+**[Stated 2026-09-05] A breach is the fact of one stream.** Each stream slot carries its own effective ceiling, so the stream that exceeded its ceiling is the stream that breached, and no other. The group is ended for that breach and every stream of the attempt ends with it, but a neighbour that stayed under its own ceiling is recorded as what it said: complete when it had already reached its own end, incomplete when the engine's give-up cut it off, and in neither case breached or truncated. Recording one stream's excess against another would misattribute a durable fact to a stream that behaved.
+
 ---
 
 ## 7. Per-Waking ceilings are not execution-machine concurrent-admission limits

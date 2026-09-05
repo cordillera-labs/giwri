@@ -4839,6 +4839,35 @@ mod tests {
         );
     }
 
+    /// The breach is the fact of the stream that exceeded its ceiling and of
+    /// no other. The group is ended for it, and every stream of the attempt
+    /// ends with the group — but a stream that stayed under its own ceiling is
+    /// recorded as exactly what it said, not as one more byte than it said.
+    #[test]
+    fn a_breach_on_one_stream_is_not_recorded_against_the_other() {
+        let engine = engine();
+        let plan = shell(
+            "printf fine >&2 ; head -c 200000 /dev/zero | tr '\\\\0' x ; exit 0",
+            "slots.said = { stream = \"stdout\", limit = \"16B\", kind = \"file\" }\n\
+             slots.complained = { stream = \"stderr\", kind = \"file\" }\n",
+        );
+        let attempt = attempted(&engine, &plan);
+
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::StdioCaptureLimitExceeded
+        );
+        let said = attempt.result().stdio().stdout();
+        assert!(!said.complete() && said.truncated());
+        let complained = attempt.result().stdio().stderr();
+        assert!(
+            !complained.truncated(),
+            "the neighbour stayed under its ceiling: nothing of it is missing"
+        );
+        assert_eq!(complained.retained_bytes(), 4, "and it holds all it said");
+    }
+
     /// An empty stream is a value in both kinds, and for `collection` it is the
     /// empty collection rather than a refused adapter.
     #[test]
