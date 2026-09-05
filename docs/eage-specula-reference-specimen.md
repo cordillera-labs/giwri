@@ -228,6 +228,103 @@ It could plausibly replace a toy generative/revision workflow in the initial wor
 
 If integration is tractable, it is also a candidate for the **deep horizontal intervention campaign**, because multiple literature-grounded intervention families can be applied to one real artifact while measuring bug yield, confirmation, cost, and traversal.
 
+## Second research track: Specula as a GIWRI formalization tool
+
+Specula is potentially useful not only *as an EAGE specimen executed by GIWRI*, but also in the opposite direction: **as a tool for formally modeling and checking GIWRI itself**.
+
+Formalization of GIWRI's execution semantics is already a desirable longer-term validation goal. Specula could reduce the cost of moving from prose semantics and conformance fixtures to an executable TLA+ abstraction that is checked against implementation behavior.
+
+The two directions are complementary:
+
+```text
+GIWRI -> Specula
+    express Specula's orchestration as a Ritual
+    apply EAGE interventions to the graph
+    measure verified bug-finding outcomes
+
+Specula -> GIWRI
+    inspect GIWRI implementation and normative semantics
+    generate/refine a formal model and invariants
+    validate the model against implementation traces
+    model-check GIWRI's concurrency/control properties
+    reproduce candidate violations against the implementation
+```
+
+This creates a potentially useful recursive validation loop:
+
+```text
+GIWRI executes Specula as a Ritual
+        |
+EAGE perturbs and characterizes the Specula graph
+        |
+Specula generates/refines a formal model of GIWRI
+        |
+model checking exposes semantic/concurrency counterexamples
+        |
+candidate violations are reproduced against GIWRI
+        |
+GIWRI semantics/implementation are revised
+        |
+retained GIWRI evidence records the resulting lineage
+```
+
+The recursion is not itself the contribution. Its value is that it exercises several intended properties of the system at once: generic orchestration, retained evidence, controlled graph intervention, heterogeneous deterministic/stochastic tooling, formal validation, and longitudinal revision.
+
+### Candidate GIWRI properties for formalization
+
+A Specula-assisted model should target properties that are already normative or intended to become normative, rather than inventing semantics from observed implementation behavior. Candidate areas include:
+
+- Activation identity and uniqueness;
+- Activation versus Waking/physical-attempt semantics;
+- retry versus semantic recurrence/revenance;
+- bounded recurrence and termination;
+- mapped expansion membership and stable occurrence identity;
+- gather completion and partial-failure behavior;
+- scheduler concurrency and resource ceilings;
+- interruption/resume semantics;
+- exact reuse/substitution versus fresh execution;
+- immutable artifact/evidence preservation;
+- visibility of prior evidence versus reuse of prior results;
+- promotion/selection authority;
+- external-effect boundaries;
+- reclamation invariants and separation of logical history from payload residency.
+
+These properties should be prioritized according to implementation maturity and the architecture freeze. Formalizing unstable semantics too early would produce churn rather than confidence.
+
+### Validation stack
+
+The desired relationship is not "Specula generated a model, therefore that model defines GIWRI." A generated formal model is a **candidate interpretation** that must remain subordinate to normative semantics and be checked against implementation observations.
+
+A stronger validation stack is:
+
+```text
+normative prose semantics
+        -> conformance fixtures
+        -> implementation traces
+        -> Specula-generated/refined TLA+ model
+        -> model checking
+        -> counterexample reproduction against GIWRI
+```
+
+This preserves an important EAGE principle: observations and interpretations are different artifacts. The formal model is an interpretation of intended and observed behavior, not permission for an agent to silently redefine the system.
+
+Where the layers disagree, the disagreement should be classified rather than automatically resolved in favor of any one representation. A mismatch may expose:
+
+- an implementation defect;
+- an incomplete or ambiguous normative specification;
+- an inadequate conformance fixture;
+- an invalid formal abstraction;
+- a trace/instrumentation gap;
+- or a genuine architecture question that must be decided explicitly.
+
+### Why this is strategically useful
+
+If successful, this track would give GIWRI a stronger formal-methods story than simply maintaining a hand-written TLA+ model disconnected from day-to-day implementation evidence. The formal model could be developed in contact with implementation traces and counterexamples while remaining reviewable and versioned.
+
+It also provides a concrete test of the broader claim that GIWRI can orchestrate serious engineering workflows without absorbing their domain semantics. Specula remains responsible for formal-methods reasoning and tools; GIWRI remains responsible for generic execution/evidence semantics.
+
+This track is longer-term and should not block the initial architecture freeze or minimal durable implementation. It becomes attractive once the semantics being modeled are stable enough that formalization is validating an architecture rather than chasing it.
+
 ## Open questions before adoption
 
 - Is the complete automated Specula control flow explicit enough in the repository to reconstruct without relying on undocumented agent behavior?
@@ -239,6 +336,9 @@ If integration is tractable, it is also a candidate for the **deep horizontal in
 - Which Specula bugs/tasks can be redistributed or reproduced cleanly?
 - How stochastic are published results under repeated identical configurations?
 - Can we separate graph effects from model-version drift strongly enough for longitudinal comparison?
+- Which GIWRI semantic areas will be stable enough first to justify formalization?
+- How should generated TLA+ models and invariant revisions be versioned and compared against normative prose revisions?
+- Can implementation-trace validation detect when a formally consistent model nevertheless abstracts away a behavior that matters to GIWRI's public contract?
 
 ## Immediate next step
 
@@ -253,3 +353,5 @@ Before committing Specula to the first EAGE experiment suite, perform a **workfl
 7. reject any proposed GIWRI primitive whose only justification is Specula-specific semantics.
 
 The desired result is a representability verdict and a candidate Ritual graph, not a Specula-specific extension to the GIWRI kernel.
+
+The **Specula -> GIWRI formalization track** should follow architecture stabilization rather than precede it. Once the relevant GIWRI semantics are frozen and implemented, select a bounded semantic slice, establish its normative prose and conformance fixtures, and use Specula to generate/refine a candidate formal model against retained implementation traces.
