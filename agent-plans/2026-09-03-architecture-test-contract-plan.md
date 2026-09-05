@@ -1,7 +1,7 @@
 # Plan: architecture-test contract audit and conformance closure
 
 **Date:** 2026-09-03
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** turn the architecture-test contract assessment into a maintained evidence inventory, trace existing tests to normative claims, identify proxy-only and missing evidence, and close the highest-value architecture-conformance gaps without forcing unrelated proof mechanisms into one harness.
 **Consumes:** [`docs/architecture-test-contract-assessment.md`](../docs/architecture-test-contract-assessment.md); [`docs/architecture-freeze-synthesis.md`](../docs/architecture-freeze-synthesis.md); the specialist normative semantic documents named by the assessment; existing conformance tests and mechanism reports.
 **Already landed with the assessment:** the old architecture-check script names are retired in favor of `scripts/rules-check.sh` and `scripts/rules-check.test.sh`, with CI/current documentation updated to reserve "architecture test" for behavioral conformance.
@@ -11,13 +11,13 @@
 
 For every row in `docs/architecture-test-contract-assessment.md`:
 
-- [ ] name the exact normative section(s) that own the expected behavior;
-- [ ] enumerate current executable tests/specimens/reports that claim relevant coverage;
-- [ ] classify each by evidence class;
-- [ ] record whether it exercises the architecture layer directly or is only proxy/supporting evidence;
-- [ ] record environment/backend qualifications;
-- [ ] identify anti-vacuity evidence: negative fixture, defect injection, alternate adapter/provider, failpoint, or other challenge;
-- [ ] leave an explicit gap when no appropriate executable proof exists.
+- [x] name the exact normative section(s) that own the expected behavior;
+- [x] enumerate current executable tests/specimens/reports that claim relevant coverage;
+- [x] classify each by evidence class;
+- [x] record whether it exercises the architecture layer directly or is only proxy/supporting evidence;
+- [x] record environment/backend qualifications;
+- [x] identify anti-vacuity evidence: negative fixture, defect injection, alternate adapter/provider, failpoint, or other challenge;
+- [x] leave an explicit gap when no appropriate executable proof exists.
 
 Do not write new implementation code during A0 merely to make the table greener.
 
@@ -25,21 +25,21 @@ Do not write new implementation code during A0 merely to make the table greener.
 
 ## 2. A1 — Reference Ritual fixture reconciliation
 
-- [ ] map each of the freeze synthesis's 17 fixtures to the current normative semantics that own its expected outcome;
-- [ ] identify which fixtures already exist as equivalent executable tests under different names;
-- [ ] mark genuinely missing composite fixtures;
-- [ ] preserve the original 17-item numbering for provenance rather than silently rewriting the freeze artifact;
-- [ ] add the post-freeze STDIO, bounded-Waking, and boundary Capture/Publish obligations as separate current items;
-- [ ] identify any historical fixture whose premise has been superseded and point to the exact newer normative decision rather than deleting it.
+- [x] map each of the freeze synthesis's 17 fixtures to the current normative semantics that own its expected outcome;
+- [x] identify which fixtures already exist as equivalent executable tests under different names;
+- [x] mark genuinely missing composite fixtures;
+- [x] preserve the original 17-item numbering for provenance rather than silently rewriting the freeze artifact;
+- [x] add the post-freeze STDIO, bounded-Waking, and boundary Capture/Publish obligations as separate current items;
+- [x] identify any historical fixture whose premise has been superseded and point to the exact newer normative decision rather than deleting it.
 
 ## 3. A2 — lightweight architecture-test index
 
 After A0/A1 reveal the real shape:
 
-- [ ] choose the smallest maintainable index format for claim -> normative owner -> evidence -> environment -> status;
-- [ ] keep it documentation-first unless automation clearly reduces drift;
-- [ ] do not create a persisted product schema or one universal test framework;
-- [ ] if machine-readable metadata earns its place, keep it repository tooling only and report from existing test mechanisms rather than reimplementing them.
+- [x] choose the smallest maintainable index format for claim -> normative owner -> evidence -> environment -> status;
+- [x] keep it documentation-first unless automation clearly reduces drift;
+- [x] do not create a persisted product schema or one universal test framework;
+- [x] if machine-readable metadata earns its place, keep it repository tooling only and report from existing test mechanisms rather than reimplementing them.
 
 ## 4. A3 — close semantic/restart gaps first
 
