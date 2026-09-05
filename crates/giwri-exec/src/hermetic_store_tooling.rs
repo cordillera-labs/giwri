@@ -1861,14 +1861,19 @@ mod tests {
 
         give_up.store(true, Ordering::SeqCst);
         let raised = Instant::now();
-        let deadline = raised + SAID_FLUSH_GRACE;
-        while !draining.is_finished() {
-            assert!(
-                Instant::now() < deadline,
-                "the reader must end at the give-up rather than at a stream nobody will close"
-            );
+        // One poll interval is always waited before the reader is asked, so a
+        // reader that ends within the first interval — the usual case — walks
+        // the same path as one that takes several.
+        let ended = std::iter::repeat_with(|| {
             std::thread::sleep(POLL_INTERVAL);
-        }
+            draining.is_finished() || raised.elapsed() > SAID_FLUSH_GRACE
+        })
+        .find(|settled| *settled)
+        .is_some_and(|_| draining.is_finished());
+        assert!(
+            ended,
+            "the reader must end at the give-up rather than at a stream nobody will close"
+        );
         drop(draining.join());
         assert!(
             raised.elapsed() < POLL_INTERVAL * 50,
