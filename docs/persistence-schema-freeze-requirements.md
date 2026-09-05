@@ -327,7 +327,7 @@ The schema must represent, as applicable:
 - verification of managed destination projection where practical;
 - linkage to preserved displaced state for destructive modes.
 
-Safe/create-only Publish does not require destination pre-state Capture merely because Capture exists: it creates absent paths and refuses an established collision before overwriting/deleting existing state. Future merge/force Publish owns its preservation Capture internally; the graph author does not satisfy preservation-first by remembering to place a Capture predecessor.
+Safe/create-only Publish does not require destination pre-state Capture merely because Capture exists: it creates absent paths and refuses an established collision before overwriting/deleting existing state. Merge/force Publish, implemented as standalone CLI operations (`giwri publish --mode`), owns its preservation Capture internally; the graph author does not satisfy preservation-first by remembering to place a Capture predecessor.
 
 Promotion/Advance identity is not a Publish record. A state may be Promoted without Publish or Published without Promotion.
 
