@@ -15,6 +15,10 @@ if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
   exit 2
 fi
 
+# Git is a host requirement with a floor, for the reason require-git-floor.sh
+# gives; scripts/coverage.sh asks the same question before it builds anything.
+bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
+
 rustup toolchain install stable --profile minimal --component rustfmt,clippy,llvm-tools-preview
 rustup override set stable
 
