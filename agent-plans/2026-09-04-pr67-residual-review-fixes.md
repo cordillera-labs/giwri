@@ -106,4 +106,4 @@ no change to the reclamation report vocabulary beyond what a new refusal reason 
 
 - [x] `bash scripts/dylint.sh`
 - [x] `bash scripts/check.sh` to completion, twice consecutively green.
-- [ ] `cargo clean`.
+- [x] `cargo clean`. _(verified 2026-09-04: no worktree holds a target/.)_

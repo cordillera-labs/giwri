@@ -336,11 +336,11 @@ fn dispatch_recorded_why(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let project_root = match resolved_project(cli, out, err) {
-        Ok(root) => root,
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    report_recorded_why(cli.json, &project_root, recorded, id, out, err)
+    report_recorded_why(cli.json, &anchored, recorded, id, out, err)
 }
 
 /// Resolves the project root an `awaken` invocation runs against and runs it.
@@ -366,13 +366,13 @@ fn dispatch_awaken(
         let _ = writeln!(err, "--json and --events cannot both be given");
         return ExitCode::from(EXIT_USAGE);
     }
-    let project_root = match resolved_project(cli, out, err) {
-        Ok(root) => root,
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
     report_awaken(
         cli.json,
-        &project_root,
+        &anchored,
         path,
         entry,
         events,
@@ -542,13 +542,13 @@ fn dispatch_publish(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let project_root = match resolved_project(cli, out, err) {
-        Ok(root) => root,
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
     match crate::publish_command::run_anchored(
         cli.json,
-        &project_root,
+        &anchored,
         content_ref,
         to,
         mode.into(),
@@ -562,8 +562,8 @@ fn dispatch_publish(
     }
 }
 
-/// The initialized project root this invocation operates on, or the exit
-/// code its refusal was already reported as.
+/// The project anchor this invocation operates on, or the exit code its
+/// refusal was already reported as.
 fn resolved_project(
     cli: &Cli,
     out: &mut dyn Write,

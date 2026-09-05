@@ -1268,13 +1268,11 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
     let id = resolve_activation(recorded, RecordedQuestion::Boundary.location(), value)?;
     let state = recorded.frontier.of(id);
 
-    if let Some(observation) = recorded
-        .captures
-        .iter()
-        .find(|record| boundary_cause(record.authority()).is_some_and(|(_, named)| named == id))
-    {
-        let (continuation, _) =
-            boundary_cause(observation.authority()).expect("the record was found by its cause");
+    if let Some((continuation, observation)) = recorded.captures.iter().find_map(|record| {
+        boundary_cause(record.authority())
+            .filter(|(_, named)| *named == id)
+            .map(|(continuation, _)| (continuation, record))
+    }) {
         return Ok(WhyBoundary {
             activation: id.to_string(),
             kind: "capture".to_owned(),
@@ -1295,13 +1293,11 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
         });
     }
 
-    if let Some(attempt) = recorded
-        .attempts
-        .iter()
-        .find(|attempt| boundary_cause(attempt.authority()).is_some_and(|(_, named)| named == id))
-    {
-        let (continuation, _) =
-            boundary_cause(attempt.authority()).expect("the record was found by its cause");
+    if let Some((continuation, attempt)) = recorded.attempts.iter().find_map(|attempt| {
+        boundary_cause(attempt.authority())
+            .filter(|(_, named)| *named == id)
+            .map(|(continuation, _)| (continuation, attempt))
+    }) {
         let ambiguous = giwri_exec::safe_publish_disposition(attempt.outcome())
             == giwri_definition::Disposition::PublishAmbiguous;
         return Ok(WhyBoundary {
@@ -1374,11 +1370,19 @@ fn terminal_only_boundary_failure(
         terminal.activation() == activation && boundary_failure_disposition(terminal.disposition())
     })?;
     let disposition = terminal.disposition().key();
-    if let Some(detail) = recorded.boundary_failures.iter().find(|failure| {
-        boundary_cause(failure.authority()).is_some_and(|(_, named)| named == activation)
+    if let Some((continuation, detail)) = recorded.boundary_failures.iter().find_map(|failure| {
+        boundary_cause(failure.authority())
+            .filter(|(_, named)| *named == activation)
+            .map(|(continuation, _)| (continuation, failure))
     }) {
-        return Some(recorded_boundary_failure(detail, terminal, state));
+        return Some(recorded_boundary_failure(
+            continuation,
+            detail,
+            terminal,
+            state,
+        ));
     }
+    let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
     Some(WhyBoundary {
         activation: activation.to_string(),
         kind: "boundary".to_owned(),
@@ -1388,8 +1392,8 @@ fn terminal_only_boundary_failure(
         location: "not recorded".to_owned(),
         value: "not recorded".to_owned(),
         transition: PublishTransition::default(),
-        ambiguous: terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous,
-        guidance: None,
+        ambiguous,
+        guidance: ambiguous.then(|| AMBIGUITY_GUIDANCE.to_owned()),
         authority: WhyAuthority {
             continuation: "not recorded".to_owned(),
             principal: "not recorded".to_owned(),
@@ -1410,12 +1414,11 @@ fn terminal_only_boundary_failure(
 /// crossing is named singularly — `capture` or `publish` — so the answer reads
 /// like every other boundary answer rather than like a category.
 fn recorded_boundary_failure(
+    continuation: String,
     detail: &BoundaryFailure,
     terminal: &TerminalDisposition,
     state: &str,
 ) -> WhyBoundary {
-    let (continuation, _) =
-        boundary_cause(detail.authority()).expect("the record was found by its cause");
     let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
     WhyBoundary {
         activation: detail.activation().to_string(),
@@ -1483,6 +1486,10 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
         (
             "displaced and still standing aside",
             &answer.transition.displaced,
+        ),
+        (
+            "could not be established beyond the first disagreement",
+            &answer.transition.unresolved,
         ),
     ] {
         if paths.is_empty() {
@@ -5166,6 +5173,8 @@ mod tests {
             "/p/out/both: both moved",
             "displaced and still standing aside 1 path(s):",
             "/p/out/held",
+            "could not be established beyond the first disagreement 1 path(s):",
+            "/p/out/other: a file is there",
             "the prior destination state is preserved as tree:blake3:aa",
             "the three-way resolution produced tree:blake3:bb",
         ] {
@@ -5292,6 +5301,12 @@ mod tests {
                 .statement
                 .contains("durable failure detail is not recorded")
         );
+        assert!(answer.ambiguous);
+        let guidance = answer
+            .guidance
+            .as_ref()
+            .expect("an ambiguous terminal-only answer still guides the operator");
+        assert_eq!(guidance, AMBIGUITY_GUIDANCE);
     }
 
     #[test]

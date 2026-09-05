@@ -353,13 +353,16 @@ pub(crate) fn run_anchored(
     let observation = DurabilityObservation::unobserved();
     let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
 
-    let resolve = |reference: &str| -> Result<_, GiwriError> {
+    let resolve = |operand: &'static str, reference: &str| -> Result<_, GiwriError> {
         let parsed: ContentRef = reference
             .parse()
             .map_err(|error: giwri_core::DigestError| {
                 GiwriError::from(ExecError::new(
-                    "<content-ref>",
-                    ExecErrorKind::MalformedContentRef(error.to_string()),
+                    operand,
+                    ExecErrorKind::MalformedContentRef {
+                        operand,
+                        message: error.to_string(),
+                    },
                 ))
             })?;
         resolve_content_ref(content.as_ref(), index.as_ref(), parsed).map_err(|error| {
@@ -370,7 +373,7 @@ pub(crate) fn run_anchored(
         })
     };
 
-    let descriptor = resolve(content_ref)?;
+    let descriptor = resolve("<content-ref>", content_ref)?;
 
     // Dispatch is decided before the authoritative registry opens: the two
     // publishable shapes are the only values that survive the decision, and a
@@ -405,12 +408,12 @@ pub(crate) fn run_anchored(
 
     let based = match &requested {
         Requested::Safe => None,
-        Requested::Merge(base) => Some(resolve(base)?.digest()),
+        Requested::Merge(base) => Some(resolve("--base", base)?.digest()),
         Requested::Force(base) => base
             .as_deref()
-            .map(resolve)
+            .map(|base| resolve("--base", base))
             .transpose()?
-            .map(|it| it.digest()),
+            .map(|descriptor| descriptor.digest()),
     };
 
     let registry = DurableRecordRegistry::observed_by_with_content_index(
@@ -475,6 +478,14 @@ mod tests {
         )
         .unwrap();
         outcome.tree()
+    }
+
+    /// Unwraps the `MachineEnvelope` a `--json` invocation rendered down to
+    /// its own `PublishPayload`, the way every `--json` assertion below wants
+    /// it.
+    fn payload_of(rendered: &str) -> PublishPayload {
+        let envelope: serde_json::Value = serde_json::from_str(rendered).unwrap();
+        serde_json::from_value(envelope["payload"].clone()).unwrap()
     }
 
     fn preserved_file(project_root: &Path, bytes: &[u8]) -> ContentDigest {
@@ -635,6 +646,11 @@ mod tests {
         )
         .expect_err("the base names nothing");
         assert_eq!(crate::error_code::code(&error), "malformed_content_ref");
+        assert!(
+            error.to_string().contains("--base"),
+            "the message should name the operand that failed to parse, not the \
+             positional content-ref: {error}"
+        );
     }
 
     /// Force reports what it created, replaced and removed, names the preserved
@@ -698,11 +714,7 @@ mod tests {
         )
         .unwrap();
         assert!(sound, "{rendered}");
-        let payload: PublishPayload = serde_json::from_str(&rendered)
-            .map(|envelope: serde_json::Value| {
-                serde_json::from_value(envelope["payload"].clone()).unwrap()
-            })
-            .unwrap();
+        let payload = payload_of(&rendered);
         assert_eq!(payload.outcome, "applied");
         assert_eq!(payload.transition.removed.len(), 1, "{payload:?}");
         assert!(
@@ -741,11 +753,7 @@ mod tests {
         )
         .unwrap();
         assert!(!sound, "{rendered}");
-        let payload: PublishPayload = serde_json::from_str(&rendered)
-            .map(|envelope: serde_json::Value| {
-                serde_json::from_value(envelope["payload"].clone()).unwrap()
-            })
-            .unwrap();
+        let payload = payload_of(&rendered);
         assert_eq!(payload.outcome, "merge_conflicted");
         assert_eq!(payload.transition.conflicts.len(), 1);
         assert!(
@@ -795,11 +803,7 @@ mod tests {
         )
         .unwrap();
         assert!(sound, "{rendered}");
-        let payload: PublishPayload = serde_json::from_str(&rendered)
-            .map(|envelope: serde_json::Value| {
-                serde_json::from_value(envelope["payload"].clone()).unwrap()
-            })
-            .unwrap();
+        let payload = payload_of(&rendered);
         assert_eq!(payload.outcome, "applied");
         assert_eq!(payload.transition.replaced.len(), 1);
         assert!(payload.transition.merged_result.is_some(), "{payload:?}");
