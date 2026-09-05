@@ -1462,7 +1462,11 @@ mod tests {
         let root = repository();
         let held = Directory::open(root.path()).expect("the fixture root opens");
 
-        let moved = root.path().with_file_name("giwri-renamed-root");
+        // The destination lives inside its own guarded directory: a run that
+        // panics between the rename and the restore leaves nothing behind at a
+        // fixed name for the next run on the same host to collide with.
+        let elsewhere = TempDir::new().expect("a guarded destination");
+        let moved = elsewhere.path().join("giwri-renamed-root");
         fs::rename(root.path(), &moved).expect("the root is renamed out from under its name");
         assert!(
             !root.path().exists(),
