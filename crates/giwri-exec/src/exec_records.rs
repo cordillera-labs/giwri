@@ -1380,17 +1380,17 @@ impl StdioFacts {
             .chain(self.stderr.referenced_values())
     }
 
-    fn to_canonical_value(&self) -> CanonicalJson {
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("stderr", self.stderr.to_canonical_value()),
             member("stdout", self.stdout.to_canonical_value()),
         ])
     }
 
-    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         Ok(Self {
-            stdout: reader.object("stdout", |stream| StreamFact::decode(stream))?,
-            stderr: reader.object("stderr", |stream| StreamFact::decode(stream))?,
+            stdout: reader.object("stdout", StreamFact::decode)?,
+            stderr: reader.object("stderr", StreamFact::decode)?,
         })
     }
 }
@@ -1823,6 +1823,7 @@ pub struct WakingResultEvidence {
     detail: Option<DetailCode>,
     elapsed_ms: u64,
     candidates: Vec<RecordedSlot>,
+    stdio: StdioFacts,
     cleanup: CleanupOutcome,
     secrets: crate::secret_resolution::RecordedSecretDelivery,
 }
@@ -1866,6 +1867,7 @@ impl WakingResultEvidence {
                         .map(|(name, value)| RecordedSlot::decode(name, value))
                         .collect::<Result<Vec<_>, _>>()
                 })?,
+                stdio: reader.object("stdio", StdioFacts::decode)?,
                 cleanup: reader.object("cleanup", CleanupOutcome::decode)?,
                 secrets: reader.object(
                     "secret_delivery",
@@ -1897,6 +1899,12 @@ impl WakingResultEvidence {
     #[must_use]
     pub const fn detail(&self) -> Option<DetailCode> {
         self.detail
+    }
+
+    /// What became of each of the payload's own streams.
+    #[must_use]
+    pub const fn stdio(&self) -> &StdioFacts {
+        &self.stdio
     }
 
     /// The measured elapsed interval of the physical attempt.
@@ -2644,6 +2652,7 @@ mod tests {
                 "secret_delivery",
                 SecretDeliveryProvenance::default().to_canonical_value(),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2679,6 +2688,7 @@ mod tests {
                 "secret_delivery",
                 SecretDeliveryProvenance::default().to_canonical_value(),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2716,6 +2726,7 @@ mod tests {
                 "secret_delivery",
                 SecretDeliveryProvenance::default().to_canonical_value(),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2832,6 +2843,7 @@ mod tests {
                     ),
                 ]),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),

@@ -18,7 +18,17 @@ use std::fmt::Write as _;
 pub struct SlotPayload {
     pub name: String,
     pub kind: String,
+    /// The view node a `path` slot reads, absent for a slot that adapts a
+    /// stream or is a Capture's engine-produced one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The payload stream a `stream` slot claims, absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<String>,
+    /// The authored capture ceiling, absent when the slot declares none and
+    /// the executor's stated default applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
 }
 
 /// One Summon in plan order.
@@ -29,6 +39,14 @@ pub struct SummonPayload {
     pub is_entry: bool,
     pub is_template: bool,
     pub slots: Vec<SlotPayload>,
+    /// The producer slot this Summon reads on its payload's standard input,
+    /// absent when it declares none.
+    ///
+    /// Stated beside the slots rather than among the edges because it is not a
+    /// binding: it names a value and no target, and the edge it derives carries
+    /// no projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdin: Option<String>,
 }
 
 /// One value binding an edge carries.
@@ -94,6 +112,12 @@ fn slot_kind(kind: giwri_definition::SlotKind) -> String {
 /// Builds the `inspect` payload from an already-loaded and validated
 /// document.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this is one projection of one document into one payload, and every \
+              arm of it is a different construct's own shape; splitting it would \
+              put the payload's field order in several places"
+)]
 pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
     let ritual = loaded.graph.ritual();
 
@@ -117,6 +141,13 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
                     path: slot.path().map(|path| path.as_node().to_owned()),
+                    stream: slot
+                        .stream()
+                        .map(|stream| stream.stream.keyword().to_owned()),
+                    limit: slot
+                        .stream()
+                        .and_then(|stream| stream.limit)
+                        .map(|limit| limit.to_string()),
                 })
                 .collect();
             SummonPayload {
@@ -125,6 +156,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 is_entry: loaded.graph.entries().contains(name),
                 is_template: loaded.graph.templates().contains(name),
                 slots,
+                stdin: summon.stdin.as_ref().map(ToString::to_string),
             }
         })
         .collect();
@@ -186,7 +218,11 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|(slot_name, slot)| SlotPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
+                    // A gather's value is engine-produced from the
+                    // authoritative population facts, so it adapts nothing.
                     path: None,
+                    stream: None,
+                    limit: None,
                 })
                 .collect(),
         })
@@ -208,10 +244,15 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
 ///
 /// Never, for a payload [`inspect_payload`] produced: every `write!`/
 /// `writeln!` here writes into an in-memory `String`, which cannot fail, and
-/// the loop over `summon.slots` matches `slot.path.as_deref()` explicitly on
-/// both `Some` and `None`, rather than assuming every Summon slot carries a
-/// path.
+/// the loop over `summon.slots` matches on both adapters and on their absence
+/// explicitly, rather than assuming every Summon slot carries a path.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this is one rendering of one payload, and its length is the number \
+              of things the payload states; splitting it would put the printed \
+              order in several places"
+)]
 pub fn render_table(payload: &InspectPayload) -> String {
     let mut out = String::new();
     writeln!(out, "plan:").unwrap();
@@ -229,12 +270,27 @@ pub fn render_table(payload: &InspectPayload) -> String {
             // no private view, so there is no path to point at. The line says
             // the slot and its kind and stops, rather than inventing a
             // filesystem location the operator could go looking for.
-            match slot.path.as_deref() {
-                Some(path) => {
+            match (slot.path.as_deref(), slot.stream.as_deref()) {
+                (Some(path), _) => {
                     writeln!(out, "    slot {} ({}) @ {}", slot.name, slot.kind, path).unwrap();
                 }
-                None => writeln!(out, "    slot {} ({})", slot.name, slot.kind).unwrap(),
+                (None, Some(stream)) => {
+                    let bound = slot
+                        .limit
+                        .as_deref()
+                        .map_or_else(String::new, |limit| format!(" <= {limit}"));
+                    writeln!(
+                        out,
+                        "    slot {} ({}) <- {stream}{bound}",
+                        slot.name, slot.kind
+                    )
+                    .unwrap();
+                }
+                (None, None) => writeln!(out, "    slot {} ({})", slot.name, slot.kind).unwrap(),
             }
+        }
+        if let Some(stdin) = &summon.stdin {
+            writeln!(out, "    stdin <- {stdin}").unwrap();
         }
     }
 

@@ -122,6 +122,7 @@ use crate::slot_observation::SlotCandidate;
 use crate::slot_observation::{
     SlotObservation, SlotObservationError, observe_slots, observe_stream,
 };
+use crate::stdio_fragment::{StdioFragment, record_stdio_fragment};
 use crate::terminal::{
     AttemptOutcome, DispositionDetail, PreLaunchFailure, SecretUnavailable, TerminalClassification,
     classify,
@@ -129,7 +130,7 @@ use crate::terminal::{
 use crate::view_assembly::{AssemblyError, assemble};
 use giwri_core::{
     ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
-    RecordKind, WakingId,
+    RecordId, RecordKind, WakingId,
 };
 use giwri_definition::{Disposition, EffectiveRuntime, Name, StreamName};
 use giwri_sandbox::{
@@ -1010,13 +1011,99 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             mut streams,
             capture_cleanup,
         } = attempted;
-        let path_slots = observe_slots(self.content, view, plan.slots())?;
 
-        // The semantic captures first: they are candidate *values*, so they are
-        // preserved and observed exactly as a path slot's value is, and they
-        // participate in classification on equal terms with one.
+        // The streams first, and before anything that can fail. Everything
+        // below can lose the ability to observe this attempt — a view that
+        // cannot be walked, a value that cannot be preserved, a terminal group
+        // the store refuses — and when it does, what the readers already had is
+        // the only thing left to say. It is held here so those paths have it.
         let drained = self.observe_streams(plan, &mut streams)?;
-        let candidates = merged_candidates(plan, &path_slots, &drained);
+
+        match self.terminalize(
+            plan,
+            waking,
+            view,
+            attempt_root,
+            Attempted {
+                outcome,
+                secrets,
+                capture_cleanup,
+            },
+            &drained,
+            elapsed,
+            observed_at,
+        ) {
+            Ok(attempt) => Ok(attempt),
+            Err(cause) => {
+                self.diagnose(waking, &drained);
+                Err(cause)
+            }
+        }
+    }
+
+    /// Records a diagnostic fragment for a Waking whose outcome the engine
+    /// could not observe.
+    ///
+    /// Its own failure is *logged and not escalated*, which is the whole of why
+    /// it is separated from the terminal path: a Waking that could not be
+    /// diagnosed is not thereby a Waking that reached a different outcome, and
+    /// escalating here would convert a storage fault into a second, invented
+    /// story about the attempt. The named case is `ObservationFailure::Record`,
+    /// where the store has *just* refused the terminal group — the fragment is
+    /// attempted anyway, because a store that refuses one write may accept
+    /// another, and losing the diagnosis on the assumption it will not is
+    /// giving up a fact for free.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+    fn diagnose(&self, waking: &Waking, drained: &[(StreamName, ObservedStream)]) {
+        // Nothing was drained, so there is nothing to say. A Waking that never
+        // launched is here too, and a fragment for one would be a record of
+        // silence rather than of a payload.
+        if drained
+            .iter()
+            .all(|(_, observed)| observed.capture.is_none())
+        {
+            return;
+        }
+        let Ok(stdio) = self.preserve_streams(drained, true) else {
+            return;
+        };
+        let fragment = StdioFragment::new(
+            RecordId::generate(RecordKind::StdioFragment),
+            waking.waking(),
+            &stdio,
+        );
+        drop(record_stdio_fragment(
+            self.content,
+            self.registry,
+            &fragment,
+        ));
+    }
+
+    /// Everything from the observed streams to the recorded terminal group.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "these are the terminal facts of one attempt, measured at the \
+                  boundaries where they are true; passing them as a struct would \
+                  only give the same list another name"
+    )]
+    fn terminalize(
+        &self,
+        plan: &ActivationPlan,
+        waking: &Waking,
+        view: &ExecutionView,
+        attempt_root: &Path,
+        attempted: Attempted,
+        drained: &[(StreamName, ObservedStream)],
+        elapsed: ObservationDuration,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Attempt, ObservationFailure> {
+        let Attempted {
+            outcome,
+            secrets,
+            capture_cleanup,
+        } = attempted;
+        let path_slots = observe_slots(self.content, view, plan.slots())?;
+        let candidates = merged_candidates(plan, &path_slots, drained);
 
         // A breach outranks whatever the wait saw. The group was ended for it,
         // so the recorded exit is the engine's own doing, and reporting the
@@ -1036,7 +1123,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // asks only the first, because a resolved attempt's `create` scope is
         // ordinary retained state rather than a diagnosis.
         let stdio = self.preserve_streams(
-            plan,
             drained,
             retains && classification.disposition() != Disposition::Resolved,
         )?;
@@ -1121,40 +1207,34 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     }
 
     /// Turns what each reader observed into the durable per-stream facts,
-    /// keeping a diagnostic fragment only when this attempt's evidence
-    /// retention says to.
+    /// keeping a fragment only when this attempt's evidence retention says to.
     ///
-    /// A resolved Waking's diagnostic fragments are dropped, which is the whole
-    /// point of the mode: they exist to explain a failure, and a Waking that
-    /// resolved has none to explain. A `discard` stream keeps nothing whatever
-    /// the disposition, because it was read only so that it could be dropped.
+    /// The mode and its ceiling come from the *capture* rather than from the
+    /// plan, because the capture is what actually happened: a fragment written
+    /// after the engine stopped watching has no plan to consult, and one read
+    /// against a plan a later build interpreted differently would state a
+    /// contract the reader never ran under.
     fn preserve_streams(
         &self,
-        plan: &ActivationPlan,
-        observed: Vec<(StreamName, ObservedStream)>,
+        observed: &[(StreamName, ObservedStream)],
         retains: bool,
     ) -> Result<StdioFacts, ObservationFailure> {
         let mut facts = BTreeMap::new();
         for (stream, observed) in observed {
-            let mode = plan.capture_mode(stream);
-            let limit = match mode {
-                CaptureMode::Semantic { limit } => limit,
+            let Some(capture) = observed.capture.as_ref() else {
+                facts.insert(*stream, StreamFact::undrained());
+                continue;
+            };
+            let (retention, limit) = match capture.mode() {
+                CaptureMode::Semantic { limit } => (CaptureRetention::Semantic, limit),
                 // The window's own sum, so a reader can tell a fragment that
                 // filled it from one that merely ended.
-                CaptureMode::Diagnostic => {
+                CaptureMode::Diagnostic => (
+                    CaptureRetention::Diagnostic,
                     (giwri_sandbox::DIAGNOSTIC_HEAD_BYTES + giwri_sandbox::DIAGNOSTIC_TAIL_BYTES)
-                        as u64
-                }
-                CaptureMode::Discard => 0,
-            };
-            let retention = match mode {
-                CaptureMode::Semantic { .. } => CaptureRetention::Semantic,
-                CaptureMode::Diagnostic => CaptureRetention::Diagnostic,
-                CaptureMode::Discard => CaptureRetention::Discard,
-            };
-            let Some(capture) = observed.capture else {
-                facts.insert(stream, StreamFact::undrained());
-                continue;
+                        as u64,
+                ),
+                CaptureMode::Discard => (CaptureRetention::Discard, 0),
             };
             let (head, tail, retained) = match (retention, observed.candidate.as_ref()) {
                 // A semantic capture that satisfied its slot is a value, and
@@ -1170,7 +1250,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 // evidence and nothing else*, under this attempt's ordinary
                 // evidence retention.
                 (CaptureRetention::Semantic, None) if retains && capture.retained() > 0 => (
-                    Some(self.kept(&resident(&capture)?)?),
+                    Some(self.kept(&resident(capture)?)?),
                     None,
                     capture.retained(),
                 ),
@@ -1181,7 +1261,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                         Some(self.kept(capture.tail())?)
                     };
                     (
-                        Some(self.kept(&resident(&capture)?)?),
+                        Some(self.kept(&resident(capture)?)?),
                         tail,
                         capture.retained(),
                     )
@@ -1197,7 +1277,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 _ => (None, None, 0),
             };
             facts.insert(
-                stream,
+                *stream,
                 StreamFact::new(
                     retention,
                     capture.complete(),
@@ -1252,6 +1332,14 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             )),
         })
     }
+}
+
+/// What one authorized attempt came to, minus the streams the terminal path is
+/// handed separately.
+struct Attempted {
+    outcome: AttemptOutcome,
+    secrets: SecretDeliveryProvenance,
+    capture_cleanup: CleanupOutcome,
 }
 
 /// One stream's reader answer, beside the slot observation it produced.
@@ -4894,6 +4982,115 @@ mod tests {
             !entries(&timeline)
                 .iter()
                 .any(|entry| entry.starts_with("launch:"))
+        );
+    }
+
+    /// A Waking whose outcome the engine could not observe records a
+    /// diagnostic fragment: the bytes its readers already had, under an
+    /// identity of their own that references the Waking.
+    ///
+    /// The ambiguity is unchanged by it. No terminal fact appears, the failure
+    /// is still `Unobserved`, and nothing about replay is decided differently —
+    /// the fragment is annotation, and this measures that it is written *and*
+    /// that it changes nothing.
+    #[test]
+    fn a_waking_that_loses_observation_records_what_its_streams_had_said() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        // The same unreadable-slot fault the specimen above drives, with a
+        // payload that said something first.
+        let plan = shell(
+            "printf 'what it managed to say' >&2 ; \
+             printf x > dist/report.txt && chmod 000 dist/report.txt",
+            "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+        );
+        let failure = executor
+            .execute(&plan, any_effective_runtime())
+            .expect_err("the declared slot could not be read back");
+
+        let waking = failure
+            .ambiguous_waking()
+            .expect("the payload really ran under an authoritative Waking");
+        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
+
+        let fragment = registry
+            .enumerate(Some(RecordKind::StdioFragment))
+            .expect("the registry answers");
+        assert_eq!(fragment.len(), 1, "exactly one fragment, for this Waking");
+        let decoded = StdioFragment::decode(
+            &engine
+                .store
+                .load(&fragment[0].digest())
+                .expect("the body is preserved"),
+        )
+        .expect("a fragment this build wrote reads back");
+
+        assert_eq!(decoded.waking(), waking);
+        assert_ne!(
+            decoded.id().to_string(),
+            waking.to_string(),
+            "a fragment never carries the Waking's own identity"
+        );
+        assert_eq!(
+            kept(&engine, decoded.stdio().stderr().head()).as_deref(),
+            Some(b"what it managed to say".as_slice())
+        );
+        assert!(
+            !decoded.stdio().stderr().complete(),
+            "the engine stopped watching, so it saw no stream reach its end"
+        );
+
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .expect("the registry answers")
+                .is_empty(),
+            "and the ambiguity is untouched: no terminal fact was invented"
+        );
+    }
+
+    /// A Waking that never launched leaves no fragment. There is nothing to
+    /// say, and a record of silence would be a record of a payload that never
+    /// existed.
+    #[test]
+    fn an_attempt_that_never_launched_records_no_fragment() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .placing_ephemeral_captures_in(engine.root.join("no-such-directory"));
+
+        let attempt = executor
+            .execute(&shell("printf ran", ""), any_effective_runtime())
+            .expect("a known outcome");
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::CaptureUnenforceable
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::StdioFragment))
+                .expect("the registry answers")
+                .is_empty()
         );
     }
 }

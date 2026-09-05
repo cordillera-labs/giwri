@@ -220,6 +220,7 @@ mod scheduler;
 mod secret_placement;
 mod secret_resolution;
 mod slot_observation;
+mod stdio_fragment;
 mod terminal;
 mod view_assembly;
 
@@ -427,6 +428,7 @@ pub use view_assembly::{
 };
 
 #[cfg(target_os = "linux")]
+pub use stdio_fragment::{StdioFragment, record_stdio_fragment};
 pub use waking::{
     Attempt, ExecutionFailure, Executor, StreamRouting, observed_slots, retained_evidence,
     sandbox_spec, scope_grant,

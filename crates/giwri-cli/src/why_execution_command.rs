@@ -48,8 +48,8 @@ use giwri_exec::{
     ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
     RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, RuntimeResolution,
-    RuntimeResolutionResult, TerminalDisposition, Waking, WakingResultEvidence, reconstruct,
-    recorded_family, relation_keyword,
+    RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking, WakingResultEvidence,
+    reconstruct, recorded_family, relation_keyword,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
@@ -136,6 +136,52 @@ pub struct WhyEnvelope {
     pub ceiling_ms: u64,
     pub ambiguous_retry: String,
     pub sandbox: String,
+    /// What the payload's standard output was, as the payload could observe
+    /// it: `captured` under a stated ceiling when a declared slot claimed it,
+    /// `uncaptured` otherwise.
+    pub stdout: WhyStreamEnvelope,
+    /// The same for its standard error.
+    pub stderr: WhyStreamEnvelope,
+}
+
+/// One stream's process-visible contract.
+///
+/// Which retention policy governed an unclaimed stream is deliberately not
+/// here: it is not something the payload could observe, and it lives on the
+/// result beside the evidence it governs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyStreamEnvelope {
+    pub mode: String,
+    /// The effective ceiling this capture was enforced under, present exactly
+    /// when a slot claimed the stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_bytes: Option<u64>,
+}
+
+/// What became of one of a payload's own streams.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyStream {
+    /// `semantic`, `diagnostic`, or `discard`.
+    pub mode: String,
+    /// Whether the reader saw the stream reach its own end.
+    pub complete: bool,
+    /// Whether more was written than is held.
+    pub truncated: bool,
+    /// How many bytes this record holds — zero whenever nothing was kept, even
+    /// where the reader itself saw bytes.
+    pub retained_bytes: u64,
+    pub limit_bytes: u64,
+    /// The capture itself for a semantic stream, and a fragment's retained
+    /// beginning for a diagnostic one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// A fragment's retained end, present only when something was dropped
+    /// between it and the head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+    /// What this stream means, in the engine's own words, so a reader is never
+    /// left to infer an absence.
+    pub statement: String,
 }
 
 /// What a Runtime provider could honestly say about which realization it
@@ -252,6 +298,10 @@ pub struct WhyResult {
     pub never_launched: bool,
     pub elapsed_ms: u64,
     pub candidates: Vec<WhySlot>,
+    /// What became of the payload's standard output.
+    pub stdout: WhyStream,
+    /// What became of its standard error.
+    pub stderr: WhyStream,
     pub cleanup: WhyCleanup,
     /// Every declared payload-secret requirement's recorded status, without
     /// values.
@@ -270,6 +320,29 @@ pub struct WhyAmbiguity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub successor_ordinal: Option<u32>,
     pub statement: String,
+    /// The diagnostic fragment this attempt's streams left behind, absent when
+    /// none survived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment: Option<WhyFragment>,
+    /// Why there is no fragment, present exactly when there is none. Said in
+    /// words rather than left as an absence, because "nothing survived" and
+    /// "nothing was ever captured" are different facts and a reader cannot tell
+    /// them apart from a missing member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_fragment: Option<String>,
+}
+
+/// Whatever an ambiguous Waking's streams had said.
+///
+/// Diagnostic only. It does not establish that the command completed, populate
+/// an output slot, prove or disprove an external effect, or alter the replay
+/// decision above — a history with it and one without it authorize exactly the
+/// same replay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyFragment {
+    pub record: String,
+    pub stdout: WhyStream,
+    pub stderr: WhyStream,
 }
 
 /// The answer to `why waking <waking-id>`.
@@ -514,6 +587,11 @@ pub struct Recorded {
     /// before the family existed — which is why the answer below still has a
     /// truthful minimal form.
     boundary_failures: Vec<BoundaryFailure>,
+    /// Whatever an ambiguous Waking's own streams had said. Annotation beside
+    /// a terminal fact that is *absent*, and absent itself for the ordinary
+    /// case — a Waking lost to the engine's own death leaves no reader behind
+    /// to write one.
+    fragments: Vec<StdioFragment>,
     frontier: ExecutionFrontier,
 }
 
@@ -629,6 +707,7 @@ impl Recorded {
             reads.family(RecordKind::TerminalDisposition, TerminalDisposition::decode)?;
         let boundary_failures =
             reads.family(RecordKind::BoundaryFailure, BoundaryFailure::decode)?;
+        let fragments = reads.family(RecordKind::StdioFragment, StdioFragment::decode)?;
         Ok(Self {
             wakings,
             evidence,
@@ -641,6 +720,7 @@ impl Recorded {
             attempts,
             terminals,
             boundary_failures,
+            fragments,
             frontier,
         })
     }
@@ -1017,6 +1097,8 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
         never_launched: never_launched(evidence.detail()),
         elapsed_ms: evidence.elapsed_ms(),
         candidates: evidence.candidates().iter().map(slot_of).collect(),
+        stdout: stream_of(evidence.stdio().stdout()),
+        stderr: stream_of(evidence.stdio().stderr()),
         cleanup: WhyCleanup {
             outcome: evidence.cleanup().keyword().to_owned(),
             detail: evidence.cleanup().failure().map(str::to_owned),
@@ -1028,8 +1110,17 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
 
 /// The ambiguity of an attempt that never reported, decided by the effective
 /// policy the Waking itself recorded rather than by any current declaration.
-fn ambiguity_of(waking: &Waking) -> WhyAmbiguity {
+fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
     let decision = giwri_exec::ReplayDecision::of(giwri_exec::AmbiguousWaking::of_record(waking));
+    let fragment = recorded
+        .fragments
+        .iter()
+        .find(|fragment| fragment.waking() == waking.waking())
+        .map(|fragment| WhyFragment {
+            record: fragment.id().to_string(),
+            stdout: stream_of(fragment.stdio().stdout()),
+            stderr: stream_of(fragment.stdio().stderr()),
+        });
     WhyAmbiguity {
         ambiguous_retry: decision.policy().keyword().to_owned(),
         replays: decision.replays(),
@@ -1037,6 +1128,23 @@ fn ambiguity_of(waking: &Waking) -> WhyAmbiguity {
             .fencing()
             .map(giwri_exec::AttemptCoordinates::ordinal),
         statement: decision.to_string(),
+        no_fragment: fragment.is_none().then(|| no_fragment(waking)),
+        fragment,
+    }
+}
+
+/// Why an ambiguous attempt left no diagnostic fragment, read from the capture
+/// modes the Waking itself recorded rather than from a guess.
+fn no_fragment(waking: &Waking) -> String {
+    let envelope = waking.envelope();
+    if envelope.stdout() == giwri_exec::StreamEnvelope::Uncaptured
+        && envelope.stderr() == giwri_exec::StreamEnvelope::Uncaptured
+    {
+        "no fragment survived: this attempt's streams were drained by readers that died with          the engine, which is the ordinary case for a Waking lost to engine death"
+            .to_owned()
+    } else {
+        "no fragment survived: this attempt's streams were drained by readers that died with          the engine, so whatever a declared slot would have claimed was never observed"
+            .to_owned()
     }
 }
 
@@ -1118,6 +1226,72 @@ fn envelope_of(waking: &Waking) -> WhyEnvelope {
         ceiling_ms: u64::try_from(envelope.ceiling().as_millis()).unwrap_or(u64::MAX),
         ambiguous_retry: waking.ambiguous_retry().keyword().to_owned(),
         sandbox: waking.sandbox().keyword().to_owned(),
+        stdout: stream_envelope_of(envelope.stdout()),
+        stderr: stream_envelope_of(envelope.stderr()),
+    }
+}
+
+fn stream_envelope_of(envelope: giwri_exec::StreamEnvelope) -> WhyStreamEnvelope {
+    WhyStreamEnvelope {
+        mode: envelope.keyword().to_owned(),
+        limit_bytes: envelope.limit_bytes(),
+    }
+}
+
+/// What one recorded stream fact says, including what its absences mean.
+fn stream_of(fact: &giwri_exec::StreamFact) -> WhyStream {
+    WhyStream {
+        mode: fact.mode().keyword().to_owned(),
+        complete: fact.complete(),
+        truncated: fact.truncated(),
+        retained_bytes: fact.retained_bytes(),
+        limit_bytes: fact.limit_bytes(),
+        head: fact.head().map(|digest| digest.to_string()),
+        tail: fact.tail().map(|digest| digest.to_string()),
+        statement: stream_statement(fact),
+    }
+}
+
+/// The engine's own account of one stream, so a reader is never left inferring
+/// what an absence meant.
+fn stream_statement(fact: &giwri_exec::StreamFact) -> String {
+    match fact.mode() {
+        giwri_exec::CaptureRetention::Semantic if fact.head().is_some() => {
+            if fact.retained_bytes() == 0 {
+                "a declared slot claimed this stream and it said nothing, which is the empty \
+                 value of its declared kind rather than a contract failure"
+                    .to_owned()
+            } else {
+                format!(
+                    "a declared slot claimed this stream, and its {} bytes are the value",
+                    fact.retained_bytes()
+                )
+            }
+        }
+        giwri_exec::CaptureRetention::Semantic => {
+            "a declared slot claimed this stream and it produced no value; a semantic capture is \
+             exact or failed, and whatever was held is failure evidence only"
+                .to_owned()
+        }
+        giwri_exec::CaptureRetention::Diagnostic if fact.head().is_some() => format!(
+            "no slot claimed this stream, and {} bytes of it were kept as failure evidence{}",
+            fact.retained_bytes(),
+            if fact.tail().is_some() {
+                "; the head and the tail are separate values, and what was between them is gone"
+            } else {
+                ""
+            }
+        ),
+        giwri_exec::CaptureRetention::Diagnostic => {
+            "no slot claimed this stream; it was drained and nothing was kept -- either the \
+             attempt resolved, or its evidence retention keeps none"
+                .to_owned()
+        }
+        giwri_exec::CaptureRetention::Discard => {
+            "no slot claimed this stream, and the effective diagnostic-capture policy is \
+             'discard': it was drained under the same discipline and nothing was written down"
+                .to_owned()
+        }
     }
 }
 
@@ -1164,7 +1338,7 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         // so it becomes the recorded ambiguity rather than a missing field.
         ambiguity: match evidence {
             Some(_) => None,
-            None => Some(ambiguity_of(waking)),
+            None => Some(ambiguity_of(recorded, waking)),
         },
     })
 }

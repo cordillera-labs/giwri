@@ -95,13 +95,13 @@ Execution:
 - [x] failed with stream slot: partial in `head`, `complete = false`, no candidate; unaffected by `discard`
 - [x] derived `discard` (secret Runtime, no key): secret echoed to stderr on failure → no content in CAS; Summon `retain` retains; Ritual `retain` does not
 - [x] `discard` → FIFO created and drained, nothing retained, secret bytes absent from CAS (v4b)
-- [ ] `OnlyWhenResolved`: facts recorded, content absent
+- [x] `OnlyWhenResolved`: facts recorded, content absent
 - [x] semantic overflow → `stdio_capture_limit_exceeded`; `complete = false`; retained ≤ `limit+1`; no candidate; breach outranks a simultaneous wall-clock expiry
-- [ ] diagnostic truncation yields neither code; `ALL` 14; keywords round-trip; decode accepts
+- [x] diagnostic truncation yields neither code; `ALL` 14; keywords round-trip; decode accepts
 - [x] FIFO/stdin creation failure → `capture_unenforceable`, no spawn
-- [ ] `StdioFragment`: `RecordKind::ALL` 26; keyword; registry-standing inventory; encode/decode/admission; own `RecordId` referencing the `WakingId`; written from `finish`'s error paths (`Unobserved` returned); recovery renders it, writes nothing (existing tests green); not a candidate; `ObservationFailure::Record` case attempts the write and logs its own failure
-- [ ] engine-death ambiguity: no fragment; `why` says "no fragment survived"
-- [ ] CLI `why`/`inspect`/`--json` pinned
+- [x] `StdioFragment`: `RecordKind::ALL` 26; keyword; registry-standing inventory; encode/decode/admission; own `RecordId` referencing the `WakingId`; written from `finish`'s error paths (`Unobserved` returned); recovery renders it, writes nothing (existing tests green); not a candidate; `ObservationFailure::Record` case attempts the write and logs its own failure
+- [x] engine-death ambiguity: no fragment; `why` says "no fragment survived"
+- [x] CLI `why`/`inspect`/`--json` pinned
 
 ### 2. Documentation
 - [x] items 1–10 (Phase-7 parts excepted); DEFERRED architecture paragraph (item 11, first half)
@@ -112,7 +112,7 @@ Execution:
 - [x] validation, edge derivation, static routability
 - [x] normalization/elaboration layering
 - [x] `SCHEMA_VERSION`, table row + assertions, `worked_example.rs`, fixture sweep
-- [ ] static plan / `inspect` / `why`
+- [x] static plan / `inspect` / `why`
 
 ### 4. Sandbox transport (green)
 - [x] workspace `nix` features `poll`, `fcntl` explicit; `capture.rs` cfg-gated; drain moved (step 1) and provider transport re-pointed
@@ -126,14 +126,14 @@ Execution:
 - [x] `EphemeralCaptureDirectory` under `PlacementBoundary`; stdin materialization; `ResolvedInputSet.stdin`
 - [x] stream observation, D3/D3a, `SlotFailure` doc comment, `observe_slots` match
 - [x] `WakingResult.stdio` under `EvidenceRetention`
-- [ ] `StdioFragment` family sub-list: `RecordKind` variant, `ALL`, keyword row, registry-standing inventory, `boundary_failure.rs`-shaped module, write from `finish` error paths, `why` family read
-- [ ] fixtures + decoder-refusal tests for every new field
+- [x] `StdioFragment` family sub-list: `RecordKind` variant, `ALL`, keyword row, registry-standing inventory, `boundary_failure.rs`-shaped module, write from `finish` error paths, `why` family read
+- [x] fixtures + decoder-refusal tests for every new field
 
 ### 6. CLI
-- [ ] `why`, `inspect`, `--json`
+- [x] `why`, `inspect`, `--json`
 
 ### 7. Reconciliation and validation
-- [ ] `DEFERRED.md` (STDIO entry resolved; ceiling entry's STDIO clause discharged); `roadmap.md` M2
+- [x] `DEFERRED.md` (STDIO entry resolved; ceiling entry's STDIO clause discharged); `roadmap.md` M2
 - [ ] `scripts/check.sh` and `scripts/dylint.sh`
 - [ ] `scripts/coverage.sh` (100% lines/functions, ≥99% regions) — `--lib` (`coverage.sh:50`): `tests/kernel_isolation.rs` and the helper bin are outside the gate; `capture.rs` reaches 100% from in-crate unit tests
 - [ ] `cargo clean` in the agent worktree
