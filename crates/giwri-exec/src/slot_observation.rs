@@ -45,7 +45,7 @@
 use crate::execution_view::ExecutionView;
 use crate::record_encoding::member;
 use giwri_core::{ContentDigest, DigestDomain};
-use giwri_definition::{CanonicalJson, Capture, Name, SlotKind, SummonSlot};
+use giwri_definition::{Adapter, CanonicalJson, Capture, Name, SlotKind, SummonSlot};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -282,11 +282,18 @@ impl From<StoreError> for SlotObservationError {
     }
 }
 
-/// Observes every declared slot against the terminal view, in declared order.
+/// Observes every declared **path** slot against the terminal view, in declared
+/// order.
 ///
-/// Every slot is observed whatever the others did. The returned observations
-/// are the complete per-slot answer this attempt gives, and classification —
-/// which reads them — is somewhere else entirely.
+/// Every slot is observed whatever the others did. Classification — which reads
+/// the observations — is somewhere else entirely.
+///
+/// A slot that adapts a *stream* is deliberately not observed here and is
+/// absent from the result: its value was never in the view at all, and it comes
+/// from [`observe_stream`] instead, which is handed the bytes its reader
+/// captured. That is why the adapter is matched rather than unwrapped — the
+/// absent path is a real state of a valid Summon now, not an invariant to
+/// assert.
 ///
 /// # Errors
 ///
@@ -294,10 +301,11 @@ impl From<StoreError> for SlotObservationError {
 /// path that is there and unreadable, a tree that could not be walked, or a
 /// value that could not be preserved. A slot the contract simply did not
 /// satisfy is a [`SlotFailure`] in the returned observations, never an error.
+///
 /// # Panics
 ///
-/// Panics only if an invalid command Summon reaches execution with a slot lacking
-/// its structurally required path; definition validation excludes that state.
+/// Panics only if an invalid command Summon reaches execution with a slot that
+/// declares neither adapter; definition validation excludes that state.
 pub fn observe_slots<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     view: &ExecutionView,
@@ -305,14 +313,85 @@ pub fn observe_slots<P: PhysicalObjectStore>(
 ) -> Result<Vec<SlotObservation>, SlotObservationError> {
     let mut observed = Vec::with_capacity(slots.len());
     for (name, slot) in slots {
-        let host = view.host_path(
-            slot.path
-                .as_ref()
-                .expect("command Summon slots always have a path"),
-        );
-        observed.push(observe_one(store, name, slot, &host)?);
+        match &slot.adapter {
+            Some(Adapter::Path(path)) => {
+                let host = view.host_path(path);
+                observed.push(observe_one(store, name, slot, &host)?);
+            }
+            Some(Adapter::Stream(_)) => {}
+            None => panic!("a command Summon slot declares one adapter"),
+        }
     }
     Ok(observed)
+}
+
+/// Observes the one stream slot `name` declares, from the `bytes` its reader
+/// captured.
+///
+/// The two kinds a stream slot may declare differ in exactly one place, and the
+/// difference is deliberate. An **empty** capture is a value in both:
+///
+/// - `file` resolves to the empty file value, which is what an empty file
+///   always resolves to;
+/// - `collection` resolves to the empty collection `[]` — and *only* for the
+///   stream adapter. The path adapter keeps its existing rule, where an
+///   existing empty file is [`SlotFailure::AdapterRefused`]. The asymmetry is
+///   intended: a file that exists and holds nothing is a producer that wrote
+///   something wrong, while a command that printed nothing is a command that
+///   found nothing, and those are different facts about the world.
+///
+/// A malformed collection is the one and only [`SlotFailure`] a stream slot
+/// produces. It cannot be `Missing` — the stream was there — and it cannot be
+/// `KindMismatch`, because a stream has no node kind to mismatch.
+///
+/// # Errors
+///
+/// Returns [`SlotObservationError::Storage`] when the value could not be
+/// preserved, which is the engine failing to observe rather than the contract
+/// failing to be satisfied.
+pub fn observe_stream<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    name: &Name,
+    kind: SlotKind,
+    bytes: &[u8],
+) -> Result<SlotObservation, SlotObservationError> {
+    match kind {
+        SlotKind::File => {
+            let preserved = store.preserve(DigestDomain::FileContent, bytes)?;
+            Ok(candidate(name, SlotKind::File, &preserved))
+        }
+        SlotKind::Collection => {
+            // Zero bytes is the empty collection. Parsing "" would refuse, and
+            // refusing it would make "the command found nothing" a contract
+            // failure — which is the one thing this adapter exists to
+            // distinguish from "the command wrote something wrong".
+            let parsed = if bytes.is_empty() {
+                CanonicalJson::array(std::iter::empty())
+            } else {
+                match CanonicalJson::parse(bytes) {
+                    Ok(parsed) if parsed.items().is_some() => parsed,
+                    Ok(_) => {
+                        return Ok(adapter_refused(
+                            name,
+                            "a collection is one JSON array, and this stream is not one".to_owned(),
+                        ));
+                    }
+                    Err(error) => return Ok(adapter_refused(name, error.to_string())),
+                }
+            };
+            let preserved =
+                store.preserve(DigestDomain::CollectionValue, &parsed.to_canonical_bytes())?;
+            Ok(candidate(name, SlotKind::Collection, &preserved))
+        }
+        // Definition validation refuses `kind = "tree"` on a stream slot: a
+        // byte stream has no directory structure to be observed as one. The
+        // arm exists because the vocabulary is closed, and it says what it
+        // would mean rather than pretending it could happen.
+        SlotKind::Tree => Ok(adapter_refused(
+            name,
+            "a byte stream has no directory structure to be observed as a tree".to_owned(),
+        )),
+    }
 }
 
 /// Observes the one slot `name` declares at `host`.
@@ -481,7 +560,7 @@ mod tests {
                 (
                     name(slot),
                     SummonSlot {
-                        path: Some(view_path(path)),
+                        adapter: Some(giwri_definition::Adapter::Path(view_path(path))),
                         kind: *kind,
                     },
                 )
@@ -851,5 +930,112 @@ mod tests {
         assert!(matches!(error, SlotObservationError::Storage(_)));
         assert!(error.to_string().contains("could not be preserved"));
         assert!(std::error::Error::source(&error).is_some());
+    }
+
+    /// The stream adapter's own rules, which differ from the path adapter's in
+    /// exactly one place and say so.
+    #[test]
+    fn a_stream_slot_observes_its_bytes_by_its_declared_kind() {
+        let store = store();
+
+        let value = observe_stream(&store, &name("said"), SlotKind::File, b"the value")
+            .expect("the engine observed it");
+        assert_eq!(
+            store.load(&value.candidate().unwrap().value()).unwrap(),
+            b"the value"
+        );
+
+        let empty_file = observe_stream(&store, &name("said"), SlotKind::File, b"")
+            .expect("the engine observed it");
+        assert_eq!(
+            store
+                .load(&empty_file.candidate().unwrap().value())
+                .unwrap(),
+            b"",
+            "an empty stream is the empty file value"
+        );
+
+        let empty_collection = observe_stream(&store, &name("said"), SlotKind::Collection, b"")
+            .expect("the engine observed it");
+        assert_eq!(
+            store
+                .load(&empty_collection.candidate().unwrap().value())
+                .unwrap(),
+            b"[]",
+            "a command that printed nothing found nothing, which is the empty collection"
+        );
+
+        let array = observe_stream(&store, &name("said"), SlotKind::Collection, b"[2, 1]")
+            .expect("the engine observed it");
+        assert_eq!(
+            store.load(&array.candidate().unwrap().value()).unwrap(),
+            b"[2,1]",
+            "and a collection is recorded canonically"
+        );
+
+        // The only `SlotFailure` a stream produces, in both of its shapes.
+        for malformed in [b"not an array".as_slice(), b"{\"a\":1}".as_slice()] {
+            let refused = observe_stream(&store, &name("said"), SlotKind::Collection, malformed)
+                .expect("the engine observed it");
+            assert_eq!(
+                refused.unsatisfied().map(|(_, failure)| failure.keyword()),
+                Some(SlotFailure::AdapterRefused(String::new()).keyword()),
+                "for {malformed:?}"
+            );
+        }
+
+        // Definition validation refuses this, and the arm still says what it
+        // would mean rather than pretending it could happen.
+        let treeless = observe_stream(&store, &name("said"), SlotKind::Tree, b"anything")
+            .expect("the engine observed it");
+        assert_eq!(
+            treeless.unsatisfied().map(|(_, failure)| failure.keyword()),
+            Some(SlotFailure::AdapterRefused(String::new()).keyword())
+        );
+    }
+
+    /// A command Summon slot declares one adapter, and definition validation
+    /// refuses one that declares neither. The arm says so rather than
+    /// inventing a path.
+    #[test]
+    #[should_panic(expected = "a command Summon slot declares one adapter")]
+    fn a_command_slot_with_no_adapter_is_a_state_validation_excludes() {
+        let store = store();
+        let scratch = tempfile::tempdir().unwrap();
+        let view = ExecutionView::new(scratch.path().to_path_buf(), Vec::new(), Vec::new());
+        let mut slots = BTreeMap::new();
+        slots.insert(
+            name("said"),
+            SummonSlot {
+                adapter: None,
+                kind: SlotKind::File,
+            },
+        );
+        drop(observe_slots(&store, &view, &slots));
+    }
+
+    /// A stream slot is absent from the path-slot observations: its value was
+    /// never in the view at all.
+    #[test]
+    fn a_stream_slot_is_not_observed_against_the_terminal_view() {
+        let store = store();
+        let scratch = tempfile::tempdir().unwrap();
+        let view = ExecutionView::new(scratch.path().to_path_buf(), Vec::new(), Vec::new());
+        let mut slots = BTreeMap::new();
+        slots.insert(
+            name("said"),
+            SummonSlot {
+                adapter: Some(Adapter::Stream(giwri_definition::StreamSlot {
+                    stream: giwri_definition::StreamName::Stdout,
+                    limit: None,
+                })),
+                kind: SlotKind::File,
+            },
+        );
+        assert!(
+            observe_slots(&store, &view, &slots)
+                .expect("nothing was there to fail")
+                .is_empty()
+        );
     }
 }

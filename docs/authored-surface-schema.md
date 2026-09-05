@@ -22,7 +22,7 @@ Normalized identity is the canonical identity of what was explicitly authored, m
 ## `giwri.toml`
 
 ```toml
-giwri_schema = "0.3.0"
+giwri_schema = "0.3.1"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
@@ -58,7 +58,7 @@ Still open: a default-Ritual pointer for invocations that name no document.
 Three top-level domain tables, each independently normalized and digested under its own domain:
 
 ```toml
-giwri_schema = "0.3.0"
+giwri_schema = "0.3.1"
 
 [ritual]        # functional definition — normalized-definition domain
 [fault_overlay] # execution overlay — its own domain; absent when unfaulted
@@ -74,7 +74,7 @@ The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its acce
 An author declares **one** version, and only one: `giwri_schema`, a required top-level key of every authored file — Ritual root documents and `giwri.toml` alike.
 
 ```toml
-giwri_schema = "0.3.0"
+giwri_schema = "0.3.1"
 ```
 
 The value is a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes, so every version has exactly one spelling. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
@@ -91,10 +91,11 @@ Underneath, the domains still version separately: the `[ritual]` surface, the `[
 | `0.2.3` | `0.2.3` | `0.0.1` | `0.1.0` |
 | `0.2.4` | `0.2.4` | `0.0.1` | `0.1.0` |
 | `0.3.0` | `0.3.0` | `0.0.1` | `0.1.0` |
+| `0.3.1` | `0.3.1` | `0.0.1` | `0.1.0` |
 
 **Implemented breaking Ritual-surface correction (2026-08-29):** `effect` leaves the filesystem binding vocabulary entirely and first-class engine-side Capture/Publish Summons join the Ritual surface under [`boundary-summon-semantics.md`](boundary-summon-semantics.md). The implemented parser is `0.3.0`, moving only the Ritual domain. `project.capture` remains the instance-admission Capture rather than becoming a hidden Summon; explicit Capture Summons may occur later but only refine the project `[capture]` grant; the initial Publish surface is safe/create-only with no `mode` key and no output slots; uncertain partial publication terminalizes as `publish_ambiguous`. The row is now present in the published mapping table above because the parser/normalizer implementation has landed on this branch. No backward-compatibility decoder or migration shim is required before 1.0.
 
-The later rows are the property stated rather than asserted. `0.1.0` moves the `[ritual]` surface (`ambiguous_retry`, the closed capability vocabulary) and the `giwri.toml` surface, and deliberately leaves `fault_overlay` at `0.0.1` because nothing in the overlay surface changed. `0.2.0` moves only the `[ritual]` surface — named Runtime definitions, the retired per-Summon `runtime` table, and `timeout` as a Summon-level key — and leaves both other domains exactly where they were. `0.2.1` moves only the `[ritual]` surface again — Runtime-authored non-secret `env` (Milestone 2.1 R4) — and is a backward-compatible addition, hence a patch bump rather than a minor one. Every normalized-Ritual identity that declares `env` therefore changes across this row; a Ritual that omits `env` is byte-identical, because an omitted table is absent from the record exactly like every other omitted collection. `0.2.2` moves only the `[ritual]` surface once more — Runtime secret requirements (Milestone 2.1 R5) — and is likewise a backward-compatible addition and therefore a patch bump. It carries names only: which engine-private credential the environment requires and through which delivery adapter it reaches the payload, never a credential itself. `0.2.3` moves only the `[ritual]` surface once more — an optional `source` on a named Runtime (Milestone 2.2 O1), naming the OCI reference a hermetic provider realizes the Runtime from — and is again a backward-compatible addition and therefore a patch bump. A Runtime that omits `source` keeps meaning today's bootstrap/host realization, byte-identical to before this row. `0.2.4` moves only the `[ritual]` surface once more — a second provider tag, `source = { nix = "<installable>" }` (Milestone 2.3 N1), joining the `oci` tag beneath the same `source` key — and is again a backward-compatible addition and therefore a patch bump. Joining is all it does: the outer table, the `oci` tag, and every Runtime declaring neither record exactly what they recorded before this row. `0.3.0` is the one breaking row among them: it moves only the `[ritual]` surface — `effect` leaves the filesystem binding vocabulary and the two boundary Summon kinds join it — and, being a removal, advances the pre-1.0 minor rather than the patch. Every normalized fault-overlay record has stayed byte-identical across all seven bumps, which is what domain isolation is for.
+The later rows are the property stated rather than asserted. `0.1.0` moves the `[ritual]` surface (`ambiguous_retry`, the closed capability vocabulary) and the `giwri.toml` surface, and deliberately leaves `fault_overlay` at `0.0.1` because nothing in the overlay surface changed. `0.2.0` moves only the `[ritual]` surface — named Runtime definitions, the retired per-Summon `runtime` table, and `timeout` as a Summon-level key — and leaves both other domains exactly where they were. `0.2.1` moves only the `[ritual]` surface again — Runtime-authored non-secret `env` (Milestone 2.1 R4) — and is a backward-compatible addition, hence a patch bump rather than a minor one. Every normalized-Ritual identity that declares `env` therefore changes across this row; a Ritual that omits `env` is byte-identical, because an omitted table is absent from the record exactly like every other omitted collection. `0.2.2` moves only the `[ritual]` surface once more — Runtime secret requirements (Milestone 2.1 R5) — and is likewise a backward-compatible addition and therefore a patch bump. It carries names only: which engine-private credential the environment requires and through which delivery adapter it reaches the payload, never a credential itself. `0.2.3` moves only the `[ritual]` surface once more — an optional `source` on a named Runtime (Milestone 2.2 O1), naming the OCI reference a hermetic provider realizes the Runtime from — and is again a backward-compatible addition and therefore a patch bump. A Runtime that omits `source` keeps meaning today's bootstrap/host realization, byte-identical to before this row. `0.2.4` moves only the `[ritual]` surface once more — a second provider tag, `source = { nix = "<installable>" }` (Milestone 2.3 N1), joining the `oci` tag beneath the same `source` key — and is again a backward-compatible addition and therefore a patch bump. Joining is all it does: the outer table, the `oci` tag, and every Runtime declaring neither record exactly what they recorded before this row. `0.3.0` is the one breaking row among them: it moves only the `[ritual]` surface — `effect` leaves the filesystem binding vocabulary and the two boundary Summon kinds join it — and, being a removal, advances the pre-1.0 minor rather than the patch. `0.3.1` moves only the `[ritual]` surface once more — the one-way STDIO boundary: a Summon-level `stdin`, a `stream` slot adapter with its own `limit`, and `diagnostic_capture` at both Summon and Ritual level — and is again a backward-compatible addition and therefore a patch bump. Every one of those is an addition: nothing already authorable changes meaning or spelling, and a Ritual declaring none of them records exactly what it recorded before this row. Every normalized fault-overlay record has stayed byte-identical across all eight bumps, which is what domain isolation is for.
 
 One authored constant therefore cannot name a combination of domain versions the build does not implement — the failure mode a per-domain key invites, where each key is individually valid and the combination is not — and an author has one thing to write and one thing to bump. This is the shape Rust editions and Compose file versions converged on for the same reason. The bookkeeping the table adds is engine-side and pinned by tests.
 
@@ -133,6 +134,7 @@ A **Runtime** names the reusable execution environment and ambient authority fro
 name = "ci-pipeline"
 entries = ["fetch-sources"]
 default-runtime = "offline"          # optional; the Runtime an unselecting command Summon resolves to
+diagnostic_capture = "discard"       # optional; the Ritual-wide setting a Summon declaring none falls back to
 
 [ritual.runtime.offline]             # a Runtime declaring nothing grants nothing
 
@@ -155,6 +157,7 @@ secrets = [{ ref = "github", file = "github-token" }]
 
 `source` participates in Runtime-definition identity exactly as `capabilities`, `env`, and `secrets` do: two Runtimes differing only in declared source — in which provider tag they name, in which of a repository's tag or digest they name, or in which installable they name — are two environment contracts, and a realization obtained for one must never be reused for the other. Nothing infers that an OCI userspace and a Nix closure are the same execution environment; equal outputs would not make them so. The tagged-table shape is deliberate, and Milestone 2.3 N1 is where it was measured rather than merely claimed: `nix` joined the outer table without displacing `oci` or changing what a Runtime declaring neither records, which is exactly what the shape promised. An authored key that is neither tag is still refused as unknown, so the surface stays closed. Declaring a source does not itself obtain a realization, and for OCI the two halves landed in separate slices: Milestone 2.2 O1 landed the authored grammar, the identity, and an executor that truthfully routes a sourced Runtime to a distinct provider adapter rather than silently falling back to the host, and O2 landed the real resolution behind it. Nix followed the same two-slice path: N1 landed the authored half, and Milestone 2.3 N2 landed the realization adapter behind it, so a Runtime declaring a Nix source now validates, carries its source into Runtime-definition identity, and is routed to a provider that composes ordinary Nix tooling to realize one executable environment and record the exact output path and stated runtime closure it obtained. It is never routed to the bootstrap provider, which would run a Waking on ambient host userspace under a record pinning a hermetic Runtime. N3 landed the projection of that closure into the sandbox: a Nix realization states one read-only projection per distinct closure member, each at its own native absolute store path inside the private root, with no synthetic root filesystem (see `docs/execution-sandbox-isolation.md`). N4 landed the environment contribution that completes the pair: the realized output's `bin` becomes the realization's `PATH` and nothing else is contributed, composing beneath this Runtime's authored `env` under the same collision rule any provider default follows — so `env` overrides a Nix contribution exactly as it overrides an OCI one, which is the whole of what an author has to know about either.
 - **`default-runtime`** — optional, and names a declared Runtime. A dangling default is a validation error located at the key that wrote it, whether or not any command Summon falls back to it.
+- **`diagnostic_capture`** — **[Settled 2026-09-05]** optional, and the Ritual-wide member of the same closed `"retain"` / `"discard"` pair the Summon-level key uses. It exists at this level, and `ambiguous_retry` deliberately does not, because the question it answers is a whole-graph one: "how much of this workflow's output am I willing to keep?" is a storage-budget statement, not a per-command safety statement. It is consulted third in the precedence law above — beneath an explicit Summon declaration and beneath the secret-derived `discard` — so a Ritual-wide `retain` can never silently re-enable retention for a Runtime that declares a credential.
 - **Every command Summon resolves to exactly one Runtime definition**, directly or by Ritual default. Boundary Capture/Publish Summons do not select a Runtime because no payload process exists. There is no implicit third Runtime source: a command Summon that selects none in a Ritual that declares no `default-runtime` is a validation error, exactly as an activation root is declared rather than inferred. Runtime names are author-facing references; elaboration resolves them so every command Summon in the elaborated graph carries an explicit effective Runtime reference, and the graph pins the definitions themselves.
 - **A command Summon selects a Runtime; it never narrows or extends that Runtime's authority.** There is no per-Summon capability list, no narrowing qualifier, and no extension qualifier. The least-authority idiom is therefore declaring *more* Runtimes, not qualifying one Runtime per call site: a Summon that needs less authority selects a smaller Runtime. Declaring `capabilities` on a Summon is a located validation error saying so, rather than an anonymous unknown key.
 - A Runtime no command Summon selects is not an error. Declaring more environments than one traversal needs is the idiom, not a dead declaration.
@@ -172,8 +175,10 @@ The implemented `0.3.0` surface has three mutually exclusive Summon kinds: the c
 command = ["make", "build"]
 reuse   = "exact"                    # omitted -> "never"
 ambiguous_retry = "safe"             # omitted -> derived from declared authority
+diagnostic_capture = "retain"        # omitted -> derived from declared authority
 runtime = "offline"                  # omitted -> the Ritual's default-runtime
 timeout = "15m"
+stdin = { from = "fetch-sources.manifest" }
 input = [
   { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
 ]
@@ -183,13 +188,16 @@ binding = [
   { kind = "scratch", path = "/scratch/" },
 ]
 slots.artifacts = { path = "/dist/", kind = "tree" }
+slots.summary   = { stream = "stdout", limit = "8MiB", kind = "collection" }
 ```
 
 - **`command`** — argv array. Shell interpretation only when explicitly spelled (`["sh", "-c", ...]`).
 - **`reuse`** — reuse policy; `"never"` when omitted, per the settled conservative default.
 - **`ambiguous_retry`** — whether replay is permitted after a recorded Waking that never produced an authoritative `WakingResult`. The vocabulary is the closed pair `"safe"` / `"unsafe"`, and the field is optional. Omitted, the effective value is **derived from declared external-effect authority**. The Summon's Runtime reference is resolved first, so the authority the derivation reads is the effective Waking external-effect authority. Today that means the effect-capable capabilities of the **resolved** Runtime definition; future typed effect interfaces join the same effective-authority set when they exist. The effective value is `unsafe` when that union is non-empty and `safe` otherwise. This is one derivation with one implementation; moving capabilities onto the Runtime moved where it looks, not what it is. An explicit declaration wins in both directions, including the one that merely restates the derived value — the normalized record keeps `ambiguous_retry` only when it was authored, because recovery provenance has to be able to say that an *explicit* declaration authorized or blocked replay. The elaborated graph records the effective value always. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md); this field governs only the missing-result state, never a known terminal outcome.
 - **`runtime`** — the name of the Runtime this Summon selects. Omitted, it resolves to the Ritual's `default-runtime`. The value is a reference and nothing more: it never restates, narrows, or extends what the definition declares.
-- **`timeout`** — the wall-clock member of `EffectiveResourceCeilings`. **[Settled 2026-08-27]** The grammar is a positive decimal count followed by one of the closed units `s` / `m` / `h`, with nothing else: no whitespace, no sign, no fraction, no compound `1h30m`, no bare number, and no fourth unit. A leading zero and a zero count are both rejected, so the accepted text and the parsed duration's own rendering are byte-identical and one duration has exactly one authoring. The grammar is enforced at parse time with a located error naming the authored key, because an executor that interpreted `"15m"` at run time would be deciding authored meaning, and two executors could decide differently. `60s` and `1m` are the same ceiling and remain distinct authorings, so the normalized record — which digests the authored document — still tells them apart. Widening the unit set or admitting compound durations is an additive `giwri_schema` change. **[Settled 2026-08-28]** The ceiling is one attempt's bound rather than part of the reusable environment envelope, so it is authored on the Summon and not on the Runtime that Summon selects. [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md) generalizes this law to generic machine resources. Additional authored resource keys/table are deliberately **not frozen yet**: the mechanism-truth spike must first determine which current kernel-limit mechanisms can support honest Waking-scoped semantic names. Until that slice lands, `timeout` is the only authored member of `EffectiveResourceCeilings`. Future stdin/stdout/stderr binding syntax must likewise surface finite effective capture ceilings without implying live streaming; exact authored spelling remains unfrozen until the STDIO implementation slice.
+- **`timeout`** — the wall-clock member of `EffectiveResourceCeilings`. **[Settled 2026-08-27]** The grammar is a positive decimal count followed by one of the closed units `s` / `m` / `h`, with nothing else: no whitespace, no sign, no fraction, no compound `1h30m`, no bare number, and no fourth unit. A leading zero and a zero count are both rejected, so the accepted text and the parsed duration's own rendering are byte-identical and one duration has exactly one authoring. The grammar is enforced at parse time with a located error naming the authored key, because an executor that interpreted `"15m"` at run time would be deciding authored meaning, and two executors could decide differently. `60s` and `1m` are the same ceiling and remain distinct authorings, so the normalized record — which digests the authored document — still tells them apart. Widening the unit set or admitting compound durations is an additive `giwri_schema` change. **[Settled 2026-08-28]** The ceiling is one attempt's bound rather than part of the reusable environment envelope, so it is authored on the Summon and not on the Runtime that Summon selects. [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md) generalizes this law to generic machine resources. Additional authored resource keys/table are deliberately **not frozen yet**: the mechanism-truth spike must first determine which current kernel-limit mechanisms can support honest Waking-scoped semantic names. Until that slice lands, `timeout` is the only authored member of `EffectiveResourceCeilings` on the Summon itself. **[Settled 2026-09-05]** The one-way STDIO boundary does surface a second finite ceiling, and it is deliberately *not* a member of that vocabulary: a stream slot's `limit` is a member of the **slot contract** — how much of a payload's output is admissible as that named value — rather than a bound on the machine the Waking runs on. It is authored beside `stream` for that reason, and it is documented under [Stream slots](#stream-slots) below.
+- **`stdin`** — **[Settled 2026-09-05]** the one declared immutable file value the payload reads on its standard input, written as one table: `stdin = { from = "<producer>.<slot>" }`. Omitted, the payload's standard input is empty. It is deliberately **not** an `input` entry and **not an input binding**: every binding states a `target` and an `access` and contributes a projection at that target in the execution view, and a stdin declaration has neither — the bytes reach the payload as an ephemeral descriptor and are never a node of the view, so no conflict or overlap rule has anything of it to see. What it *does* share with an input is the **derived edge**: the producer is ordered before the consumer, `--why` explains the dependency, and the "an ordinary `from` may be routed only on `resolved`" static rule applies unchanged, located at `ritual.summon.<name>.stdin.from`. The source slot's declared kind must be `file`: a tree has no single byte sequence to be, and delivering a collection's canonical bytes would make the surface's one structured value type indistinguishable from a file that happens to hold JSON. Both are located validation errors, as is `evidence-from`, which is claimed and refused by name because retained failure evidence has no standard-input form. One table, never a list: a payload has exactly one standard input, and a list would make its cardinality a runtime question. The table shape — rather than a bare `stdin = "producer.slot"` — is what lets a later source class join additively.
+- **`diagnostic_capture`** — **[Settled 2026-09-05]** whether the engine keeps this Waking's *unclaimed* standard output and standard error as failure evidence. The vocabulary is the closed pair `"retain"` / `"discard"`, and the field is optional. It governs diagnostic capture only: a stream a slot claims is a semantic output, and this policy never touches it. Omitted, the effective value is **derived from declared authority**, and the precedence is a four-step law: an explicit Summon declaration in either direction wins; otherwise `discard` whenever the **resolved** Runtime declares any `secrets`; otherwise the Ritual-wide `[ritual] diagnostic_capture`; otherwise `retain`. The secret-derived refusal sits *above* the Ritual value on purpose — a Ritual-wide `retain` is a storage-budget statement made once for a whole graph, and letting it silently re-enable durable retention of a credential-bearing Runtime's stderr would turn a broad convenience into a narrow leak. Re-enabling stays possible and stays a per-command decision, which is exactly what an explicit Summon `retain` is. As with `ambiguous_retry`, the normalized record keeps the key only when it was authored and the elaborated graph records the effective value always. **The policy decides only what is kept, never what happens:** an unclaimed stream is always drained through the engine's own bounded reader whichever value is effective, so `retain` and `discard` present the payload with the identical execution contract and differ only in whether the engine writes anything down. See [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) §3.1.
 - **`binding`** — filesystem bindings only: `kind` is one of the closed four (`read` / `edit` / `create` / `scratch`); `path` names one node and its descendant scope under the settled path algebra. A trailing slash is insignificant. Equal scopes do not establish priority; the defined equal-scope composition remains `read + edit = edit`. **`effect` is not a binding kind in the settled V1 model.** Waking external-effect authority is declared through effect-capable Runtime capabilities and future typed effect interfaces, never a generic path-shaped binding. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
 - **`slots`** — the named semantic outputs of the Summon's result contract (below).
 - **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice. `target` names one node under the same rule as `binding`, and the trailing slash is equally insignificant there: whether the bound value is a file, a tree, or a collection is settled by the **declared kind of the slot it binds**, never by the punctuation of the target. An `edit` binding may name that exact same scope: the input supplies the immutable base and the edit grants private mutable authority over the whole materialized value. This is especially useful for agents that may need to modify or create files anywhere in a workspace and whose eventual edit set cannot be predicted statically. Narrow edit scopes are an authoring convention for least authority and tighter envelopes, not a correctness requirement. Each input entry is stated once: two entries in one `input` list that bind the same value at the same node under the same access are a validation error, because the repetition would derive one binding twice while the elaborated graph carries it once — and, the slash being insignificant, `/in` and `/in/` are the same node for that comparison.
@@ -235,13 +243,16 @@ A **slot is a definition-local named semantic output in a producer's result cont
 
 > **Slots name semantic values. They are not snapshots, storage objects, or filesystem paths.**
 
-For an arbitrary shell Summon, V1 obtains slot values through a simple filesystem-backed output adapter:
+For an arbitrary shell Summon, V1 obtains slot values through one of exactly two output adapters:
 
 ```toml
-slots.<name> = { path = "<view path>", kind = "file" | "tree" | "collection" }
+slots.<name> = { path   = "<view path>",                       kind = "file" | "tree" | "collection" }
+slots.<name> = { stream = "stdout" | "stderr", limit = "<bytes>", kind = "file" | "collection" }
 ```
 
-Here `path` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot value or require every producer to manufacture slot values through a filesystem path forever.
+A slot declares **exactly one** adapter. They are not two spellings of one thing: `path` reads a node of the terminal execution view, and `stream` assembles bytes that were never in the view at all. Declaring both, or neither, is a located validation error, and so is a `limit` on a slot that declares no `stream` — bounding a filesystem-backed slot is deliberately outside this surface.
+
+Here `path`/`stream` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot value or require every producer to manufacture slot values through a filesystem path forever.
 
 The distinction keeps four roles separate even when they share the same underlying CAS nodes:
 
@@ -263,6 +274,25 @@ slots.workspace = { path = "/", kind = "tree" }
 ```
 
 That declaration exposes the resulting declared execution view as one semantic output. It does **not** imply that every Summon automatically exposes, persists, or routes a whole-view value.
+
+### Stream slots
+
+**[Settled 2026-09-05]** A slot may name one of the payload's own one-way output streams instead of a path:
+
+```toml
+slots.summary = { stream = "stdout", limit = "8MiB", kind = "collection" }
+slots.log     = { stream = "stderr", kind = "file" }
+```
+
+This is the semantic half of the one-way STDIO boundary of [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) §3.1. It is not streaming and it is not a channel: the bytes are drained by the engine while the Waking runs, and the **value** is observed once, after the Waking has ended, exactly as a path slot's value is. There is no pipe edge, no inter-Waking channel, and no partial value visible to anything downstream.
+
+- **`stream`** — the closed pair `"stdout"` / `"stderr"`. There is no third member and no duplex form.
+- **`kind`** — `"file"` or `"collection"`. `"tree"` is a located validation error: a byte stream has no directory structure to be observed as one. `kind = "stream"` is likewise refused, with a hint, because a stream is an *adapter* and the slot still has to say what its bytes are.
+- **`limit`** — the finite ceiling this capture is enforced under, and a member of the **slot contract** rather than of the execution envelope. The grammar is a positive decimal count followed by one of the closed units `B` / `KiB` / `MiB` / `GiB`, with nothing else: no whitespace, no sign, no fraction, no compound `1MiB512KiB`, no bare number, and no decimal `kB`/`MB` beside the binary units — a surface offering both would make `1MB` a question rather than a ceiling. A leading zero and a zero count are both rejected, so the accepted text and the parsed ceiling's own rendering are byte-identical and one ceiling has exactly one authoring; `1024B` and `1KiB` remain two authorings of one ceiling, exactly as `60s` and `1m` do for `timeout`. The grammar is enforced at parse time with a located error naming the authored key. `limit` is optional, and an omitted one selects the executor's stated default rather than "no ceiling" — there is no unbounded stream capture. The **effective** ceiling, authored or defaulted, is recorded on the Waking's envelope; see [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md).
+- **One stream, one slot.** Two slots of one Summon may not claim the same stream: nothing on this surface says how one sequence of bytes divides between two named values. A command that wants both streams in one value writes `2>&1` in its own argv, which is the shell's answer and is visible in the recorded command.
+- **An empty stream is a value, not a failure.** For `kind = "file"` it is the empty file value. For `kind = "collection"` — and for the stream adapter only — zero bytes is the empty collection `[]`, recorded canonically. That asymmetry is deliberate and is stated rather than smoothed over: a path collection slot whose file exists and is empty stays `contract_failed` with `slot_adapter_failed`, because an existing empty file is a producer that wrote something wrong, while a command that printed nothing is a command that found nothing. The engine records `retained_bytes = 0` on the stream's own fact, so `why` can join the empty capture to the candidate rather than leaving a reader to infer it.
+- **Overflow is a failure, not a truncation.** A semantic capture is exact or it is failed. A capture that exceeds its ceiling produces no value: the Waking terminalizes `execution_failed` with the registered detail code `stdio_capture_limit_exceeded`, per [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) §3.1, and the ceiling is *enforced* — the engine stops reading and ends the Waking — rather than observed after the fact. Whatever bytes were already retained are failure evidence only.
+- A boundary Capture or Publish Summon has no payload and therefore no stream a slot could adapt; declaring one is a located validation error. A gather's slot table has no adapter vocabulary at all, and `stream` there is the unknown key it is.
 
 ### Collection slots
 
@@ -293,6 +323,7 @@ There is no authored edge list. The declared edge set of the elaborated graph is
 1. **Consumer `input` entries** — `from = "<producer>.<slot>"` or `evidence-from = "<producer>.<slot>"` derives a value-carrying edge. The entry *is* the consumer-side binding: `target` and `access` are facts about the consumer's view and appear nowhere else. For a Summon producer, that edge must be activatable by the producer's effective policy on at least one disposition compatible with the input source class.
 2. **Producer `policy` entries** — successors named in a disposition class that declare no `input`/`after` from this producer derive a no-value-binding edge (the order-only case).
 3. **Consumer `after` entries** — `after = ["<producer>"]` derives a no-value-binding edge for pure ordering under the producer's default policy.
+4. **A consumer `stdin` declaration** — `stdin = { from = "<producer>.<slot>" }` derives an edge carrying **no** binding. The value is real dataflow and is subject to the same "routable only on `resolved`" rule an ordinary `from` is, but it contributes no projection at any target, so the derived edge is order-only in exactly the sense the elaborated record means: an edge with no binding moves no value *into the view*.
 
 Each edge fact is stated exactly once, by the side that owns it: consumers own value flow; producers own activation routing. Multiple slots flowing between one producer/consumer pair are multiple input entries under one derived edge relation.
 
@@ -437,10 +468,10 @@ input = [
 
 ## Worked example
 
-The worked example below is the implemented `0.3.0` surface. It closes with the boundary shape the release surface exists for: a later explicit Capture re-observes mutable project state after the report is built, a Vigil inspects both immutable values, and only then does a safe Publish apply the report to the project's mutable `published/` destination. The Publish declares no slots, so nothing downstream reads the published files back as a graph value.
+The worked example below is the implemented `0.3.1` surface. It closes with the boundary shape the release surface exists for: a later explicit Capture re-observes mutable project state after the report is built, a Vigil inspects both immutable values, and only then does a safe Publish apply the report to the project's mutable `published/` destination. The Publish declares no slots, so nothing downstream reads the published files back as a graph value.
 
 ```toml
-giwri_schema = "0.3.0"
+giwri_schema = "0.3.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -518,16 +549,14 @@ slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
 [ritual.summon.audit-log]
 command = ["scripts/send-audit.sh"]
 runtime = "networked"
+diagnostic_capture = "discard"
 
 [ritual.summon.list-scenarios]
 command = ["scripts/list-scenarios.sh"]
 input = [
   { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
 ]
-binding = [
-  { kind = "create", path = "/manifest.json" },
-]
-slots.scenarios = { path = "/manifest.json", kind = "collection" }
+slots.scenarios = { stream = "stdout", limit = "8MiB", kind = "collection" }
 
 [ritual.summon.run-scenario]
 command = ["scripts/run-scenario.sh", "/scenario.json"]
@@ -566,8 +595,8 @@ after = ["report"]
 
 [ritual.summon.vigil]
 command = ["scripts/verify-report.sh"]
+stdin = { from = "report.report" }
 input = [
-  { from = "report.report",             target = "/inputs/report.html", access = "read" },
   { from = "observe-external.observations", target = "/inputs/external/", access = "read" },
 ]
 

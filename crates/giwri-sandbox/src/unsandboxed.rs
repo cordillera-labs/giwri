@@ -23,9 +23,9 @@
 
 use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
 use crate::failure::SandboxError;
-use crate::spec::{OutputRouting, SandboxSpec};
+use crate::spec::{InputRouting, OutputRouting, SandboxSpec};
 use crate::supervision::Supervised;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::process::{Command, Stdio};
 
 /// No kernel-enforced isolation. A development convenience, never a supported
@@ -47,6 +47,27 @@ fn routed(routing: &OutputRouting) -> Result<Stdio, SandboxError> {
         OutputRouting::Discard => Ok(Stdio::null()),
         OutputRouting::File(path) => File::create(path).map(Stdio::from).map_err(|error| {
             SandboxError::Refused(format!("{} cannot be written: {error}", path.display()))
+        }),
+        // Never `File::create`: an `O_CREAT` would quietly make an ordinary
+        // file if the FIFO the engine promised were missing, and the payload
+        // would then write into something nobody is draining under a record
+        // saying its capture was enforced.
+        OutputRouting::Pipe(path) => OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map(Stdio::from)
+            .map_err(|error| {
+                SandboxError::Refused(format!("{} cannot be written: {error}", path.display()))
+            }),
+    }
+}
+
+/// Where the payload reads its standard input from.
+fn sourced(routing: &InputRouting) -> Result<Stdio, SandboxError> {
+    match routing {
+        InputRouting::Null => Ok(Stdio::null()),
+        InputRouting::File(path) => File::open(path).map(Stdio::from).map_err(|error| {
+            SandboxError::Refused(format!("{} cannot be read: {error}", path.display()))
         }),
     }
 }
@@ -86,7 +107,7 @@ impl Sandbox for Unsandboxed {
         command
             .args(arguments)
             .current_dir(spec.sandbox_root())
-            .stdin(Stdio::null())
+            .stdin(sourced(spec.stdin())?)
             .stdout(routed(spec.stdout())?)
             .stderr(routed(spec.stderr())?)
             .env_clear()
@@ -111,8 +132,12 @@ impl Sandbox for Unsandboxed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boundary::TerminalOutcome;
-    use crate::spec::{NetworkAuthority, ScopeGrant, Writability};
+    use crate::boundary::{CaptureRouting, TerminalOutcome};
+    use crate::capture::{COMPLETION_GRACE, CaptureEndpoint};
+    use crate::spec::{
+        CaptureMode, CapturedBytes, NetworkAuthority, ScopeGrant, StreamCapture, Writability,
+    };
+    use giwri_definition::StreamName;
     use giwri_definition::ViewPath;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -363,6 +388,181 @@ mod tests {
             std::fs::read_to_string(&output).unwrap(),
             "reachable",
             "with no mount namespace the payload reads a path no scope granted"
+        );
+    }
+
+    /// One attempt of the development implementation, with both output streams
+    /// on engine-created FIFOs and a declared value on standard input.
+    ///
+    /// The whole of the one-way boundary, end to end, on the path that has no
+    /// kernel isolation to hide behind: what the payload read, what it wrote,
+    /// and where the engine kept it.
+    fn piped(
+        root: &Path,
+        script: &str,
+        stdin: InputRouting,
+        modes: (CaptureMode, CaptureMode),
+    ) -> (TerminalOutcome, StreamCapture, StreamCapture) {
+        let capture = root.join("capture");
+        std::fs::create_dir_all(&capture).unwrap();
+        let out = CaptureEndpoint::create(capture.join("stdout")).unwrap();
+        let err = CaptureEndpoint::create(capture.join("stderr")).unwrap();
+        let spec = spec(root, script)
+            .routing(
+                OutputRouting::Pipe(out.path().to_path_buf()),
+                OutputRouting::Pipe(err.path().to_path_buf()),
+            )
+            .reading(stdin);
+
+        let routing = CaptureRouting::none()
+            .draining(StreamName::Stdout, out, modes.0)
+            .draining(StreamName::Stderr, err, modes.1);
+        let (outcome, mut streams) = Unsandboxed::new()
+            .launch(&spec)
+            .expect("the payload started")
+            .draining(routing)
+            .wait_draining()
+            .expect("the payload ended");
+        let said = streams.take(StreamName::Stdout).unwrap().unwrap();
+        let complained = streams.take(StreamName::Stderr).unwrap().unwrap();
+        assert!(streams.is_empty(), "both streams were claimed");
+        (outcome, said, complained)
+    }
+
+    fn bytes(capture: &StreamCapture) -> Vec<u8> {
+        match capture.head() {
+            CapturedBytes::Resident(bytes) => bytes.clone(),
+            CapturedBytes::Spilled(path) => std::fs::read(path).unwrap(),
+        }
+    }
+
+    /// The bytes cross in both directions, exactly, and the payload never
+    /// names either endpoint: it is handed descriptors.
+    #[test]
+    fn a_declared_value_reaches_standard_input_and_both_streams_come_back() {
+        let scratch = tempfile::tempdir().unwrap();
+        let value = scratch.path().join("value");
+        std::fs::write(&value, b"the declared value").unwrap();
+
+        let (outcome, said, complained) = piped(
+            scratch.path(),
+            "cat ; printf 'went wrong' >&2",
+            InputRouting::File(value),
+            (
+                CaptureMode::Semantic { limit: 1_024 },
+                CaptureMode::Diagnostic,
+            ),
+        );
+
+        assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+        assert_eq!(bytes(&said), b"the declared value");
+        assert!(said.complete() && !said.breached());
+        assert_eq!(bytes(&complained), b"went wrong");
+        assert_eq!(complained.mode(), CaptureMode::Diagnostic);
+    }
+
+    /// A semantic capture larger than the resident budget spills to a file
+    /// beside its own endpoint, and the value read back is the whole of it.
+    #[test]
+    fn a_large_semantic_capture_spills_beside_its_own_endpoint() {
+        let scratch = tempfile::tempdir().unwrap();
+        let says = crate::spec::CAPTURE_BUDGET_BYTES + 4_096;
+        let (outcome, said, _) = piped(
+            scratch.path(),
+            &format!("head -c {says} /dev/zero | tr '\\0' p"),
+            InputRouting::Null,
+            (
+                CaptureMode::Semantic {
+                    limit: says as u64 * 2,
+                },
+                CaptureMode::Discard,
+            ),
+        );
+
+        assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+        assert_eq!(
+            said.head(),
+            &CapturedBytes::Spilled(scratch.path().join("capture").join("stdout.spill")),
+            "the spill is derived from the capture's own endpoint path"
+        );
+        assert_eq!(bytes(&said).len(), says);
+        assert!(said.complete() && !said.breached());
+    }
+
+    /// An undeclared standard input is empty rather than the engine's own.
+    #[test]
+    fn a_payload_with_no_declared_standard_input_reads_nothing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (outcome, said, _) = piped(
+            scratch.path(),
+            "wc -c",
+            InputRouting::Null,
+            (CaptureMode::Semantic { limit: 1_024 }, CaptureMode::Discard),
+        );
+
+        assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+        assert_eq!(
+            String::from_utf8(bytes(&said)).unwrap().trim(),
+            "0",
+            "the payload read an empty standard input, not the engine's"
+        );
+    }
+
+    /// A standard-input value the engine cannot open is a refusal before
+    /// anything is started, not a payload that silently read nothing.
+    #[test]
+    fn a_standard_input_that_cannot_be_opened_is_refused_before_the_payload() {
+        let scratch = tempfile::tempdir().unwrap();
+        let refusal = refusal(
+            &spec(scratch.path(), "true")
+                .reading(InputRouting::File(scratch.path().join("no-such-value"))),
+        );
+        assert!(refusal.contains("cannot be read"), "{refusal}");
+    }
+
+    /// A FIFO the engine promised and did not create is refused rather than
+    /// created as an ordinary file nobody is draining.
+    #[test]
+    fn an_absent_pipe_is_refused_rather_than_created_as_an_ordinary_file() {
+        let scratch = tempfile::tempdir().unwrap();
+        let missing = scratch.path().join("absent").join("stdout");
+        let refusal = refusal(
+            &spec(scratch.path(), "true")
+                .routing(OutputRouting::Pipe(missing.clone()), OutputRouting::Discard),
+        );
+        assert!(refusal.contains("cannot be written"), "{refusal}");
+        assert!(
+            !missing.exists(),
+            "and nothing was created in its place, which an O_CREAT would have done"
+        );
+    }
+
+    /// The development implementation has no PID namespace, so a descendant
+    /// that outlives the payload keeps the write end open. The completion
+    /// grace ends the group, the stream reaches its end, and the reader is
+    /// bounded by the attempt rather than by the escapee's lifetime.
+    ///
+    /// The real sandbox reaches this path too and finds nothing to do: stage 2
+    /// is PID 1 of the payload's namespace, so its exit has already collapsed
+    /// every descendant. One implementation for both is what keeps the two
+    /// comparable.
+    #[test]
+    fn a_stream_that_outlives_the_payload_is_ended_by_the_completion_grace() {
+        let scratch = tempfile::tempdir().unwrap();
+        let began = std::time::Instant::now();
+        let (outcome, said, _) = piped(
+            scratch.path(),
+            "( sleep 300 ) & printf 'before' ; exit 0",
+            InputRouting::Null,
+            (CaptureMode::Semantic { limit: 1_024 }, CaptureMode::Discard),
+        );
+        let took = began.elapsed();
+
+        assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+        assert_eq!(bytes(&said), b"before");
+        assert!(
+            took < COMPLETION_GRACE * 3,
+            "the reader is bounded by the grace, not by the escapee: {took:?}"
         );
     }
 }

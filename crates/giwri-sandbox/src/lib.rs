@@ -89,6 +89,8 @@ mod spec;
 #[cfg(target_os = "linux")]
 mod availability;
 #[cfg(target_os = "linux")]
+mod capture;
+#[cfg(target_os = "linux")]
 mod linux_namespaces;
 #[cfg(target_os = "linux")]
 mod supervision;
@@ -107,14 +109,20 @@ pub use protocol::{
 };
 pub use runtime_projection::{PIVOT_PARKING, ProjectedEntry, ProjectionFailure, projected_entries};
 pub use spec::{
-    DeliveredSecret, GIWRI_FACILITIES, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
+    CAPTURE_BUDGET_BYTES, CaptureMode, CapturedBytes, DIAGNOSTIC_HEAD_BYTES, DIAGNOSTIC_TAIL_BYTES,
+    DeliveredSecret, GIWRI_FACILITIES, InputRouting, NetworkAuthority, OutputRouting,
+    ResourceCeiling, RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, StreamCapture,
+    Writability,
 };
 
 #[cfg(target_os = "linux")]
 pub use availability::{Availability, availability, probe};
 #[cfg(target_os = "linux")]
-pub use boundary::{Sandbox, SandboxHandle};
+pub use boundary::{CaptureRouting, DrainedStreams, Sandbox, SandboxHandle};
+#[cfg(target_os = "linux")]
+pub use capture::{
+    COMPLETION_GRACE, CaptureEndpoint, EngineWriteEnd, POLL_INTERVAL, capture, drain,
+};
 #[cfg(target_os = "linux")]
 pub use linux_namespaces::LinuxNamespaceSandbox;
 #[cfg(target_os = "linux")]

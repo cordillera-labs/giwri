@@ -92,8 +92,9 @@ use crate::canonical_json::{CanonicalJson, CanonicalJsonError};
 use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
+use crate::name::SlotRef;
 use crate::ritual::{
-    Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
+    Adapter, Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
     OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
 };
 use crate::scope::ViewPath;
@@ -181,6 +182,12 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
             CanonicalJson::array(canonical_set(names(&ritual.entries))),
         ),
     ];
+    if let Some(capture) = ritual.diagnostic_capture {
+        members.push(member(
+            "diagnostic_capture",
+            CanonicalJson::string(capture.keyword()),
+        ));
+    }
     if let Some(default_runtime) = &ritual.default_runtime {
         members.push(member(
             "default-runtime",
@@ -397,6 +404,15 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
             CanonicalJson::string(timeout.to_string()),
         ));
     }
+    if let Some(stdin) = &summon.stdin {
+        members.push(member("stdin", stdin_record(stdin)));
+    }
+    if let Some(capture) = summon.diagnostic_capture {
+        members.push(member(
+            "diagnostic_capture",
+            CanonicalJson::string(capture.keyword()),
+        ));
+    }
 
     // The normalized record is the authored document's identity, so every path
     // is stated exactly as the author spelled it.
@@ -554,10 +570,36 @@ pub(crate) fn input_record(input: &InputEntry, spelling: PathSpelling) -> Canoni
     ])
 }
 
+/// The one-member table a `stdin` declaration is, kept a table rather than
+/// flattened to its reference so a later source class can join it additively.
+pub(crate) fn stdin_record(from: &SlotRef) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![member(
+        "from",
+        CanonicalJson::string(from.to_string()),
+    )])
+}
+
 pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> CanonicalJson {
     let mut members = Vec::new();
-    if let Some(path) = &slot.path {
-        members.push(member("path", CanonicalJson::string(spelling.of(path))));
+    match &slot.adapter {
+        Some(Adapter::Path(path)) => {
+            members.push(member("path", CanonicalJson::string(spelling.of(path))));
+        }
+        Some(Adapter::Stream(stream)) => {
+            members.push(member(
+                "stream",
+                CanonicalJson::string(stream.stream.keyword()),
+            ));
+            // Layered exactly as `timeout` is, in *both* records: an omitted
+            // ceiling selects the executor's stated default, and a record that
+            // filled that default in could no longer say the author omitted it.
+            // The effective value is recorded on the Waking's envelope, which
+            // is where an effective ceiling belongs.
+            if let Some(limit) = stream.limit {
+                members.push(member("limit", CanonicalJson::string(limit.to_string())));
+            }
+        }
+        None => {}
     }
     members.push(member("kind", CanonicalJson::string(slot.kind.keyword())));
     CanonicalJson::object_of_distinct_members(members)
@@ -706,7 +748,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.3.0\"\n",
+                "giwri_schema = \"0.3.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -723,7 +765,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.3.0\"\n",
+        "giwri_schema = \"0.3.1\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -740,7 +782,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.0","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -764,7 +806,7 @@ mod tests {
         let boundary = |body: &str| {
             format!(
                 concat!(
-                    "giwri_schema = \"0.3.0\"\n",
+                    "giwri_schema = \"0.3.1\"\n",
                     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                     "name = \"r\"\n",
                     "entries = [\"only\"]\n",
@@ -839,7 +881,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n",
+            "giwri_schema = \"0.3.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -880,7 +922,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.3.0","#,
+                r#""name":"r","ritual_schema":"0.3.1","#,
                 r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
@@ -900,7 +942,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n",
+            "giwri_schema = \"0.3.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -1029,10 +1071,10 @@ mod tests {
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.3.0");
+        assert_eq!(SCHEMA_VERSION, "0.3.1");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
-        assert_eq!(schemas.ritual.to_string(), "0.3.0");
+        assert_eq!(schemas.ritual.to_string(), "0.3.1");
 
         let overlay = FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -1057,7 +1099,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.0""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.1""#),
             "while the moved domain carries the new surface version"
         );
     }
@@ -1074,7 +1116,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.0","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "neither `env` nor `secrets` was authored, so neither member appears"
@@ -1089,7 +1131,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n",
+            "giwri_schema = \"0.3.1\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -1150,7 +1192,7 @@ mod tests {
         let sourced = |declaration: &str| {
             ritual_record(&format!(
                 concat!(
-                    "giwri_schema = \"0.3.0\"\n",
+                    "giwri_schema = \"0.3.1\"\n",
                     "[ritual]\n",
                     "default-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
@@ -1192,7 +1234,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n",
+            "giwri_schema = \"0.3.1\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",
@@ -1354,5 +1396,76 @@ mod tests {
         let cloned = infinite.clone();
         assert_eq!(cloned, infinite);
         assert!(format!("{infinite:?}").contains("observed"));
+    }
+
+    /// The normalized record digests what was *written*: an omitted ceiling,
+    /// an omitted retention policy, and an omitted `stdin` are each absent,
+    /// and each authored one is stated exactly as authored.
+    #[test]
+    fn the_stdio_keys_are_recorded_only_when_they_were_authored() {
+        let bare = ritual_record(MINIMAL);
+        for absent in ["stdin", "diagnostic_capture", "stream", "limit"] {
+            assert!(
+                !bare.contains(&format!("\"{absent}\"")),
+                "{absent} was not authored, so the record does not state it: {bare}"
+            );
+        }
+
+        let stream = ritual_record(&MINIMAL.replace(
+            "command = [\"true\"]\n",
+            "command = [\"true\"]\nslots.said = { stream = \"stderr\", limit = \"1MiB\", kind = \"collection\" }\n",
+        ));
+        assert!(
+            stream.contains(r#""said":{"kind":"collection","limit":"1MiB","stream":"stderr"}"#),
+            "the adapter and its ceiling are stated as authored: {stream}"
+        );
+
+        let unbounded = ritual_record(&MINIMAL.replace(
+            "command = [\"true\"]\n",
+            "command = [\"true\"]\nslots.said = { stream = \"stderr\", kind = \"file\" }\n",
+        ));
+        assert!(
+            unbounded.contains(r#""said":{"kind":"file","stream":"stderr"}"#)
+                && !unbounded.contains("\"limit\""),
+            "an omitted ceiling is absent exactly as an omitted timeout is: {unbounded}"
+        );
+
+        let declared = ritual_record(&MINIMAL.replace(
+            "command = [\"true\"]\n",
+            "command = [\"true\"]\ndiagnostic_capture = \"retain\"\n",
+        ));
+        assert!(
+            declared.contains(r#""diagnostic_capture":"retain""#),
+            "an explicit declaration equal to the derived value is still an explicit one, \
+             and provenance has to be able to say so: {declared}"
+        );
+
+        let ritual_wide = ritual_record(&MINIMAL.replace(
+            "name = \"minimal\"\n",
+            "name = \"minimal\"\ndiagnostic_capture = \"discard\"\n",
+        ));
+        assert!(
+            ritual_wide
+                .starts_with(r#"{"default-runtime":"local","diagnostic_capture":"discard","#),
+            "the Ritual-wide setting is an authored key of the Ritual domain: {ritual_wide}"
+        );
+    }
+
+    /// A `stdin` declaration is recorded as the table it is authored as, so a
+    /// later source class joins it additively rather than reinterpreting a
+    /// bare string.
+    #[test]
+    fn a_stdin_declaration_is_recorded_as_its_authored_table() {
+        let text = concat!(
+            "giwri_schema = \"0.3.1\"\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"minimal\"\nentries = [\"a\"]\n",
+            "[ritual.summon.a]\ncommand = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"file\" }\n",
+            "policy.resolved = [\"b\"]\n",
+            "[ritual.summon.b]\ncommand = [\"true\"]\nstdin = { from = \"a.out\" }\n"
+        );
+        let record = ritual_record(text);
+        assert!(record.contains(r#""stdin":{"from":"a.out"}"#), "{record}");
     }
 }

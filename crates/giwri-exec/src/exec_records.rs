@@ -128,12 +128,79 @@ impl EnvelopeScope {
     }
 }
 
+/// What one of a payload's streams was, as the process could observe it.
+///
+/// Two facts and no others, because the envelope is the *process-visible*
+/// execution contract and the future exact-reuse key
+/// (`docs/storage-and-execution-view-semantics.md` §14): whether a declared
+/// slot claimed the stream — which decides whether the payload's output became
+/// a value or was merely read — and, when one did, the effective ceiling it was
+/// enforced under. Which retention policy governed an unclaimed stream is not
+/// something the payload could observe and is deliberately absent; it lives on
+/// the Waking's result, beside the evidence it governs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StreamEnvelope {
+    /// A declared slot claims this stream, under this effective byte ceiling.
+    Captured {
+        /// The effective ceiling, authored or defaulted.
+        limit_bytes: u64,
+    },
+    /// No declared slot claims this stream.
+    #[default]
+    Uncaptured,
+}
+
+impl StreamEnvelope {
+    /// The recorded keyword this is written as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Captured { .. } => "captured",
+            Self::Uncaptured => "uncaptured",
+        }
+    }
+
+    /// The effective ceiling, when a slot claimed the stream.
+    #[must_use]
+    pub const fn limit_bytes(self) -> Option<u64> {
+        match self {
+            Self::Captured { limit_bytes } => Some(limit_bytes),
+            Self::Uncaptured => None,
+        }
+    }
+
+    fn to_canonical_value(self) -> CanonicalJson {
+        let mut members = vec![member("mode", CanonicalJson::string(self.keyword()))];
+        if let Some(limit) = self.limit_bytes() {
+            members.push(member("limit_bytes", count(limit)));
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+
+    fn decode(reader: &BodyReader<'_>, key: &'static str) -> Result<Self, RecordDecodeError> {
+        reader.object(key, |stream| {
+            let mode = stream.text("mode")?;
+            match mode {
+                "captured" => Ok(Self::Captured {
+                    limit_bytes: stream.count("limit_bytes")?,
+                }),
+                "uncaptured" => Ok(Self::Uncaptured),
+                _ => Err(RecordDecodeError::Malformed(format!(
+                    "'{mode}' is not a recorded stream envelope"
+                ))),
+            }
+        })
+    }
+}
+
 /// The effective execution envelope one Waking ran under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvelopeSummary {
     scopes: Vec<EnvelopeScope>,
     network: NetworkAuthority,
     ceiling: Duration,
+    stdout: StreamEnvelope,
+    stderr: StreamEnvelope,
 }
 
 impl EnvelopeSummary {
@@ -154,7 +221,23 @@ impl EnvelopeSummary {
             scopes,
             network,
             ceiling,
+            stdout: StreamEnvelope::Uncaptured,
+            stderr: StreamEnvelope::Uncaptured,
         }
+    }
+
+    /// The same envelope, whose payload's streams were claimed as `stdout` and
+    /// `stderr` say.
+    ///
+    /// A builder step rather than a constructor parameter because an unclaimed
+    /// stream is the ordinary case and the one every caller that predates the
+    /// STDIO boundary meant: an envelope that says nothing about its streams
+    /// says the truth about a Waking whose streams no slot claimed.
+    #[must_use]
+    pub const fn capturing(mut self, stdout: StreamEnvelope, stderr: StreamEnvelope) -> Self {
+        self.stdout = stdout;
+        self.stderr = stderr;
+        self
     }
 
     /// The envelope of `view`, bounded by `ceiling` and reaching `network`.
@@ -168,6 +251,8 @@ impl EnvelopeSummary {
                 .collect(),
             network,
             ceiling,
+            stdout: StreamEnvelope::Uncaptured,
+            stderr: StreamEnvelope::Uncaptured,
         }
     }
 
@@ -188,6 +273,18 @@ impl EnvelopeSummary {
         self.ceiling
     }
 
+    /// What the payload's standard output was, as the payload could observe it.
+    #[must_use]
+    pub const fn stdout(&self) -> StreamEnvelope {
+        self.stdout
+    }
+
+    /// What the payload's standard error was, as the payload could observe it.
+    #[must_use]
+    pub const fn stderr(&self) -> StreamEnvelope {
+        self.stderr
+    }
+
     fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("ceiling_ms", millis(self.ceiling)),
@@ -196,6 +293,8 @@ impl EnvelopeSummary {
                 "scope",
                 CanonicalJson::array(self.scopes.iter().map(EnvelopeScope::to_canonical_value)),
             ),
+            member("stderr", self.stderr.to_canonical_value()),
+            member("stdout", self.stdout.to_canonical_value()),
         ])
     }
 
@@ -208,6 +307,8 @@ impl EnvelopeSummary {
                 .collect::<Result<Vec<_>, _>>()?,
             network: reader.named("network", NetworkAuthority::from_keyword)?,
             ceiling: Duration::from_millis(reader.count("ceiling_ms")?),
+            stdout: StreamEnvelope::decode(reader, "stdout")?,
+            stderr: StreamEnvelope::decode(reader, "stderr")?,
         })
     }
 }
@@ -226,6 +327,13 @@ fn milliseconds(count: u128) -> CanonicalJson {
 /// A ceiling as a millisecond count.
 fn millis(duration: Duration) -> CanonicalJson {
     milliseconds(duration.as_millis())
+}
+
+/// A byte count as a canonical number, saturating for the same reason
+/// [`milliseconds`] does: a record that could not state a ceiling would be
+/// worse than one stating a bound no real capture reaches.
+fn count(bytes: u64) -> CanonicalJson {
+    CanonicalJson::saturating_integer(i128::from(bytes))
 }
 
 /// A millisecond count from an already-measured interval.
@@ -279,7 +387,15 @@ pub struct Waking {
 }
 
 /// The Waking family's independently owned canonical body layout.
-pub const WAKING_RECORD_SCHEMA: i32 = 2;
+///
+/// Version 3 adds the two per-stream members of the effective envelope. The
+/// widening is additive in *shape* and still a version bump, because the
+/// envelope decoder claims both members: a body written before them is refused
+/// rather than read as a Waking whose streams happened to be uncaptured, and
+/// refusing it is the truthful answer — this build cannot tell what that
+/// Waking's stream contract was, and inventing "uncaptured" would put a
+/// fabricated execution contract into a value the engine treats as observed.
+pub const WAKING_RECORD_SCHEMA: i32 = 3;
 
 impl Waking {
     /// The identity domain this family's canonical bodies are digested in.
@@ -972,6 +1088,24 @@ impl CleanupOutcome {
         }
     }
 
+    /// The two removals of one attempt's private state, as one recorded
+    /// outcome.
+    ///
+    /// A Waking now owns two ephemeral directories — the execution view's, and
+    /// the capture transport's — and the record carries one cleanup fact. The
+    /// join keeps the *worse* of the two, because "removed" beside a failure
+    /// would be a record claiming residue was cleared when some of it was not,
+    /// and an operator reading one word needs the word that sends them looking.
+    #[must_use]
+    pub fn merged(self, other: Self) -> Self {
+        match (&self, &other) {
+            (Self::Failed(_), _) => self,
+            (_, Self::Failed(_)) => other,
+            (Self::Retained, _) | (_, Self::Retained) => Self::Retained,
+            (Self::Removed, Self::Removed) => Self::Removed,
+        }
+    }
+
     /// What refused, when removal was attempted and refused.
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
@@ -1027,6 +1161,240 @@ impl fmt::Display for CleanupOutcome {
     }
 }
 
+/// What one of a payload's streams was *read for*, and therefore what the
+/// engine kept.
+///
+/// This is the retention disposition, and it lives here rather than on the
+/// envelope because it is not something the payload could observe: a stream is
+/// drained under the same discipline whichever value is in force, and only
+/// what GIWRI writes down differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureRetention {
+    /// A declared slot claimed the stream, so the capture is a semantic value.
+    Semantic,
+    /// Nothing claimed it, and a bounded head and tail were kept as failure
+    /// evidence.
+    Diagnostic,
+    /// Nothing claimed it and nothing was kept.
+    Discard,
+}
+
+impl CaptureRetention {
+    /// Every disposition, in the order the vocabulary is stated.
+    pub const ALL: [Self; 3] = [Self::Semantic, Self::Diagnostic, Self::Discard];
+
+    /// The recorded keyword this is written as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Semantic => "semantic",
+            Self::Diagnostic => "diagnostic",
+            Self::Discard => "discard",
+        }
+    }
+
+    /// The disposition a recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.keyword() == value)
+    }
+}
+
+impl fmt::Display for CaptureRetention {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
+/// What one stream's reader observed, and what became of it.
+///
+/// `head` and `tail` are separate content identities rather than one joined
+/// value, so that a diagnostic fragment's discontinuity is *structural*:
+/// nothing a payload can write makes its own output look continuous across the
+/// gap. A semantic capture has a `head` and no `tail`; a diagnostic fragment
+/// has a `tail` only when something was dropped between the two; a resolved
+/// Waking's diagnostic streams and every discarded stream have neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamFact {
+    mode: CaptureRetention,
+    complete: bool,
+    truncated: bool,
+    retained_bytes: u64,
+    limit_bytes: u64,
+    head: Option<ContentDigest>,
+    tail: Option<ContentDigest>,
+}
+
+impl StreamFact {
+    /// The fact one reader observed, holding `head` and `tail`.
+    #[must_use]
+    pub const fn new(
+        mode: CaptureRetention,
+        complete: bool,
+        truncated: bool,
+        retained_bytes: u64,
+        limit_bytes: u64,
+        head: Option<ContentDigest>,
+        tail: Option<ContentDigest>,
+    ) -> Self {
+        Self {
+            mode,
+            complete,
+            truncated,
+            retained_bytes,
+            limit_bytes,
+            head,
+            tail,
+        }
+    }
+
+    /// A stream nothing drained, which is every stream of a Waking that never
+    /// launched.
+    #[must_use]
+    pub const fn undrained() -> Self {
+        Self::new(CaptureRetention::Discard, false, false, 0, 0, None, None)
+    }
+
+    /// What the stream was read for.
+    #[must_use]
+    pub const fn mode(&self) -> CaptureRetention {
+        self.mode
+    }
+
+    /// Whether the reader saw the stream reach its own end.
+    #[must_use]
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Whether more was written than is held.
+    #[must_use]
+    pub const fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// How many bytes *this record* holds.
+    ///
+    /// Zero whenever nothing was kept — a resolved Waking's diagnostic
+    /// fragment, a discarded stream, an attempt retaining no evidence — even
+    /// where the reader itself saw bytes. It is a fact about the record rather
+    /// than about the reader, so that a reader of the record can trust it
+    /// against the content identities beside it.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> u64 {
+        self.retained_bytes
+    }
+
+    /// The effective ceiling this stream was read under: the slot's for a
+    /// semantic capture, and the diagnostic window's own sum for a fragment.
+    #[must_use]
+    pub const fn limit_bytes(&self) -> u64 {
+        self.limit_bytes
+    }
+
+    /// The capture itself, or a fragment's retained beginning.
+    #[must_use]
+    pub const fn head(&self) -> Option<ContentDigest> {
+        self.head
+    }
+
+    /// A fragment's retained end, absent when nothing was dropped.
+    #[must_use]
+    pub const fn tail(&self) -> Option<ContentDigest> {
+        self.tail
+    }
+
+    /// Every immutable value this fact references.
+    fn referenced_values(&self) -> impl Iterator<Item = ContentDigest> + '_ {
+        self.head.into_iter().chain(self.tail)
+    }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        let mut members = vec![
+            member("complete", CanonicalJson::boolean(self.complete)),
+            member("limit_bytes", count(self.limit_bytes)),
+            member("mode", CanonicalJson::string(self.mode.keyword())),
+            member("retained_bytes", count(self.retained_bytes)),
+            member("truncated", CanonicalJson::boolean(self.truncated)),
+        ];
+        if let Some(head) = self.head {
+            members.push(member("head", CanonicalJson::string(head.to_string())));
+        }
+        if let Some(tail) = self.tail {
+            members.push(member("tail", CanonicalJson::string(tail.to_string())));
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            mode: reader.named("mode", CaptureRetention::of_keyword)?,
+            complete: reader.boolean("complete")?,
+            truncated: reader.boolean("truncated")?,
+            retained_bytes: reader.count("retained_bytes")?,
+            limit_bytes: reader.count("limit_bytes")?,
+            head: reader.optional_digest("head", DigestDomain::FileContent)?,
+            tail: reader.optional_digest("tail", DigestDomain::FileContent)?,
+        })
+    }
+}
+
+/// Both of a payload's streams, as one recorded member.
+///
+/// Total over the two rather than a map with absent entries: every command
+/// Waking has exactly two streams, and a reader asking about one of them
+/// should never have to decide what an absent entry meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StdioFacts {
+    stdout: StreamFact,
+    stderr: StreamFact,
+}
+
+impl StdioFacts {
+    /// The facts of a Waking whose streams were read as `stdout` and `stderr`.
+    #[must_use]
+    pub const fn new(stdout: StreamFact, stderr: StreamFact) -> Self {
+        Self { stdout, stderr }
+    }
+
+    /// The facts of a Waking whose streams nothing drained.
+    #[must_use]
+    pub const fn undrained() -> Self {
+        Self::new(StreamFact::undrained(), StreamFact::undrained())
+    }
+
+    #[must_use]
+    pub const fn stdout(&self) -> &StreamFact {
+        &self.stdout
+    }
+
+    #[must_use]
+    pub const fn stderr(&self) -> &StreamFact {
+        &self.stderr
+    }
+
+    /// Every immutable value these facts reference.
+    fn referenced_values(&self) -> impl Iterator<Item = ContentDigest> + '_ {
+        self.stdout
+            .referenced_values()
+            .chain(self.stderr.referenced_values())
+    }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("stderr", self.stderr.to_canonical_value()),
+            member("stdout", self.stdout.to_canonical_value()),
+        ])
+    }
+
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            stdout: reader.object("stdout", StreamFact::decode)?,
+            stderr: reader.object("stderr", StreamFact::decode)?,
+        })
+    }
+}
+
 /// The authoritative terminal fact of one physical attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WakingResult {
@@ -1036,6 +1404,7 @@ pub struct WakingResult {
     classification: TerminalClassification,
     outcome: AttemptOutcome,
     candidates: Vec<SlotObservation>,
+    stdio: StdioFacts,
     retention: EvidenceRetention,
     harvested: Vec<HarvestedValue>,
     cleanup: CleanupOutcome,
@@ -1053,9 +1422,9 @@ impl WakingResult {
     #[expect(
         clippy::too_many_arguments,
         reason = "a WakingResult is required to carry the terminal outcome, its \
-                  classification, per-slot candidates, retained evidence, cleanup, and \
-                  timing; grouping them behind a second struct would only rename the \
-                  same obligation"
+                  classification, per-slot candidates, per-stream facts, retained \
+                  evidence, cleanup, and timing; grouping them behind a second struct \
+                  would only rename the same obligation"
     )]
     pub const fn new(
         id: RecordId,
@@ -1064,6 +1433,7 @@ impl WakingResult {
         classification: TerminalClassification,
         outcome: AttemptOutcome,
         candidates: Vec<SlotObservation>,
+        stdio: StdioFacts,
         retention: EvidenceRetention,
         harvested: Vec<HarvestedValue>,
         cleanup: CleanupOutcome,
@@ -1078,6 +1448,7 @@ impl WakingResult {
             classification,
             outcome,
             candidates,
+            stdio,
             retention,
             harvested,
             cleanup,
@@ -1119,6 +1490,12 @@ impl WakingResult {
         &self.candidates
     }
 
+    /// What became of each of the payload's own streams.
+    #[must_use]
+    pub const fn stdio(&self) -> &StdioFacts {
+        &self.stdio
+    }
+
     /// The eligible state this attempt retained.
     #[must_use]
     pub fn harvested(&self) -> &[HarvestedValue] {
@@ -1156,7 +1533,10 @@ impl WakingResult {
             .harvested
             .iter()
             .filter_map(|value| value.change().value());
-        candidates.chain(harvested).collect()
+        candidates
+            .chain(harvested)
+            .chain(self.stdio.referenced_values())
+            .collect()
     }
 
     /// States that one recorded body is a whole, well-formed `WakingResult`.
@@ -1208,6 +1588,7 @@ impl WakingResult {
                     .map(|(name, value)| RecordedSlot::decode(name, value).map(|_| ()))
                     .collect::<Result<Vec<_>, _>>()
             })?;
+            reader.object("stdio", |stdio| StdioFacts::decode(stdio))?;
             reader.named("retention", |keyword| {
                 EvidenceRetention::of_keyword(keyword)
             })?;
@@ -1265,6 +1646,7 @@ impl WakingResult {
             member("outcome", self.outcome.to_canonical_value()),
             member("retention", CanonicalJson::string(self.retention.keyword())),
             member("secret_delivery", self.secrets.to_canonical_value()),
+            member("stdio", self.stdio.to_canonical_value()),
             member("waking", CanonicalJson::string(self.waking.to_string())),
         ])
     }
@@ -1441,6 +1823,7 @@ pub struct WakingResultEvidence {
     detail: Option<DetailCode>,
     elapsed_ms: u64,
     candidates: Vec<RecordedSlot>,
+    stdio: StdioFacts,
     cleanup: CleanupOutcome,
     secrets: crate::secret_resolution::RecordedSecretDelivery,
 }
@@ -1484,6 +1867,7 @@ impl WakingResultEvidence {
                         .map(|(name, value)| RecordedSlot::decode(name, value))
                         .collect::<Result<Vec<_>, _>>()
                 })?,
+                stdio: reader.object("stdio", StdioFacts::decode)?,
                 cleanup: reader.object("cleanup", CleanupOutcome::decode)?,
                 secrets: reader.object(
                     "secret_delivery",
@@ -1515,6 +1899,12 @@ impl WakingResultEvidence {
     #[must_use]
     pub const fn detail(&self) -> Option<DetailCode> {
         self.detail
+    }
+
+    /// What became of each of the payload's own streams.
+    #[must_use]
+    pub const fn stdio(&self) -> &StdioFacts {
+        &self.stdio
     }
 
     /// The measured elapsed interval of the physical attempt.
@@ -2262,6 +2652,7 @@ mod tests {
                 "secret_delivery",
                 SecretDeliveryProvenance::default().to_canonical_value(),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2297,6 +2688,7 @@ mod tests {
                 "secret_delivery",
                 SecretDeliveryProvenance::default().to_canonical_value(),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2334,6 +2726,7 @@ mod tests {
                 "secret_delivery",
                 SecretDeliveryProvenance::default().to_canonical_value(),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2450,6 +2843,7 @@ mod tests {
                     ),
                 ]),
             ),
+            member("stdio", StdioFacts::undrained().to_canonical_value()),
             member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
@@ -2515,7 +2909,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.3.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.3.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -2549,6 +2943,7 @@ mod tests {
             name("build"),
             &summon(CEILING),
             &runtime_of(CEILING),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
         )
@@ -2556,6 +2951,8 @@ mod tests {
 
     fn envelope() -> EnvelopeSummary {
         EnvelopeSummary {
+            stdout: StreamEnvelope::Uncaptured,
+            stderr: StreamEnvelope::Uncaptured,
             scopes: vec![EnvelopeScope::new(view_path("/dist"), BindingKind::Create)],
             network: NetworkAuthority::Denied,
             ceiling: Duration::from_secs(900),
@@ -2597,6 +2994,7 @@ mod tests {
             classification,
             AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
             candidates,
+            StdioFacts::undrained(),
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
@@ -2665,7 +3063,8 @@ mod tests {
             format!(r#""continuation":"{}""#, plan.continuation()),
             concat!(
                 r#""envelope":{"ceiling_ms":900000,"network":"denied","#,
-                r#""scope":[{"kind":"create","path":"/dist"}]}"#
+                r#""scope":[{"kind":"create","path":"/dist"}],"#,
+                r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"uncaptured"}}"#
             )
             .to_owned(),
             format!(r#""executor":"{}""#, waking.executor()),
@@ -2676,7 +3075,7 @@ mod tests {
             r#""sandbox":"unsandboxed""#.to_owned(),
             r#""summon":"build""#.to_owned(),
             format!(r#""waking":"{waking_id}""#),
-            r#""schema":2"#.to_owned(),
+            r#""schema":3"#.to_owned(),
         ] {
             assert!(
                 rendered.contains(&expected),
@@ -2871,10 +3270,10 @@ mod tests {
         let plan = planned();
         let waking_id = WakingId::generate();
         let waking = waking_of(&plan, waking_id);
-        assert_eq!(WAKING_RECORD_SCHEMA, 2);
+        assert_eq!(WAKING_RECORD_SCHEMA, 3);
 
         let rendered = encoded(waking.to_canonical_bytes());
-        assert!(rendered.contains(r#""schema":2"#), "{rendered}");
+        assert!(rendered.contains(r#""schema":3"#), "{rendered}");
 
         let candidates = vec![candidate("workspace", b"tree")];
         for (family, sibling) in [
@@ -2920,7 +3319,7 @@ mod tests {
             );
         }
 
-        let superseded = rendered.replace(r#""schema":2"#, r#""schema":1"#);
+        let superseded = rendered.replace(r#""schema":3"#, r#""schema":1"#);
         assert_eq!(
             Waking::decode(superseded.as_bytes())
                 .expect_err("a superseded development layout is refused, not migrated"),
@@ -3093,7 +3492,8 @@ mod tests {
             rendered,
             concat!(
                 r#"{"ceiling_ms":5000,"network":"granted","scope":"#,
-                r#"[{"kind":"create","path":"/dist"},{"kind":"scratch","path":"/scratch"}]}"#
+                r#"[{"kind":"create","path":"/dist"},{"kind":"scratch","path":"/scratch"}],"#,
+                r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"uncaptured"}}"#
             )
         );
         assert!(format!("{summary:?}").contains("EnvelopeSummary"));
@@ -3114,6 +3514,7 @@ mod tests {
                 candidate("workspace", b"tree"),
                 SlotObservation::unsatisfied_by(name("report"), SlotFailure::Missing),
             ],
+            StdioFacts::undrained(),
             EvidenceRetention::Always,
             vec![HarvestedValue {
                 scope: view_path("/dist"),
@@ -4305,7 +4706,7 @@ mod tests {
         let plan = planned();
         let graph = giwri_definition::ValidatedRitual::validate(
             giwri_definition::RitualDocument::parse(
-                "giwri_schema = \"0.3.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+                "giwri_schema = \"0.3.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -4334,6 +4735,7 @@ mod tests {
             TerminalClassification::resolved(),
             AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
             Vec::new(),
+            StdioFacts::undrained(),
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
@@ -4383,6 +4785,7 @@ mod tests {
             TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
             AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
             Vec::new(),
+            StdioFacts::undrained(),
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
@@ -4447,6 +4850,7 @@ mod tests {
             TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
             AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
             Vec::new(),
+            StdioFacts::undrained(),
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
@@ -4482,6 +4886,7 @@ mod tests {
                     diagnostic: None,
                 }),
                 Vec::new(),
+                StdioFacts::undrained(),
                 EvidenceRetention::OnlyWhenResolved,
                 vec![
                     HarvestedValue {
@@ -4557,6 +4962,7 @@ mod tests {
                 TerminalClassification::resolved(),
                 AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
                 Vec::new(),
+                StdioFacts::undrained(),
                 EvidenceRetention::Always,
                 Vec::new(),
                 CleanupOutcome::Removed,
@@ -4611,6 +5017,7 @@ mod tests {
                 TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
                 AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
                 vec![candidate("workspace", b"tree")],
+                StdioFacts::undrained(),
                 EvidenceRetention::Always,
                 Vec::new(),
                 CleanupOutcome::Removed,
@@ -4650,6 +5057,93 @@ mod tests {
         assert!(
             WakingResult::validate_body(hollow.as_bytes()).is_err(),
             "a secret-delivery envelope of the wrong shape was admitted"
+        );
+    }
+
+    /// The per-stream vocabularies are closed and read back exactly, because a
+    /// Waking records the effective values and every reader of that record
+    /// inverts the same table that wrote them.
+    #[test]
+    fn the_stream_vocabularies_round_trip_their_recorded_spellings() {
+        for mode in CaptureRetention::ALL {
+            assert_eq!(CaptureRetention::of_keyword(mode.keyword()), Some(mode));
+            assert_eq!(mode.to_string(), mode.keyword());
+        }
+        assert_eq!(CaptureRetention::of_keyword("kept"), None);
+        assert_ne!(CaptureRetention::Semantic, CaptureRetention::Discard);
+        assert!(format!("{:?}", CaptureRetention::Diagnostic).contains("Diagnostic"));
+
+        assert_eq!(StreamEnvelope::default(), StreamEnvelope::Uncaptured);
+        assert_eq!(StreamEnvelope::Uncaptured.keyword(), "uncaptured");
+        assert_eq!(StreamEnvelope::Uncaptured.limit_bytes(), None);
+        assert_eq!(
+            StreamEnvelope::Captured { limit_bytes: 7 }.limit_bytes(),
+            Some(7)
+        );
+        assert!(format!("{:?}", StreamEnvelope::Uncaptured).contains("Uncaptured"));
+    }
+
+    /// Both stream members of the envelope read back, and a mode this build
+    /// never wrote is refused rather than read as one it did.
+    #[test]
+    fn the_envelope_reads_its_stream_members_back_and_refuses_an_unknown_mode() {
+        let envelope =
+            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(5))
+                .capturing(
+                    StreamEnvelope::Captured { limit_bytes: 4_096 },
+                    StreamEnvelope::Uncaptured,
+                );
+        assert_eq!(
+            envelope.stdout(),
+            StreamEnvelope::Captured { limit_bytes: 4_096 }
+        );
+        assert_eq!(envelope.stderr(), StreamEnvelope::Uncaptured);
+
+        let rendered = String::from_utf8(envelope.to_canonical_value().to_canonical_bytes())
+            .expect("canonical bytes");
+        let parsed_body =
+            giwri_definition::CanonicalJson::parse(rendered.as_bytes()).expect("it parses");
+        let read = BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode)
+            .expect("what was written reads back");
+        assert_eq!(read, envelope);
+
+        let foreign = rendered.replace("\"uncaptured\"", "\"maybe\"");
+        let parsed_body =
+            giwri_definition::CanonicalJson::parse(foreign.as_bytes()).expect("it parses");
+        assert!(matches!(
+            BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode).unwrap_err(),
+            RecordDecodeError::Malformed(_)
+        ));
+    }
+
+    /// One attempt now owns two ephemeral directories, and the record carries
+    /// one cleanup fact. The join keeps the worse of the two, because "removed"
+    /// beside a failure would claim residue was cleared when some of it was
+    /// not.
+    #[test]
+    fn two_removals_join_to_the_worse_of_them() {
+        let failed = CleanupOutcome::Failed("the view would not go".to_owned());
+        let other = CleanupOutcome::Failed("nor would the capture".to_owned());
+
+        assert_eq!(
+            CleanupOutcome::Removed.merged(CleanupOutcome::Removed),
+            CleanupOutcome::Removed
+        );
+        assert_eq!(
+            CleanupOutcome::Removed.merged(CleanupOutcome::Retained),
+            CleanupOutcome::Retained
+        );
+        assert_eq!(
+            CleanupOutcome::Retained.merged(CleanupOutcome::Removed),
+            CleanupOutcome::Retained
+        );
+        assert_eq!(failed.clone().merged(CleanupOutcome::Removed), failed);
+        assert_eq!(CleanupOutcome::Removed.merged(failed.clone()), failed);
+        assert_eq!(CleanupOutcome::Retained.merged(failed.clone()), failed);
+        assert_eq!(
+            failed.clone().merged(other),
+            failed,
+            "and the first failure is the one that is kept, so the answer is stable"
         );
     }
 }

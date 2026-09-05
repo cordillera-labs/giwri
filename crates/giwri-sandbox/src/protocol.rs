@@ -77,8 +77,8 @@
 use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
-    DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, RuntimeProjection,
-    SandboxSpec, ScopeGrant, SecretDelivery, Writability,
+    DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
+    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
 };
 use giwri_definition::ViewPath;
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ use zeroize::Zeroizing;
 /// a delivered secret is never published through `/proc/<pid>/cmdline`;
 /// revision 3 added the payload-started marker between the request and the
 /// report; revision 4 introduced the fixed non-root payload-identity boundary.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -332,20 +332,40 @@ fn number<T: std::str::FromStr>(
         .map_err(|_| field(line, format!("{value:?} is not a {subject}")))
 }
 
+fn input_routing(line: &str, parts: &[&str]) -> Result<InputRouting, ProtocolError> {
+    match parts {
+        ["null"] => Ok(InputRouting::Null),
+        ["file", path] => Ok(InputRouting::File(absolute_path(line, path)?)),
+        _ => Err(field(line, "the routing names no source")),
+    }
+}
+
+fn encode_input_routing(value: &InputRouting) -> String {
+    match value {
+        InputRouting::File(path) => {
+            format!("stdin file {}", escape(&path.display().to_string()))
+        }
+        InputRouting::Null => "stdin null".to_owned(),
+    }
+}
+
 fn routing(line: &str, parts: &[&str]) -> Result<OutputRouting, ProtocolError> {
     match parts {
         ["discard"] => Ok(OutputRouting::Discard),
         ["file", path] => Ok(OutputRouting::File(absolute_path(line, path)?)),
+        ["pipe", path] => Ok(OutputRouting::Pipe(absolute_path(line, path)?)),
         _ => Err(field(line, "the routing names no destination")),
     }
 }
 
 fn encode_routing(keyword: &str, value: &OutputRouting) -> String {
-    match value {
-        OutputRouting::File(path) => {
-            format!("{keyword} file {}", escape(&path.to_string_lossy()))
-        }
-        OutputRouting::Discard => format!("{keyword} discard"),
+    match value.path() {
+        Some(path) => format!(
+            "{keyword} {} {}",
+            value.keyword(),
+            escape(&path.to_string_lossy())
+        ),
+        None => format!("{keyword} {}", value.keyword()),
     }
 }
 
@@ -417,6 +437,7 @@ pub fn encode_request(
             "workdir {}",
             escape(&spec.working_directory().to_authored())
         ),
+        encode_input_routing(spec.stdin()),
         encode_routing("stdout", spec.stdout()),
         encode_routing("stderr", spec.stderr()),
     ];
@@ -518,6 +539,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut secret_files = BTreeMap::new();
     let mut secret_environment = BTreeMap::new();
     let mut working_directory = None;
+    let mut stdin = None;
     let mut stdout = None;
     let mut stderr = None;
     let mut argv = Vec::new();
@@ -596,6 +618,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                 return Err(redacted("line", "a secret takes a name and a value"));
             }
             ["workdir", value] => working_directory = Some(view_path(line, value)?),
+            ["stdin", rest @ ..] => stdin = Some(input_routing(line, rest)?),
             ["stdout", rest @ ..] => stdout = Some(routing(line, rest)?),
             ["stderr", rest @ ..] => stderr = Some(routing(line, rest)?),
             ["arg", value] => argv.push(unescape(value).map_err(|detail| field(line, detail))?),
@@ -620,7 +643,8 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .routing(
         stdout.ok_or(ProtocolError::Missing { field: "stdout" })?,
         stderr.ok_or(ProtocolError::Missing { field: "stderr" })?,
-    );
+    )
+    .reading(stdin.ok_or(ProtocolError::Missing { field: "stdin" })?);
     Ok((
         stage.ok_or(ProtocolError::Missing { field: "stage" })?,
         spec,
@@ -1086,6 +1110,42 @@ mod tests {
         assert_eq!(decode_request(&text).unwrap().1.argv(), ["/bin/sh", ""]);
     }
 
+    /// A payload's standard input is opened for it rather than inherited, so
+    /// the request has to carry which of the two sources it is — and version 5
+    /// is the version that carries it.
+    #[test]
+    fn every_input_routing_round_trips() {
+        for stdin in [
+            InputRouting::Null,
+            InputRouting::File(PathBuf::from("/engine/capture/stdin value")),
+        ] {
+            let spec = SandboxSpec::new(
+                PathBuf::from("/engine/sandbox"),
+                Vec::new(),
+                Duration::from_millis(10),
+            )
+            .reading(stdin.clone());
+            let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
+            assert_eq!(decode_request(&text).unwrap().1.stdin(), &stdin);
+        }
+
+        assert_eq!(InputRouting::default(), InputRouting::Null);
+        assert_eq!(InputRouting::Null.keyword(), "null");
+        assert_eq!(InputRouting::File(PathBuf::from("/v")).keyword(), "file");
+        assert_eq!(OutputRouting::default(), OutputRouting::Discard);
+        assert_eq!(InputRouting::Null.to_string(), "null");
+        assert_eq!(
+            InputRouting::File(PathBuf::from("/v")).to_string(),
+            "file /v"
+        );
+        assert_eq!(InputRouting::Null.path(), None);
+        assert_eq!(
+            OutputRouting::Pipe(PathBuf::from("/f")).to_string(),
+            "pipe /f"
+        );
+        assert_eq!(OutputRouting::Discard.path(), None);
+    }
+
     #[test]
     fn every_output_routing_round_trips() {
         for (out, err) in [
@@ -1097,6 +1157,14 @@ mod tests {
             (
                 OutputRouting::File(PathBuf::from("/o")),
                 OutputRouting::File(PathBuf::from("/e")),
+            ),
+            (
+                OutputRouting::Pipe(PathBuf::from("/engine/capture/out fifo")),
+                OutputRouting::Pipe(PathBuf::from("/engine/capture/err")),
+            ),
+            (
+                OutputRouting::Pipe(PathBuf::from("/engine/capture/out")),
+                OutputRouting::Discard,
             ),
         ] {
             let spec = SandboxSpec::new(
@@ -1208,6 +1276,11 @@ mod tests {
             ("rlimit goodwill 4", "no such resource ceiling"),
             ("stdout somewhere", "the routing names no destination"),
             ("stderr file", "the routing names no destination"),
+            ("stdout pipe", "the routing names no destination"),
+            ("stdout pipe relative/fifo", "the path is not absolute"),
+            ("stdin somewhere", "the routing names no source"),
+            ("stdin file", "the routing names no source"),
+            ("stdin file relative/value", "the path is not absolute"),
             ("root relative/path", "the path is not absolute"),
             ("scope ro /app relative", "the path is not absolute"),
         ];

@@ -654,6 +654,19 @@ process legitimately authorized to receive it.
 
 GIWRI cannot guarantee that a process which legitimately receives a secret will never copy it into stdout, an output file, or a network request. Output redaction/leak scanning may be added later as defense in depth; it is not a substitute for least-authority Runtime selection.
 
+**[Settled 2026-09-05] The durable-fragment consequence.** GIWRI cannot stop that copy, but it can decline to write it down. Since the one-way STDIO boundary landed, a command Waking's *unclaimed* standard output and standard error are drained by the engine and, by default, kept as failure evidence when the Waking fails. For a Runtime that declares no `secrets` that is exactly what an operator wants. For a Runtime that declares one it is a durable copy of a credential in content-addressed storage, produced by nothing worse than a payload echoing its environment on the way to failing.
+
+So the effective retention policy is **derived from declared authority**, in the same shape and for the same kind of reason `ambiguous_retry` is (§7.1): the resolved Runtime is what the derivation reads, and what it reads is whether that Runtime declares any secret requirement at all. Declaring one derives `discard`. The precedence is four steps, and the middle two are the interesting ones:
+
+1. an explicit Summon `diagnostic_capture`, in either direction;
+2. otherwise `discard`, when the resolved Runtime declares any `secrets`;
+3. otherwise the Ritual-wide `[ritual] diagnostic_capture`;
+4. otherwise `retain`.
+
+The secret-derived refusal sits **above** the Ritual-wide value deliberately. A Ritual-wide `retain` is a storage-budget statement made once for a whole graph by an author who was not thinking about any particular command's credentials, and letting it silently re-enable durable retention of a credential-bearing Runtime's stderr would convert a broad convenience into a narrow leak. Re-enabling remains possible and remains a **per-command** decision — an explicit Summon `retain` — which is the deliberate act this ordering exists to require.
+
+It is not a leak *prevention* claim, and this document does not make one. A payload authorized to hold a credential can still write it into a declared output slot, a captured stream a slot claims, or a network request, and none of those is governed by this policy. What the derivation buys is narrower and worth stating exactly: **the engine does not, by default, create a durable copy of a secret-bearing Runtime's incidental output.** Note also what it does *not* change: the stream is still drained, because `diagnostic_capture` decides only what is kept, never what happens — a secret-declaring Runtime's payload meets the same descriptors and the same backpressure as any other, and cannot detect from its own execution that it was treated differently.
+
 ---
 
 ## 9. Runtime identity and empirical comparability
@@ -774,7 +787,7 @@ consumer process
 
 There is no live pipe/channel edge between Summons, and live STDIO is never authoritative or resumable GIWRI state. Runtime describes executable machinery and ambient authority; it does not weaken this process-I/O boundary.
 
-The normative rules for successful, failed, and ambiguous STDIO capture live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) and [`control-execution-semantics.md`](control-execution-semantics.md).
+The normative rules for successful, failed, and ambiguous STDIO capture live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) and [`control-execution-semantics.md`](control-execution-semantics.md). One place where Runtime and that boundary *do* meet is §8.4: a Runtime's declared secret requirements derive whether an unclaimed stream's diagnostic capture is retained. That is a retention derivation and not a dataflow one — it changes what GIWRI writes down, never what the payload may read or write.
 
 ---
 

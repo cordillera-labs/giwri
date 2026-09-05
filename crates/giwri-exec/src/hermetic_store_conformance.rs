@@ -1216,6 +1216,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
         summon_name,
         summon,
         runtime.definition(),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(Vec::new()),
     );
@@ -1227,6 +1228,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
         runtime_projections(&realization),
         &EffectiveEnvironment::compose(&BTreeMap::new(), &runtime.definition().env),
         SandboxSecretDelivery::none(),
+        &crate::waking::StreamRouting::default(),
     );
     spec.validate()
         .expect("a closure of sibling store paths is a specification a sandbox will build");
@@ -1272,7 +1274,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 /// authority they carry, which is the whole of what is being measured.
 fn separated_graph() -> ValidatedRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.3.0\"\n\
+        "giwri_schema = \"0.3.1\"\n\
          [ritual]\nname = \"nix-authority\"\ndefault-runtime = \"offline\"\n\
          entries = [\"agent\", \"offline\"]\n\
          [ritual.runtime.agent]\n\

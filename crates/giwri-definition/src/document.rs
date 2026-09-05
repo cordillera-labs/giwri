@@ -22,7 +22,7 @@ use std::fmt;
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.3.0";
+pub const SCHEMA_VERSION: &str = "0.3.1";
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -351,6 +351,32 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // The one-way STDIO boundary joins the Ritual surface: a Summon-level
+    // `stdin`, a `stream` slot adapter with its own `limit`, and
+    // `diagnostic_capture` at both Summon and Ritual level. Every one of them
+    // is an addition — nothing already authorable changes meaning or spelling —
+    // so the authored constant advances by patch, per the pre-1.0 rule stated
+    // on `SCHEMA_VERSION`. The overlay and project surfaces are untouched.
+    (
+        "0.3.1",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 1,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
@@ -461,7 +487,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.3.0\"\n",
+                "giwri_schema = \"0.3.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -477,7 +503,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.3.0\"\n",
+                "giwri_schema = \"0.3.1\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -561,11 +587,7 @@ mod tests {
         assert_eq!(fetch.inputs[0].access, AccessMode::Read);
         assert_eq!(fetch.slots[&name("sources")].kind, SlotKind::Tree);
         assert_eq!(
-            fetch.slots[&name("sources")]
-                .path
-                .as_ref()
-                .unwrap()
-                .to_authored(),
+            fetch.slots[&name("sources")].path().unwrap().to_authored(),
             "/workspace/"
         );
         assert!(
@@ -890,6 +912,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.3.1",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 1
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -899,10 +941,12 @@ mod tests {
         // the Ritual surface and leaves both others where they were, and the
         // third — the R4 `env` addition — fourth — the R5 `secrets`
         // addition — fifth — the Milestone 2.2 O1 `source` addition — and
-        // sixth — the Milestone 2.3 N1 second provider tag — do the same, and
-        // the seventh — boundary Summons — moves only the Ritual surface.
-        assert_eq!(SCHEMA_TABLE.len(), 8);
-        let (first, second, third, fourth, fifth, sixth, seventh, eighth) = (
+        // sixth — the Milestone 2.3 N1 second provider tag — do the same, the
+        // seventh — boundary Summons — moves only the Ritual surface, and the
+        // eighth — the one-way STDIO boundary — moves only the Ritual surface
+        // additively.
+        assert_eq!(SCHEMA_TABLE.len(), 9);
+        let (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
@@ -911,6 +955,7 @@ mod tests {
             SCHEMA_TABLE[5].1,
             SCHEMA_TABLE[6].1,
             SCHEMA_TABLE[7].1,
+            SCHEMA_TABLE[8].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -971,6 +1016,15 @@ mod tests {
             (seventh.fault_overlay, seventh.project),
             (eighth.fault_overlay, eighth.project),
             "and preserve the overlay and project domain versions"
+        );
+        assert_ne!(
+            eighth.ritual, ninth.ritual,
+            "the one-way STDIO boundary moves the Ritual surface"
+        );
+        assert_eq!(
+            (eighth.fault_overlay, eighth.project),
+            (ninth.fault_overlay, ninth.project),
+            "and, again, moves neither of the domains it does not touch"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
@@ -1165,7 +1219,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.3.0\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.3.1\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

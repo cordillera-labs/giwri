@@ -131,7 +131,7 @@ impl SecretSource for Vault {
 /// contract.
 fn graph(source: &str) -> ValidatedRitual {
     let document = format!(
-        r#"giwri_schema = "0.3.0"
+        r#"giwri_schema = "0.3.1"
 
 [ritual]
 name = "oci-least-authority"
@@ -276,6 +276,7 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
         summon_name.clone(),
         summon,
         runtime.definition(),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(Vec::new()),
     );
@@ -287,6 +288,7 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
         projections,
         &environment,
         delivered.delivery().clone(),
+        &crate::waking::StreamRouting::default(),
     )
 }
 

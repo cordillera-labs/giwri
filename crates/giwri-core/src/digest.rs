@@ -109,10 +109,13 @@ pub enum DigestDomain {
     /// [`Self::TerminalDisposition`], whose body states the Activation's fate
     /// and deliberately nothing about how it was reached.
     BoundaryFailure,
+    /// Canonical `StdioFragment` record bodies: whatever a Waking's own streams
+    /// had said when the engine lost the ability to observe its outcome.
+    StdioFragment,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -141,6 +144,7 @@ impl DigestDomain {
         Self::Capture,
         Self::PublishAttempt,
         Self::BoundaryFailure,
+        Self::StdioFragment,
     ];
 
     #[must_use]
@@ -174,6 +178,7 @@ impl DigestDomain {
             Self::Capture => "capture",
             Self::PublishAttempt => "publish-attempt",
             Self::BoundaryFailure => "boundary-failure",
+            Self::StdioFragment => "stdio-fragment",
         }
     }
 
@@ -213,6 +218,7 @@ impl DigestDomain {
             Self::Capture => "giwri:v1:capture",
             Self::PublishAttempt => "giwri:v1:publish-attempt",
             Self::BoundaryFailure => "giwri:v1:boundary-failure",
+            Self::StdioFragment => "giwri:v1:stdio-fragment",
         }
     }
 }
@@ -572,6 +578,7 @@ mod tests {
             (DigestDomain::Capture, "capture"),
             (DigestDomain::PublishAttempt, "publish-attempt"),
             (DigestDomain::BoundaryFailure, "boundary-failure"),
+            (DigestDomain::StdioFragment, "stdio-fragment"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

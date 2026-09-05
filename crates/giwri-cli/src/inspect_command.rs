@@ -18,7 +18,17 @@ use std::fmt::Write as _;
 pub struct SlotPayload {
     pub name: String,
     pub kind: String,
+    /// The view node a `path` slot reads, absent for a slot that adapts a
+    /// stream or is a Capture's engine-produced one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The payload stream a `stream` slot claims, absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<String>,
+    /// The authored capture ceiling, absent when the slot declares none and
+    /// the executor's stated default applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
 }
 
 /// One Summon in plan order.
@@ -29,6 +39,14 @@ pub struct SummonPayload {
     pub is_entry: bool,
     pub is_template: bool,
     pub slots: Vec<SlotPayload>,
+    /// The producer slot this Summon reads on its payload's standard input,
+    /// absent when it declares none.
+    ///
+    /// Stated beside the slots rather than among the edges because it is not a
+    /// binding: it names a value and no target, and the edge it derives carries
+    /// no projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdin: Option<String>,
 }
 
 /// One value binding an edge carries.
@@ -94,6 +112,12 @@ fn slot_kind(kind: giwri_definition::SlotKind) -> String {
 /// Builds the `inspect` payload from an already-loaded and validated
 /// document.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this is one projection of one document into one payload, and every \
+              arm of it is a different construct's own shape; splitting it would \
+              put the payload's field order in several places"
+)]
 pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
     let ritual = loaded.graph.ritual();
 
@@ -116,7 +140,14 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|(slot_name, slot)| SlotPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
-                    path: slot.path.as_ref().map(|path| path.as_node().to_owned()),
+                    path: slot.path().map(|path| path.as_node().to_owned()),
+                    stream: slot
+                        .stream()
+                        .map(|stream| stream.stream.keyword().to_owned()),
+                    limit: slot
+                        .stream()
+                        .and_then(|stream| stream.limit)
+                        .map(|limit| limit.to_string()),
                 })
                 .collect();
             SummonPayload {
@@ -125,6 +156,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 is_entry: loaded.graph.entries().contains(name),
                 is_template: loaded.graph.templates().contains(name),
                 slots,
+                stdin: summon.stdin.as_ref().map(ToString::to_string),
             }
         })
         .collect();
@@ -186,7 +218,11 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|(slot_name, slot)| SlotPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
+                    // A gather's value is engine-produced from the
+                    // authoritative population facts, so it adapts nothing.
                     path: None,
+                    stream: None,
+                    limit: None,
                 })
                 .collect(),
         })
@@ -208,10 +244,15 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
 ///
 /// Never, for a payload [`inspect_payload`] produced: every `write!`/
 /// `writeln!` here writes into an in-memory `String`, which cannot fail, and
-/// the loop over `summon.slots` matches `slot.path.as_deref()` explicitly on
-/// both `Some` and `None`, rather than assuming every Summon slot carries a
-/// path.
+/// the loop over `summon.slots` matches on both adapters and on their absence
+/// explicitly, rather than assuming every Summon slot carries a path.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this is one rendering of one payload, and its length is the number \
+              of things the payload states; splitting it would put the printed \
+              order in several places"
+)]
 pub fn render_table(payload: &InspectPayload) -> String {
     let mut out = String::new();
     writeln!(out, "plan:").unwrap();
@@ -229,12 +270,27 @@ pub fn render_table(payload: &InspectPayload) -> String {
             // no private view, so there is no path to point at. The line says
             // the slot and its kind and stops, rather than inventing a
             // filesystem location the operator could go looking for.
-            match slot.path.as_deref() {
-                Some(path) => {
+            match (slot.path.as_deref(), slot.stream.as_deref()) {
+                (Some(path), _) => {
                     writeln!(out, "    slot {} ({}) @ {}", slot.name, slot.kind, path).unwrap();
                 }
-                None => writeln!(out, "    slot {} ({})", slot.name, slot.kind).unwrap(),
+                (None, Some(stream)) => {
+                    let bound = slot
+                        .limit
+                        .as_deref()
+                        .map_or_else(String::new, |limit| format!(" <= {limit}"));
+                    writeln!(
+                        out,
+                        "    slot {} ({}) <- {stream}{bound}",
+                        slot.name, slot.kind
+                    )
+                    .unwrap();
+                }
+                (None, None) => writeln!(out, "    slot {} ({})", slot.name, slot.kind).unwrap(),
             }
+        }
+        if let Some(stdin) = &summon.stdin {
+            writeln!(out, "    stdin <- {stdin}").unwrap();
         }
     }
 
@@ -367,6 +423,38 @@ mod tests {
         assert!(order_only.order_only);
         assert!(order_only.bindings.is_empty());
 
+        // A stream slot names the stream it claims and the ceiling it claims
+        // it under, and no path: there is no view node a stream is read at.
+        let list = payload
+            .plan
+            .iter()
+            .find(|summon| summon.name == "list-scenarios")
+            .unwrap();
+        assert_eq!(list.slots.len(), 1);
+        assert_eq!(list.slots[0].name, "scenarios");
+        assert_eq!(list.slots[0].path, None);
+        assert_eq!(list.slots[0].stream.as_deref(), Some("stdout"));
+        assert_eq!(
+            list.slots[0].limit.as_deref(),
+            Some("8MiB"),
+            "the authored ceiling, as it was authored"
+        );
+        assert_eq!(
+            fetch.slots[0].stream, None,
+            "and a path slot claims no stream"
+        );
+        assert_eq!(fetch.slots[0].limit, None);
+        assert_eq!(fetch.stdin, None);
+
+        // Standard input names a producer slot and no target, which is why it
+        // is reported beside the slots rather than among the edges.
+        let vigil = payload
+            .plan
+            .iter()
+            .find(|summon| summon.name == "vigil")
+            .unwrap();
+        assert_eq!(vigil.stdin.as_deref(), Some("report.report"));
+
         assert_eq!(payload.relations.len(), 3);
         assert_eq!(payload.expansions.len(), 1);
         assert_eq!(payload.expansions[0].name, "scenario-runs");
@@ -391,12 +479,24 @@ mod tests {
         assert!(table.contains("digests:"));
         assert!(table.contains("normalized-fault-overlay:"));
         assert!(table.contains("normalized-run-metadata:"));
+        assert!(
+            table.contains("slot scenarios (collection) <- stdout <= 8MiB"),
+            "a stream slot's row names the stream and its ceiling: {table}"
+        );
+        assert!(
+            table.contains("slot sources (tree) @ /workspace"),
+            "and a path slot's row still names its node: {table}"
+        );
+        assert!(
+            table.contains("stdin <- report.report"),
+            "standard input is a row of its own beneath the slots: {table}"
+        );
     }
 
     #[test]
     fn the_entry_and_template_markers_render_on_the_rows_that_carry_them() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
             "[ritual.summon.provider]\ncommand = [\"true\"]\n",
             "slots.items = { path = \"/list.json\", kind = \"collection\" }\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -428,7 +528,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_renders_with_no_wiring_section_and_no_optional_digests() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let payload = inspect_payload(&loaded(text));

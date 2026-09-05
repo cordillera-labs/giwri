@@ -143,11 +143,29 @@ pub enum DetailCode {
     /// classification to preserve "the payload never launched" rather than
     /// invent a payload failure or a sandbox failure.
     SecretUnresolved,
+    /// A stream a declared slot claims as a semantic value exceeded its
+    /// effective capture ceiling, so the Waking cannot resolve that stream as a
+    /// value at all.
+    ///
+    /// A semantic capture is exact or failed: truncating one into success would
+    /// present part of what a payload said as the whole of it. Whatever bytes
+    /// were already retained are failure evidence and nothing more. Diagnostic
+    /// truncation is deliberately not this code — it changes no disposition.
+    StdioCaptureLimitExceeded,
+    /// The transport a capture is enforced through could not be established,
+    /// after the Waking was authoritative and before anything was spawned.
+    ///
+    /// `spawn_failed` is wrong for this for the same reason it is wrong for
+    /// `secret_unresolved`: that code asserts a spawn was attempted, and here
+    /// it was not. A ceiling this engine cannot enforce is not a ceiling, so
+    /// `docs/waking-resource-ceiling-semantics.md` §9 requires the refusal to
+    /// happen before the payload rather than the claim to be weakened after it.
+    CaptureUnenforceable,
 }
 
 impl DetailCode {
     /// Every registered code, in the order the registry states them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -160,6 +178,8 @@ impl DetailCode {
         Self::RetryLimitExhausted,
         Self::UpstreamNotActivated,
         Self::SecretUnresolved,
+        Self::StdioCaptureLimitExceeded,
+        Self::CaptureUnenforceable,
     ];
 
     /// The registered spelling of this code.
@@ -178,6 +198,8 @@ impl DetailCode {
             Self::RetryLimitExhausted => "retry_limit_exhausted",
             Self::UpstreamNotActivated => "upstream_not_activated",
             Self::SecretUnresolved => "secret_unresolved",
+            Self::StdioCaptureLimitExceeded => "stdio_capture_limit_exceeded",
+            Self::CaptureUnenforceable => "capture_unenforceable",
         }
     }
 
@@ -202,7 +224,9 @@ impl DetailCode {
             | Self::Signalled
             | Self::Timeout
             | Self::SpawnFailed
-            | Self::SecretUnresolved => Disposition::ExecutionFailed,
+            | Self::SecretUnresolved
+            | Self::StdioCaptureLimitExceeded
+            | Self::CaptureUnenforceable => Disposition::ExecutionFailed,
             Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
                 Disposition::ContractFailed
             }
@@ -225,6 +249,8 @@ impl DetailCode {
             Self::Timeout
             | Self::SpawnFailed
             | Self::SecretUnresolved
+            | Self::StdioCaptureLimitExceeded
+            | Self::CaptureUnenforceable
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
             | Self::UpstreamNotActivated => EvidenceShape::Absent,
@@ -571,6 +597,25 @@ impl DispositionDetail {
         }
     }
 
+    /// A stream a declared slot claims exceeded its effective capture ceiling.
+    #[must_use]
+    pub const fn stdio_capture_limit_exceeded() -> Self {
+        Self {
+            code: DetailCode::StdioCaptureLimitExceeded,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
+    /// The transport a capture is enforced through could not be established,
+    /// so nothing was spawned.
+    #[must_use]
+    pub const fn capture_unenforceable() -> Self {
+        Self {
+            code: DetailCode::CaptureUnenforceable,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
     /// A Summon-produced incoming edge was decided as not activated.
     #[must_use]
     pub const fn upstream_not_activated() -> Self {
@@ -662,6 +707,18 @@ pub enum PreLaunchFailure {
         /// See [`SecretUnavailable`] for why this is separate from `reason`
         /// rather than being it.
         diagnostic: Option<String>,
+    },
+    /// The transport a capture is enforced through could not be established.
+    ///
+    /// Its own variant rather than a `Sandbox` refusal, because the two assert
+    /// different things: a sandbox refusal says the specification could not be
+    /// realized, and this says the *engine's own* side of the stream boundary —
+    /// the FIFO it drains, the file a declared value is materialized into —
+    /// could not be built. Both mean no payload ran; only this one means the
+    /// engine could not have enforced the ceiling it was about to record.
+    CaptureUnenforceable {
+        /// What could not be established, in the engine's own words.
+        detail: String,
     },
 }
 
@@ -791,6 +848,7 @@ impl PreLaunchFailure {
         match self {
             Self::Sandbox(_) => DispositionDetail::spawn_failed(),
             Self::SecretUnresolved { .. } => DispositionDetail::secret_unresolved(),
+            Self::CaptureUnenforceable { .. } => DispositionDetail::capture_unenforceable(),
         }
     }
 
@@ -799,7 +857,7 @@ impl PreLaunchFailure {
     pub const fn sandbox(&self) -> Option<&SandboxError> {
         match self {
             Self::Sandbox(error) => Some(error),
-            Self::SecretUnresolved { .. } => None,
+            Self::SecretUnresolved { .. } | Self::CaptureUnenforceable { .. } => None,
         }
     }
 }
@@ -823,6 +881,9 @@ impl PreLaunchFailure {
             Self::SecretUnresolved {
                 reference, reason, ..
             } => format!("the required secret '{reference}' could not be delivered: {reason}"),
+            Self::CaptureUnenforceable { detail } => {
+                format!("the capture transport could not be established: {detail}")
+            }
         }
     }
 }
@@ -848,6 +909,12 @@ impl fmt::Display for PreLaunchFailure {
                 write!(
                     f,
                     "the required secret '{reference}' could not be delivered: {reason}{annotation}"
+                )
+            }
+            Self::CaptureUnenforceable { detail } => {
+                write!(
+                    f,
+                    "the capture transport could not be established: {detail}"
                 )
             }
         }
@@ -1222,6 +1289,11 @@ mod tests {
     /// The frozen registry, stated as the table it is: every code, its
     /// disposition, its evidence shape, and its spelling.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the registry is a frozen table and this is that table, written out; \
+                  splitting it would put the frozen order in two places"
+    )]
     fn the_detail_code_registry_is_the_frozen_table() {
         let expected = [
             (
@@ -1299,6 +1371,21 @@ mod tests {
                 Disposition::ExecutionFailed,
                 EvidenceShape::Absent,
             ),
+            // The two the one-way STDIO boundary added, appended for the same
+            // reason: a code joins the end of the registry, and reordering the
+            // ones this build already listed would not be additive.
+            (
+                DetailCode::StdioCaptureLimitExceeded,
+                "stdio_capture_limit_exceeded",
+                Disposition::ExecutionFailed,
+                EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::CaptureUnenforceable,
+                "capture_unenforceable",
+                Disposition::ExecutionFailed,
+                EvidenceShape::Absent,
+            ),
         ];
 
         assert_eq!(expected.len(), DetailCode::ALL.len());
@@ -1343,6 +1430,8 @@ mod tests {
             DispositionDetail::retry_limit_exhausted(),
             DispositionDetail::upstream_not_activated(),
             DispositionDetail::secret_unresolved(),
+            DispositionDetail::stdio_capture_limit_exceeded(),
+            DispositionDetail::capture_unenforceable(),
         ];
 
         assert_eq!(details.len(), DetailCode::ALL.len());
@@ -1777,5 +1866,45 @@ mod tests {
             limit: Duration::MAX,
         });
         assert!(encoded(&enormous.to_canonical_value()).contains("timed_out"));
+    }
+
+    /// The capture-transport refusal renders both ways — durably, and for an
+    /// operator watching — and is never `spawn_failed`, which would assert a
+    /// spawn was attempted.
+    #[test]
+    fn a_capture_transport_refusal_states_what_could_not_be_established() {
+        let refusal = PreLaunchFailure::CaptureUnenforceable {
+            detail: "the FIFO could not be created".to_owned(),
+        };
+
+        assert_eq!(refusal.detail(), DispositionDetail::capture_unenforceable());
+        assert_eq!(refusal.detail().code(), DetailCode::CaptureUnenforceable);
+        assert_eq!(
+            refusal.detail().code().disposition(),
+            Disposition::ExecutionFailed
+        );
+        assert_eq!(refusal.sandbox(), None, "the engine's own side refused");
+        assert!(
+            refusal
+                .canonical_detail()
+                .contains("the capture transport could not be established")
+        );
+        assert!(
+            refusal
+                .to_string()
+                .contains("the FIFO could not be created")
+        );
+
+        assert_eq!(
+            DispositionDetail::stdio_capture_limit_exceeded().code(),
+            DetailCode::StdioCaptureLimitExceeded,
+            "and the overflow code carries no evidence: a ceiling is not a slot"
+        );
+        assert_eq!(
+            DispositionDetail::stdio_capture_limit_exceeded()
+                .evidence()
+                .shape(),
+            EvidenceShape::Absent
+        );
     }
 }

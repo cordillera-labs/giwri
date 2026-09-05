@@ -91,13 +91,13 @@ use crate::canonical_json::CanonicalJson;
 use crate::document_normalization::{
     PathSpelling, binding_record, canonical_set, capture_summon_record, expansion_record,
     gather_record, input_record, member, names, publish_summon_record, push_keyed_constructs,
-    push_unless_empty, runtime_definition_record, schema_marker, summon_slot_record,
+    push_unless_empty, runtime_definition_record, schema_marker, stdin_record, summon_slot_record,
 };
 use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
 use crate::name::Name;
-use crate::ritual::{BoundarySummon, Disposition, RuntimeDefinition, Summon};
+use crate::ritual::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
 
 /// The canonical record of the elaborated graph `graph` describes, digested
@@ -141,7 +141,7 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
             });
             member(
                 name.as_str(),
-                elaborated_summon_record(summon, selection, policy),
+                elaborated_summon_record(summon, selection, policy, ritual.diagnostic_capture),
             )
         })
         .collect();
@@ -181,6 +181,7 @@ fn elaborated_summon_record(
     summon: &Summon,
     selection: Option<(&Name, &RuntimeDefinition)>,
     policy: &EffectivePolicy,
+    ritual_capture: Option<DiagnosticCapture>,
 ) -> CanonicalJson {
     // A boundary Summon has no command to state, no Runtime to pin, no reuse
     // substitution to resolve, and no Waking whose ambiguity could be
@@ -221,11 +222,29 @@ fn elaborated_summon_record(
             // from the record without re-resolving a name whose meaning may
             // since have changed.
             members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+
+            // Recorded always, declared or derived, for the reason
+            // `ambiguous_retry` is: the elaborated graph is what an instance
+            // executes, and the terminal boundary consults one value rather
+            // than re-deriving it from a Ritual-wide setting and a Runtime's
+            // secret list. Which of the four precedence arms produced it is a
+            // fact of the authored document and stays in the normalized record.
+            members.push(member(
+                "diagnostic_capture",
+                CanonicalJson::string(
+                    summon
+                        .effective_diagnostic_capture(ritual_capture, definition)
+                        .keyword(),
+                ),
+            ));
             if let Some(timeout) = &summon.timeout {
                 members.push(member(
                     "timeout",
                     CanonicalJson::string(timeout.to_string()),
                 ));
+            }
+            if let Some(stdin) = &summon.stdin {
+                members.push(member("stdin", stdin_record(stdin)));
             }
             members
         }
@@ -327,7 +346,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.3.0\"\n",
+        "giwri_schema = \"0.3.1\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -348,7 +367,7 @@ mod tests {
     /// tables, reordered keys, a differently ordered set, array-of-tables
     /// instead of an inline table, and different whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.3.0\"\n",
+        "giwri_schema = \"0.3.1\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -389,9 +408,9 @@ mod tests {
     fn an_explicit_default_and_an_omitted_field_elaborate_identically() {
         use crate::document_identity::DocumentIdentity;
 
-        let omitted = "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+        let omitted = "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
                         [ritual.summon.only]\ncommand = [\"true\"]\n";
-        let explicit = "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+        let explicit = "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
                          [ritual.summon.only]\ncommand = [\"true\"]\nreuse = \"never\"\n";
 
         let omitted_digest = elaborated_graph_digest(&graph(omitted));
@@ -419,7 +438,7 @@ mod tests {
 
         let text = |slot: &str, target: &str| {
             format!(
-                "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n\
+                "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n\
                  [ritual.summon.a]\ncommand = [\"true\"]\n\
                  slots.tree = {{ path = \"{slot}\", kind = \"tree\" }}\n\
                  [ritual.summon.b]\ncommand = [\"true\"]\n\
@@ -456,7 +475,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_records_resolved_defaults_rather_than_absence() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let record = rendered(&graph(text));
@@ -513,7 +532,7 @@ mod tests {
 
         let summon = |body: &str| {
             format!(
-                "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+                "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\
                  runtime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\n\
                  name = \"r\"\nentries = [\"only\"]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n{body}"
@@ -595,7 +614,7 @@ mod tests {
 
         let ritual = |body: &str| {
             let text = format!(
-                "giwri_schema = \"0.3.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{body}"
+                "giwri_schema = \"0.3.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{body}"
             );
             let document = RitualDocument::parse(&text).expect("fixture must parse");
             ValidatedRitual::validate(document.ritual)
@@ -675,7 +694,7 @@ mod tests {
     #[test]
     fn a_wired_pair_elaborates_its_edge_with_no_kind_discriminator() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -694,7 +713,7 @@ mod tests {
     #[test]
     fn an_order_only_edge_elaborates_with_an_empty_binding_list() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );
@@ -731,7 +750,7 @@ mod tests {
     #[test]
     fn edge_bindings_are_a_canonical_set_independent_of_authored_order() {
         let forward = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",
@@ -741,7 +760,7 @@ mod tests {
             "]\n"
         );
         let reversed = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",
@@ -754,6 +773,75 @@ mod tests {
             elaborated_graph_digest(&graph(forward)),
             elaborated_graph_digest(&graph(reversed)),
             "the two authored orders elaborate to the same graph"
+        );
+    }
+
+    /// The STDIO members, layered exactly as `timeout` and `ambiguous_retry`
+    /// are: the authored ceiling only when authored, the effective retention
+    /// policy always.
+    #[test]
+    fn the_stdio_members_are_layered_like_the_ceiling_and_the_retry_policy() {
+        let with_summon = |extra: &str, slot: &str| {
+            format!(
+                concat!(
+                    "giwri_schema = \"0.3.1\"\n[ritual]\n",
+                    "runtime.local.capabilities = []\n",
+                    "runtime.keyed.secrets = [{{ ref = \"token\", env = \"GIWRI_TOKEN\" }}]\n",
+                    "default-runtime = \"local\"\n",
+                    "name = \"r\"\nentries = [\"a\"]\n",
+                    "[ritual.summon.a]\ncommand = [\"true\"]\n",
+                    "slots.out = {{ path = \"/out\", kind = \"file\" }}\n",
+                    "policy.resolved = [\"b\"]\n",
+                    "[ritual.summon.b]\ncommand = [\"true\"]\n{}{}"
+                ),
+                slot, extra
+            )
+        };
+
+        let bounded = rendered(&graph(&with_summon(
+            "",
+            "slots.said = { stream = \"stdout\", limit = \"4KiB\", kind = \"file\" }\n",
+        )));
+        assert!(
+            bounded.contains(r#""said":{"kind":"file","limit":"4KiB","stream":"stdout"}"#),
+            "the authored ceiling is stated as it was written: {bounded}"
+        );
+
+        let unbounded = rendered(&graph(&with_summon(
+            "",
+            "slots.said = { stream = \"stdout\", kind = \"file\" }\n",
+        )));
+        assert!(
+            unbounded.contains(r#""said":{"kind":"file","stream":"stdout"}"#)
+                && !unbounded.contains("\"limit\""),
+            "an omitted ceiling stays omitted; the effective value is the Waking's: {unbounded}"
+        );
+
+        assert!(
+            rendered(&graph(&with_summon("", ""))).contains(r#""diagnostic_capture":"retain""#),
+            "the effective retention policy is always recorded, derived or declared"
+        );
+        assert!(
+            rendered(&graph(&with_summon(
+                "diagnostic_capture = \"discard\"\n",
+                ""
+            )))
+            .contains(r#""diagnostic_capture":"discard""#)
+        );
+        assert!(
+            rendered(&graph(&with_summon("runtime = \"keyed\"\n", "")))
+                .contains(r#""diagnostic_capture":"discard""#),
+            "a Runtime declaring a secret derives the refusal into the executed graph"
+        );
+
+        let piped = rendered(&graph(&with_summon("stdin = { from = \"a.out\" }\n", "")));
+        assert!(
+            piped.contains(r#""stdin":{"from":"a.out"}"#),
+            "the stdin edge's source is stated in the graph an instance executes: {piped}"
+        );
+        assert!(
+            !rendered(&graph(&with_summon("", ""))).contains("\"stdin\""),
+            "and is absent when nothing was declared"
         );
     }
 }

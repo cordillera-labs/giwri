@@ -142,7 +142,7 @@ fn specimen_graph() -> ValidatedRitual {
 /// under.
 fn graph_with_repair(repair: &str) -> ValidatedRitual {
     let document = format!(
-        r#"giwri_schema = "0.3.0"
+        r#"giwri_schema = "0.3.1"
 
 [ritual]
 name = "least-authority"
@@ -450,6 +450,7 @@ fn plan_for(
         summon.clone(),
         declared,
         graph.runtime(summon).expect("one pinned Runtime"),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(
             declared

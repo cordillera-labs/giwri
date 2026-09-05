@@ -38,11 +38,14 @@
 
 use crate::terminal::AttemptAuthority;
 use crate::view_assembly::ViewSpec;
-use giwri_core::{ActivationId, ExecutionContinuationId, RecordId, RecordKind, WakingId};
-use giwri_definition::{
-    AmbiguousRetry, AuthoredDuration, Capability, Name, ReusePolicy, RuntimeDefinition, Summon,
-    SummonSlot,
+use giwri_core::{
+    ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
+use giwri_definition::{
+    AmbiguousRetry, AuthoredDuration, Capability, DiagnosticCapture, Name, ReusePolicy,
+    RuntimeDefinition, SlotRef, StreamName, Summon, SummonSlot,
+};
+use giwri_sandbox::CaptureMode;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
@@ -55,6 +58,24 @@ use std::time::Duration;
 /// *effective* ceiling — authored or this — is recorded on every Waking, so a
 /// history never has to be read against a build's private assumption.
 pub const DEFAULT_CEILING: Duration = Duration::from_secs(3_600);
+
+/// The byte ceiling a stream capture is enforced under when its slot authors
+/// none.
+///
+/// A ceiling is not optional here either: an unbounded capture is a promise to
+/// consume whatever a payload chooses to produce, and a value assembled from
+/// one is not a value. The number is generous — a command whose *semantic
+/// output* is 64 MiB of bytes on a stream is unusual, and one that exceeds it
+/// by accident has almost certainly gone wrong rather than been under-budgeted.
+///
+/// It is a build constant for exactly the reason `DEFAULT_CEILING` is, and with
+/// exactly the same exposure and the same answer to it:
+/// `docs/waking-resource-ceiling-semantics.md` §4 asks defaults to come from
+/// pinned execution policy, that surface does not exist yet, and the
+/// *effective* value — this or the authored one — is recorded on every Waking's
+/// envelope, so no later binary's constants are needed to explain a historical
+/// capture.
+pub const DEFAULT_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// What reuse planning decided for one Activation.
 ///
@@ -186,6 +207,9 @@ pub struct ActivationPlan {
     capabilities: Vec<Capability>,
     environment: BTreeMap<String, String>,
     ambiguous_retry: AmbiguousRetry,
+    diagnostic_capture: DiagnosticCapture,
+    stdin: Option<SlotRef>,
+    stdin_value: Option<ContentDigest>,
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
     coordinates: AttemptCoordinates,
@@ -208,12 +232,21 @@ impl ActivationPlan {
     /// that rule, and the reuse policy and ceiling are read rather than
     /// guessed.
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a plan is the resolution of exactly these facts, each from a \
+                  different place: the identities from the frontier, the Summon and \
+                  its resolved Runtime and the Ritual-wide capture setting from the \
+                  document, the input set from resolution, and the view from \
+                  assembly. A struct holding them would name the same list twice"
+    )]
     pub fn of_summon(
         activation: ActivationId,
         continuation: ExecutionContinuationId,
         summon_name: Name,
         summon: &Summon,
         runtime: &RuntimeDefinition,
+        ritual_capture: Option<DiagnosticCapture>,
         resolved_inputs: RecordId,
         view: ViewSpec,
     ) -> Self {
@@ -228,6 +261,9 @@ impl ActivationPlan {
             capabilities: runtime.capabilities.clone(),
             environment: runtime.env.clone(),
             ambiguous_retry: summon.effective_ambiguous_retry(runtime),
+            diagnostic_capture: summon.effective_diagnostic_capture(ritual_capture, runtime),
+            stdin: summon.stdin.clone(),
+            stdin_value: None,
             reuse: summon.reuse.unwrap_or_default(),
             ceiling: summon.timeout,
             coordinates: AttemptCoordinates::first(),
@@ -337,6 +373,75 @@ impl ActivationPlan {
             .map_or(DEFAULT_CEILING, AuthoredDuration::to_duration)
     }
 
+    /// The effective retention policy for this Waking's unclaimed streams,
+    /// derived once here through the definition layer's own accessor rather
+    /// than through a second copy of the precedence rule.
+    #[must_use]
+    pub const fn diagnostic_capture(&self) -> DiagnosticCapture {
+        self.diagnostic_capture
+    }
+
+    /// The producer slot whose immutable file value this payload reads on its
+    /// standard input, absent for a payload whose standard input is empty.
+    #[must_use]
+    pub const fn stdin(&self) -> Option<&SlotRef> {
+        self.stdin.as_ref()
+    }
+
+    /// The same plan, whose payload reads `value` on its standard input.
+    ///
+    /// A builder step because the *declaration* is a fact of the Summon and the
+    /// *value* is a fact of the resolved input set: the plan is built from the
+    /// document and told the resolution, rather than resolving one itself.
+    /// Nothing here re-derives which slot was named — the caller resolved the
+    /// reference this plan already carries.
+    #[must_use]
+    pub const fn reading(mut self, value: ContentDigest) -> Self {
+        self.stdin_value = Some(value);
+        self
+    }
+
+    /// The content identity the payload reads on its standard input, absent
+    /// when nothing was declared.
+    #[must_use]
+    pub const fn stdin_value(&self) -> Option<ContentDigest> {
+        self.stdin_value
+    }
+
+    /// What this Waking's `stream` reads for, and under what ceiling.
+    ///
+    /// One answer per stream, total over both, so a caller never has to decide
+    /// what an absent entry meant. A stream a slot claims is a semantic capture
+    /// under the slot's own effective ceiling; a stream nothing claims takes
+    /// the effective retention policy.
+    #[must_use]
+    pub fn capture_mode(&self, stream: StreamName) -> CaptureMode {
+        for slot in self.slots.values() {
+            if let Some(declared) = slot.stream()
+                && declared.stream == stream
+            {
+                return CaptureMode::Semantic {
+                    limit: declared
+                        .limit
+                        .map_or(DEFAULT_CAPTURE_LIMIT, giwri_definition::ByteLimit::bytes),
+                };
+            }
+        }
+        match self.diagnostic_capture {
+            DiagnosticCapture::Retain => CaptureMode::Diagnostic,
+            DiagnosticCapture::Discard => CaptureMode::Discard,
+        }
+    }
+
+    /// The declared slot that claims `stream`, when one does.
+    #[must_use]
+    pub fn stream_slot(&self, stream: StreamName) -> Option<(&Name, &SummonSlot)> {
+        self.slots.iter().find(|(_, slot)| {
+            slot.stream()
+                .is_some_and(|declared| declared.stream == stream)
+        })
+    }
+
     #[must_use]
     pub const fn coordinates(&self) -> AttemptCoordinates {
         self.coordinates
@@ -375,7 +480,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.3.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.3.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -405,6 +510,7 @@ mod tests {
             Name::new("build").unwrap(),
             &summon(body),
             &runtime_of(body),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,
@@ -534,5 +640,50 @@ mod tests {
             planned.mint_record(RecordKind::WakingResult).kind(),
             RecordKind::WakingResult
         );
+    }
+
+    /// The two STDIO facts a plan resolves once: the effective retention
+    /// policy, and the declaration whose value the payload reads.
+    #[test]
+    fn a_plan_resolves_its_stdio_declaration_and_its_retention_policy_once() {
+        let bare = plan("");
+        assert_eq!(bare.diagnostic_capture(), DiagnosticCapture::Retain);
+        assert_eq!(bare.stdin(), None);
+        assert_eq!(bare.stdin_value(), None);
+
+        // The plan is built from the Summon rather than from a graph, so the
+        // declaration is read straight off one that names a producer this
+        // fixture's single Summon has no reason to declare.
+        let summon = giwri_definition::RitualDocument::parse(
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+             default-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\
+             [ritual.summon.build]\ncommand = [\"make\"]\n\
+             diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n",
+        )
+        .expect("the document parses")
+        .ritual
+        .summons[&Name::new("build").unwrap()]
+            .clone();
+        let declared = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            Name::new("build").unwrap(),
+            &summon,
+            &RuntimeDefinition::default(),
+            None,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new(Vec::new()),
+        );
+        assert_eq!(declared.diagnostic_capture(), DiagnosticCapture::Discard);
+        assert_eq!(
+            declared.stdin().map(ToString::to_string),
+            Some("produce.value".to_owned())
+        );
+
+        let value = giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"the declared value",
+        );
+        assert_eq!(declared.reading(value).stdin_value(), Some(value));
     }
 }

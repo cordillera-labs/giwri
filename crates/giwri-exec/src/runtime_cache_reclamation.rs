@@ -2031,6 +2031,7 @@ mod tests {
                 TerminalClassification::resolved(),
                 AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
                 Vec::new(),
+                crate::StdioFacts::undrained(),
                 crate::exec_records::EvidenceRetention::Always,
                 Vec::new(),
                 crate::exec_records::CleanupOutcome::Removed,

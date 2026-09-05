@@ -96,6 +96,13 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::CaptureSlotPath => "capture_slot_path",
         DefinitionErrorKind::CaptureSlotKind => "capture_slot_kind",
         DefinitionErrorKind::PublishHasSlots => "publish_has_slots",
+        DefinitionErrorKind::CaptureSlotStream => "capture_slot_stream",
+        DefinitionErrorKind::ConflictingSlotAdapter => "conflicting_slot_adapter",
+        DefinitionErrorKind::LimitWithoutStreamAdapter => "limit_without_stream_adapter",
+        DefinitionErrorKind::DuplicateStreamSlot(_) => "duplicate_stream_slot",
+        DefinitionErrorKind::StreamSlotKind => "stream_slot_kind",
+        DefinitionErrorKind::InvalidByteLimit(_) => "invalid_byte_limit",
+        DefinitionErrorKind::StdinEvidenceSource => "stdin_evidence_source",
     }
 }
 
@@ -135,6 +142,7 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
         GraphErrorKind::EvidenceProducerIsNotAWaking(_) => "evidence_producer_is_not_a_waking",
         GraphErrorKind::CollectionCannotBePublished(_) => "collection_cannot_be_published",
+        GraphErrorKind::StdinSourceKind { .. } => "stdin_source_kind",
         GraphErrorKind::PublishAmbiguousOnNonPublishSummon => {
             "publish_ambiguous_on_non_publish_summon"
         }
@@ -294,6 +302,53 @@ mod tests {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
         }
+    }
+
+    /// The one-way STDIO boundary's own rejections, each with its own stable
+    /// code so a machine reader can route on which mistake was made rather
+    /// than on prose.
+    #[test]
+    fn every_stdio_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::CaptureSlotStream,
+                "capture_slot_stream",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSlotAdapter,
+                "conflicting_slot_adapter",
+            ),
+            (
+                DefinitionErrorKind::LimitWithoutStreamAdapter,
+                "limit_without_stream_adapter",
+            ),
+            (
+                DefinitionErrorKind::DuplicateStreamSlot(giwri_definition::StreamName::Stdout),
+                "duplicate_stream_slot",
+            ),
+            (DefinitionErrorKind::StreamSlotKind, "stream_slot_kind"),
+            (
+                DefinitionErrorKind::InvalidByteLimit(giwri_definition::ByteLimitError::ZeroCount),
+                "invalid_byte_limit",
+            ),
+            (
+                DefinitionErrorKind::StdinEvidenceSource,
+                "stdin_evidence_source",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+
+        let unroutable = GiwriError::Graph(GraphError::new(
+            "ritual.summon.b.stdin.from",
+            giwri_definition::GraphErrorKind::StdinSourceKind {
+                reference: giwri_definition::SlotRef::parse("a.out").unwrap(),
+                kind: giwri_definition::SlotKind::Tree,
+            },
+        ));
+        assert_eq!(code(&unroutable), "stdin_source_kind");
     }
 
     #[test]
@@ -756,7 +811,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

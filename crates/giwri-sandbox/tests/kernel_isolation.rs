@@ -30,12 +30,12 @@
 // the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
 // it to nothing rather than failing on the Linux-only sandbox API it uses.
 
-use giwri_definition::ViewPath;
+use giwri_definition::{StreamName, ViewPath};
 use giwri_sandbox::{
-    Availability, DeliveredSecret, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
-    ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
-    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
-    UnavailableReason, Writability, probe,
+    Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
+    InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, ResourceCeiling,
+    RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
+    SecretDelivery, SetupStage, SetupStep, TerminalOutcome, UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
@@ -1556,5 +1556,150 @@ fn workflow_state_stays_writable_over_a_projected_closure_that_leaves_nothing_to
     assert_eq!(
         std::fs::read_to_string(fixture.at("in").join("input.txt")).unwrap(),
         "declared\n"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The one-way STDIO boundary, against a real kernel
+// ---------------------------------------------------------------------------
+
+/// The whole of the transport, measured where it actually runs.
+///
+/// Four facts in one specimen, because they are one mechanism: the declared
+/// value reaches the payload's standard input byte for byte; the host path it
+/// came from is not visible from inside the sandbox, so the payload received a
+/// descriptor rather than a name; both output streams arrive through
+/// engine-created FIFOs the payload likewise cannot name; and a payload writing
+/// far more than a pipe buffer is drained rather than blocked forever, which is
+/// what makes the backpressure real rather than notional.
+#[test]
+fn the_one_way_stdio_boundary_crosses_a_real_sandbox_in_both_directions() {
+    let Some(sandbox) = kernel_sandbox("the one-way STDIO boundary") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let value = fixture.at("in").join("stdin-value");
+    std::fs::write(&value, b"the declared value").unwrap();
+
+    let capture = fixture.at("capture");
+    std::fs::create_dir_all(&capture).unwrap();
+    let out = CaptureEndpoint::create(capture.join("stdout")).unwrap();
+    let err = CaptureEndpoint::create(capture.join("stderr")).unwrap();
+
+    // Far more than one pipe buffer, so the payload can only finish if the
+    // engine is really draining it while it runs.
+    let says = 512 * 1024;
+    let spec = fixture
+        .running(&format!(
+            "cat ; head -c {says} /dev/zero | tr '\\0' x ; ls {} >&2 2>/dev/null ; \
+             printf 'complained' >&2",
+            value.display()
+        ))
+        .routing(
+            OutputRouting::Pipe(out.path().to_path_buf()),
+            OutputRouting::Pipe(err.path().to_path_buf()),
+        )
+        .reading(InputRouting::File(value.clone()));
+
+    let routing = CaptureRouting::none()
+        .draining(
+            StreamName::Stdout,
+            out,
+            CaptureMode::Semantic {
+                limit: says as u64 * 2,
+            },
+        )
+        .draining(StreamName::Stderr, err, CaptureMode::Diagnostic);
+
+    let (outcome, mut streams) = sandbox
+        .launch(&spec)
+        .expect("the sandbox launched")
+        .draining(routing)
+        .wait_draining()
+        .expect("the sandbox ended");
+
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+
+    let said = streams.take(StreamName::Stdout).unwrap().unwrap();
+    let complained = streams.take(StreamName::Stderr).unwrap().unwrap();
+
+    let bytes = match said.head() {
+        CapturedBytes::Resident(bytes) => bytes.clone(),
+        CapturedBytes::Spilled(path) => std::fs::read(path).unwrap(),
+    };
+    assert!(
+        bytes.starts_with(b"the declared value"),
+        "the declared value reached standard input exactly, and first"
+    );
+    assert_eq!(
+        bytes.len(),
+        b"the declared value".len() + says,
+        "and everything past a pipe buffer arrived too, which only a reader \
+         draining it while the payload ran could produce"
+    );
+    assert!(said.complete() && !said.breached());
+
+    let complaint = match complained.head() {
+        CapturedBytes::Resident(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        CapturedBytes::Spilled(path) => {
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()
+        }
+    };
+    assert!(
+        complaint.ends_with("complained"),
+        "the second stream arrived through its own FIFO: {complaint}"
+    );
+    assert!(
+        !complaint.contains(&value.display().to_string()),
+        "and the payload could not name the host path its own standard input \
+         came from, because it was handed a descriptor: {complaint}"
+    );
+}
+
+/// A descendant that outlives the payload does not hold the write end past
+/// stage 2's exit.
+///
+/// Stage 2 is PID 1 of the payload's PID namespace, so its exit collapses the
+/// namespace and every descendant with it. That is what makes the completion
+/// grace a no-op on this path — and this is where the claim is measured rather
+/// than argued.
+#[test]
+fn a_descendant_does_not_hold_a_stream_open_past_the_payload_namespace() {
+    let Some(sandbox) = kernel_sandbox("a descendant's hold on a stream") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let capture = fixture.at("capture");
+    std::fs::create_dir_all(&capture).unwrap();
+    let out = CaptureEndpoint::create(capture.join("stdout")).unwrap();
+
+    let spec = fixture
+        .running("( sleep 300 ) & printf 'before' ; exit 0")
+        .routing(
+            OutputRouting::Pipe(out.path().to_path_buf()),
+            OutputRouting::Discard,
+        );
+    let routing = CaptureRouting::none().draining(
+        StreamName::Stdout,
+        out,
+        CaptureMode::Semantic { limit: 1_024 },
+    );
+
+    let began = Instant::now();
+    let (outcome, mut streams) = sandbox
+        .launch(&spec)
+        .expect("the sandbox launched")
+        .draining(routing)
+        .wait_draining()
+        .expect("the sandbox ended");
+    let took = began.elapsed();
+
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+    let said = streams.take(StreamName::Stdout).unwrap().unwrap();
+    assert!(said.complete(), "the stream reached its own end");
+    assert!(
+        took < Duration::from_secs(2),
+        "the namespace collapse ended the stream, so the completion grace was \
+         never reached: {took:?}"
     );
 }

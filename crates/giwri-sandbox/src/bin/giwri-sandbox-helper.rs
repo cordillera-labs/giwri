@@ -54,12 +54,12 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 mod linux {
     use giwri_sandbox::{
-        HelperReport, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
+        HelperReport, InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
         ResourceCeiling, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxSpec, ScopeGrant,
         SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_payload_started,
         encode_report, encode_request, projected_entries,
     };
-    use std::fs::{self, File};
+    use std::fs::{self, File, OpenOptions};
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     use std::path::{Path, PathBuf};
@@ -265,8 +265,9 @@ mod linux {
         report(&run_payload(spec, streams))
     }
 
-    /// Where the payload's own output goes, opened while the paths still resolve.
+    /// Where the payload's own streams go, opened while the paths still resolve.
     struct Streams {
+        input: Stdio,
         out: Stdio,
         err: Stdio,
     }
@@ -279,6 +280,27 @@ mod linux {
             OutputRouting::File(path) => {
                 Ok(Stdio::from(at(SetupStep::BindSource, File::create(path))?))
             }
+            // The same place and the same rule, and deliberately not
+            // `File::create`: an `O_CREAT` would quietly make an ordinary file
+            // if the FIFO the engine promised were missing, and the payload
+            // would write into something nobody is draining under a record
+            // saying its capture was enforced.
+            OutputRouting::Pipe(path) => Ok(Stdio::from(at(
+                SetupStep::BindSource,
+                OpenOptions::new().write(true).open(path),
+            )?)),
+        }
+    }
+
+    /// Where the payload reads its standard input from, opened here for the
+    /// same reason: stage 2's own standard input is the protocol request, so a
+    /// payload's is opened for it rather than inherited.
+    fn source(routing: &InputRouting) -> Staged<Stdio> {
+        match routing {
+            InputRouting::Null => Ok(Stdio::null()),
+            InputRouting::File(path) => {
+                Ok(Stdio::from(at(SetupStep::BindSource, File::open(path))?))
+            }
         }
     }
 
@@ -286,6 +308,7 @@ mod linux {
         at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
 
         let streams = Streams {
+            input: source(spec.stdin())?,
             out: open(spec.stdout())?,
             err: open(spec.stderr())?,
         };
@@ -771,7 +794,7 @@ mod linux {
 
         let payload = Command::new(program)
             .args(arguments)
-            .stdin(Stdio::null())
+            .stdin(streams.input)
             .stdout(streams.out)
             .stderr(streams.err)
             .env_clear()

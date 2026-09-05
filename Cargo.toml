@@ -75,6 +75,12 @@ tar = "0.4"
 # `RuntimeProvider::realize` is synchronous over an async client, so the
 # provider owns one long-lived runtime rather than building one per call.
 tokio = { version = "1", features = ["rt-multi-thread"] }
+# `poll` is named explicitly rather than being reached through another crate's
+# feature list: the bounded stream reader in `giwri-sandbox` waits on a
+# non-blocking descriptor with a timeout rather than inside a read only a
+# descendant can end, which is what makes a reader thread bounded by the Waking
+# rather than by whatever the payload forked. The `fcntl` it sets the
+# descriptor non-blocking with rides `fs`, which is already here.
 nix = { version = "0.31", features = [
     "sched",
     "mount",
@@ -84,6 +90,7 @@ nix = { version = "0.31", features = [
     "user",
     "hostname",
     "fs",
+    "poll",
 ] }
 # The same platform crate, bound under a second name for `giwri-exec`. That
 # crate is the generic executor, and its vocabulary rule holds its sources clear

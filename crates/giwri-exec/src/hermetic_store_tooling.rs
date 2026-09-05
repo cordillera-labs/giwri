@@ -199,7 +199,7 @@
 //!
 //! So an invocation is over when the *stream* is over, not merely when the
 //! child is. A tool that has ended with the read unfinished is given
-//! [`SAID_FLUSH_GRACE`] — a descendant part-way through saying something is
+//! [`COMPLETION_GRACE`] — a descendant part-way through saying something is
 //! ordinary, and cutting it off would lose what it had left to say — and the
 //! group is ended after it, by the same path both ceilings use.
 //!
@@ -219,9 +219,9 @@
 //! tool exits — so this transport reads the stream while the tool still runs,
 //! which is the one thing that primitive's shape forbids.
 
+use giwri_sandbox::{COMPLETION_GRACE, POLL_INTERVAL, drain};
 use std::ffi::OsString;
 use std::fmt;
-use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -639,39 +639,6 @@ const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
 /// own transport is an authored surface.
 const SAID_CEILING: usize = 64 * 1024 * 1024;
 
-/// How long anything the tool started may keep the standard output open after
-/// the tool itself has ended.
-///
-/// A tool's exit is not its stream's end. The invocation runs in a process
-/// group of its own, so everything the tool forked inherited the write end of
-/// the pipe this side reads, and a descendant still holding it keeps the read
-/// unfinished after the child is reaped — with neither ceiling watching, since
-/// the wall-clock one stops at the child's exit and the byte one only fires on
-/// a stream that keeps arriving. A descendant part-way through flushing what
-/// it has to say is ordinary and deserves to be waited for; one that will hold
-/// the pipe for as long as it lives is indistinguishable from it after a
-/// moment, and this is that moment. Seconds rather than milliseconds because a
-/// flush is scheduling, not work, and far short of either ceiling because
-/// waiting longer than this would be waiting on a tool that has already
-/// finished speaking.
-const SAID_FLUSH_GRACE: Duration = Duration::from_secs(5);
-
-/// How often the transport asks whether the tool has ended.
-///
-/// A realization is measured in seconds at its very fastest, so a poll this
-/// coarse costs nothing against it and costs no core to wait out an hour.
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
-
-/// How much of the tool's statement the reader takes in one read.
-///
-/// The reader appends to a shared buffer as it goes rather than answering once
-/// at the end, so the size is the granularity at which the invocation can see
-/// what has arrived — and the interval over which the lock is held. A pipe's
-/// own buffer is 64 KiB on Linux and everything this transport reads is far
-/// smaller than that, so this is one read in practice and a bound on the lock
-/// hold in principle.
-const READ_CHUNK: usize = 8_192;
-
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
 /// ambient environment" section; everything absent from this list is scrubbed
@@ -996,7 +963,7 @@ impl HostInstallation<'_> {
     /// the other case — a descendant still holding the write end the tool
     /// passed it — where the caller's join would otherwise wait out that
     /// descendant's whole life with neither ceiling watching. So the flush is
-    /// waited for, and then at [`SAID_FLUSH_GRACE`] the group is ended, the
+    /// waited for, and then at [`COMPLETION_GRACE`] the group is ended, the
     /// write end closes with it, and the read reaches its end.
     ///
     /// The kill is this transport's decision rather than the tool's, so it
@@ -1015,7 +982,7 @@ impl HostInstallation<'_> {
     /// poll, drops the descriptor, and ends, so the caller's join costs a poll
     /// rather than the escapee's lifetime.
     fn settle(child: &Child, reading: &std::thread::JoinHandle<()>, give_up: &AtomicBool) {
-        let grace = Instant::now() + SAID_FLUSH_GRACE;
+        let grace = Instant::now() + COMPLETION_GRACE;
         while !reading.is_finished() {
             if Instant::now() >= grace {
                 terminate_group(child);
@@ -1023,95 +990,6 @@ impl HostInstallation<'_> {
                 return;
             }
             std::thread::sleep(POLL_INTERVAL);
-        }
-    }
-}
-
-/// Reads what the tool says, until it stops saying it or this transport stops
-/// waiting for it.
-///
-/// The whole of the difficulty is that a pipe's read end has no deadline of its
-/// own. The write end belongs to everything the tool started, so a read ends
-/// when the last of them lets go — which an arbitrary expression's descendant
-/// is free never to do. A reader blocked in that read cannot be told anything,
-/// and a thread nobody can tell anything to is a thread the engine keeps for as
-/// long as somebody else's process chooses to live.
-///
-/// So the descriptor is made non-blocking and the wait is [`posix::poll::poll`]
-/// with a timeout, which turns "wait for bytes" into "wait for bytes, for
-/// [`POLL_INTERVAL`]". Between two of those the reader is asked whether this
-/// transport still wants the answer: `give_up` is raised by whichever waiting
-/// path ended the invocation, and raising it ends this within one interval —
-/// the descriptor is dropped with `stream`, and the write end is left to
-/// whoever is holding it.
-///
-/// What is read is appended to `collected` as it arrives rather than returned
-/// at the end, so what the tool said up to any moment is already there for an
-/// invocation that stops waiting. `bound` is one byte past what this transport
-/// accepts: reaching it raises `breached` and ends the read, which is the
-/// observation that a statement had more to it rather than an inference from a
-/// length. A stream this process does not finish reading leaves what it read,
-/// and nothing downstream trusts a partial statement — an output list, a
-/// closure, and a provenance line are each accepted only in an exact shape
-/// `crate::hermetic_store_resolution` checks, so a truncated one is refused
-/// there rather than believed here.
-fn drain<S: std::io::Read + AsFd>(
-    mut stream: S,
-    bound: usize,
-    collected: &Mutex<Vec<u8>>,
-    breached: &AtomicBool,
-    give_up: &AtomicBool,
-) {
-    // A descriptor this call owns for as long as it reads through it, so the
-    // mode is nobody else's business. A refusal here is not a reason to stop
-    // reading: `poll` still says when there is something to read, and a read
-    // taken only after `poll` said so returns what is there rather than
-    // blocking — so the give-up flag is still consulted between reads. What a
-    // blocking descriptor loses is only the guarantee against a read that
-    // returns less than was promised, which the loop tolerates by asking again.
-    let _ = posix::fcntl::fcntl(
-        stream.as_fd(),
-        posix::fcntl::FcntlArg::F_SETFL(posix::fcntl::OFlag::O_NONBLOCK),
-    );
-    // `poll` takes whole milliseconds, and the interval is stated in them. A
-    // value it could not take would only make this ask more often than it
-    // needs to, never wait longer than it says.
-    let asking =
-        posix::poll::PollTimeout::try_from(POLL_INTERVAL).unwrap_or(posix::poll::PollTimeout::ZERO);
-    let mut chunk = [0_u8; READ_CHUNK];
-    let mut total = 0_usize;
-    while !give_up.load(Ordering::SeqCst) {
-        let mut watched = [posix::poll::PollFd::new(
-            stream.as_fd(),
-            posix::poll::PollFlags::POLLIN,
-        )];
-        // Nothing yet, or an ask the kernel would not answer, which is read as
-        // "nothing yet" for [`exited`]'s reason: the give-up flag remains the
-        // one thing that always ends this loop.
-        if !matches!(posix::poll::poll(&mut watched, asking), Ok(1..)) {
-            continue;
-        }
-        // Never past the bound, so the length held is the observation itself
-        // rather than however much a last read happened to bring.
-        let want = READ_CHUNK.min(bound - total);
-        // A readable descriptor that then has nothing to give is a race this
-        // side lost, and a read a signal interrupted said nothing either. Both
-        // are "nothing yet" rather than an end: an end is a read of zero, and
-        // only the write ends closing produces one.
-        let Ok(read) = stream.read(&mut chunk[..want]) else {
-            continue;
-        };
-        if read == 0 {
-            break;
-        }
-        total += read;
-        collected
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(&chunk[..read]);
-        if total == bound {
-            breached.store(true, Ordering::SeqCst);
-            break;
         }
     }
 }
@@ -1186,7 +1064,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::fs;
-    use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
 
     /// An installation directory holding two executables that behave like the
@@ -1628,9 +1505,17 @@ mod tests {
         let beats = root.path().join("beats");
         let nix = installation(
             root.path(),
+            // The fork is started and waited for *before* the tool says too
+            // much. It used to come after, and the specimen then depended on
+            // the breach taking longer to notice than the shell took to reach
+            // its next line — which stopped being true when the poll interval
+            // was reconciled downwards. The property under test is that the
+            // group is ended, so the fork being alive first is a precondition
+            // of the specimen rather than a thing to hope for.
             &format!(
-                "head -c {SAYS} /dev/zero | tr '\\0' x\n( while : ; do printf x >> {beats} ; \
-                 sleep 0.02 ; done ) &\nsleep 300",
+                "( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) &\n\
+                 while [ ! -s {beats} ] ; do sleep 0.01 ; done\n\
+                 head -c {SAYS} /dev/zero | tr '\\0' x\nsleep 300",
                 beats = beats.display()
             ),
         );
@@ -1717,7 +1602,7 @@ mod tests {
             "what the tool said before it ended is read"
         );
         assert!(
-            took < SAID_FLUSH_GRACE * 4,
+            took < COMPLETION_GRACE * 4,
             "a descendant holding the stream open bounds the wait at the grace rather than at \
              the wall-clock ceiling: {took:?}"
         );
@@ -1780,7 +1665,7 @@ mod tests {
         let took = began.elapsed();
 
         assert!(
-            took < SAID_FLUSH_GRACE + Duration::from_secs(1),
+            took < COMPLETION_GRACE + Duration::from_secs(1),
             "the invocation — the reader's join among it — is bounded by the grace and one poll \
              past it, not by the escapee's lifetime: {took:?}"
         );
@@ -1824,141 +1709,6 @@ mod tests {
             "and the one that left the group was not, which is exactly why the invocation must \
              not have been waiting on it"
         );
-    }
-
-    /// The reader ends when the transport gives up on it, and not before.
-    ///
-    /// This is the escaped descendant's case reduced to its mechanism: a write
-    /// end nothing will close, and a reader that must nonetheless be endable.
-    /// The stream stays open throughout, so a reader waiting on the stream's
-    /// own end would still be waiting when this specimen finished — and the
-    /// give-up flag is the whole of what ends it, within a poll of being
-    /// raised.
-    #[test]
-    fn a_reader_whose_stream_will_not_close_ends_when_the_transport_gives_up() {
-        let (reader, mut writer) = std::io::pipe().expect("a pipe");
-        let collected = Arc::new(Mutex::new(Vec::new()));
-        let breached = Arc::new(AtomicBool::new(false));
-        let give_up = Arc::new(AtomicBool::new(false));
-        let (collecting, raising, giving_up) = (
-            Arc::clone(&collected),
-            Arc::clone(&breached),
-            Arc::clone(&give_up),
-        );
-        let draining =
-            std::thread::spawn(move || drain(reader, 1_024, &collecting, &raising, &giving_up));
-
-        writer.write_all(b"early").expect("a writable pipe");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while collected.lock().expect("an unpoisoned buffer").is_empty() {
-            assert!(Instant::now() < deadline, "the reader never read anything");
-            std::thread::sleep(POLL_INTERVAL);
-        }
-        assert!(
-            !draining.is_finished(),
-            "the write end is still open, so the read has not reached an end of its own"
-        );
-
-        give_up.store(true, Ordering::SeqCst);
-        let raised = Instant::now();
-        // One poll interval is always waited before the reader is asked, so a
-        // reader that ends within the first interval — the usual case — walks
-        // the same path as one that takes several.
-        let ended = std::iter::repeat_with(|| {
-            std::thread::sleep(POLL_INTERVAL);
-            draining.is_finished() || raised.elapsed() > SAID_FLUSH_GRACE
-        })
-        .find(|settled| *settled)
-        .is_some_and(|_| draining.is_finished());
-        assert!(
-            ended,
-            "the reader must end at the give-up rather than at a stream nobody will close"
-        );
-        drop(draining.join());
-        let took = raised.elapsed();
-        assert!(
-            took < POLL_INTERVAL * 50,
-            "and it ends within a poll of being told, not within a grace: {took:?}"
-        );
-
-        assert_eq!(
-            collected.lock().expect("an unpoisoned buffer").as_slice(),
-            b"early",
-            "what was said before the give-up is what the invocation answers with"
-        );
-        assert!(!breached.load(Ordering::SeqCst), "and nothing was overlong");
-        // And the reader let its own descriptor go rather than merely stopping
-        // reading through it, which is the property this is about: the write
-        // end that outlived it now has nobody on the other side at all.
-        assert_eq!(
-            writer
-                .write_all(b"late")
-                .expect_err("the read end went with the reader")
-                .kind(),
-            std::io::ErrorKind::BrokenPipe
-        );
-    }
-
-    /// A read that cannot be answered is nothing said yet, not the stream's
-    /// end.
-    ///
-    /// A non-blocking descriptor may answer a read with "not now" even after a
-    /// poll said it was readable — a race this side lost — and a signal may
-    /// interrupt one. A reader that treated either as an end would truncate a
-    /// statement the tool made in full, silently, and a truncated statement is
-    /// refused downstream rather than believed: the invocation would report a
-    /// perfectly ordinary tool as unusable. So both are answered by asking
-    /// again, and the balky reader below is the substituted answer that reaches
-    /// the arm no host can be made to produce on demand.
-    #[test]
-    fn a_read_that_cannot_be_answered_is_asked_again_rather_than_read_as_an_end() {
-        /// A pipe that refuses its first `refusals` reads the way a
-        /// non-blocking descriptor refuses one, and then answers ordinarily.
-        struct Balky {
-            pipe: std::io::PipeReader,
-            refusals: u8,
-        }
-
-        impl std::io::Read for Balky {
-            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                if let Some(left) = self.refusals.checked_sub(1) {
-                    self.refusals = left;
-                    return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
-                }
-                self.pipe.read(buffer)
-            }
-        }
-
-        impl AsFd for Balky {
-            fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
-                self.pipe.as_fd()
-            }
-        }
-
-        let (reader, mut writer) = std::io::pipe().expect("a pipe");
-        writer.write_all(b"said in full").expect("a writable pipe");
-        drop(writer);
-
-        let collected = Mutex::new(Vec::new());
-        let breached = AtomicBool::new(false);
-        let give_up = AtomicBool::new(false);
-        drain(
-            Balky {
-                pipe: reader,
-                refusals: 2,
-            },
-            1_024,
-            &collected,
-            &breached,
-            &give_up,
-        );
-
-        assert_eq!(
-            collected.into_inner().expect("an unpoisoned buffer"),
-            b"said in full",
-            "the refusals cost the reader two polls and nothing else"
-        );
-        assert!(!breached.load(Ordering::SeqCst));
     }
 
     /// A tool that says exactly what the transport accepts is not a breach,

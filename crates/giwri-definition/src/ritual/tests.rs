@@ -14,14 +14,14 @@ fn name(value: &str) -> Name {
 /// Runtime of its own, for the tests whose subject *is* the Runtime
 /// declaration.
 fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-    let text = format!("giwri_schema = \"0.3.0\"\n[ritual]\n{body}\n");
+    let text = format!("giwri_schema = \"0.3.1\"\n[ritual]\n{body}\n");
     RitualDocument::parse(&text).map(|document| document.ritual)
 }
 
 /// Wraps an authored `[ritual]` body in the smallest valid document.
 fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
     let text = format!(
-        "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+        "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
     );
     RitualDocument::parse(&text).map(|document| document.ritual)
 }
@@ -116,7 +116,7 @@ fn a_capture_summon_parses_its_source_and_both_refinement_lists() {
         "a boundary Summon launches no payload"
     );
     assert_eq!(
-        parsed.slots[&name("snapshot")].path,
+        parsed.slots[&name("snapshot")].adapter,
         None,
         "an engine-produced slot has no private-view path to observe it through"
     );
@@ -446,8 +446,9 @@ fn closed_vocabularies_reject_unknown_spellings() {
         kind_of("slots.a = { path = \"/x\", kind = \"stream\" }\n"),
         DefinitionErrorKind::UnknownValue {
             value: "stream".to_owned(),
-            expected: "\"file\", \"tree\", \"collection\"",
-        }
+            expected: "\"file\", \"tree\", \"collection\" (a stream is an adapter beside 'path', not a slot kind)",
+        },
+        "a stream is declared as an adapter and still declares what its bytes are"
     );
     assert_eq!(
         kind_of("input = [{ from = \"p.s\", target = \"/x\", access = \"write\" }]\n"),
@@ -1290,7 +1291,7 @@ fn a_summon_slot_requires_its_observation_adapter() {
     assert_eq!(
         parsed.slots[&name("report")],
         SummonSlot {
-            path: Some(ViewPath::new("/report.json").unwrap()),
+            adapter: Some(Adapter::Path(ViewPath::new("/report.json").unwrap())),
             kind: SlotKind::File,
         }
     );
@@ -1690,7 +1691,7 @@ fn the_ritual_domain_rejects_unknown_and_mistyped_keys() {
         }
     );
     assert_eq!(
-        RitualDocument::parse("giwri_schema = \"0.3.0\"\nritual = 1\n")
+        RitualDocument::parse("giwri_schema = \"0.3.1\"\nritual = 1\n")
             .err()
             .unwrap()
             .kind(),
@@ -2050,7 +2051,7 @@ fn gathers_validate_every_declared_key() {
             format!("{named}slots.population = {{ kind = \"stream\" }}\n"),
             DefinitionErrorKind::UnknownValue {
                 value: "stream".to_owned(),
-                expected: "\"file\", \"tree\", \"collection\"",
+                expected: "\"file\", \"tree\", \"collection\" (a stream is an adapter beside 'path', not a slot kind)",
             },
         ),
         (
@@ -2060,4 +2061,329 @@ fn gathers_validate_every_declared_key() {
     ] {
         assert_eq!((&body, gather(&body)), (&body, expected));
     }
+}
+
+// ---------------------------------------------------------------------------
+// The one-way STDIO boundary (`giwri_schema = "0.3.1"`)
+// ---------------------------------------------------------------------------
+
+/// `stdin` is one table naming one producer slot, and it is not a list: a
+/// payload has exactly one standard input, and a surface that let two values
+/// be declared would have to say how they concatenate.
+#[test]
+fn stdin_declares_one_source_as_one_table() {
+    let parsed = summon("stdin = { from = \"produce.value\" }\n").unwrap();
+    assert_eq!(
+        parsed.stdin,
+        Some(SlotRef::parse("produce.value").unwrap()),
+        "the declared source survives the parse as the reference it is"
+    );
+
+    assert!(
+        summon("stdin = []\n").is_err(),
+        "a payload has one standard input, so a list of sources is not a shape"
+    );
+    assert!(
+        summon("stdin = [{ from = \"produce.value\" }]\n").is_err(),
+        "not even a one-element list, which would make the cardinality a runtime question"
+    );
+    assert!(
+        summon("stdin = \"produce.value\"\n").is_err(),
+        "the bare reference is refused so a later source class can join the table"
+    );
+    assert_eq!(
+        summon("").unwrap().stdin,
+        None,
+        "an omitted declaration is an empty standard input, not a defaulted one"
+    );
+}
+
+/// Retained failure evidence has no standard-input form. The key is claimed
+/// and refused rather than left to the unknown-key rejection, because reaching
+/// for it is a modelling mistake rather than a typo.
+#[test]
+fn stdin_refuses_the_evidence_source_class_by_name() {
+    assert_eq!(
+        kind_of("stdin = { evidence-from = \"produce.value\" }\n"),
+        DefinitionErrorKind::StdinEvidenceSource
+    );
+    assert_eq!(
+        kind_of("stdin = { from = \"a.b\", evidence-from = \"c.d\" }\n"),
+        DefinitionErrorKind::StdinEvidenceSource,
+        "declaring both is still the evidence mistake, named where it was written"
+    );
+    assert_eq!(
+        kind_of("stdin = { from = \"a.b\", target = \"/in\" }\n"),
+        DefinitionErrorKind::UnknownKey("target".to_owned()),
+        "a stdin declaration states no target: the bytes are a descriptor, not a node"
+    );
+    assert_eq!(kind_of("stdin = {}\n"), DefinitionErrorKind::MissingKey);
+}
+
+/// The stream adapter, its stream vocabulary, and its ceiling.
+#[test]
+fn a_stream_slot_names_one_stream_and_may_bound_its_capture() {
+    let parsed =
+        summon("slots.out = { stream = \"stdout\", limit = \"8MiB\", kind = \"collection\" }\n")
+            .unwrap();
+    let slot = &parsed.slots[&name("out")];
+    assert_eq!(slot.kind, SlotKind::Collection);
+    assert_eq!(
+        slot.stream(),
+        Some(&StreamSlot {
+            stream: StreamName::Stdout,
+            limit: Some(ByteLimit::parse("8MiB").unwrap()),
+        })
+    );
+    assert_eq!(slot.path(), None, "a stream slot reads no node of the view");
+
+    let unbounded = summon("slots.log = { stream = \"stderr\", kind = \"file\" }\n").unwrap();
+    assert_eq!(
+        unbounded.slots[&name("log")].stream(),
+        Some(&StreamSlot {
+            stream: StreamName::Stderr,
+            limit: None,
+        }),
+        "an omitted ceiling selects the executor's stated default rather than none"
+    );
+
+    let path_slot = summon("slots.report = { path = \"/r.json\", kind = \"file\" }\n").unwrap();
+    assert_eq!(path_slot.slots[&name("report")].stream(), None);
+    assert!(path_slot.slots[&name("report")].path().is_some());
+}
+
+/// Every way a slot can fail to declare exactly one adapter.
+#[test]
+fn a_slot_declares_exactly_one_adapter() {
+    assert_eq!(
+        kind_of("slots.a = { path = \"/x\", stream = \"stdout\", kind = \"file\" }\n"),
+        DefinitionErrorKind::ConflictingSlotAdapter
+    );
+    assert_eq!(
+        kind_of("slots.a = { kind = \"file\" }\n"),
+        DefinitionErrorKind::MissingCommandSlotPath(name("a")),
+        "a command Summon's slot is observed through something, and it has to say what"
+    );
+    assert_eq!(
+        kind_of("slots.a = { path = \"/x\", limit = \"1MiB\", kind = \"file\" }\n"),
+        DefinitionErrorKind::LimitWithoutStreamAdapter,
+        "a ceiling on a path slot is deliberately out of the surface"
+    );
+    assert_eq!(
+        kindless_kind_of(concat!(
+            "capture = { source = \"out/\" }\n",
+            "slots.snapshot = { limit = \"1MiB\", kind = \"tree\" }\n"
+        )),
+        DefinitionErrorKind::LimitWithoutStreamAdapter,
+        "nor on a slot that adapts nothing at all"
+    );
+    assert_eq!(
+        kind_of("slots.a = { stream = \"standard-output\", kind = \"file\" }\n"),
+        DefinitionErrorKind::UnknownValue {
+            value: "standard-output".to_owned(),
+            expected: "\"stdout\", \"stderr\"",
+        }
+    );
+    assert_eq!(
+        kind_of("slots.a = { stream = \"stdout\", limit = \"64\", kind = \"file\" }\n"),
+        DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::MissingUnit)
+    );
+    assert_eq!(
+        kind_of("slots.a = { stream = \"stdout\", kind = \"tree\" }\n"),
+        DefinitionErrorKind::StreamSlotKind,
+        "a byte stream has no directory structure to be observed as a tree"
+    );
+}
+
+/// One stream, one slot. `2>&1` is the documented escape hatch, and it lives
+/// in the command where a reader can see it.
+#[test]
+fn two_slots_may_not_claim_one_stream() {
+    assert_eq!(
+        kind_of(concat!(
+            "slots.a = { stream = \"stdout\", kind = \"file\" }\n",
+            "slots.b = { stream = \"stdout\", kind = \"collection\" }\n"
+        )),
+        DefinitionErrorKind::DuplicateStreamSlot(StreamName::Stdout)
+    );
+    let both = summon(concat!(
+        "slots.a = { stream = \"stdout\", kind = \"file\" }\n",
+        "slots.b = { stream = \"stderr\", kind = \"file\" }\n"
+    ))
+    .expect("one slot on each stream is two values, not one divided");
+    assert_eq!(both.slots.len(), 2);
+}
+
+/// A Capture has no payload, so it has no stream; a Gather's slot table
+/// admits no adapter key at all and refuses `stream` as the unknown key it is.
+#[test]
+fn neither_boundary_kind_nor_gather_admits_a_stream_adapter() {
+    assert_eq!(
+        kindless_kind_of(concat!(
+            "capture = { source = \"out/\" }\n",
+            "slots.snapshot = { stream = \"stdout\", kind = \"file\" }\n"
+        )),
+        DefinitionErrorKind::CaptureSlotStream
+    );
+    assert_eq!(
+        kindless_kind_of(concat!(
+            "capture = { source = \"out/\" }\n",
+            "slots.snapshot = { path = \"/x\", kind = \"tree\" }\n"
+        )),
+        DefinitionErrorKind::CaptureSlotPath,
+        "the two adapters are refused apart, because they are two different mistakes"
+    );
+
+    let gather = ritual(concat!(
+        "name = \"r\"\nentries = [\"only\"]\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        "slots.scenarios = { path = \"/m.json\", kind = \"collection\" }\n",
+        "[ritual.expansion.runs]\n",
+        "template = \"only\"\ncollection = \"only.scenarios\"\nkey = \"k\"\n",
+        "item = { target = \"/i.json\", access = \"read\" }\n",
+        "[ritual.gather.results]\n",
+        "expansion = \"runs\"\nmember-slot = \"result\"\n",
+        "slots.population = { stream = \"stdout\", kind = \"collection\" }\n"
+    ))
+    .expect_err("a gather value is engine-produced from population facts");
+    assert_eq!(
+        gather.kind(),
+        &DefinitionErrorKind::UnknownKey("stream".to_owned()),
+        "the gather slot table has no adapter vocabulary to refuse against"
+    );
+}
+
+/// Both new Summon-level keys join the fields a boundary Summon may not
+/// declare, on both arms.
+#[test]
+fn neither_stdin_nor_diagnostic_capture_may_be_declared_on_a_boundary_summon() {
+    for boundary in [
+        concat!(
+            "capture = { source = \"out/\" }\n",
+            "slots.snapshot = { kind = \"tree\" }\n"
+        ),
+        "publish = { from = \"only.report\", destination = \"published/r\" }\n",
+    ] {
+        for field in [
+            "stdin = { from = \"a.b\" }\n",
+            "diagnostic_capture = \"discard\"\n",
+        ] {
+            assert_eq!(
+                kindless_kind_of(&format!("{boundary}{field}")),
+                DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                "for {boundary} with {field}"
+            );
+        }
+    }
+}
+
+/// The precedence law, exercised in every direction that can decide it.
+#[test]
+fn diagnostic_capture_precedence_is_summon_then_secret_then_ritual_then_retain() {
+    let secretless = RuntimeDefinition::default();
+    let mut secretful = RuntimeDefinition::default();
+    secretful.secrets.push(SecretRequirement {
+        reference: name("token"),
+        delivery: SecretDelivery::Environment(EnvironmentVariableName::new("GIWRI_TOKEN").unwrap()),
+    });
+
+    let derived = summon("").unwrap();
+    let retained = summon("diagnostic_capture = \"retain\"\n").unwrap();
+    let discarded = summon("diagnostic_capture = \"discard\"\n").unwrap();
+
+    assert_eq!(
+        derived.effective_diagnostic_capture(None, &secretless),
+        DiagnosticCapture::Retain,
+        "the settled default: a non-secret command's output is worth keeping when it fails"
+    );
+    assert_eq!(
+        derived.effective_diagnostic_capture(Some(DiagnosticCapture::Discard), &secretless),
+        DiagnosticCapture::Discard,
+        "a Ritual-wide storage decision reaches every Summon that declares none"
+    );
+    assert_eq!(
+        derived.effective_diagnostic_capture(None, &secretful),
+        DiagnosticCapture::Discard,
+        "declared secret authority derives the refusal"
+    );
+    assert_eq!(
+        derived.effective_diagnostic_capture(Some(DiagnosticCapture::Retain), &secretful),
+        DiagnosticCapture::Discard,
+        "and outranks a Ritual-wide `retain`, which is a budget statement rather than a \
+         per-command decision to keep a credential-bearing stream"
+    );
+    assert_eq!(
+        retained.effective_diagnostic_capture(None, &secretful),
+        DiagnosticCapture::Retain,
+        "an explicit Summon `retain` is that per-command decision, and it wins"
+    );
+    assert_eq!(
+        discarded.effective_diagnostic_capture(Some(DiagnosticCapture::Retain), &secretless),
+        DiagnosticCapture::Discard,
+        "an explicit declaration wins in both directions"
+    );
+    assert_eq!(
+        retained.effective_diagnostic_capture(Some(DiagnosticCapture::Discard), &secretless),
+        DiagnosticCapture::Retain
+    );
+}
+
+/// The Ritual-wide setting is authored at `[ritual]`, beside `default-runtime`,
+/// and is optional there for the same reason.
+#[test]
+fn the_ritual_level_diagnostic_capture_is_optional_and_closed() {
+    let declared = ritual(concat!(
+        "name = \"r\"\nentries = [\"only\"]\ndiagnostic_capture = \"discard\"\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        declared.diagnostic_capture,
+        Some(DiagnosticCapture::Discard)
+    );
+
+    let omitted = ritual(concat!(
+        "name = \"r\"\nentries = [\"only\"]\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(omitted.diagnostic_capture, None);
+
+    let unknown = ritual(concat!(
+        "name = \"r\"\nentries = [\"only\"]\ndiagnostic_capture = \"keep\"\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n"
+    ))
+    .unwrap_err();
+    assert_eq!(
+        unknown.kind(),
+        &DefinitionErrorKind::UnknownValue {
+            value: "keep".to_owned(),
+            expected: "\"retain\", \"discard\"",
+        }
+    );
+}
+
+/// Both closed vocabularies read back exactly as they are written, because a
+/// Waking records the effective values and every reader of that record inverts
+/// the same table that wrote it.
+#[test]
+fn the_stdio_vocabularies_round_trip_their_recorded_spellings() {
+    for stream in StreamName::ALL {
+        assert_eq!(StreamName::of_keyword(stream.keyword()), Some(stream));
+        assert_eq!(stream.to_string(), stream.keyword());
+    }
+    assert_eq!(StreamName::of_keyword("stdin"), None);
+    assert!(StreamName::Stdout < StreamName::Stderr);
+    assert!(format!("{:?}", StreamName::Stderr).contains("Stderr"));
+
+    for capture in DiagnosticCapture::ALL {
+        assert_eq!(
+            DiagnosticCapture::of_keyword(capture.keyword()),
+            Some(capture)
+        );
+        assert_eq!(capture.to_string(), capture.keyword());
+    }
+    assert_eq!(DiagnosticCapture::of_keyword("drop"), None);
+    assert!(DiagnosticCapture::Retain < DiagnosticCapture::Discard);
+    assert!(format!("{:?}", DiagnosticCapture::Retain).contains("Retain"));
 }

@@ -93,11 +93,16 @@ pub enum RecordKind {
     /// not resolve. Additive beside the `TerminalDisposition` that governs the
     /// frontier: annotation, never control.
     BoundaryFailure,
+    /// Whatever a Waking's own streams had said by the time the engine lost the
+    /// ability to observe its outcome. Additive beside the terminal fact that
+    /// is *absent*: annotation, never control, and never able to make an
+    /// ambiguous Waking a known one.
+    StdioFragment,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -123,6 +128,7 @@ impl RecordKind {
         Self::Interment,
         Self::Resurrection,
         Self::BoundaryFailure,
+        Self::StdioFragment,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -154,6 +160,7 @@ impl RecordKind {
             Self::Interment => "interment",
             Self::Resurrection => "resurrection",
             Self::BoundaryFailure => "boundary_failure",
+            Self::StdioFragment => "stdio_fragment",
         }
     }
 }
@@ -313,6 +320,7 @@ mod tests {
             (RecordKind::Interment, "interment"),
             (RecordKind::Resurrection, "resurrection"),
             (RecordKind::BoundaryFailure, "boundary_failure"),
+            (RecordKind::StdioFragment, "stdio_fragment"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());

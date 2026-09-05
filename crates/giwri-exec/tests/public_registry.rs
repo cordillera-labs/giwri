@@ -46,7 +46,7 @@ const PUBLIC_REFERENCE: &str = "docker.io/library/busybox:latest";
 
 fn graph(source: &str) -> ValidatedRitual {
     let document = RitualDocument::parse(&format!(
-        "giwri_schema = \"0.3.0\"\n[ritual]\n\
+        "giwri_schema = \"0.3.1\"\n[ritual]\n\
          runtime.base = {{ source = {{ oci = \"{source}\" }} }}\n\
          default-runtime = \"base\"\nname = \"r\"\nentries = [\"only\"]\n\
          [ritual.summon.only]\ncommand = [\"/bin/true\"]\n"
@@ -90,6 +90,7 @@ fn resolved(source: &str) -> Vec<ProviderOperation> {
         summon.clone(),
         declared,
         graph.runtime(&summon).expect("one pinned Runtime"),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(
             declared

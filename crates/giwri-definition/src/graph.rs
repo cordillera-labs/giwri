@@ -117,6 +117,26 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
     let ritual = graph.ritual();
 
     for (consumer, summon) in &ritual.summons {
+        // A stdin declaration is not an input entry, and it is checked here
+        // anyway: it derives the same edge from the same producer, and its
+        // value is the same successful semantic dataflow an ordinary `from`
+        // is. Exempting it would make one of two spellings of "read this
+        // producer's resolved value" statically satisfiable and the other not.
+        if let Some(stdin) = &summon.stdin {
+            let location = format!("ritual.summon.{consumer}.stdin.from");
+            for disposition in routed_dispositions(graph, &stdin.producer, consumer, &location)? {
+                if disposition != Disposition::Resolved {
+                    return Err(GraphError::new(
+                        location,
+                        GraphErrorKind::ResolutionInputUnavailable {
+                            reference: stdin.clone(),
+                            disposition,
+                        },
+                    ));
+                }
+            }
+        }
+
         for (index, input) in summon.inputs.iter().enumerate() {
             let reference = input.source.slot_ref();
             let producer = &reference.producer;
@@ -128,39 +148,13 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
                 continue;
             }
 
-            // The structural validator has already rejected expansion sites,
-            // undeclared producers, and evidence from non-Summons, so exactly
-            // one effective Summon policy has this producer name. Iterate the
-            // map instead of partial indexing so this layer introduces no
-            // unreachable panic branch solely to restate that invariant.
-            let mut routed = Vec::new();
-            for (candidate, policy) in graph.policies() {
-                if candidate != producer {
-                    continue;
-                }
-                for disposition in Disposition::ALL {
-                    if policy.successors(disposition).contains(consumer) {
-                        routed.push(disposition);
-                    }
-                }
-            }
-
             let key = if input.source.is_evidence() {
                 "evidence-from"
             } else {
                 "from"
             };
             let location = format!("ritual.summon.{consumer}.input[{index}].{key}");
-
-            if routed.is_empty() {
-                return Err(GraphError::new(
-                    location,
-                    GraphErrorKind::InputEdgeNeverActivated {
-                        producer: producer.clone(),
-                        consumer: consumer.clone(),
-                    },
-                ));
-            }
+            let routed = routed_dispositions(graph, producer, consumer, &location)?;
 
             for disposition in routed {
                 match &input.source {
@@ -196,6 +190,47 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
     Ok(())
 }
 
+/// Every producer disposition that activates the derived `producer`→`consumer`
+/// edge, refusing an edge no disposition activates at all.
+///
+/// The structural validator has already rejected expansion sites, undeclared
+/// producers, and evidence from non-Summons, so exactly one effective Summon
+/// policy has this producer name. The map is iterated instead of partially
+/// indexed so this layer introduces no unreachable panic branch solely to
+/// restate that invariant.
+///
+/// The reserved project producer and gathers never reach here: both are value
+/// sources no Summon terminal disposition activates, and their callers skip
+/// them.
+fn routed_dispositions(
+    graph: &structural::ValidatedRitual,
+    producer: &Name,
+    consumer: &Name,
+    location: &str,
+) -> Result<Vec<Disposition>, GraphError> {
+    let mut routed = Vec::new();
+    for (candidate, policy) in graph.policies() {
+        if candidate != producer {
+            continue;
+        }
+        for disposition in Disposition::ALL {
+            if policy.successors(disposition).contains(consumer) {
+                routed.push(disposition);
+            }
+        }
+    }
+    if routed.is_empty() {
+        return Err(GraphError::new(
+            location.to_owned(),
+            GraphErrorKind::InputEdgeNeverActivated {
+                producer: producer.clone(),
+                consumer: consumer.clone(),
+            },
+        ));
+    }
+    Ok(routed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,7 +243,7 @@ mod tests {
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         let ritual = RitualDocument::parse(&text)
             .expect("fixture must parse before graph validation")
@@ -230,6 +265,52 @@ mod tests {
             ),
             policy, source
         )
+    }
+
+    /// A stdin declaration is a different spelling of the same successful
+    /// semantic dataflow an ordinary `from` is, so the same static rule
+    /// governs it: exempting it would make one of two spellings satisfiable
+    /// and the other not.
+    #[test]
+    fn a_stdin_source_is_routable_only_on_resolved() {
+        let routed = |policy: &str| {
+            format!(
+                concat!(
+                    "entries = [\"a\"]\n",
+                    "[ritual.summon.a]\n",
+                    "command = [\"true\"]\n",
+                    "slots.out = {{ path = \"/out\", kind = \"file\" }}\n",
+                    "{}\n",
+                    "[ritual.summon.b]\n",
+                    "command = [\"true\"]\n",
+                    "stdin = {{ from = \"a.out\" }}\n"
+                ),
+                policy
+            )
+        };
+
+        assert!(validate(&routed("policy.resolved = [\"b\"]")).is_ok());
+
+        let rejected = validate(&routed("policy.execution_failed = [\"b\"]")).unwrap_err();
+        assert_eq!(rejected.location(), "ritual.summon.b.stdin.from");
+        assert_eq!(
+            rejected.kind(),
+            &GraphErrorKind::ResolutionInputUnavailable {
+                reference: SlotRef::parse("a.out").unwrap(),
+                disposition: Disposition::ExecutionFailed,
+            }
+        );
+
+        let dead = validate(&routed("policy.resolved = []")).unwrap_err();
+        assert_eq!(dead.location(), "ritual.summon.b.stdin.from");
+        assert_eq!(
+            dead.kind(),
+            &GraphErrorKind::InputEdgeNeverActivated {
+                producer: name("a"),
+                consumer: name("b"),
+            },
+            "an edge no disposition activates is dead wiring wherever it came from"
+        );
     }
 
     #[test]
