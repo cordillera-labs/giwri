@@ -318,14 +318,25 @@ impl fmt::Display for ResourceCeiling {
 /// output is evidence and has to be captured somewhere an engine can read it
 /// back, and an inherited descriptor is additionally an unaudited channel out
 /// of the sandbox that no mount topology or Landlock rule governs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum OutputRouting {
     /// Straight to `/dev/null`.
+    #[default]
     Discard,
     /// Into a host file the engine owns, opened by the helper before the pivot
     /// so the path is resolved outside the sandbox and the payload never sees
     /// it.
     File(PathBuf),
+    /// Into an engine-created FIFO the engine holds the read end of, opened by
+    /// the helper at the same place and under the same rule as [`Self::File`].
+    ///
+    /// A file is written and then read, which measures a ceiling after the
+    /// payload has already exceeded it. A FIFO the engine drains is
+    /// *enforcement*: when this side stops reading, the payload's writes block,
+    /// and when this side ends the group they stop altogether. That is the
+    /// whole of the difference, and it is why a Waking's own streams take this
+    /// routing rather than the file one.
+    Pipe(PathBuf),
 }
 
 impl OutputRouting {
@@ -335,6 +346,16 @@ impl OutputRouting {
         match self {
             Self::Discard => "discard",
             Self::File(_) => "file",
+            Self::Pipe(_) => "pipe",
+        }
+    }
+
+    /// The host path this routing opens, absent when it opens `/dev/null`.
+    #[must_use]
+    pub const fn path(&self) -> Option<&PathBuf> {
+        match self {
+            Self::File(path) | Self::Pipe(path) => Some(path),
+            Self::Discard => None,
         }
     }
 }
@@ -342,8 +363,56 @@ impl OutputRouting {
 impl fmt::Display for OutputRouting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::File(path) => write!(f, "file {}", path.display()),
+            Self::File(path) | Self::Pipe(path) => {
+                write!(f, "{} {}", self.keyword(), path.display())
+            }
             Self::Discard => f.write_str(self.keyword()),
+        }
+    }
+}
+
+/// Where the payload's standard input comes from.
+///
+/// Stage 2's own standard input is the protocol request, so a payload's is
+/// opened for it rather than inherited — which is also the only way it could
+/// be, since the payload must never hold a descriptor onto the engine's side
+/// of the protocol channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum InputRouting {
+    /// Straight from `/dev/null`: an empty standard input.
+    #[default]
+    Null,
+    /// From a host file the engine materialized, opened read-only by the
+    /// helper before the pivot, so the payload inherits a descriptor onto a
+    /// file whose path it can no longer name.
+    File(PathBuf),
+}
+
+impl InputRouting {
+    /// The stable wire spelling of this routing.
+    #[must_use]
+    pub const fn keyword(&self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::File(_) => "file",
+        }
+    }
+
+    /// The host path this routing opens, absent when it opens `/dev/null`.
+    #[must_use]
+    pub const fn path(&self) -> Option<&PathBuf> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Null => None,
+        }
+    }
+}
+
+impl fmt::Display for InputRouting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => write!(f, "file {}", path.display()),
+            Self::Null => f.write_str(self.keyword()),
         }
     }
 }
@@ -499,6 +568,151 @@ impl SecretDelivery {
     }
 }
 
+/// How much of a diagnostic stream's beginning is kept.
+///
+/// A command that fails says why near the start — the invocation it could not
+/// perform, the file it could not find — and says it again, differently, at
+/// the end, where the stack unwinds and the summary lands. What sits between
+/// them on a talkative command is progress output nobody reads twice.
+pub const DIAGNOSTIC_HEAD_BYTES: usize = 64 * 1024;
+
+/// How much of a diagnostic stream's end is kept.
+pub const DIAGNOSTIC_TAIL_BYTES: usize = 64 * 1024;
+
+/// How much of a semantic capture a reader holds in memory before it spills.
+///
+/// A semantic ceiling is measured in mebibytes and a Waking can run for hours,
+/// so holding the whole of two streams resident for the length of the attempt
+/// is a cost that scales with the wrong thing. Past this, the bytes go to a
+/// file the engine owns and are read from there once, at the terminal
+/// boundary, rather than being carried the whole way.
+///
+/// The value is the diagnostic budget deliberately: a reader is never asked to
+/// hold more than the largest thing this crate keeps in memory anyway.
+pub const CAPTURE_BUDGET_BYTES: usize = DIAGNOSTIC_HEAD_BYTES + DIAGNOSTIC_TAIL_BYTES;
+
+/// What one of a payload's streams is read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureMode {
+    /// A declared slot claims this stream, so the capture is a semantic value:
+    /// exact up to `limit` bytes, and a failure past it. The reader takes one
+    /// byte more than the ceiling, because "there was more" is an observation
+    /// and not an inference from a length.
+    Semantic {
+        /// The effective ceiling, in bytes.
+        limit: u64,
+    },
+    /// Nothing claims this stream, and the engine keeps a bounded head and
+    /// tail of it as failure evidence. Overflow here is truncation, recorded
+    /// as such, and never a breach.
+    Diagnostic,
+    /// Nothing claims this stream and the engine keeps nothing. It is still
+    /// read, and read under the same discipline — see
+    /// `docs/state-transition-and-dataflow-semantics.md` §3.1: an unclaimed
+    /// stream is always drained, and the retention policy decides only what is
+    /// kept. A payload therefore meets the same descriptor and the same
+    /// backpressure whichever policy is in force, and cannot detect from its
+    /// own execution which one it ran under.
+    Discard,
+}
+
+/// Where a completed capture's bytes are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CapturedBytes {
+    /// Small enough to have stayed in the reader's own buffer.
+    Resident(Vec<u8>),
+    /// Past [`CAPTURE_BUDGET_BYTES`], and written to this engine-owned file.
+    Spilled(PathBuf),
+}
+
+/// Everything one stream's reader observed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamCapture {
+    mode: CaptureMode,
+    head: CapturedBytes,
+    tail: Vec<u8>,
+    retained: u64,
+    written: u64,
+    complete: bool,
+    breached: bool,
+}
+
+impl StreamCapture {
+    /// The capture a reader observed. Crate-private because the only truthful
+    /// producer of one is the reader that did the reading.
+    pub(crate) const fn observed(
+        mode: CaptureMode,
+        head: CapturedBytes,
+        tail: Vec<u8>,
+        retained: u64,
+        written: u64,
+        complete: bool,
+        breached: bool,
+    ) -> Self {
+        Self {
+            mode,
+            head,
+            tail,
+            retained,
+            written,
+            complete,
+            breached,
+        }
+    }
+
+    /// What this stream was read for.
+    #[must_use]
+    pub const fn mode(&self) -> CaptureMode {
+        self.mode
+    }
+
+    /// The capture itself for a semantic stream, and the retained beginning
+    /// for a diagnostic one.
+    #[must_use]
+    pub const fn head(&self) -> &CapturedBytes {
+        &self.head
+    }
+
+    /// The retained end of a diagnostic stream, empty when nothing was
+    /// dropped between it and the head, and always empty for the other modes.
+    ///
+    /// It is a separate value rather than bytes appended after a marker, so
+    /// the discontinuity is structural: nothing a payload can write makes its
+    /// own output look continuous across the gap.
+    #[must_use]
+    pub fn tail(&self) -> &[u8] {
+        &self.tail
+    }
+
+    /// How many bytes this capture actually holds.
+    #[must_use]
+    pub const fn retained(&self) -> u64 {
+        self.retained
+    }
+
+    /// Whether the reader saw the stream reach its own end.
+    ///
+    /// False for a capture the engine stopped taking — a breach, or a Waking
+    /// the engine gave up on — which is exactly when a recorded value must not
+    /// claim to be the whole of what the payload said.
+    #[must_use]
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Whether more was written than is held.
+    #[must_use]
+    pub const fn truncated(&self) -> bool {
+        self.written > self.retained
+    }
+
+    /// Whether a semantic capture exceeded its ceiling.
+    #[must_use]
+    pub const fn breached(&self) -> bool {
+        self.breached
+    }
+}
+
 /// The complete authorization one Waking runs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxSpec {
@@ -512,6 +726,7 @@ pub struct SandboxSpec {
     secrets: SecretDelivery,
     working_directory: ViewPath,
     argv: Vec<String>,
+    stdin: InputRouting,
     stdout: OutputRouting,
     stderr: OutputRouting,
 }
@@ -541,6 +756,7 @@ impl SandboxSpec {
             secrets: SecretDelivery::none(),
             working_directory: ViewPath::root(),
             argv,
+            stdin: InputRouting::Null,
             stdout: OutputRouting::Discard,
             stderr: OutputRouting::Discard,
         }
@@ -608,11 +824,18 @@ impl SandboxSpec {
         self
     }
 
-    /// The same sandbox, routing the payload's streams.
+    /// The same sandbox, routing the payload's output streams.
     #[must_use]
     pub fn routing(mut self, stdout: OutputRouting, stderr: OutputRouting) -> Self {
         self.stdout = stdout;
         self.stderr = stderr;
+        self
+    }
+
+    /// The same sandbox, whose payload reads `stdin`.
+    #[must_use]
+    pub fn reading(mut self, stdin: InputRouting) -> Self {
+        self.stdin = stdin;
         self
     }
 
@@ -694,6 +917,12 @@ impl SandboxSpec {
         &self.argv
     }
 
+    /// Where the payload's standard input comes from.
+    #[must_use]
+    pub const fn stdin(&self) -> &InputRouting {
+        &self.stdin
+    }
+
     /// Where the payload's standard output goes.
     #[must_use]
     pub const fn stdout(&self) -> &OutputRouting {
@@ -761,9 +990,12 @@ impl SandboxSpec {
         self.validate_secrets()?;
 
         for routing in [&self.stdout, &self.stderr] {
-            if let OutputRouting::File(path) = routing {
+            if let Some(path) = routing.path() {
                 absolute_utf8(path, "an output routing")?;
             }
+        }
+        if let Some(path) = self.stdin.path() {
+            absolute_utf8(path, "the standard-input routing")?;
         }
         Ok(())
     }

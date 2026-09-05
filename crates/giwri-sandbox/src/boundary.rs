@@ -33,11 +33,20 @@ pub const SANDBOX_PAYLOAD_UID: u32 = 1000;
 pub const SANDBOX_PAYLOAD_GID: u32 = 1000;
 
 #[cfg(target_os = "linux")]
+use crate::capture::CaptureEndpoint;
+#[cfg(target_os = "linux")]
 use crate::failure::{Unavailability, UnavailableReason};
 #[cfg(target_os = "linux")]
 use crate::protocol::{decode_report, payload_started};
+use crate::spec::{CaptureMode, StreamCapture};
 #[cfg(target_os = "linux")]
-use crate::supervision::{RunOutcome, Supervised};
+use crate::supervision::{Reader, RunOutcome, StreamDrain, Supervised};
+#[cfg(target_os = "linux")]
+use giwri_definition::StreamName;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
 
 /// What kind of isolation a Waking actually ran under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -151,6 +160,51 @@ impl fmt::Display for TerminalOutcome {
     }
 }
 
+/// Which of a payload's streams the engine drains, through which endpoint, and
+/// for what.
+///
+/// The endpoints come from the engine because the engine created them: the
+/// FIFOs live in a directory it owns, outside every declared scope, and their
+/// paths are already in the specification the helper was handed. What this adds
+/// is the *policy* — and the policy stays out of the wire request, because the
+/// helper opens a path and what the engine keeps is the engine's business.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+pub struct CaptureRouting {
+    streams: Vec<(StreamName, CaptureEndpoint, CaptureMode)>,
+}
+
+#[cfg(target_os = "linux")]
+impl CaptureRouting {
+    /// Draining nothing, which is every Waking whose streams no slot claims
+    /// and whose diagnostic capture is not kept.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            streams: Vec::new(),
+        }
+    }
+
+    /// The same routing, additionally draining `stream` through `endpoint`
+    /// under `mode`.
+    #[must_use]
+    pub fn draining(
+        mut self,
+        stream: StreamName,
+        endpoint: CaptureEndpoint,
+        mode: CaptureMode,
+    ) -> Self {
+        self.streams.push((stream, endpoint, mode));
+        self
+    }
+
+    /// Whether anything is drained at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.streams.is_empty()
+    }
+}
+
 /// A launched sandbox, waiting to report how it ended.
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
@@ -158,6 +212,34 @@ pub struct SandboxHandle {
     kind: SandboxKind,
     limit: Duration,
     supervised: Supervised,
+    drain: Option<StreamDrain>,
+}
+
+/// What one attempt's own streams came to, beside the terminal fact.
+///
+/// Empty for a Waking whose streams nothing drained, which is every Waking the
+/// availability probe and the boundary's own specimens run.
+#[derive(Debug, Default)]
+pub struct DrainedStreams(Vec<(StreamName, std::io::Result<StreamCapture>)>);
+
+impl DrainedStreams {
+    /// What `stream`'s reader observed, or `None` when nothing drained it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the filesystem error the engine could not keep the capture
+    /// with, which is an engine-side storage fault rather than anything the
+    /// payload did.
+    pub fn take(&mut self, stream: StreamName) -> Option<std::io::Result<StreamCapture>> {
+        let at = self.0.iter().position(|(named, _)| *named == stream)?;
+        Some(self.0.swap_remove(at).1)
+    }
+
+    /// Whether anything was drained at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -169,6 +251,7 @@ impl SandboxHandle {
             kind: SandboxKind::LinuxNamespaces,
             limit,
             supervised,
+            drain: None,
         }
     }
 
@@ -179,7 +262,50 @@ impl SandboxHandle {
             kind: SandboxKind::Unsandboxed,
             limit,
             supervised,
+            drain: None,
         }
+    }
+
+    /// The same handle, draining the payload's own streams under `routing`.
+    ///
+    /// Called between the launch and the wait, because the readers have to be
+    /// running while the payload does: a ceiling enforced by a reader that
+    /// started afterwards would be a ceiling measured after the fact, which is
+    /// the thing the FIFO transport exists to avoid.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SandboxError::Refused`] when a read end could not be handed to
+    /// its reader. Nothing is left running: the launched payload is still
+    /// reachable through the returned handle's own teardown.
+    pub fn draining(mut self, routing: CaptureRouting) -> Result<Self, SandboxError> {
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+        let mut endpoints = Vec::new();
+        let mut readers = Vec::new();
+        for (stream, endpoint, mode) in routing.streams {
+            let reading = endpoint.reader().map_err(|error| {
+                SandboxError::Refused(format!(
+                    "the engine's own read end of {stream} could not be handed to its reader: \
+                     {error}"
+                ))
+            })?;
+            // Beside the endpoint rather than inside the capture directory's
+            // own naming: a spill belongs to exactly one capture, and deriving
+            // it from that capture's own path is what keeps the two from ever
+            // being paired wrongly.
+            let spill = endpoint.path().with_extension("spill");
+            let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
+            readers.push(Reader {
+                stream,
+                reading: std::thread::spawn(move || {
+                    crate::capture::capture(reading, mode, spill, &raising, &giving_up)
+                }),
+            });
+            endpoints.push(endpoint);
+        }
+        self.drain = Some(StreamDrain::new(endpoints, readers, breached, give_up));
+        Ok(self)
     }
 
     /// What kind of isolation this Waking is running under.
@@ -206,12 +332,39 @@ impl SandboxHandle {
     /// or died before its payload-started marker, which is setup's death and
     /// never a Waking's terminal fact.
     pub fn wait(self) -> Result<TerminalOutcome, SandboxError> {
+        self.wait_draining().map(|(outcome, _)| outcome)
+    }
+
+    /// Waits as [`Self::wait`] does, and additionally hands back what the
+    /// payload's own streams came to.
+    ///
+    /// The two travel together because they are observed together: the wait is
+    /// what ends the readers, and a caller that had to ask twice could be
+    /// handed a terminal fact whose captures were still arriving.
+    ///
+    /// # Errors
+    ///
+    /// The same failures [`Self::wait`] reports.
+    pub fn wait_draining(self) -> Result<(TerminalOutcome, DrainedStreams), SandboxError> {
         let kind = self.kind;
         let limit = self.limit;
-        let outcome = self.supervised.wait().map_err(unwaitable)?;
+        let mut drain = self.drain;
+        let outcome = self
+            .supervised
+            .wait_draining(drain.as_mut())
+            .map_err(unwaitable)?;
+        let streams = DrainedStreams(drain.map(StreamDrain::collect).unwrap_or_default());
+        Self::terminal(kind, limit, &outcome).map(|terminal| (terminal, streams))
+    }
 
+    /// The terminal fact one ended sandbox reports.
+    fn terminal(
+        kind: SandboxKind,
+        limit: Duration,
+        outcome: &RunOutcome,
+    ) -> Result<TerminalOutcome, SandboxError> {
         if kind == SandboxKind::Unsandboxed {
-            return Ok(direct_outcome(&outcome, limit));
+            return Ok(direct_outcome(outcome, limit));
         }
 
         // A report is believed whenever it can be read, whatever status the
@@ -230,7 +383,7 @@ impl SandboxHandle {
             RunOutcome::TimedOut { .. } | RunOutcome::Signalled { .. }
                 if payload_started(outcome.captured()) =>
             {
-                Ok(direct_outcome(&outcome, limit))
+                Ok(direct_outcome(outcome, limit))
             }
             RunOutcome::Signalled { signal, captured } => {
                 Err(SandboxError::Unavailable(Unavailability::new(

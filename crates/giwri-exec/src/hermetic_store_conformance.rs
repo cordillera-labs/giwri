@@ -1216,6 +1216,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
         summon_name,
         summon,
         runtime.definition(),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(Vec::new()),
     );
@@ -1227,6 +1228,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
         runtime_projections(&realization),
         &EffectiveEnvironment::compose(&BTreeMap::new(), &runtime.definition().env),
         SandboxSecretDelivery::none(),
+        &crate::waking::StreamRouting::default(),
     );
     spec.validate()
         .expect("a closure of sibling store paths is a specification a sandbox will build");

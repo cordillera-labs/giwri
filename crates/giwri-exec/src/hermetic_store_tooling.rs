@@ -1064,7 +1064,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::fs;
-    use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
 
     /// An installation directory holding two executables that behave like the

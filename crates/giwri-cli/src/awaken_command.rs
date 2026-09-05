@@ -55,9 +55,9 @@ use giwri_exec::{
     ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
     BoundaryCrossing, BoundaryFailure, ExecutionFailure, Executor, ImmutableValue,
     MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure,
-    Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError, ViewSpec,
-    record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
-    safe_publish_disposition, traverse,
+    Resolution, ResolvedStdin, RoutedInput, TerminalDisposition, Traversal, TraversalError,
+    ViewSpec, record_boundary_terminal, record_input_conflict, record_resolved_inputs,
+    resolve_inputs, safe_publish_disposition, traverse,
 };
 use giwri_protocol::{EventEnvelope, MachineWarning};
 use giwri_sandbox::{
@@ -693,6 +693,33 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .collect()
     }
 
+    /// Resolves a Summon's `stdin` declaration, when it makes one.
+    ///
+    /// On the same path an ordinary `from` takes, because the source *is* an
+    /// ordinary resolved value: a stdin declaration differs from an input entry
+    /// in what it does with the value, not in how it finds one.
+    fn routed_stdin(
+        &self,
+        name: &Name,
+        summon: &giwri_definition::Summon,
+    ) -> Result<Option<ResolvedStdin>, ExecError> {
+        let Some(reference) = &summon.stdin else {
+            return Ok(None);
+        };
+        let supplied = self.produced_value(name, reference)?;
+        let supply = PredecessorValue::new(
+            supplied.source,
+            supplied.provenance,
+            reference.slot.clone(),
+            supplied.value,
+        )
+        .expect("each source class is paired with the record family it resolves against");
+        Ok(Some(
+            ResolvedStdin::new(reference.slot.clone(), &supply)
+                .expect("the declaration and its supply name one slot"),
+        ))
+    }
+
     /// Routes one declared input, refusing the two shapes this slice does not
     /// resolve (`evidence-from` and `collection` slots) before ever reaching a
     /// stored value.
@@ -901,7 +928,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
 
         let routed = self.routed_inputs(name, summon)?;
-        let resolution = resolve_inputs(self.content, activation, &routed)
+        let stdin = self.routed_stdin(name, summon)?;
+        let resolution = resolve_inputs(self.content, activation, &routed, stdin)
             .map_err(|error| map_input_resolution_error(name, &error))?;
 
         let resolved_set = match resolution {
@@ -939,9 +967,21 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             name.clone(),
             summon,
             runtime.definition(),
+            // The Ritual-wide diagnostic-capture setting, which only a caller
+            // holding the document can supply: the Summon knows what it
+            // declared and the Runtime knows what it requires, and neither
+            // knows what the whole graph said about storage.
+            self.graph.ritual().diagnostic_capture,
             resolved_set.id(),
             view,
         );
+        // The value the set resolved, handed to the plan rather than resolved
+        // again: a retry executes against the recorded set, and a second
+        // resolution here could disagree with it.
+        let plan = match resolved_set.stdin() {
+            Some(stdin) => plan.reading(stdin.value().content()),
+            None => plan,
+        };
 
         let attempt = self
             .executor
@@ -3332,6 +3372,7 @@ mod tests {
             summon_name.clone(),
             &summon,
             runtime.definition(),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 giwri_definition::BindingKind::Create,
@@ -3386,6 +3427,7 @@ mod tests {
             summon_name,
             &summon,
             runtime.definition(),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 giwri_definition::BindingKind::Create,
@@ -3448,6 +3490,7 @@ mod tests {
             summon_name,
             &summon,
             runtime.definition(),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 giwri_definition::BindingKind::Create,
@@ -3533,6 +3576,7 @@ mod tests {
             summon_name,
             &summon,
             runtime.definition(),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 giwri_definition::BindingKind::Create,
@@ -3620,6 +3664,7 @@ mod tests {
             summon_name,
             &summon,
             runtime.definition(),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new(Vec::new()),
         );
@@ -4089,7 +4134,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = resolve_inputs(&content, ActivationId::generate(), &[broad, narrow])
+        let error = resolve_inputs(&content, ActivationId::generate(), &[broad, narrow], None)
             .expect_err("the broader tree was never preserved in this content store");
         let mapped =
             map_input_resolution_error(&giwri_definition::Name::new("consume").unwrap(), &error);

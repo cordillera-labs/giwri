@@ -1097,6 +1097,7 @@ mod tests {
             name("build"),
             &summon(&body),
             &runtime_of(&body),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,
@@ -1182,6 +1183,7 @@ mod tests {
             name("build"),
             &summon("command = [\"/bin/true\"]\n"),
             &runtime_of("command = [\"/bin/true\"]\n"),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Read,
@@ -1990,6 +1992,7 @@ mod tests {
             TerminalClassification::resolved(),
             AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
             Vec::new(),
+            crate::StdioFacts::undrained(),
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
@@ -2119,6 +2122,7 @@ mod tests {
             TerminalClassification::resolved(),
             AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
             Vec::new(),
+            crate::StdioFacts::undrained(),
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,

@@ -78,27 +78,27 @@ Definition:
 - [x] `SCHEMA_VERSION`/`SCHEMA_TABLE` `0.3.1` (`len` 9, per-row assertions); `0.3.0` → located `UnsupportedSchemaVersion`; `worked_example.rs` exercises stdin + stream collection slot
 
 Sandbox (`capture.rs`, `spec.rs`, `protocol.rs`, `supervision.rs`, `unsandboxed.rs`, `boundary.rs`, `tests/kernel_isolation.rs`):
-- [ ] moved drain: provider-transport tests pass unchanged (step 1); one `POLL_INTERVAL`
-- [ ] FIFO reader in-crate unit tests (mkfifo + `/bin/sh` writer, no kernel specimen): no-writer-yet does not EOF; never-a-writer ends by give-up; writer close after engine drops its `O_WRONLY` end is EOF; `take(limit+1)` breach; head+tail window with `truncated`; spill beyond `DIAGNOSTIC_HEAD+TAIL`
-- [ ] breach outranks: read end held open until group ended; recorded outcome is not `Signalled(13)`
-- [ ] protocol v5 round-trips `Pipe` and `InputRouting`; `validate` refuses relative/absent paths
-- [ ] kernel specimen: stdin bytes exact, host path unseen; streams arrive through FIFOs; a descendant outliving the payload does not hold the write end past stage 2's exit
-- [ ] unsandboxed: same bytes; child-exit-with-open-stream ends after grace with group ended; helper path unchanged by the grace step
-- [ ] `SandboxHandle::wait` returns streams + outcome
+- [x] moved drain: provider-transport tests pass unchanged (step 1); one `POLL_INTERVAL`
+- [x] FIFO reader in-crate unit tests (mkfifo + `/bin/sh` writer, no kernel specimen): no-writer-yet does not EOF; never-a-writer ends by give-up; writer close after engine drops its `O_WRONLY` end is EOF; `take(limit+1)` breach; head+tail window with `truncated`; spill beyond `DIAGNOSTIC_HEAD+TAIL`
+- [x] breach outranks: read end held open until group ended; recorded outcome is not `Signalled(13)`
+- [x] protocol v5 round-trips `Pipe` and `InputRouting`; `validate` refuses relative/absent paths
+- [ ] kernel specimen: stdin bytes exact, host path unseen; streams arrive through FIFOs; a descendant outliving the payload does not hold the write end past stage 2's exit _(pending CI verdict)_
+- [x] unsandboxed: same bytes; child-exit-with-open-stream ends after grace with group ended; helper path unchanged by the grace step
+- [x] `SandboxHandle::wait` returns streams + outcome
 
 Execution:
-- [ ] `EnvelopeSummary` members for all three modes; retry preserves; strict decode (fixtures)
-- [ ] resolved semantic `file`: content value; empty → empty file; unclaimed stderr fragment dropped
-- [ ] resolved semantic `collection`: array → canonical; malformed → `AdapterRefused`; empty → `[]` with `retained_bytes = 0`; literal `[]` → 2; path adapter empty file still `AdapterRefused`; candidate canonical bytes unchanged (fixture)
-- [ ] stdin: exact bytes; absent → `/dev/null`; under `EphemeralCaptureDirectory`; never in view / harvest; removed under `CleanupOutcome`; `ResolvedInputSet.stdin` with source+provenance, absent when undeclared
-- [ ] failed, no slots, `retain`: both fragments; `truncated` false/true; `head`+`tail` distinct; `limit_bytes` = 128 KiB
-- [ ] failed with stream slot: partial in `head`, `complete = false`, no candidate; unaffected by `discard`
-- [ ] derived `discard` (secret Runtime, no key): secret echoed to stderr on failure → no content in CAS; Summon `retain` retains; Ritual `retain` does not
-- [ ] `discard` → FIFO created and drained, nothing retained, secret bytes absent from CAS (v4b)
+- [x] `EnvelopeSummary` members for all three modes; retry preserves; strict decode (fixtures)
+- [x] resolved semantic `file`: content value; empty → empty file; unclaimed stderr fragment dropped
+- [x] resolved semantic `collection`: array → canonical; malformed → `AdapterRefused`; empty → `[]` with `retained_bytes = 0`; literal `[]` → 2; path adapter empty file still `AdapterRefused`; candidate canonical bytes unchanged (fixture)
+- [x] stdin: exact bytes; absent → `/dev/null`; under `EphemeralCaptureDirectory`; never in view / harvest; removed under `CleanupOutcome`; `ResolvedInputSet.stdin` with source+provenance, absent when undeclared
+- [x] failed, no slots, `retain`: both fragments; `truncated` false/true; `head`+`tail` distinct; `limit_bytes` = 128 KiB
+- [x] failed with stream slot: partial in `head`, `complete = false`, no candidate; unaffected by `discard`
+- [x] derived `discard` (secret Runtime, no key): secret echoed to stderr on failure → no content in CAS; Summon `retain` retains; Ritual `retain` does not
+- [x] `discard` → FIFO created and drained, nothing retained, secret bytes absent from CAS (v4b)
 - [ ] `OnlyWhenResolved`: facts recorded, content absent
-- [ ] semantic overflow → `stdio_capture_limit_exceeded`; `complete = false`; retained ≤ `limit+1`; no candidate; breach outranks a simultaneous wall-clock expiry
+- [x] semantic overflow → `stdio_capture_limit_exceeded`; `complete = false`; retained ≤ `limit+1`; no candidate; breach outranks a simultaneous wall-clock expiry
 - [ ] diagnostic truncation yields neither code; `ALL` 14; keywords round-trip; decode accepts
-- [ ] FIFO/stdin creation failure → `capture_unenforceable`, no spawn
+- [x] FIFO/stdin creation failure → `capture_unenforceable`, no spawn
 - [ ] `StdioFragment`: `RecordKind::ALL` 26; keyword; registry-standing inventory; encode/decode/admission; own `RecordId` referencing the `WakingId`; written from `finish`'s error paths (`Unobserved` returned); recovery renders it, writes nothing (existing tests green); not a candidate; `ObservationFailure::Record` case attempts the write and logs its own failure
 - [ ] engine-death ambiguity: no fragment; `why` says "no fragment survived"
 - [ ] CLI `why`/`inspect`/`--json` pinned
@@ -115,17 +115,17 @@ Execution:
 - [ ] static plan / `inspect` / `why`
 
 ### 4. Sandbox transport (green)
-- [ ] workspace `nix` features `poll`, `fcntl` explicit; `capture.rs` cfg-gated; drain moved (step 1) and provider transport re-pointed
-- [ ] FIFO create/open ordering, engine-held write end, modes, spill, breach-outranks hold-open
-- [ ] `Supervised` loop: breach + completion grace; `SandboxHandle::wait` shape
-- [ ] `OutputRouting::Pipe`, `InputRouting`, protocol v5, helper `OpenOptions::write(true)` + pre-pivot stdin open, `validate`
-- [ ] unsandboxed mirror
+- [x] workspace `nix` features `poll`, `fcntl` explicit; `capture.rs` cfg-gated; drain moved (step 1) and provider transport re-pointed
+- [x] FIFO create/open ordering, engine-held write end, modes, spill, breach-outranks hold-open
+- [x] `Supervised` loop: breach + completion grace; `SandboxHandle::wait` shape
+- [x] `OutputRouting::Pipe`, `InputRouting`, protocol v5, helper `OpenOptions::write(true)` + pre-pivot stdin open, `validate`
+- [x] unsandboxed mirror
 
 ### 5. Execution layer (green)
-- [ ] mode resolution, constants, envelope members, `CaptureUnenforceable`
-- [ ] `EphemeralCaptureDirectory` under `PlacementBoundary`; stdin materialization; `ResolvedInputSet.stdin`
-- [ ] stream observation, D3/D3a, `SlotFailure` doc comment, `observe_slots` match
-- [ ] `WakingResult.stdio` under `EvidenceRetention`
+- [x] mode resolution, constants, envelope members, `CaptureUnenforceable`
+- [x] `EphemeralCaptureDirectory` under `PlacementBoundary`; stdin materialization; `ResolvedInputSet.stdin`
+- [x] stream observation, D3/D3a, `SlotFailure` doc comment, `observe_slots` match
+- [x] `WakingResult.stdio` under `EvidenceRetention`
 - [ ] `StdioFragment` family sub-list: `RecordKind` variant, `ALL`, keyword row, registry-standing inventory, `boundary_failure.rs`-shaped module, write from `finish` error paths, `why` family read
 - [ ] fixtures + decoder-refusal tests for every new field
 

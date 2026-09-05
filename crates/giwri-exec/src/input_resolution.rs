@@ -266,6 +266,118 @@ impl RoutedInput {
     }
 }
 
+/// The source class and the recorded fact one resolved value is authoritative
+/// through, read together because the pair is what makes either trustworthy.
+///
+/// [`PredecessorValue::new`]'s source-class law is re-applied on the way *in*
+/// rather than restated: a recorded value whose provenance belongs to the wrong
+/// record family for its source class is refused, whether it names a target or
+/// reaches a payload's standard input.
+fn decode_provenance(
+    reader: &BodyReader<'_>,
+) -> Result<(ValueSource, RecordId), RecordDecodeError> {
+    let source = reader.named("source", ValueSource::of_keyword)?;
+    let provenance: RecordId = reader.named("provenance", |id| id.parse().ok())?;
+    if provenance.kind() == provenance_kind(source) {
+        Ok((source, provenance))
+    } else {
+        Err(RecordDecodeError::UnexpectedShape {
+            member: "provenance".to_owned(),
+            expected: "a provenance record of the family this source class resolves against",
+        })
+    }
+}
+
+/// The one immutable file value a Waking's payload reads on its standard
+/// input, resolved.
+///
+/// A near-sibling of [`ResolvedInput`] with two members deliberately missing:
+/// there is no `target` and no `access`, because a stdin declaration
+/// contributes no projection at any node of the execution view. The bytes reach
+/// the payload as an ephemeral descriptor, which is why the overlap and
+/// conflict walks have nothing of this value to see — a value with no target
+/// cannot overlap one that has a target.
+///
+/// What it keeps is what makes it dataflow: which class supplied it, the
+/// recorded fact it is authoritative through, the slot it came from, and the
+/// value itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedStdin {
+    source: ValueSource,
+    provenance: RecordId,
+    slot: Name,
+    value: ImmutableValue,
+}
+
+impl ResolvedStdin {
+    /// The value `slot` supplied, authoritative through `supply`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InputResolutionError::MismatchedSlot`] when the offered value
+    /// is not the one this declaration names.
+    pub fn new(slot: Name, supply: &PredecessorValue) -> Result<Self, InputResolutionError> {
+        if slot != *supply.slot() {
+            return Err(InputResolutionError::MismatchedSlot {
+                declared: slot,
+                offered: supply.slot().clone(),
+            });
+        }
+        Ok(Self {
+            source: supply.source(),
+            provenance: supply.provenance(),
+            slot,
+            value: supply.value(),
+        })
+    }
+
+    /// Which durable source class supplied this value.
+    #[must_use]
+    pub const fn source(&self) -> ValueSource {
+        self.source
+    }
+
+    /// The recorded fact this value is authoritative through.
+    #[must_use]
+    pub const fn provenance(&self) -> RecordId {
+        self.provenance
+    }
+
+    /// The producer slot it came from.
+    #[must_use]
+    pub const fn slot(&self) -> &Name {
+        &self.slot
+    }
+
+    /// The value itself.
+    #[must_use]
+    pub const fn value(&self) -> ImmutableValue {
+        self.value
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "provenance",
+                CanonicalJson::string(self.provenance.to_string()),
+            ),
+            member("slot", CanonicalJson::string(self.slot.as_str())),
+            member("source", CanonicalJson::string(self.source.keyword())),
+            member("value", self.value.to_canonical_value()),
+        ])
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let (source, provenance) = decode_provenance(reader)?;
+        Ok(Self {
+            source,
+            provenance,
+            slot: reader.named("slot", |slot| Name::new(slot).ok())?,
+            value: ImmutableValue::decode("value", reader.required_member("value")?)?,
+        })
+    }
+}
+
 /// One input of a resolved set: the exact value, where it lands, how it is
 /// exposed, and the recorded fact it is authoritative through.
 ///
@@ -345,14 +457,7 @@ impl ResolvedInput {
     /// belongs to the wrong record family for its source class is refused.
     pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
         BodyReader::item(member, value, |reader| {
-            let source = reader.named("source", ValueSource::of_keyword)?;
-            let provenance: RecordId = reader.named("provenance", |id| id.parse().ok())?;
-            if provenance.kind() != provenance_kind(source) {
-                return Err(RecordDecodeError::UnexpectedShape {
-                    member: "provenance".to_owned(),
-                    expected: "a provenance record of the family this source class resolves against",
-                });
-            }
+            let (source, provenance) = decode_provenance(reader)?;
             Ok(Self {
                 source,
                 provenance,
@@ -405,6 +510,7 @@ pub struct ResolvedInputSet {
     id: RecordId,
     activation: ActivationId,
     inputs: Vec<ResolvedInput>,
+    stdin: Option<ResolvedStdin>,
 }
 
 impl ResolvedInputSet {
@@ -433,20 +539,43 @@ impl ResolvedInputSet {
         &self.inputs
     }
 
+    /// The value the payload reads on its standard input, absent for a Summon
+    /// that declares none.
+    ///
+    /// Read exactly as [`Self::inputs`] is, and for the same reason: a retry
+    /// executes against the recorded set rather than against whatever a
+    /// producer has recorded since.
+    #[must_use]
+    pub const fn stdin(&self) -> Option<&ResolvedStdin> {
+        self.stdin.as_ref()
+    }
+
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
-            member(
-                "activation",
-                CanonicalJson::string(self.activation.to_string()),
-            ),
-            member("id", CanonicalJson::string(self.id.to_string())),
-            member(
-                "inputs",
-                CanonicalJson::array(self.inputs.iter().map(ResolvedInput::to_canonical_value)),
-            ),
-        ])
+        body(
+            vec![
+                member(
+                    "activation",
+                    CanonicalJson::string(self.activation.to_string()),
+                ),
+                member("id", CanonicalJson::string(self.id.to_string())),
+                member(
+                    "inputs",
+                    CanonicalJson::array(self.inputs.iter().map(ResolvedInput::to_canonical_value)),
+                ),
+            ]
+            .into_iter()
+            // Absent rather than null: a Summon that declares no `stdin` has an
+            // empty standard input, and an explicit null would be claiming it
+            // reads something unnamed.
+            .chain(
+                self.stdin
+                    .as_ref()
+                    .map(|stdin| member("stdin", stdin.to_canonical_value())),
+            )
+            .collect(),
+        )
     }
 
     /// The resolved input set one recorded body states.
@@ -472,6 +601,10 @@ impl ResolvedInputSet {
                     .iter()
                     .map(|input| ResolvedInput::decode("inputs", input))
                     .collect::<Result<Vec<_>, _>>()?,
+                stdin: match reader.optional_member("stdin") {
+                    Some(_) => Some(reader.object("stdin", ResolvedStdin::decode)?),
+                    None => None,
+                },
             })
         })
     }
@@ -536,6 +669,7 @@ pub fn resolve_inputs<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     activation: ActivationId,
     routed: &[RoutedInput],
+    stdin: Option<ResolvedStdin>,
 ) -> Result<Resolution, InputResolutionError> {
     let mut inputs: Vec<ResolvedInput> = routed.iter().map(RoutedInput::resolved).collect();
     inputs.sort_by(|left, right| left.canonical_key().cmp(&right.canonical_key()));
@@ -560,6 +694,7 @@ pub fn resolve_inputs<P: PhysicalObjectStore>(
             id: RecordId::generate(RecordKind::ResolvedInputSet),
             activation,
             inputs,
+            stdin,
         }))
     } else {
         Ok(Resolution::Conflicted(InputConflictFact::new(
@@ -965,6 +1100,7 @@ mod tests {
                 fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
                 fixture::routed("source", "/app/src/main.rs", fixture::file_value(payload)),
             ],
+            None,
         )
         .expect_err("an unanswerable store is not a semantic conflict");
         assert!(matches!(fault, InputResolutionError::Storage(_)));
@@ -1018,5 +1154,103 @@ mod tests {
         // The canonical target is the node, not the authored trailing slash:
         // two spellings of one target must not encode as two facts.
         assert!(!encoded.contains(r#""target":"/app/""#));
+    }
+
+    /// A stdin declaration is dataflow with no target, and the record says so:
+    /// the member is present with a source, a provenance, a slot and a value,
+    /// and it carries no `target` and no `access` because there are none.
+    #[test]
+    fn a_resolved_standard_input_round_trips_and_states_no_target() {
+        let (content, _) = fixture::store();
+        let payload = fixture::file(&content, b"the declared value");
+        let provenance = fixture::provenance();
+        let supply = PredecessorValue::new(
+            ValueSource::Resolution,
+            provenance,
+            fixture::name("value"),
+            fixture::file_value(payload),
+        )
+        .expect("a resolution value");
+        let stdin = ResolvedStdin::new(fixture::name("value"), &supply).expect("one slot");
+
+        assert_eq!(stdin.source(), ValueSource::Resolution);
+        assert_eq!(stdin.provenance(), provenance);
+        assert_eq!(stdin.slot(), &fixture::name("value"));
+        assert_eq!(stdin.value(), fixture::file_value(payload));
+
+        let Resolution::Coherent(set) =
+            resolve_inputs(&content, ActivationId::generate(), &[], Some(stdin.clone()))
+                .expect("the store answers")
+        else {
+            panic!("one value with no target contradicts nothing");
+        };
+
+        let rendered = String::from_utf8(set.to_canonical_bytes()).expect("canonical bytes");
+        assert!(rendered.contains(r#""stdin":{"provenance""#), "{rendered}");
+        assert!(
+            !rendered.contains("\"target\"") && !rendered.contains("\"access\""),
+            "a value with no target states neither: {rendered}"
+        );
+
+        let read = ResolvedInputSet::decode(&set.to_canonical_bytes()).expect("it reads back");
+        assert_eq!(read.stdin(), Some(&stdin));
+        assert_eq!(read, set);
+
+        let none = resolve_inputs(&content, ActivationId::generate(), &[], None)
+            .expect("the store answers");
+        let Resolution::Coherent(none) = none else {
+            panic!("nothing contradicts nothing");
+        };
+        assert_eq!(none.stdin(), None);
+        assert!(
+            !String::from_utf8(none.to_canonical_bytes())
+                .unwrap()
+                .contains("stdin"),
+            "an omitted declaration is absent rather than null"
+        );
+    }
+
+    /// The same source-class law every resolved value answers to, applied to
+    /// the one that reaches a payload's standard input.
+    #[test]
+    fn a_standard_input_whose_provenance_is_the_wrong_family_is_refused() {
+        let (content, _) = fixture::store();
+        let payload = fixture::file(&content, b"value");
+        let supply = PredecessorValue::new(
+            ValueSource::Resolution,
+            fixture::provenance(),
+            fixture::name("value"),
+            fixture::file_value(payload),
+        )
+        .expect("a resolution value");
+
+        assert_eq!(
+            ResolvedStdin::new(fixture::name("other"), &supply).unwrap_err(),
+            InputResolutionError::MismatchedSlot {
+                declared: fixture::name("other"),
+                offered: fixture::name("value"),
+            },
+            "the declaration and its supply must name one slot"
+        );
+
+        let Resolution::Coherent(set) = resolve_inputs(
+            &content,
+            ActivationId::generate(),
+            &[],
+            Some(ResolvedStdin::new(fixture::name("value"), &supply).unwrap()),
+        )
+        .expect("the store answers") else {
+            panic!("one value contradicts nothing");
+        };
+        let misattributed = String::from_utf8(set.to_canonical_bytes())
+            .unwrap()
+            .replace("activation_resolution:", "capture:");
+        assert_eq!(
+            ResolvedInputSet::decode(misattributed.as_bytes()).unwrap_err(),
+            RecordDecodeError::UnexpectedShape {
+                member: "provenance".to_owned(),
+                expected: "a provenance record of the family this source class resolves against",
+            }
+        );
     }
 }

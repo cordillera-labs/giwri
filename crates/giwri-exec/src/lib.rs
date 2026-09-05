@@ -330,11 +330,12 @@ pub use capture_walk::{
     preserve_root, preserve_subtree, preserve_subtree_at,
 };
 pub use exec_records::{
-    ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
-    EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
-    HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot, TerminalGroupError,
-    Waking, WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
-    harvest_evidence, record_terminal, record_waking,
+    ActivationFate, ActivationResolution, ActivationResolutionFacts, CaptureRetention,
+    CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
+    HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot,
+    StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, Waking, WakingAdmissions,
+    WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence, record_terminal,
+    record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
@@ -349,7 +350,7 @@ pub use input_conflict::{
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
-    RoutedInput, record_resolved_inputs, resolve_inputs,
+    ResolvedStdin, RoutedInput, record_resolved_inputs, resolve_inputs,
 };
 pub use instance_recovery::{
     ActivationFrontier, ExecutionFrontier, FrontierState, RecoveryFailure, ResumedContinuation,
@@ -400,9 +401,9 @@ pub use scheduler::{
     ActivationDecider, Traversal, TraversalError, Visit, reachable_from, traverse,
 };
 pub use secret_placement::{
-    EphemeralSecretDirectory, PlacementBoundary, PlacementError, PlacementRefusal,
-    SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE, sandbox_facility_placement,
-    sandbox_facility_root, sandbox_secret_path,
+    EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,
+    PlacementRefusal, SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE,
+    sandbox_facility_placement, sandbox_facility_root, sandbox_secret_path,
 };
 pub use secret_resolution::{
     DeliveredSecrets, DeliveryFailure, InvocationSecretSource, RecordedSecretDelivery,
@@ -413,6 +414,7 @@ pub use secret_resolution::{
 };
 pub use slot_observation::{
     SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,
+    observe_stream,
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
@@ -426,6 +428,6 @@ pub use view_assembly::{
 
 #[cfg(target_os = "linux")]
 pub use waking::{
-    Attempt, ExecutionFailure, Executor, observed_slots, retained_evidence, sandbox_spec,
-    scope_grant,
+    Attempt, ExecutionFailure, Executor, StreamRouting, observed_slots, retained_evidence,
+    sandbox_spec, scope_grant,
 };

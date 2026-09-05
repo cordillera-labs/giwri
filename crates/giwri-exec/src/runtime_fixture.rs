@@ -83,6 +83,7 @@ pub(crate) fn any_plan() -> crate::activation::ActivationPlan {
         graph
             .runtime(&name("only"))
             .expect("every declared Summon resolves to one Runtime"),
+        None,
         giwri_core::RecordId::generate(giwri_core::RecordKind::ResolvedInputSet),
         crate::view_assembly::ViewSpec::new([]),
     )
@@ -411,6 +412,7 @@ pub(crate) fn spec_delivering(
         summon_name.clone(),
         summon,
         runtime.definition(),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(Vec::new()),
     );
@@ -421,5 +423,6 @@ pub(crate) fn spec_delivering(
         runtime_projections(realization),
         environment,
         secrets,
+        &crate::waking::StreamRouting::default(),
     )
 }

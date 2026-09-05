@@ -367,6 +367,114 @@ impl EphemeralSecretDirectory {
     }
 }
 
+/// One owner-only directory holding a Waking's capture transport: the FIFOs
+/// its streams are drained through, whatever a large semantic capture spills
+/// to, and the ephemeral file a declared value reaches its standard input from.
+///
+/// It is a *sibling* of [`EphemeralSecretDirectory`] rather than a reuse of it,
+/// deliberately. The two share the one thing they should — the
+/// [`PlacementBoundary`] that says where an engine-private directory may not
+/// land, which is path-generic and has no opinion about what is in the
+/// directory — and share nothing else. The secret directory's name prefix says
+/// "secret" to anyone reading a process listing, and it exists only on the
+/// unsandboxed path because the sandboxed realization has its own in-sandbox
+/// tmpfs facility. Capture has neither property: its files hold a payload's own
+/// bytes rather than a credential, and both realizations need it, because there
+/// is no in-sandbox facility a FIFO the *engine* must hold the read end of
+/// could live on.
+///
+/// It is created `0700` for the ordinary reason an engine-private directory is,
+/// and removed under a recorded [`CleanupOutcome`] for the ordinary reason
+/// ephemeral state is: whether it was removed is a fact rather than an
+/// assumption.
+#[derive(Debug)]
+pub struct EphemeralCaptureDirectory {
+    directory: TempDir,
+}
+
+impl EphemeralCaptureDirectory {
+    /// Creates the directory beneath the host's temporary directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlacementError`] when the resulting placement would land
+    /// inside a region the boundary forbids, or when the filesystem refuses
+    /// the directory.
+    pub fn create(boundary: &PlacementBoundary) -> Result<Self, PlacementError> {
+        Self::create_within(boundary, &std::env::temp_dir())
+    }
+
+    /// Creates the directory beneath `parent`.
+    ///
+    /// The placement is checked after creation, and a refused directory is
+    /// removed before the refusal is returned, for exactly the reasons
+    /// [`EphemeralSecretDirectory::create_within`] gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlacementError`] when the resulting placement would land
+    /// inside a region the boundary forbids, or when the filesystem refuses
+    /// the directory.
+    pub fn create_within(
+        boundary: &PlacementBoundary,
+        parent: &Path,
+    ) -> Result<Self, PlacementError> {
+        let directory = Builder::new()
+            .prefix("giwri-capture-")
+            .permissions(fs::Permissions::from_mode(SECRET_DIRECTORY_MODE))
+            .tempdir_in(parent)
+            .map_err(PlacementError::Unavailable)?;
+        if let Err(refusal) = boundary.admits(directory.path()) {
+            drop(directory);
+            return Err(PlacementError::Refused(refusal));
+        }
+        Ok(Self { directory })
+    }
+
+    /// The path `name` takes within this directory.
+    #[must_use]
+    pub fn at(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    /// The directory itself.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        self.directory.path()
+    }
+
+    /// Writes `bytes` into `name` within this directory, `0600`, and returns
+    /// where it landed.
+    ///
+    /// The mode is set at creation rather than afterwards, so the file is
+    /// never, even momentarily, more readable than the directory it is in.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the file cannot be created
+    /// or written.
+    pub fn place(&self, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        let path = self.at(name);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(SECRET_FILE_MODE)
+            .open(&path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(path)
+    }
+
+    /// Removes the directory and everything in it, reporting what happened.
+    #[must_use]
+    pub fn discard(self) -> CleanupOutcome {
+        self.directory.close().map_or_else(
+            |error| CleanupOutcome::Failed(error.to_string()),
+            |()| CleanupOutcome::Removed,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -301,6 +301,7 @@ mod tests {
             name("build"),
             &summon(body),
             &runtime_of(body),
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,

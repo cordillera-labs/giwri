@@ -17,12 +17,16 @@
 //! sandbox this is a second line behind the PID namespace collapsing; for the
 //! development implementation it is the only line there is.
 
-use crate::capture::POLL_INTERVAL;
+use crate::capture::{COMPLETION_GRACE, CaptureEndpoint, POLL_INTERVAL};
+use crate::spec::StreamCapture;
+use giwri_definition::StreamName;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::io::{self, Read as _, Write as _};
 use std::process::{Child, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
@@ -201,11 +205,35 @@ impl Supervised {
     }
 
     /// Waits for the child, killing its whole process group if the ceiling is
-    /// reached first.
-    pub(crate) fn wait(mut self) -> io::Result<RunOutcome> {
+    /// reached first, and answering to `drain` while it does.
+    ///
+    /// One loop rather than two, because the three things that can end an
+    /// attempt — the payload ending, the wall-clock ceiling, and a capture
+    /// breach — are decided against each other and a second loop would have to
+    /// guess what the first had decided.
+    ///
+    /// A breach is checked beside the deadline and acted on identically: the
+    /// group is ended for it. Which of the two happened is not recorded here —
+    /// the capture itself says whether it breached, and the terminal boundary
+    /// is where "a breach outranks whatever the wait saw" is applied, because
+    /// that is where the recorded disposition is decided.
+    ///
+    /// `None` is a Waking whose streams nothing drains, which is every Waking
+    /// the availability probe runs and every one whose routing names no pipe.
+    pub(crate) fn wait_draining(
+        mut self,
+        mut drain: Option<&mut StreamDrain>,
+    ) -> io::Result<RunOutcome> {
         let deadline = Instant::now() + self.limit;
         loop {
             if let Some(status) = self.child.try_wait()? {
+                // The payload tree has ended, so the engine lets its own write
+                // ends go: from here on an end of stream means the payload's
+                // last writer closed rather than that it had not opened yet.
+                if let Some(drain) = drain.as_deref_mut() {
+                    drain.release();
+                    drain.settle(&self.child);
+                }
                 let captured = self.drain()?;
                 return Ok(match status.code() {
                     Some(code) => RunOutcome::Exited { code, captured },
@@ -218,11 +246,18 @@ impl Supervised {
                     },
                 });
             }
-            if Instant::now() >= deadline {
+            let breached = drain
+                .as_deref()
+                .is_some_and(|drain| drain.breached.load(Ordering::SeqCst));
+            if breached || Instant::now() >= deadline {
                 self.terminate_group();
                 // The direct child is reaped so it cannot be left a zombie; the
                 // rest of the group is already unreachable from here.
                 self.child.wait()?;
+                if let Some(drain) = drain.as_deref_mut() {
+                    drain.release();
+                    drain.give_up.store(true, Ordering::SeqCst);
+                }
                 let captured = self.drain()?;
                 return Ok(RunOutcome::TimedOut { captured });
             }
@@ -254,6 +289,98 @@ impl Supervised {
     }
 }
 
+/// The engine's side of a payload's own streams, watched by the one wait loop
+/// that decides when an attempt is over.
+///
+/// It holds the endpoints so that the write ends this side keeps are released
+/// at exactly the moment an end of stream starts meaning something, and the
+/// two flags so that a reader can end an attempt and be ended by one.
+#[derive(Debug)]
+pub(crate) struct StreamDrain {
+    endpoints: Vec<CaptureEndpoint>,
+    readers: Vec<Reader>,
+    breached: Arc<AtomicBool>,
+    give_up: Arc<AtomicBool>,
+}
+
+/// One stream's reader thread, named by the stream it drains.
+#[derive(Debug)]
+pub(crate) struct Reader {
+    pub(crate) stream: StreamName,
+    pub(crate) reading: std::thread::JoinHandle<io::Result<StreamCapture>>,
+}
+
+impl StreamDrain {
+    pub(crate) const fn new(
+        endpoints: Vec<CaptureEndpoint>,
+        readers: Vec<Reader>,
+        breached: Arc<AtomicBool>,
+        give_up: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            endpoints,
+            readers,
+            breached,
+            give_up,
+        }
+    }
+
+    /// Joins every reader, once the wait has decided the attempt is over.
+    pub(crate) fn collect(self) -> Vec<(StreamName, io::Result<StreamCapture>)> {
+        self.readers
+            .into_iter()
+            .map(|reader| {
+                (
+                    reader.stream,
+                    reader.reading.join().unwrap_or_else(|_| {
+                        Err(io::Error::other("the stream reader thread panicked"))
+                    }),
+                )
+            })
+            .collect()
+    }
+
+    /// Lets the engine's own write ends go.
+    fn release(&mut self) {
+        for endpoint in &mut self.endpoints {
+            endpoint.release();
+        }
+    }
+
+    /// Waits out a stream that outlived the payload, and then ends the group.
+    ///
+    /// The payload has ended, and if its streams ended with it there is
+    /// nothing to do. What this is for is the other case — a descendant still
+    /// holding a write end — where a reader would otherwise wait out that
+    /// descendant's whole life with neither ceiling watching. So the flush is
+    /// waited for, and then at [`COMPLETION_GRACE`] the group is ended, the
+    /// write end closes with it, and the read reaches its end.
+    ///
+    /// For the real sandbox this is a no-op by construction: stage 2 is PID 1
+    /// of the payload's PID namespace, so its exit collapses the namespace and
+    /// every descendant's write end with it. It is the development
+    /// implementation, which has no PID namespace, that needs it — and one
+    /// implementation for both is what keeps the two comparable.
+    fn settle(&self, child: &Child) {
+        let grace = Instant::now() + COMPLETION_GRACE;
+        while !self.give_up.load(Ordering::SeqCst) && Instant::now() < grace {
+            if self
+                .readers
+                .iter()
+                .all(|reader| reader.reading.is_finished())
+            {
+                return;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        // A process identifier always fits a signed integer on Linux, so this
+        // is a total conversion rather than a case that could be taken.
+        let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
+        let _ = kill(Pid::from_raw(-group), Signal::SIGKILL);
+        self.give_up.store(true, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,7 +402,7 @@ mod tests {
     fn an_exit_status_is_reported_with_whatever_was_captured() {
         let supervised = shell("printf 'hello there'; exit 3", Duration::from_secs(30));
         assert!(supervised.pid() > 0);
-        let outcome = supervised.wait().unwrap();
+        let outcome = supervised.wait_draining(None).unwrap();
         assert_eq!(
             outcome,
             RunOutcome::Exited {
@@ -291,7 +418,7 @@ mod tests {
     #[test]
     fn a_signalled_child_is_distinguished_from_one_that_chose_its_status() {
         let outcome = shell("printf partial; kill -9 $$", Duration::from_secs(30))
-            .wait()
+            .wait_draining(None)
             .unwrap();
         assert_eq!(
             outcome,
@@ -315,7 +442,7 @@ mod tests {
             .stderr(Stdio::null());
         let outcome = Supervised::start(&mut command, Duration::from_secs(30))
             .unwrap()
-            .wait()
+            .wait_draining(None)
             .unwrap();
         assert_eq!(
             outcome,
@@ -364,7 +491,7 @@ mod tests {
 
         let outcome = starting(&path)
             .expect("a file somebody is about to stop writing is not an unstartable one")
-            .wait()
+            .wait_draining(None)
             .unwrap();
         assert_eq!(
             outcome,
@@ -389,7 +516,7 @@ mod tests {
         drop(writer);
         starting(&path)
             .expect("and it starts once the writer lets go")
-            .wait()
+            .wait_draining(None)
             .unwrap();
     }
 
@@ -407,7 +534,7 @@ mod tests {
     #[test]
     fn a_ceiling_preserves_whatever_was_captured_before_it() {
         let outcome = shell("printf late-words; sleep 30", Duration::from_millis(300))
-            .wait()
+            .wait_draining(None)
             .unwrap();
         assert_eq!(
             outcome,
@@ -431,7 +558,9 @@ mod tests {
             beats = beats.display()
         );
 
-        let outcome = shell(&script, Duration::from_millis(300)).wait().unwrap();
+        let outcome = shell(&script, Duration::from_millis(300))
+            .wait_draining(None)
+            .unwrap();
         assert_eq!(
             outcome,
             RunOutcome::TimedOut {
@@ -535,7 +664,7 @@ mod tests {
             Supervised::start_telling(&mut command, Duration::from_secs(5), Some(&request))
                 .expect("the child started");
         assert_eq!(
-            supervised.wait().unwrap(),
+            supervised.wait_draining(None).unwrap(),
             RunOutcome::Exited {
                 code: 3,
                 captured: String::new()

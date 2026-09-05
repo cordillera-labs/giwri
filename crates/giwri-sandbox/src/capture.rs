@@ -26,8 +26,15 @@
 //! rule GIWRI applies to storage verification, applied to the one place a
 //! descriptor is read without a deadline.
 
-use std::io::Read;
+use crate::spec::{
+    CAPTURE_BUDGET_BYTES, CaptureMode, CapturedBytes, DIAGNOSTIC_HEAD_BYTES, DIAGNOSTIC_TAIL_BYTES,
+    StreamCapture,
+};
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write as _};
 use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -87,12 +94,77 @@ const READ_CHUNK: usize = 8_192;
 /// answer only in an exact shape, and a Waking's semantic capture is exact or
 /// failed.
 pub fn drain<S: Read + AsFd>(
-    mut stream: S,
+    stream: S,
     bound: usize,
     collected: &Mutex<Vec<u8>>,
     breached: &AtomicBool,
     give_up: &AtomicBool,
 ) {
+    let mut sink = SharedSink { collected, bound };
+    if read_through(stream, &mut sink, give_up) == ReadOutcome::Breached {
+        breached.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The provider transport's sink: everything into one shared buffer, bounded.
+struct SharedSink<'a> {
+    collected: &'a Mutex<Vec<u8>>,
+    bound: usize,
+}
+
+impl Sink for SharedSink<'_> {
+    fn wants(&self) -> usize {
+        self.bound.saturating_sub(
+            self.collected
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
+    }
+
+    fn take(&mut self, bytes: &[u8]) {
+        self.collected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(bytes);
+    }
+}
+
+/// What a reader does with the bytes it takes, and how many more it will take.
+///
+/// The poll loop is one implementation and the *policy* is this trait, because
+/// the four policies GIWRI has differ in nothing else: a provider statement, a
+/// semantic capture, a bounded diagnostic fragment, and a stream read only so
+/// that it can be dropped all want the same descriptor discipline and differ
+/// only in what they keep.
+trait Sink {
+    /// How many more bytes this sink will accept. Reaching zero ends the read
+    /// as a breach, which is the observation that a stream had more to it
+    /// rather than an inference from a length. A sink that never fills answers
+    /// [`usize::MAX`] and is ended only by the stream or by the give-up flag.
+    fn wants(&self) -> usize;
+
+    /// Takes what was read. Called only with a non-empty slice no longer than
+    /// the last [`Sink::wants`].
+    fn take(&mut self, bytes: &[u8]);
+}
+
+/// How one bounded read ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadOutcome {
+    /// Every write end closed, so the stream reached its own end.
+    Ended,
+    /// The sink filled: there was more, and this side stopped taking it.
+    Breached,
+    /// The caller stopped waiting.
+    GaveUp,
+}
+
+fn read_through<S: Read + AsFd>(
+    mut stream: S,
+    sink: &mut impl Sink,
+    give_up: &AtomicBool,
+) -> ReadOutcome {
     // A descriptor this call owns for as long as it reads through it, so the
     // mode is nobody else's business. A refusal here is not a reason to stop
     // reading: `poll` still says when there is something to read, and a read
@@ -110,7 +182,6 @@ pub fn drain<S: Read + AsFd>(
     let asking =
         nix::poll::PollTimeout::try_from(POLL_INTERVAL).unwrap_or(nix::poll::PollTimeout::ZERO);
     let mut chunk = [0_u8; READ_CHUNK];
-    let mut total = 0_usize;
     while !give_up.load(Ordering::SeqCst) {
         let mut watched = [nix::poll::PollFd::new(
             stream.as_fd(),
@@ -122,9 +193,10 @@ pub fn drain<S: Read + AsFd>(
         if !matches!(nix::poll::poll(&mut watched, asking), Ok(1..)) {
             continue;
         }
-        // Never past the bound, so the length held is the observation itself
-        // rather than however much a last read happened to bring.
-        let want = READ_CHUNK.min(bound - total);
+        // Never past what the sink will take, so the length held is the
+        // observation itself rather than however much a last read happened to
+        // bring.
+        let want = READ_CHUNK.min(sink.wants());
         // A readable descriptor that then has nothing to give is a race this
         // side lost, and a read a signal interrupted said nothing either. Both
         // are "nothing yet" rather than an end: an end is a read of zero, and
@@ -133,24 +205,318 @@ pub fn drain<S: Read + AsFd>(
             continue;
         };
         if read == 0 {
-            break;
+            return ReadOutcome::Ended;
         }
-        total += read;
-        collected
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(&chunk[..read]);
-        if total == bound {
-            breached.store(true, Ordering::SeqCst);
-            break;
+        sink.take(&chunk[..read]);
+        if sink.wants() == 0 {
+            return ReadOutcome::Breached;
         }
+    }
+    ReadOutcome::GaveUp
+}
+
+/// A semantic capture: everything, up to one byte past the ceiling, spilling
+/// to a file once the resident budget is gone.
+struct SemanticSink {
+    bound: usize,
+    taken: u64,
+    resident: Vec<u8>,
+    spill: Option<(PathBuf, File)>,
+    spill_at: PathBuf,
+    refused: Option<io::Error>,
+}
+
+impl SemanticSink {
+    fn new(limit: u64, spill_at: PathBuf) -> Self {
+        Self {
+            // One byte past the ceiling, so reaching the bound *is* the
+            // observation that the stream had more than the contract admits.
+            bound: usize::try_from(limit.saturating_add(1)).unwrap_or(usize::MAX),
+            taken: 0,
+            resident: Vec::new(),
+            spill: None,
+            spill_at,
+            refused: None,
+        }
+    }
+}
+
+impl Sink for SemanticSink {
+    fn wants(&self) -> usize {
+        self.bound
+            .saturating_sub(usize::try_from(self.taken).unwrap_or(usize::MAX))
+    }
+
+    fn take(&mut self, bytes: &[u8]) {
+        self.taken += bytes.len() as u64;
+        if self.spill.is_none() && self.resident.len() + bytes.len() <= CAPTURE_BUDGET_BYTES {
+            self.resident.extend_from_slice(bytes);
+            return;
+        }
+        // The first byte past the budget moves the whole capture to a file:
+        // what is already resident goes with it, so the file is the capture
+        // rather than its remainder and nothing has to be joined back together
+        // at the terminal boundary.
+        if self.spill.is_none() {
+            match File::create(&self.spill_at) {
+                Ok(mut file) => {
+                    if let Err(error) = file.write_all(&self.resident) {
+                        self.refused = Some(error);
+                        return;
+                    }
+                    self.resident = Vec::new();
+                    self.spill = Some((self.spill_at.clone(), file));
+                }
+                Err(error) => {
+                    // A spill this side cannot open is recorded and the read
+                    // continues: stopping would turn an engine-side storage
+                    // fault into a payload's truncated statement, and the
+                    // caller refuses the capture on the error instead.
+                    self.refused = Some(error);
+                    return;
+                }
+            }
+        }
+        if let Some((_, file)) = self.spill.as_mut()
+            && let Err(error) = file.write_all(bytes)
+        {
+            self.refused = Some(error);
+        }
+    }
+}
+
+/// A diagnostic capture: a bounded head, then a rolling tail, and never a
+/// breach.
+struct DiagnosticSink {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    written: u64,
+}
+
+impl DiagnosticSink {
+    const fn new() -> Self {
+        Self {
+            head: Vec::new(),
+            tail: VecDeque::new(),
+            written: 0,
+        }
+    }
+}
+
+impl Sink for DiagnosticSink {
+    fn wants(&self) -> usize {
+        // Never fills. A diagnostic stream is read to its own end whatever its
+        // length, because the point of the tail is that the end is where a
+        // failure explains itself, and a reader that stopped early would keep
+        // the middle of a long stream and call it the end.
+        usize::MAX
+    }
+
+    fn take(&mut self, bytes: &[u8]) {
+        self.written += bytes.len() as u64;
+        let mut bytes = bytes;
+        if self.head.len() < DIAGNOSTIC_HEAD_BYTES {
+            let room = DIAGNOSTIC_HEAD_BYTES - self.head.len();
+            let (into_head, rest) = bytes.split_at(room.min(bytes.len()));
+            self.head.extend_from_slice(into_head);
+            bytes = rest;
+        }
+        self.tail.extend(bytes.iter().copied());
+        while self.tail.len() > DIAGNOSTIC_TAIL_BYTES {
+            self.tail.pop_front();
+        }
+    }
+}
+
+/// A stream read only so that it can be dropped.
+struct DiscardSink;
+
+impl Sink for DiscardSink {
+    fn wants(&self) -> usize {
+        usize::MAX
+    }
+
+    fn take(&mut self, _bytes: &[u8]) {}
+}
+
+/// Reads one of a payload's streams under `mode`, spilling a large semantic
+/// capture to `spill_at`.
+///
+/// # Errors
+///
+/// Returns the filesystem error a spill was refused with. The stream is still
+/// read to its end first, because stopping would turn an engine-side storage
+/// fault into a payload's truncated statement.
+pub fn capture<S: Read + AsFd>(
+    mut stream: S,
+    mode: CaptureMode,
+    spill_at: PathBuf,
+    breached: &AtomicBool,
+    give_up: &AtomicBool,
+) -> io::Result<StreamCapture> {
+    match mode {
+        CaptureMode::Semantic { limit } => {
+            let mut sink = SemanticSink::new(limit, spill_at);
+            let mut outcome = read_through(&mut stream, &mut sink, give_up);
+            if outcome == ReadOutcome::Breached {
+                // Raised at once, because ending the process group is the
+                // supervisor's job and a payload this side has stopped keeping
+                // would otherwise block on a full pipe until the wall-clock
+                // ceiling.
+                breached.store(true, Ordering::SeqCst);
+                // And then the reading continues, into nothing. Closing the
+                // read end here would leave the payload writing to a pipe with
+                // no reader, and the `SIGPIPE` that follows would be recorded
+                // as `Signalled(13)` — GIWRI's own decision, attributed to the
+                // command. The descriptor is held until the group has ended,
+                // which is what raising the flag above brings about.
+                outcome = read_through(&mut stream, &mut DiscardSink, give_up);
+            }
+            if let Some(error) = sink.refused {
+                return Err(error);
+            }
+            let head = match sink.spill {
+                Some((path, _)) => CapturedBytes::Spilled(path),
+                None => CapturedBytes::Resident(sink.resident),
+            };
+            Ok(StreamCapture::observed(
+                mode,
+                head,
+                Vec::new(),
+                sink.taken,
+                // A breach is the observation that there was more, so what was
+                // written is stated as more than what is held whatever the
+                // discarded remainder came to.
+                if breached.load(Ordering::SeqCst) {
+                    sink.taken.saturating_add(1)
+                } else {
+                    sink.taken
+                },
+                outcome == ReadOutcome::Ended && !breached.load(Ordering::SeqCst),
+                breached.load(Ordering::SeqCst),
+            ))
+        }
+        CaptureMode::Diagnostic => {
+            let mut sink = DiagnosticSink::new();
+            let outcome = read_through(stream, &mut sink, give_up);
+            let tail: Vec<u8> = sink.tail.into();
+            let retained = (sink.head.len() + tail.len()) as u64;
+            Ok(StreamCapture::observed(
+                mode,
+                CapturedBytes::Resident(sink.head),
+                tail,
+                retained,
+                sink.written,
+                outcome == ReadOutcome::Ended,
+                false,
+            ))
+        }
+        CaptureMode::Discard => {
+            let outcome = read_through(stream, &mut DiscardSink, give_up);
+            Ok(StreamCapture::observed(
+                mode,
+                CapturedBytes::Resident(Vec::new()),
+                Vec::new(),
+                0,
+                0,
+                outcome == ReadOutcome::Ended,
+                false,
+            ))
+        }
+    }
+}
+
+/// One stream's engine-side endpoint: the named pipe, the read end this side
+/// drains, and the write end this side holds until the payload has one.
+///
+/// # Why a FIFO the engine creates
+///
+/// A file would be written and then read, which measures a ceiling after the
+/// payload has already exceeded it. A FIFO the engine holds the read end of is
+/// *enforcement*: when this side stops reading, the payload's writes block, and
+/// when this side ends the group they stop altogether. That is what makes
+/// "semantic capture is exact or failed" a property of the mechanism rather
+/// than a promise about it.
+///
+/// # Why the engine holds a write end of its own
+///
+/// A FIFO with zero writers reports end of stream, and the reader treats end of
+/// stream as the payload having finished speaking. Between the engine opening
+/// the read end and the helper opening the write end there are no writers at
+/// all, so a reader started in that window would immediately conclude that a
+/// payload which had not yet been launched had said everything it was going to.
+/// The engine therefore opens a write end of its own before the launch and
+/// closes it once the payload exists ([`Self::release`]), after which an end of
+/// stream means what it says.
+#[derive(Debug)]
+pub struct CaptureEndpoint {
+    path: PathBuf,
+    read: File,
+    write: Option<File>,
+}
+
+impl CaptureEndpoint {
+    /// Creates the FIFO at `path` and opens both of the engine's ends.
+    ///
+    /// The read end is non-blocking so that opening it does not wait for a
+    /// writer, and the write end is opened second for the same reason in
+    /// reverse: a blocking `O_WRONLY` open of a FIFO waits for a reader, and
+    /// this side is the reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns the filesystem error the FIFO could not be created or opened
+    /// with. Every caller refuses the Waking before launch on it: a ceiling
+    /// this side cannot enforce is not a ceiling.
+    pub fn create(path: PathBuf) -> io::Result<Self> {
+        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600))
+            .map_err(io::Error::from)?;
+        let read = File::from(
+            nix::fcntl::open(
+                &path,
+                nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_NONBLOCK,
+                nix::sys::stat::Mode::empty(),
+            )
+            .map_err(io::Error::from)?,
+        );
+        let write = OpenOptions::new().write(true).open(&path)?;
+        Ok(Self {
+            path,
+            read,
+            write: Some(write),
+        })
+    }
+
+    /// Where the payload's side of this stream is, as the helper will open it.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Closes the engine's own write end, so that an end of stream from here
+    /// on means the payload tree closed.
+    ///
+    /// Called once the payload exists. Idempotent, because the caller that
+    /// knows the payload started and the caller that is tearing an attempt
+    /// down are not always the same one.
+    pub fn release(&mut self) {
+        self.write = None;
+    }
+
+    /// Takes the read end, for the reader thread that will drain it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the filesystem error the descriptor could not be duplicated
+    /// with.
+    pub fn reader(&self) -> io::Result<File> {
+        self.read.try_clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -287,5 +653,412 @@ mod tests {
             "the refusals cost the reader two polls and nothing else"
         );
         assert!(!breached.load(Ordering::SeqCst));
+    }
+
+    /// A `/bin/sh` writer on the far side of a real FIFO, so every ordering
+    /// below is measured against the kernel rather than against a stand-in.
+    fn writing(endpoint: &CaptureEndpoint, script: &str) -> std::process::Child {
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("exec 3>{} ; {script}", endpoint.path().display()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("a shell")
+    }
+
+    fn endpoint(directory: &std::path::Path, name: &str) -> CaptureEndpoint {
+        CaptureEndpoint::create(directory.join(name)).expect("a FIFO the engine owns")
+    }
+
+    fn captured(capture: &StreamCapture) -> Vec<u8> {
+        match capture.head() {
+            CapturedBytes::Resident(bytes) => bytes.clone(),
+            CapturedBytes::Spilled(path) => std::fs::read(path).expect("the spill file"),
+        }
+    }
+
+    /// One attempt's real ordering, which every specimen below runs.
+    ///
+    /// The reader starts first, the payload writes, the payload ends, and only
+    /// *then* does the engine let its own write end go. That order is not a
+    /// convenience: it is what makes an end of stream mean "the payload tree
+    /// closed" rather than "the payload has not opened its end yet".
+    fn attempt(
+        directory: &std::path::Path,
+        mode: CaptureMode,
+        script: &str,
+    ) -> (StreamCapture, Arc<AtomicBool>) {
+        let mut endpoint = endpoint(directory, "out");
+        let spill = directory.join("spill");
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+        let reading = {
+            let (stream, raising, giving_up) = (
+                endpoint.reader().unwrap(),
+                Arc::clone(&breached),
+                Arc::clone(&give_up),
+            );
+            std::thread::spawn(move || capture(stream, mode, spill, &raising, &giving_up))
+        };
+
+        let mut writer = writing(&endpoint, script);
+        drop(writer.wait());
+        endpoint.release();
+
+        let observed = reading
+            .join()
+            .expect("the reader thread")
+            .expect("nothing the engine could not write");
+        (observed, breached)
+    }
+
+    /// The first of the three orderings: a FIFO nobody has written to yet must
+    /// not read as a stream that ended.
+    ///
+    /// A FIFO with zero writers reports end of stream, and the reader treats
+    /// that as the payload having finished. Between the engine opening the
+    /// read end and the payload opening the write end there are no writers at
+    /// all, so without the engine's own write end a reader started in that
+    /// window would conclude that a payload which had not yet been launched
+    /// had said everything it was going to.
+    #[test]
+    fn a_fifo_with_no_writer_yet_is_not_a_stream_that_ended() {
+        let scratch = tempfile::tempdir().unwrap();
+        let endpoint = endpoint(scratch.path(), "out");
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+
+        let reading = {
+            let (stream, raising, giving_up) = (
+                endpoint.reader().unwrap(),
+                Arc::clone(&breached),
+                Arc::clone(&give_up),
+            );
+            std::thread::spawn(move || {
+                capture(
+                    stream,
+                    CaptureMode::Diagnostic,
+                    PathBuf::from("/nonexistent"),
+                    &raising,
+                    &giving_up,
+                )
+                .unwrap()
+            })
+        };
+
+        std::thread::sleep(POLL_INTERVAL * 50);
+        assert!(
+            !reading.is_finished(),
+            "the engine holds a write end, so there is no end of stream to reach"
+        );
+
+        give_up.store(true, Ordering::SeqCst);
+        let observed = reading.join().unwrap();
+        assert!(
+            !observed.complete(),
+            "and a reader ended by the give-up never claims the stream finished"
+        );
+        assert_eq!(observed.retained(), 0);
+    }
+
+    /// The second: a payload that is never launched leaves a FIFO nothing will
+    /// ever write to, and the give-up flag is the whole of what ends the
+    /// reader.
+    #[test]
+    fn a_fifo_that_never_gets_a_writer_ends_at_the_give_up() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut endpoint = endpoint(scratch.path(), "out");
+        let breached = AtomicBool::new(false);
+        let give_up = AtomicBool::new(true);
+        endpoint.release();
+
+        let observed = capture(
+            endpoint.reader().unwrap(),
+            CaptureMode::Discard,
+            PathBuf::from("/nonexistent"),
+            &breached,
+            &give_up,
+        )
+        .unwrap();
+        assert!(
+            !observed.complete(),
+            "a launch that never happened produced no stream to complete"
+        );
+        assert_eq!(observed.retained(), 0);
+    }
+
+    /// The third: once the payload has ended and the engine has let go, the
+    /// stream reaches its own end and what was said arrives whole.
+    #[test]
+    fn a_writer_closing_after_the_engine_lets_go_is_the_end_of_the_stream() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (observed, breached) = attempt(
+            scratch.path(),
+            CaptureMode::Semantic { limit: 1_024 },
+            "printf 'said it all' >&3",
+        );
+
+        assert!(observed.complete(), "every payload-side write end closed");
+        assert!(!observed.breached());
+        assert!(!breached.load(Ordering::SeqCst));
+        assert!(!observed.truncated());
+        assert_eq!(captured(&observed), b"said it all");
+        assert_eq!(observed.retained(), 11);
+        assert_eq!(observed.mode(), CaptureMode::Semantic { limit: 1_024 });
+        assert!(observed.tail().is_empty(), "a semantic capture has no tail");
+    }
+
+    /// An empty semantic stream is a value, not an absence: the empty capture,
+    /// complete and untruncated.
+    #[test]
+    fn an_empty_semantic_stream_is_a_complete_empty_capture() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (observed, _) = attempt(
+            scratch.path(),
+            CaptureMode::Semantic { limit: 1_024 },
+            "true",
+        );
+
+        assert!(observed.complete());
+        assert_eq!(observed.retained(), 0);
+        assert!(captured(&observed).is_empty());
+        assert!(!observed.truncated());
+    }
+
+    /// A semantic capture is exact or failed. The reader takes one byte past
+    /// the ceiling, because "there was more" is an observation rather than an
+    /// inference from a length — and then keeps reading, so the payload never
+    /// takes a `SIGPIPE` this side would have caused.
+    #[test]
+    fn a_semantic_capture_past_its_ceiling_is_a_breach_rather_than_a_truncation() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (observed, breached) = attempt(
+            scratch.path(),
+            CaptureMode::Semantic { limit: 16 },
+            &format!(
+                "head -c 200000 /dev/zero | tr '\\0' x >&3 ; printf %s $? > {}",
+                scratch.path().join("done").display()
+            ),
+        );
+
+        assert!(observed.breached(), "the stream had more than the contract");
+        assert!(
+            breached.load(Ordering::SeqCst),
+            "and the flag is raised at once, so the supervisor can end the group"
+        );
+        assert!(
+            !observed.complete(),
+            "a breached capture is never the whole of what was said"
+        );
+        assert!(observed.truncated());
+        assert_eq!(
+            observed.retained(),
+            17,
+            "exactly one byte past the ceiling, which is the observation itself"
+        );
+        assert_eq!(
+            std::fs::read_to_string(scratch.path().join("done")).unwrap(),
+            "0",
+            "the writer finished on its own terms: this side kept reading rather than \
+             closing the read end and breaking its pipe"
+        );
+    }
+
+    /// The diagnostic window: a bounded head, a bounded tail, and a
+    /// discontinuity that is structural rather than a marker inside the bytes.
+    #[test]
+    fn a_diagnostic_capture_keeps_a_bounded_head_and_tail() {
+        let scratch = tempfile::tempdir().unwrap();
+        let says = DIAGNOSTIC_HEAD_BYTES + DIAGNOSTIC_TAIL_BYTES + 4_096;
+        let (observed, _) = attempt(
+            scratch.path(),
+            CaptureMode::Diagnostic,
+            &format!("head -c {says} /dev/zero | tr '\\0' m >&3 ; printf 'END' >&3"),
+        );
+
+        assert!(
+            observed.complete(),
+            "a diagnostic stream is read to its end"
+        );
+        assert!(
+            !observed.breached(),
+            "however long it is: overflow here is not a breach"
+        );
+        assert!(
+            observed.truncated(),
+            "and the middle is gone, which it says"
+        );
+        assert_eq!(captured(&observed).len(), DIAGNOSTIC_HEAD_BYTES);
+        assert_eq!(observed.tail().len(), DIAGNOSTIC_TAIL_BYTES);
+        assert!(
+            observed.tail().ends_with(b"END"),
+            "the tail is the end, which is where a failure explains itself"
+        );
+        assert_eq!(
+            observed.retained(),
+            (DIAGNOSTIC_HEAD_BYTES + DIAGNOSTIC_TAIL_BYTES) as u64
+        );
+    }
+
+    /// A short diagnostic stream is entirely head, with nothing dropped and so
+    /// no tail at all.
+    #[test]
+    fn a_short_diagnostic_capture_is_all_head_and_is_not_truncated() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (observed, _) = attempt(
+            scratch.path(),
+            CaptureMode::Diagnostic,
+            "printf 'brief' >&3",
+        );
+
+        assert_eq!(captured(&observed), b"brief");
+        assert!(
+            observed.tail().is_empty(),
+            "nothing was dropped, so there is no gap to state"
+        );
+        assert!(!observed.truncated());
+        assert_eq!(observed.retained(), 5);
+    }
+
+    /// A discarded stream is read under the same discipline and kept not at
+    /// all, which is what makes the policy a retention decision rather than an
+    /// execution one.
+    #[test]
+    fn a_discarded_stream_is_still_drained_and_still_nothing_is_kept() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (observed, _) = attempt(
+            scratch.path(),
+            CaptureMode::Discard,
+            "head -c 200000 /dev/zero | tr '\\0' s >&3",
+        );
+
+        assert!(
+            observed.complete(),
+            "far more than a pipe buffer went through, so it was really read"
+        );
+        assert_eq!(observed.retained(), 0);
+        assert!(captured(&observed).is_empty());
+        assert!(observed.tail().is_empty());
+        assert!(
+            !observed.truncated(),
+            "nothing was kept and nothing is claimed to have been dropped"
+        );
+    }
+
+    /// Past the resident budget a semantic capture goes to a file the engine
+    /// owns, whole rather than in two halves.
+    #[test]
+    fn a_semantic_capture_past_the_resident_budget_spills_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        let says = CAPTURE_BUDGET_BYTES + 1_024;
+        let (observed, _) = attempt(
+            scratch.path(),
+            CaptureMode::Semantic {
+                limit: says as u64 * 2,
+            },
+            &format!("head -c {says} /dev/zero | tr '\\0' p >&3"),
+        );
+
+        assert_eq!(
+            observed.head(),
+            &CapturedBytes::Spilled(scratch.path().join("spill")),
+            "the capture is the file rather than a remainder beside a buffer"
+        );
+        assert_eq!(observed.retained(), says as u64);
+        assert_eq!(
+            std::fs::read(scratch.path().join("spill")).unwrap().len(),
+            says
+        );
+        assert!(observed.complete());
+    }
+
+    /// A spill the engine cannot open is an engine-side storage fault, and it
+    /// is reported as one rather than as a payload's truncated statement.
+    #[test]
+    fn a_spill_that_cannot_be_written_is_refused_rather_than_truncated() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut endpoint = endpoint(scratch.path(), "out");
+        let says = CAPTURE_BUDGET_BYTES + 1_024;
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+        let reading = {
+            let (stream, raising, giving_up) = (
+                endpoint.reader().unwrap(),
+                Arc::clone(&breached),
+                Arc::clone(&give_up),
+            );
+            let nowhere = scratch.path().join("no-such-directory").join("spill");
+            std::thread::spawn(move || {
+                capture(
+                    stream,
+                    CaptureMode::Semantic {
+                        limit: says as u64 * 2,
+                    },
+                    nowhere,
+                    &raising,
+                    &giving_up,
+                )
+            })
+        };
+
+        let mut writer = writing(
+            &endpoint,
+            &format!("head -c {says} /dev/zero | tr '\\0' p >&3"),
+        );
+        drop(writer.wait());
+        endpoint.release();
+
+        let refused = reading
+            .join()
+            .expect("the reader thread")
+            .expect_err("there is no directory to spill into");
+        assert_eq!(refused.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    /// Creating the endpoint twice at one path is refused rather than reusing
+    /// whatever is already there, which is what a caller needs in order to
+    /// refuse the Waking before launch.
+    #[test]
+    fn an_endpoint_that_cannot_be_created_is_reported() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = endpoint(scratch.path(), "out");
+        assert_eq!(first.path(), scratch.path().join("out"));
+        assert!(format!("{first:?}").contains("CaptureEndpoint"));
+
+        let again =
+            CaptureEndpoint::create(scratch.path().join("out")).expect_err("the node is there");
+        assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+
+        let nowhere = CaptureEndpoint::create(scratch.path().join("absent").join("out"))
+            .expect_err("there is no directory to create it in");
+        assert_eq!(nowhere.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    /// Releasing is idempotent: the caller that knows the payload ended and
+    /// the caller tearing an attempt down are not always the same one.
+    #[test]
+    fn releasing_the_engines_write_end_twice_is_the_same_as_releasing_it_once() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut endpoint = endpoint(scratch.path(), "out");
+        endpoint.release();
+        endpoint.release();
+        endpoint.reader().expect("the read end is untouched");
+    }
+
+    /// The vocabulary's own shape, which the recorded facts are written from.
+    #[test]
+    fn the_capture_vocabulary_renders_and_compares() {
+        assert_ne!(
+            CaptureMode::Semantic { limit: 1 },
+            CaptureMode::Semantic { limit: 2 }
+        );
+        assert_ne!(CaptureMode::Diagnostic, CaptureMode::Discard);
+        assert!(format!("{:?}", CaptureMode::Diagnostic).contains("Diagnostic"));
+        let resident = CapturedBytes::Resident(vec![1]);
+        assert_eq!(resident.clone(), resident);
+        assert_ne!(resident, CapturedBytes::Spilled(PathBuf::from("/x")));
+        assert!(format!("{resident:?}").contains("Resident"));
     }
 }

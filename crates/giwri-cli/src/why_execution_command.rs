@@ -2102,6 +2102,7 @@ mod tests {
             name.clone(),
             declared,
             runtime,
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new(Vec::new()),
         )
@@ -2156,6 +2157,7 @@ mod tests {
             name.clone(),
             declared,
             runtime,
+            None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new(Vec::new()),
         )

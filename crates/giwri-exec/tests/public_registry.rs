@@ -90,6 +90,7 @@ fn resolved(source: &str) -> Vec<ProviderOperation> {
         summon.clone(),
         declared,
         graph.runtime(&summon).expect("one pinned Runtime"),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(
             declared

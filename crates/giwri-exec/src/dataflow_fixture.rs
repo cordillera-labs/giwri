@@ -149,7 +149,7 @@ pub(crate) fn routed_from(
 }
 
 fn resolve<P: PhysicalObjectStore>(store: &ContentStore<P>, routed: &[RoutedInput]) -> Resolution {
-    resolve_inputs(store, ActivationId::generate(), routed).expect("the store answers")
+    resolve_inputs(store, ActivationId::generate(), routed, None).expect("the store answers")
 }
 
 /// The set a resolution produces, or `None` when it conflicted instead.

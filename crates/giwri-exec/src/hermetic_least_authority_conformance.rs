@@ -276,6 +276,7 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
         summon_name.clone(),
         summon,
         runtime.definition(),
+        None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(Vec::new()),
     );
@@ -287,6 +288,7 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
         projections,
         &environment,
         delivered.delivery().clone(),
+        &crate::waking::StreamRouting::default(),
     )
 }
 

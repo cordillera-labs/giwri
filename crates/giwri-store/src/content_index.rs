@@ -59,7 +59,8 @@ impl ContentKind {
             | DigestDomain::TerminalDisposition
             | DigestDomain::Capture
             | DigestDomain::PublishAttempt
-            | DigestDomain::BoundaryFailure => Self::Record,
+            | DigestDomain::BoundaryFailure
+            | DigestDomain::StdioFragment => Self::Record,
             DigestDomain::DefinitionText
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay
