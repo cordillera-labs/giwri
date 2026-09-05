@@ -25,4 +25,4 @@
 ## 4. Validation and handoff
 
 - [x] Run the required lint and full check gates without weakening gates.
-- [ ] Create focused history entries with the requested attribution trailer, clean this worktree's build artifacts, publish the branch, and post the requested PR summary.
+- [x] Create focused history entries with the requested attribution trailer, clean this worktree's build artifacts, publish the branch, and post the requested PR summary. _(verified 2026-09-04: PR #66 published with its summary; worktree artifacts since cleaned.)_

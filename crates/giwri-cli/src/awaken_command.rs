@@ -580,6 +580,18 @@ struct BoundaryProgress {
     ambiguous: bool,
 }
 
+impl BoundaryProgress {
+    /// The progress of a crossing that established nothing: refused before
+    /// touching the filesystem, or one that produced no immutable value to
+    /// route on. Named rather than written out at each of its call sites,
+    /// which used to state `created: 0, ambiguous: false` as though they were
+    /// three independent facts rather than one recurring one.
+    const NONE: Self = Self {
+        created: 0,
+        ambiguous: false,
+    };
+}
+
 /// What one engine-side crossing reached, and — when it did not resolve — the
 /// detail that has to outlive the process for anyone to say what happened.
 ///
@@ -590,6 +602,29 @@ struct Crossed {
     disposition: Disposition,
     progress: BoundaryProgress,
     failure: Option<CrossingFailure>,
+}
+
+impl Crossed {
+    /// The crossing every ordinary pre-flight refusal becomes: nothing was
+    /// attempted, so nothing was established, and the disposition is
+    /// `execution_failed` because there is no uncertain external mutation for
+    /// it to be ambiguous about.
+    ///
+    /// Shared by `cross_capture`'s pre-flight refusals, the displaced-root
+    /// refusal, and a Publish whose source value never came into existence —
+    /// three call sites that used to write out the same `Crossed` shape by
+    /// hand, which is exactly the kind of duplication that drifts.
+    fn execution_failed(location: String, refusal: String) -> Self {
+        Self {
+            disposition: Disposition::ExecutionFailed,
+            progress: BoundaryProgress::NONE,
+            failure: Some(CrossingFailure {
+                location,
+                refusal,
+                established: Vec::new(),
+            }),
+        }
+    }
 }
 
 /// One crossing's durable failure detail, before it is given an identity and a
@@ -630,6 +665,18 @@ struct Supplied {
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
+    /// The authority context this engine performs one boundary Activation's
+    /// filesystem crossing under.
+    ///
+    /// Every engine-side crossing runs under this run's own continuation and
+    /// executor identity, only the Activation differing between them, so the
+    /// three call sites that used to state `self.continuation` and
+    /// `self.executor_instance` themselves are the same fact repeated three
+    /// times rather than three different facts.
+    fn boundary_authority(&self, activation: ActivationId) -> giwri_core::AuthorityContext {
+        crate::provenance::boundary_authority(self.continuation, activation, self.executor_instance)
+    }
+
     /// Builds every declared scope of `summon`'s view: one inheriting `read`
     /// scope per resolved input, and one fresh scope per declared binding.
     /// Assembly itself composes an input's `read` scope with an explicit
@@ -996,11 +1043,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     detail.location,
                     detail.refusal,
                     detail.established,
-                    crate::provenance::boundary_authority(
-                        self.continuation,
-                        activation,
-                        self.executor_instance,
-                    ),
+                    self.boundary_authority(activation),
                 )
             });
             record_boundary_terminal(self.content, self.registry, detail.as_ref(), &terminal)
@@ -1033,24 +1076,13 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         activation: ActivationId,
         capture: &CaptureSummon,
     ) -> Crossed {
-        let none = BoundaryProgress {
-            created: 0,
-            ambiguous: false,
-        };
+        let none = BoundaryProgress::NONE;
         // A Capture that did not observe established nothing: it either refused
         // before touching the filesystem or produced no immutable value, and in
         // neither case is there a path at a destination for anyone to route on.
         let failed = |engine: &mut Self, reason: String| {
             engine.diagnostics.insert(name.clone(), reason.clone());
-            Crossed {
-                disposition: Disposition::ExecutionFailed,
-                progress: none,
-                failure: Some(CrossingFailure {
-                    location: capture.source.to_authored(),
-                    refusal: reason,
-                    established: Vec::new(),
-                }),
-            }
+            Crossed::execution_failed(capture.source.to_authored(), reason)
         };
 
         // §4: the Summon produces exactly one immutable slot "matching the
@@ -1079,11 +1111,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             );
         }
 
-        let authority = crate::provenance::boundary_authority(
-            self.continuation,
-            activation,
-            self.executor_instance,
-        );
+        let authority = self.boundary_authority(activation);
         match giwri_exec::capture_within_at(
             self.anchor,
             self.config,
@@ -1120,18 +1148,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let displaced = self.anchor.confirm().err()?;
         let reason = displaced.to_string();
         self.diagnostics.insert(name.clone(), reason.clone());
-        Some(Crossed {
-            disposition: Disposition::ExecutionFailed,
-            progress: BoundaryProgress {
-                created: 0,
-                ambiguous: false,
-            },
-            failure: Some(CrossingFailure {
-                location: aimed.to_owned(),
-                refusal: reason,
-                established: Vec::new(),
-            }),
-        })
+        Some(Crossed::execution_failed(aimed.to_owned(), reason))
     }
 
     /// Performs one Publish Summon's safe, create-only application of an
@@ -1142,10 +1159,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         activation: ActivationId,
         publish: &PublishSummon,
     ) -> Crossed {
-        let none = BoundaryProgress {
-            created: 0,
-            ambiguous: false,
-        };
         let aimed = publish.destination.to_authored();
         // A Publish whose source value never came into existence is a *runtime*
         // outcome of this crossing, not a contradiction in the definition and
@@ -1161,15 +1174,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             Err(error) => {
                 let reason = error.to_string();
                 self.diagnostics.insert(name.clone(), reason.clone());
-                return Crossed {
-                    disposition: Disposition::ExecutionFailed,
-                    progress: none,
-                    failure: Some(CrossingFailure {
-                        location: aimed,
-                        refusal: reason,
-                        established: Vec::new(),
-                    }),
-                };
+                return Crossed::execution_failed(aimed, reason);
             }
         };
 
@@ -1201,11 +1206,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             return refused;
         }
         let destination = self.project_root.join(publish.destination.path().as_str());
-        let authority = crate::provenance::boundary_authority(
-            self.continuation,
-            activation,
-            self.executor_instance,
-        );
+        let authority = self.boundary_authority(activation);
         let applied = if matches!(source.kind(), giwri_core::TreeEntryKind::Directory) {
             giwri_exec::publish_safe(
                 &source.content(),

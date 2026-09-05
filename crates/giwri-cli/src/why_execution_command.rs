@@ -1268,13 +1268,11 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
     let id = resolve_activation(recorded, RecordedQuestion::Boundary.location(), value)?;
     let state = recorded.frontier.of(id);
 
-    if let Some(observation) = recorded
-        .captures
-        .iter()
-        .find(|record| boundary_cause(record.authority()).is_some_and(|(_, named)| named == id))
-    {
-        let (continuation, _) =
-            boundary_cause(observation.authority()).expect("the record was found by its cause");
+    if let Some((continuation, observation)) = recorded.captures.iter().find_map(|record| {
+        boundary_cause(record.authority())
+            .filter(|(_, named)| *named == id)
+            .map(|(continuation, _)| (continuation, record))
+    }) {
         return Ok(WhyBoundary {
             activation: id.to_string(),
             kind: "capture".to_owned(),
@@ -1295,13 +1293,11 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
         });
     }
 
-    if let Some(attempt) = recorded
-        .attempts
-        .iter()
-        .find(|attempt| boundary_cause(attempt.authority()).is_some_and(|(_, named)| named == id))
-    {
-        let (continuation, _) =
-            boundary_cause(attempt.authority()).expect("the record was found by its cause");
+    if let Some((continuation, attempt)) = recorded.attempts.iter().find_map(|attempt| {
+        boundary_cause(attempt.authority())
+            .filter(|(_, named)| *named == id)
+            .map(|(continuation, _)| (continuation, attempt))
+    }) {
         let ambiguous = giwri_exec::safe_publish_disposition(attempt.outcome())
             == giwri_definition::Disposition::PublishAmbiguous;
         return Ok(WhyBoundary {
@@ -1374,10 +1370,17 @@ fn terminal_only_boundary_failure(
         terminal.activation() == activation && boundary_failure_disposition(terminal.disposition())
     })?;
     let disposition = terminal.disposition().key();
-    if let Some(detail) = recorded.boundary_failures.iter().find(|failure| {
-        boundary_cause(failure.authority()).is_some_and(|(_, named)| named == activation)
+    if let Some((continuation, detail)) = recorded.boundary_failures.iter().find_map(|failure| {
+        boundary_cause(failure.authority())
+            .filter(|(_, named)| *named == activation)
+            .map(|(continuation, _)| (continuation, failure))
     }) {
-        return Some(recorded_boundary_failure(detail, terminal, state));
+        return Some(recorded_boundary_failure(
+            continuation,
+            detail,
+            terminal,
+            state,
+        ));
     }
     let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
     Some(WhyBoundary {
@@ -1411,12 +1414,11 @@ fn terminal_only_boundary_failure(
 /// crossing is named singularly — `capture` or `publish` — so the answer reads
 /// like every other boundary answer rather than like a category.
 fn recorded_boundary_failure(
+    continuation: String,
     detail: &BoundaryFailure,
     terminal: &TerminalDisposition,
     state: &str,
 ) -> WhyBoundary {
-    let (continuation, _) =
-        boundary_cause(detail.authority()).expect("the record was found by its cause");
     let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
     WhyBoundary {
         activation: detail.activation().to_string(),

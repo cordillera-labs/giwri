@@ -33,10 +33,10 @@
    - [x] `boundary_summon_execution.rs` second-run `vigil-report` assertion (CCD-M9).
 2. Implementation:
    - [x] CCD-F1 render `unresolved`; CCD-F2/M1 `guidance: ambiguous.then(..)`; PMA-F2 labelled `resolve`.
-   - [ ] CCD-M2 `project_root`/`root` → `anchored`; CCD-M6 `find_map`; CCD-M3 `Engine::boundary_authority`; CCD-M5 shared failed-crossing constructor; CCD-M4 `BoundaryProgress::NONE`.
-   - [ ] PMA-M8 `payload_of` helper; PMA-M14 rename `it`; PMA-M15 hoist the template location string.
-   - [ ] APLN-F1/F2: tick the two stale checklist items (PR #66 was published with its summary; no worktree holds a `target/`), each with a one-line note.
-3. - [ ] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-cli` and `giwri-definition`, `cargo test -p giwri-cli -p giwri-definition`; `cargo clean`.
+   - [x] CCD-M2 `project_root`/`root` → `anchored`; CCD-M6 `find_map`; CCD-M3 `Engine::boundary_authority`; CCD-M5 shared failed-crossing constructor; CCD-M4 `BoundaryProgress::NONE`.
+   - [x] PMA-M8 `payload_of` helper; PMA-M14 rename `it`; PMA-M15 hoist the template location string.
+   - [x] APLN-F1/F2: tick the two stale checklist items (PR #66 was published with its summary; no worktree holds a `target/`), each with a one-line note.
+3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-cli` and `giwri-definition`, `cargo test -p giwri-cli -p giwri-definition`; `cargo clean`.
 
 ## Slice C — provider transport, records, deferrals (Opus)
 

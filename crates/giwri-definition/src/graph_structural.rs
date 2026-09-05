@@ -528,9 +528,10 @@ fn declares_slot(declared: bool, reference: &SlotRef) -> Result<(), GraphErrorKi
 /// Resolves every expansion site's template and collection reference.
 fn resolve_expansions(ritual: &Ritual) -> Result<(), GraphError> {
     for (name, expansion) in &ritual.expansions {
+        let template_location = format!("ritual.expansion.{name}.template");
         let Some(template) = ritual.summons.get(&expansion.template) else {
             return Err(GraphError::new(
-                format!("ritual.expansion.{name}.template"),
+                template_location,
                 GraphErrorKind::TemplateIsNotASummon(expansion.template.clone()),
             ));
         };
@@ -540,7 +541,7 @@ fn resolve_expansions(ritual: &Ritual) -> Result<(), GraphError> {
         // and admitting it would move bytes in a record family that is frozen.
         if template.boundary().is_some() {
             return Err(GraphError::new(
-                format!("ritual.expansion.{name}.template"),
+                template_location,
                 GraphErrorKind::TemplateIsABoundarySummon(expansion.template.clone()),
             ));
         }

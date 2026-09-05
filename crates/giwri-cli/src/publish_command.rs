@@ -480,6 +480,14 @@ mod tests {
         outcome.tree()
     }
 
+    /// Unwraps the `MachineEnvelope` a `--json` invocation rendered down to
+    /// its own `PublishPayload`, the way every `--json` assertion below wants
+    /// it.
+    fn payload_of(rendered: &str) -> PublishPayload {
+        let envelope: serde_json::Value = serde_json::from_str(rendered).unwrap();
+        serde_json::from_value(envelope["payload"].clone()).unwrap()
+    }
+
     fn preserved_file(project_root: &Path, bytes: &[u8]) -> ContentDigest {
         let content = ContentStore::new(LocalObjectStore::create(project_root).unwrap());
         content
@@ -706,11 +714,7 @@ mod tests {
         )
         .unwrap();
         assert!(sound, "{rendered}");
-        let payload: PublishPayload = serde_json::from_str(&rendered)
-            .map(|envelope: serde_json::Value| {
-                serde_json::from_value(envelope["payload"].clone()).unwrap()
-            })
-            .unwrap();
+        let payload = payload_of(&rendered);
         assert_eq!(payload.outcome, "applied");
         assert_eq!(payload.transition.removed.len(), 1, "{payload:?}");
         assert!(
@@ -749,11 +753,7 @@ mod tests {
         )
         .unwrap();
         assert!(!sound, "{rendered}");
-        let payload: PublishPayload = serde_json::from_str(&rendered)
-            .map(|envelope: serde_json::Value| {
-                serde_json::from_value(envelope["payload"].clone()).unwrap()
-            })
-            .unwrap();
+        let payload = payload_of(&rendered);
         assert_eq!(payload.outcome, "merge_conflicted");
         assert_eq!(payload.transition.conflicts.len(), 1);
         assert!(
@@ -803,11 +803,7 @@ mod tests {
         )
         .unwrap();
         assert!(sound, "{rendered}");
-        let payload: PublishPayload = serde_json::from_str(&rendered)
-            .map(|envelope: serde_json::Value| {
-                serde_json::from_value(envelope["payload"].clone()).unwrap()
-            })
-            .unwrap();
+        let payload = payload_of(&rendered);
         assert_eq!(payload.outcome, "applied");
         assert_eq!(payload.transition.replaced.len(), 1);
         assert!(payload.transition.merged_result.is_some(), "{payload:?}");
