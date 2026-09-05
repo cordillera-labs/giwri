@@ -1387,12 +1387,6 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     }
 }
 
-/// Maps a failure to compose one Activation's declared inputs into one
-/// coherent execution view, or to make the resulting set authoritative — a
-/// genuine infrastructure fault (a store that cannot answer while a
-/// projection is being walked, or cannot make the resolved set durable), not
-/// a shape this module's own input construction can provoke by declaring
-/// something wrong.
 /// The located refusal one execution failure is, in this surface's vocabulary.
 ///
 /// None of these is a workflow outcome: two of them mean no Waking exists,
@@ -1420,6 +1414,12 @@ fn map_execution_failure(name: &Name, error: &ExecutionFailure) -> ExecError {
     ExecError::new(format!("ritual.summon.{name}"), kind)
 }
 
+/// Maps a failure to compose one Activation's declared inputs into one
+/// coherent execution view, or to make the resulting set authoritative — a
+/// genuine infrastructure fault (a store that cannot answer while a
+/// projection is being walked, or cannot make the resolved set durable), not
+/// a shape this module's own input construction can provoke by declaring
+/// something wrong.
 fn map_input_resolution_error(name: &Name, error: &giwri_exec::InputResolutionError) -> ExecError {
     ExecError::new(
         format!("ritual.summon.{name}"),
