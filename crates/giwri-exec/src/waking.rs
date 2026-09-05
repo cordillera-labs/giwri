@@ -2210,6 +2210,19 @@ mod tests {
             .clone()
     }
 
+    /// Whether the timeline records that a payload was launched.
+    ///
+    /// One named helper rather than the same closure written at every site:
+    /// the question is one invariant, asked the same way whether it is being
+    /// asserted or denied, and a closure spelled once per assertion is one
+    /// uncovered function for every test whose timeline holds no launch to
+    /// run it against.
+    fn launched(timeline: &Timeline) -> bool {
+        entries(timeline)
+            .iter()
+            .any(|entry| entry.starts_with("launch:"))
+    }
+
     /// Writes every registry boundary it crosses into the timeline, and may
     /// stop the first transaction it sees.
     #[derive(Debug)]
@@ -2575,9 +2588,7 @@ mod tests {
                 .expect_attempted(),
         );
         assert!(
-            entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
+            launched(&timeline),
             "the same sandbox is reached the moment authorization finalizes"
         );
     }
@@ -3551,11 +3562,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(launched(&timeline));
         assert_eq!(waking.as_uuid().get_version_num(), 7);
     }
 
@@ -3619,12 +3626,7 @@ mod tests {
                 .is_empty(),
             "a permission-denied read invents neither a resolved nor a failed slot"
         );
-        assert!(
-            entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
-            "the payload really was launched"
-        );
+        assert!(launched(&timeline), "the payload really was launched");
     }
 
     /// The sibling of the real slot-observation failure above: the declared
@@ -4442,12 +4444,7 @@ mod tests {
             "the record names the requirement and the non-secret reason, and \
              spells neither as a sandbox refusal nor as an exit status"
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
-            "the sandbox was never reached"
-        );
+        assert!(!launched(&timeline), "the sandbox was never reached");
 
         // §8.3: the record explains the requirement and carries nothing of it.
         let provenance = attempt.result().secrets();
@@ -4804,7 +4801,7 @@ mod tests {
             DetailCode::SecretUnresolved
         );
         assert!(!attempt.result().outcome().ran());
-        assert!(!entries(&timeline).concat().contains("launch:"));
+        assert!(!launched(&timeline));
     }
 
     /// §8.0's placement law is checked against the directory that was actually
@@ -4852,7 +4849,7 @@ mod tests {
             Some(&CleanupOutcome::Removed),
             "a refused placement is removed before the refusal, so nothing remains"
         );
-        assert!(!entries(&timeline).concat().contains("launch:"));
+        assert!(!launched(&timeline));
     }
 
     /// The provider-default half of R4's composition: a realization that
@@ -4981,12 +4978,7 @@ mod tests {
             Some(&CleanupOutcome::Removed),
             "what had already been written is gone, and the record says so"
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
-            "the payload never started"
-        );
+        assert!(!launched(&timeline), "the payload never started");
     }
 
     // -----------------------------------------------------------------------
@@ -5348,7 +5340,7 @@ mod tests {
             "not `spawn_failed`, which would assert a spawn was attempted"
         );
         assert!(
-            !entries(&timeline).concat().contains("launch:"),
+            !launched(&timeline),
             "and no payload ran, which is what the code asserts"
         );
     }
@@ -5429,7 +5421,7 @@ mod tests {
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::CaptureUnenforceable
         );
-        assert!(!entries(&timeline).concat().contains("launch:"));
+        assert!(!launched(&timeline));
     }
 
     /// A Waking whose outcome the engine could not observe records a
