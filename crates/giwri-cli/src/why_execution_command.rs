@@ -5238,6 +5238,12 @@ mod tests {
     /// recorded facts actually put it on, rather than answered emptily.
     /// A repository-backed project reads back through the same decoders: the
     /// recorded observation's Git provenance survives the reopen.
+    ///
+    /// What "provenance" is on this host is asked of the observer itself rather
+    /// than assumed: a Git too old to honour an attribute source is refused
+    /// provenance by design, and a runner shipping one is a host this test
+    /// must still pass on. The reopened record is held to agree with a fresh
+    /// observation either way, which is the round-trip this test is about.
     #[test]
     fn a_repository_backed_project_reopens_with_its_provenance() {
         let (root, ritual) = project(LINEAR);
@@ -5250,12 +5256,14 @@ mod tests {
         assert!(awaken(root.path(), &ritual, &[]), "the Ritual resolves");
 
         let recorded = reopen(root.path());
-        assert!(
+        let observable = giwri_exec::observe_git(root.path()).is_some();
+        assert_eq!(
             recorded
                 .captures
                 .iter()
                 .any(|record| record.git().is_some()),
-            "the admission observation carries the repository's provenance"
+            observable,
+            "the admission observation carries exactly the provenance this host's Git offers"
         );
     }
 
