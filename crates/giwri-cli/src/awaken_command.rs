@@ -52,12 +52,12 @@ use giwri_definition::{
     SlotRef, ValidatedRitual, ValueSource,
 };
 use giwri_exec::{
-    ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
-    BoundaryCrossing, BoundaryFailure, ExecutionFailure, Executor, ImmutableValue,
-    MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure,
-    Resolution, ResolvedStdin, RoutedInput, TerminalDisposition, Traversal, TraversalError,
-    ViewSpec, record_boundary_terminal, record_input_conflict, record_resolved_inputs,
-    resolve_inputs, safe_publish_disposition, traverse,
+    ActivationDecider, ActivationPlan, ActivationResolution, BoundScope, BoundaryCrossing,
+    BoundaryFailure, ExecutionFailure, Executor, ImmutableValue, MaterializationCache,
+    MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure, Resolution,
+    ResolvedStdin, RoutedInput, TerminalDisposition, Traversal, TraversalError, ViewSpec,
+    record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
+    safe_publish_disposition, traverse,
 };
 use giwri_protocol::{EventEnvelope, MachineWarning};
 use giwri_sandbox::{
@@ -983,42 +983,28 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             None => plan,
         };
 
-        let attempt = self
+        let outcome = self
             .executor
             .execute(&plan, runtime)
-            .map_err(|error| match error {
-                ExecutionFailure::Staging(error) => ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::ExecutionStaging(error.to_string()),
-                ),
-                ExecutionFailure::RuntimeUnavailable(error) => ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::ExecutionRuntimeUnavailable(error.to_string()),
-                ),
-                ExecutionFailure::Authorization(error) => ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::ExecutionAuthorization(error.to_string()),
-                ),
-                ExecutionFailure::Unobserved { cause, .. } => ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::ExecutionUnobserved(cause.to_string()),
-                ),
-            })?;
+            .map_err(|error| map_execution_failure(name, &error))?;
 
-        let disposition = attempt.disposition();
-        let waking = attempt.waking().waking();
-        if let giwri_exec::AttemptOutcome::NeverLaunched(failure) = attempt.result().outcome() {
+        // Asked rather than destructured: an Activation resolved by exact
+        // substitution has no attempt, and every question below has one
+        // truthful answer for both outcomes. A substituted Activation's values
+        // therefore reach `self.resolutions` through exactly the path an
+        // attempt's do, so no downstream consumer has to know which happened.
+        if let Some(failure) = outcome.undelivered_launch() {
             // The durable record keeps the registered detail code; the prose
             // reason is live-only, and this is its last chance to reach the
             // operator instead of evaporating with this value.
-            self.diagnostics.insert(name.clone(), failure.to_string());
+            self.diagnostics.insert(name.clone(), failure);
         }
-        if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
+        if let Some(resolution) = outcome.resolution() {
             self.resolutions.insert(name.clone(), resolution.clone());
         }
         Ok(Decided {
-            disposition,
-            waking: Some(waking),
+            disposition: outcome.disposition(),
+            waking: outcome.waking(),
             boundary: None,
         })
     }
@@ -1407,6 +1393,33 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
 /// projection is being walked, or cannot make the resolved set durable), not
 /// a shape this module's own input construction can provoke by declaring
 /// something wrong.
+/// The located refusal one execution failure is, in this surface's vocabulary.
+///
+/// None of these is a workflow outcome: two of them mean no Waking exists,
+/// one means one does and its outcome is unknown, and two more mean the
+/// reuse decision never reached an answer or its group never became durable.
+/// Every one wraps the executor's own already-located rendering, so this adds
+/// only which Summon it happened at.
+fn map_execution_failure(name: &Name, error: &ExecutionFailure) -> ExecError {
+    let kind = match error {
+        ExecutionFailure::Staging(error) => ExecErrorKind::ExecutionStaging(error.to_string()),
+        ExecutionFailure::RuntimeUnavailable(error) => {
+            ExecErrorKind::ExecutionRuntimeUnavailable(error.to_string())
+        }
+        ExecutionFailure::Lookup(error) => ExecErrorKind::ExecutionReuseLookup(error.to_string()),
+        ExecutionFailure::Authorization(error) => {
+            ExecErrorKind::ExecutionAuthorization(error.to_string())
+        }
+        ExecutionFailure::Substitution(error) => {
+            ExecErrorKind::ExecutionSubstitution(error.to_string())
+        }
+        ExecutionFailure::Unobserved { cause, .. } => {
+            ExecErrorKind::ExecutionUnobserved(cause.to_string())
+        }
+    };
+    ExecError::new(format!("ritual.summon.{name}"), kind)
+}
+
 fn map_input_resolution_error(name: &Name, error: &giwri_exec::InputResolutionError) -> ExecError {
     ExecError::new(
         format!("ritual.summon.{name}"),
@@ -3428,7 +3441,8 @@ mod tests {
         );
         let attempt = executor
             .execute(&plan, runtime)
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
 
         assert_eq!(attempt.disposition(), Disposition::Resolved);
         assert!(!attempt.left_activation_unresolved());
@@ -5279,5 +5293,80 @@ mod boundary_tests {
                 .is_empty(),
             "a resolved boundary Capture's observation is its own resolution fact"
         );
+    }
+
+    /// Every way one attempt can fail to produce an ordinary terminal record,
+    /// located at the Summon it happened at. None of them is a workflow
+    /// outcome, and each keeps the executor's own already-located rendering
+    /// rather than paraphrasing it.
+    #[test]
+    fn every_execution_failure_is_located_at_the_summon_it_happened_at() {
+        let name = giwri_definition::Name::new("build").expect("a canonical name");
+        // The one refusal this surface cannot construct directly is the
+        // staging one, whose error type is the assembler's own; it is reached
+        // through the assembler, which is where it is honest anyway.
+        let staged = giwri_exec::assemble(
+            &giwri_exec::ViewSpec::new([giwri_exec::BoundScope::inheriting(
+                giwri_definition::BindingKind::Read,
+                giwri_definition::ViewPath::new("/app").expect("an absolute view path"),
+                giwri_exec::MaterializationSource::File {
+                    content: giwri_core::ContentDigest::compute(
+                        giwri_core::DigestDomain::FileContent,
+                        b"nothing preserved this",
+                    ),
+                    executable: false,
+                },
+            )]),
+            &giwri_store::ContentStore::new(
+                giwri_store::LocalObjectStore::create(
+                    tempfile::tempdir().expect("a temporary root").path(),
+                )
+                .expect("an object store"),
+            ),
+            &giwri_exec::MaterializationCache::under(
+                tempfile::tempdir().expect("a temporary root").path(),
+            ),
+            &tempfile::tempdir()
+                .expect("a temporary root")
+                .path()
+                .join("view"),
+        )
+        .expect_err("nothing preserved that value");
+        let unreadable = giwri_exec::LookupFailure::Storage(giwri_store::StoreError::new(
+            "the registry is unreachable",
+            giwri_store::StoreErrorKind::UnreadableObjectStore("no such registry".to_owned()),
+        ));
+        let refused = giwri_exec::SubstitutionError::Group(
+            giwri_exec::SubstitutionGroupError::NotASubstitution,
+        );
+        let cases = [
+            (
+                ExecutionFailure::Staging(Box::new(staged)),
+                "execution_staging_failed",
+            ),
+            (
+                ExecutionFailure::Lookup(Box::new(unreadable)),
+                "execution_reuse_lookup_failed",
+            ),
+            (
+                ExecutionFailure::Substitution(Box::new(refused)),
+                "execution_substitution_failed",
+            ),
+            (
+                ExecutionFailure::Unobserved {
+                    waking: giwri_core::WakingId::generate(),
+                    cause: "the view could not be walked".into(),
+                },
+                "execution_unobserved",
+            ),
+        ];
+        for (failure, code) in cases {
+            let error = map_execution_failure(&name, &failure);
+            assert_eq!(error.location(), "ritual.summon.build");
+            assert_eq!(
+                crate::error_code::code(&crate::cli_error::GiwriError::Exec(error)),
+                code
+            );
+        }
     }
 }

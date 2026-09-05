@@ -407,6 +407,7 @@ impl Specimen {
                 effective_runtime(graph, plan.summon()).expect("the Summon selects one Runtime"),
             )
             .expect("the attempt reached a known outcome")
+            .expect_attempted()
     }
 }
 
@@ -491,7 +492,8 @@ impl<S: Sandbox> ActivationDecider for Running<'_, S> {
         let attempt = self
             .executor
             .execute(&plan, runtime)
-            .expect("every specimen attempt reaches a known outcome");
+            .expect("every specimen attempt reaches a known outcome")
+            .expect_attempted();
         let disposition = attempt.disposition();
         self.attempts.push(attempt);
         Ok(disposition)
@@ -1109,6 +1111,7 @@ fn mutable_provider_history(
             plan.mint_waking(),
             &plan,
             ReuseOutcome::Miss,
+            None,
             &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
             EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
             SandboxKind::Unsandboxed,
@@ -1120,6 +1123,7 @@ fn mutable_provider_history(
             open.registry(),
             &WakingAdmissions::new(),
             &waking,
+            None,
         )
         .expect("the Waking is authorized");
     }

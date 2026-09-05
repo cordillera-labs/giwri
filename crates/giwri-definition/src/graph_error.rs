@@ -30,6 +30,24 @@ pub enum GraphErrorKind {
     /// Every executable Summon resolves to exactly one Runtime definition,
     /// directly or by Ritual default; there is no implicit third source.
     UnselectedRuntime(Name),
+    /// A Summon declares `reuse = "exact"` while its resolved Runtime grants
+    /// authority capable of changing external mutable reality.
+    ///
+    /// `exact` is the author's assertion that this Summon's result is a
+    /// function of its execution contract alone, and substituting a prior
+    /// result is precisely a decision not to run the command. A command that
+    /// may change the world outside its private view is one whose *effect* is
+    /// part of what running it means, so the two declarations contradict each
+    /// other: honouring `exact` would silently withhold an effect the author
+    /// asked for, and honouring the effect would make `exact` a word with no
+    /// consequence. There is no authored way to declare an effect idempotent
+    /// yet, so this is refused rather than reconciled.
+    EffectfulExactReuse {
+        /// The Summon that declared `exact`.
+        summon: Name,
+        /// The Runtime whose declared capabilities grant the authority.
+        runtime: Name,
+    },
     /// A reference names a producer no construct declares.
     UndeclaredProducer(Name),
     /// The referenced producer declares no slot of that name.
@@ -151,6 +169,10 @@ impl fmt::Display for GraphErrorKind {
             Self::UnselectedRuntime(summon) => write!(
                 f,
                 "Summon '{summon}' selects no Runtime and this Ritual declares no 'default-runtime'; every executable Summon resolves to exactly one Runtime definition"
+            ),
+            Self::EffectfulExactReuse { summon, runtime } => write!(
+                f,
+                "Summon '{summon}' declares reuse = \"exact\" and runs under Runtime '{runtime}', whose declared capabilities grant external effect authority; an asserted-deterministic Summon cannot also be one whose running changes the world outside its view"
             ),
             Self::UndeclaredProducer(producer) => write!(
                 f,
@@ -470,6 +492,18 @@ mod tests {
                     "Summon 'build' selects no Runtime and this Ritual declares no ",
                     "'default-runtime'; every executable Summon resolves to exactly one ",
                     "Runtime definition"
+                ),
+            ),
+            (
+                GraphErrorKind::EffectfulExactReuse {
+                    summon: name("publish"),
+                    runtime: name("net"),
+                },
+                concat!(
+                    "Summon 'publish' declares reuse = \"exact\" and runs under Runtime 'net', ",
+                    "whose declared capabilities grant external effect authority; an ",
+                    "asserted-deterministic Summon cannot also be one whose running changes ",
+                    "the world outside its view"
                 ),
             ),
             (

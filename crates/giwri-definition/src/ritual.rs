@@ -45,6 +45,17 @@ impl ReusePolicy {
             Self::Exact => "exact",
         }
     }
+
+    /// The policy a recorded keyword names, or `None` when it names none.
+    ///
+    /// Every Waking records the policy its Summon declared, and source
+    /// eligibility reads it back off the record rather than off a definition
+    /// that may since have been revised, so the spelling has to be readable as
+    /// well as writable.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
 }
 
 impl Keyword for ReusePolicy {

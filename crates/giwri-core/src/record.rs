@@ -60,7 +60,12 @@ impl From<ObservationIdError> for RecordIdError {
 /// history, execution, mapped expansion, Capture/Publish, and the
 /// Promotion/Interment/Resurrection lifecycle — already has its family here,
 /// so a later milestone extends bodies, never this vocabulary, to persist
-/// what the model already accepted. The test below cross-checks that every
+/// what the model already accepted. Two families are additive *annotations*
+/// admitted after the fact — [`Self::BoundaryFailure`] and
+/// [`Self::StdioFragment`] — and [`Self::ReuseDecision`] is the third, added
+/// because substitution answers a question no other family can be asked: a
+/// hit records no `Waking`, so there is nothing else for the explanation to
+/// hang on. The test below cross-checks that every
 /// reserved observation identity in [`crate::observation`] is either one of
 /// these families or is explicitly not a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -98,11 +103,19 @@ pub enum RecordKind {
     /// is *absent*: annotation, never control, and never able to make an
     /// ambiguous Waking a known one.
     StdioFragment,
+    /// What exact-reuse planning decided for one Activation, and why.
+    ///
+    /// Minted only where no other record can state the answer: a substitution
+    /// hit, which has no `Waking` at all, and an `exact` miss, whose `Waking`
+    /// records that a miss happened and cannot record which eligibility test
+    /// refused. A Summon declaring `reuse = never` mints none — its absence
+    /// beside the resolved keyword is the whole explanation.
+    ReuseDecision,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -129,6 +142,7 @@ impl RecordKind {
         Self::Resurrection,
         Self::BoundaryFailure,
         Self::StdioFragment,
+        Self::ReuseDecision,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -161,6 +175,7 @@ impl RecordKind {
             Self::Resurrection => "resurrection",
             Self::BoundaryFailure => "boundary_failure",
             Self::StdioFragment => "stdio_fragment",
+            Self::ReuseDecision => "reuse_decision",
         }
     }
 }
@@ -321,6 +336,7 @@ mod tests {
             (RecordKind::Resurrection, "resurrection"),
             (RecordKind::BoundaryFailure, "boundary_failure"),
             (RecordKind::StdioFragment, "stdio_fragment"),
+            (RecordKind::ReuseDecision, "reuse_decision"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());

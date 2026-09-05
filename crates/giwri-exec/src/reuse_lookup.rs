@@ -1,0 +1,816 @@
+//! The key→source projection: which eligible prior resolution, if any, a new
+//! Activation's execution contract may be answered from.
+//!
+//! This is a **projection over the causal fact graph**, in exactly the sense
+//! `docs/causal-history-and-convergence-semantics.md` gives the word, and it is
+//! written beside [`crate::instance_recovery`] for that reason — that module is
+//! the same shape, reading recorded facts and deriving a current-state answer
+//! that is never itself recorded. Nothing here is stored, merged, or treated as
+//! authority. Losing it costs a scan and never an answer, and rebuilding it
+//! from any identity-compatible history yields the same answer.
+//!
+//! # Why a scan, at this scale
+//!
+//! `RecordRegistry::enumerate` yields identities and body digests, so each
+//! planned `exact` Activation costs one CAS read and one canonical decode per
+//! `Waking` in the histories the store holds, plus one per candidate
+//! resolution. `FUTURE_SCALING_CONCERNS.md` asks for minimal rebuildable
+//! indexes first and names the trigger conditions under which a persisted index
+//! becomes worth its migration; none of them has appeared, and this is the
+//! number those triggers are measured against.
+//!
+//! # Eligibility, and why each test is where it is
+//!
+//! A source must be a `Waking` that:
+//!
+//! - recorded the same [`crate::ReuseKey`] — the whole of the contract
+//!   comparison, including the provider's strong realization identity, so no
+//!   separate equivalence check is asked: two equal keys already contain two
+//!   equal identities;
+//! - declared `reuse = "exact"` — a `never` producer is the author saying this
+//!   result is *not* a function of its contract, and reading its output as
+//!   though it were would substitute against the one declaration that forbids
+//!   it;
+//! - ran under kernel-enforced isolation — under the weak unsandboxed path the
+//!   process-visible contract is not what was enforced, so a key computed for
+//!   it describes less than the payload could actually see;
+//! - resolved its Activation, with every slot value still present here.
+//!
+//! Disposition is not tested separately: only a resolved Activation has an
+//! `ActivationResolution` at all, so an unresolved one never enters the
+//! candidate set and has no moment at which it could be refused.
+//!
+//! # Fault blindness, on both sides
+//!
+//! `docs/fault-injection-semantics-and-conformance.md` forbids reuse planning
+//! from consulting whether the *current* Activation is fault-targeted, and
+//! nothing in this tree yet records an intervention on a Waking, so "no fault
+//! is active on the source" is vacuously true. It is written as a total
+//! function over [`FaultPresence`], a seam with one inhabitant, rather than as
+//! a check that returns an unbuildable refusal: a reason no history can hold is
+//! a spelling frozen before anything can mean it.
+//!
+//! # Choosing among witnesses
+//!
+//! Two eligible sources may hold different values under one key. That is
+//! recorded evidence that an `exact` assertion was false, not an integrity
+//! failure: a key is a claim about a program rather than a record identity, so
+//! the same-identity/different-body law has no jurisdiction here, and every one
+//! of those facts is kept. The engine selects the source whose record identity
+//! spells lowest in the one canonical `kind:uuid` spelling — the same
+//! lexicographic order [`giwri_store::RecordRegistry::enumerate`] already
+//! yields, so no second ordering notion is introduced — and records how many
+//! *distinct* slot-value vectors it chose among.
+//!
+//! That order is arbitrary and deterministic and is explicitly **not** a
+//! chronology. [`RecordId`] derives no `Ord` and must not gain one; the
+//! comparison is by canonical spelling, here, at the one site that needs it.
+
+use crate::exec_records::{ActivationResolutionFacts, Waking, recorded_slot_values};
+use crate::record_encoding::RecordDecodeError;
+use crate::reuse_decision::{MissReason, ReuseAnswer};
+use crate::reuse_key::ReuseKey;
+use giwri_core::{ContentDigest, RecordId, RecordKind};
+use giwri_definition::{Name, ReusePolicy};
+use giwri_sandbox::SandboxKind;
+use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, StoreError};
+use std::collections::BTreeMap;
+
+/// What one resolution states, by declared slot name.
+///
+/// Named because it appears in three signatures here and reads better than the
+/// pair spelled out each time.
+type SlotValues = Vec<(Name, ContentDigest)>;
+
+/// Every eligible source, keyed by its record identity's one canonical
+/// spelling — which is both the deterministic selection order and the order a
+/// `BTreeMap` already holds.
+type Eligible = BTreeMap<String, (RecordId, SlotValues)>;
+
+/// Whether a recorded fault intervention applies to one attempt.
+///
+/// One inhabitant, deliberately. The fault engine is post-V1 and nothing in
+/// this tree records an intervention on a Waking, so the only honest answer
+/// today is that none is active. The seam exists as a *type* so that the
+/// eligibility rule is a total function over it: when interventions become
+/// recordable, a second variant makes every match site a compile error rather
+/// than a place somebody has to remember to look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultPresence {
+    /// No recorded intervention applies to this attempt.
+    None,
+}
+
+/// Why a source projection could not be built.
+///
+/// Never a miss. A store that could not be read has not established that no
+/// source exists, and recording `no_source` for it would put a fabricated
+/// search into history.
+#[derive(Debug)]
+pub enum LookupFailure {
+    /// The registry or the content store refused.
+    Storage(StoreError),
+    /// A recorded body could not be read by this build.
+    Unreadable {
+        /// The record whose body refused.
+        record: RecordId,
+        /// What the decoder said.
+        cause: RecordDecodeError,
+    },
+}
+
+impl std::fmt::Display for LookupFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage(error) => error.fmt(f),
+            Self::Unreadable { record, cause } => {
+                write!(f, "{record} could not be read: {cause}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LookupFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Storage(error) => Some(error),
+            Self::Unreadable { cause, .. } => Some(cause),
+        }
+    }
+}
+
+impl From<StoreError> for LookupFailure {
+    fn from(value: StoreError) -> Self {
+        Self::Storage(value)
+    }
+}
+
+/// One eligible source, and the values it would supply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Substitution {
+    source: RecordId,
+    values: SlotValues,
+    witnesses: u32,
+}
+
+impl Substitution {
+    /// The prior resolution whose values would be copied.
+    #[must_use]
+    pub const fn source(&self) -> RecordId {
+        self.source
+    }
+
+    /// The values it states, by declared slot name.
+    #[must_use]
+    pub fn values(&self) -> &[(Name, ContentDigest)] {
+        &self.values
+    }
+
+    /// How many distinct slot-value vectors the eligible sources held.
+    #[must_use]
+    pub const fn witnesses(&self) -> u32 {
+        self.witnesses
+    }
+}
+
+/// What the projection found for `key`, as the answer planning records.
+///
+/// # Errors
+///
+/// Returns [`LookupFailure`] when the histories could not be read. That is not
+/// a miss and must not be recorded as one.
+pub fn find_substitution<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    key: ReuseKey,
+) -> Result<(ReuseAnswer, Option<Substitution>), LookupFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut unconfined = false;
+    let mut absent = false;
+    // Keyed by the source's canonical `kind:uuid` spelling, which is both the
+    // deterministic selection order and the order a `BTreeMap` already holds:
+    // the first entry is the selected source, and no second ordering notion is
+    // introduced to get it.
+    let mut eligible: Eligible = BTreeMap::new();
+
+    for registered in registry.enumerate(Some(RecordKind::Waking))? {
+        let bytes = content.load(&registered.digest())?;
+        let waking = Waking::decode(&bytes).map_err(|cause| LookupFailure::Unreadable {
+            record: registered.id(),
+            cause,
+        })?;
+        if waking.reuse_key() != Some(key) {
+            continue;
+        }
+        // The author's own declaration, read off the attempt rather than off a
+        // definition that may since have been revised.
+        if waking.policy() != ReusePolicy::Exact {
+            continue;
+        }
+        match (waking.sandbox(), FaultPresence::None) {
+            (SandboxKind::Unsandboxed, FaultPresence::None) => {
+                unconfined = true;
+                continue;
+            }
+            (SandboxKind::LinuxNamespaces, FaultPresence::None) => {}
+        }
+        let Some((source, values)) = resolution_of(content, registry, waking.activation())? else {
+            continue;
+        };
+        if first_absent_value(content, &values)?.is_some() {
+            absent = true;
+            continue;
+        }
+        eligible.insert(source.to_string(), (source, values));
+    }
+
+    let Some((_, (source, values))) = eligible.iter().next() else {
+        return Ok((
+            ReuseAnswer::Miss {
+                reason: refusal(unconfined, absent),
+            },
+            None,
+        ));
+    };
+    let witnesses = distinct_witnesses(&eligible);
+    Ok((
+        ReuseAnswer::Hit {
+            source: *source,
+            witnesses,
+        },
+        Some(Substitution {
+            source: *source,
+            values: values.clone(),
+            witnesses,
+        }),
+    ))
+}
+
+/// Which refusal a candidate-less search reached.
+///
+/// A candidate that was refused says more than one that never existed, so a
+/// concrete refusal outranks `no_source`; residency outranks confinement
+/// because it is the one an operator can act on by rehydrating rather than by
+/// re-authoring.
+const fn refusal(unconfined: bool, absent: bool) -> MissReason {
+    if absent {
+        MissReason::SourceAbsent
+    } else if unconfined {
+        MissReason::SourceUnconfined
+    } else {
+        MissReason::NoSource
+    }
+}
+
+/// How many distinct slot-value vectors the eligible sources held.
+///
+/// Record identity, Activation and basis are excluded from the comparison
+/// because each of them is per-Activation-unique: counting them would make
+/// every additional source a new witness and the number would say nothing about
+/// whether the `exact` claim held.
+fn distinct_witnesses(eligible: &Eligible) -> u32 {
+    let mut vectors: Vec<&SlotValues> = Vec::new();
+    for (_, values) in eligible.values() {
+        if !vectors.contains(&values) {
+            vectors.push(values);
+        }
+    }
+    u32::try_from(vectors.len()).unwrap_or(u32::MAX)
+}
+
+/// The admitted resolution of `activation`, when one exists.
+///
+/// Read through the ordinary trusted path — the projection to find which
+/// record it is, then the whole-record decode of that one body — so the values
+/// a substitution copies are read by the same decoder that wrote them.
+fn resolution_of<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: giwri_core::ActivationId,
+) -> Result<Option<(RecordId, SlotValues)>, LookupFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    for registered in registry.enumerate(Some(RecordKind::ActivationResolution))? {
+        let bytes = content.load(&registered.digest())?;
+        let facts = ActivationResolutionFacts::decode(&bytes).map_err(|cause| {
+            LookupFailure::Unreadable {
+                record: registered.id(),
+                cause,
+            }
+        })?;
+        if facts.activation() != activation {
+            continue;
+        }
+        let values = recorded_slot_values(&bytes).map_err(|cause| LookupFailure::Unreadable {
+            record: registered.id(),
+            cause,
+        })?;
+        return Ok(Some((facts.id(), values)));
+    }
+    Ok(None)
+}
+
+/// The first slot value of `resolution` this store cannot produce.
+///
+/// Residency is checked here and deliberately not *held*: V1 collapses
+/// availability to present-or-absent, and a value reclaimed between this check
+/// and the admission is refused there rather than silently producing a partial
+/// resolution.
+fn first_absent_value<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    values: &[(Name, ContentDigest)],
+) -> Result<Option<ContentDigest>, StoreError> {
+    crate::exec_records::first_absent(content, values.iter().map(|(_, value)| *value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activation::{ActivationPlan, ReuseOutcome};
+    use crate::exec_records::{
+        ActivationResolution, Basis, EnvelopeSummary, Waking, WakingAdmissions, record_waking,
+    };
+    use crate::runtime_fixture::{any_obtained_runtime, any_plan, name};
+    use crate::slot_observation::SlotCandidate;
+    use giwri_core::{
+        ActivationId, ClockQuality, DigestDomain, ExecutorInstanceId, ObservationTimestamp,
+        RecordId, WakingId,
+    };
+    use giwri_definition::SlotKind;
+    use giwri_sandbox::NetworkAuthority;
+    use giwri_store::{
+        ContentStore, LocalObjectStore, MemoryRecordRegistry, RecordTransaction as _,
+    };
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    fn key(bytes: &[u8]) -> ReuseKey {
+        ReuseKey::of_recorded(&ContentDigest::compute(DigestDomain::ReuseKey, bytes).to_string())
+            .expect("a contract digest is a key")
+    }
+
+    fn envelope() -> EnvelopeSummary {
+        EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(1))
+    }
+
+    /// One recorded attempt, with the three facts eligibility reads.
+    fn waking(
+        plan: &ActivationPlan,
+        key: Option<ReuseKey>,
+        policy: ReusePolicy,
+        sandbox: SandboxKind,
+    ) -> Waking {
+        // The declared policy is derived inside `Waking::new` from the plan
+        // rather than taken as an argument, so `plan` is what carries it and
+        // `policy` is only what the caller is claiming about that plan.
+        assert_eq!(plan.reuse(), policy, "the plan carries the declaration");
+        Waking::new(
+            plan.mint_record(giwri_core::RecordKind::Waking),
+            WakingId::generate(),
+            plan,
+            ReuseOutcome::Miss,
+            key,
+            &any_obtained_runtime(),
+            envelope(),
+            sandbox,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        )
+    }
+
+    /// A plan whose Summon declares `exact`, so the Waking it authorizes
+    /// records that declaration.
+    fn exact_plan() -> ActivationPlan {
+        let graph = crate::runtime_fixture::shared_graph();
+        ActivationPlan::of_summon(
+            ActivationId::generate(),
+            giwri_core::ExecutionContinuationId::generate(),
+            name("only"),
+            &{
+                let mut summon = graph.ritual().summons[&name("only")].clone();
+                summon.reuse = Some(ReusePolicy::Exact);
+                summon
+            },
+            graph
+                .runtime(&name("only"))
+                .expect("every declared Summon resolves to one Runtime"),
+            None,
+            RecordId::generate(giwri_core::RecordKind::ResolvedInputSet),
+            crate::view_assembly::ViewSpec::new([]),
+        )
+    }
+
+    struct Fixture {
+        _root: TempDir,
+        content: ContentStore<LocalObjectStore>,
+        registry: MemoryRecordRegistry,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = TempDir::new().expect("a temporary root");
+            let content =
+                ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+            Self {
+                _root: root,
+                content,
+                registry: MemoryRecordRegistry::new(),
+            }
+        }
+
+        /// Records one attempt and, when `values` is `Some`, the resolution it
+        /// reached — through the ordinary admission path, so what the scan
+        /// reads is what the engine writes.
+        fn attempt(
+            &self,
+            plan: &ActivationPlan,
+            key: Option<ReuseKey>,
+            policy: ReusePolicy,
+            sandbox: SandboxKind,
+            values: Option<&[(&str, &[u8])]>,
+        ) -> Option<RecordId> {
+            let waking = waking(plan, key, policy, sandbox);
+            record_waking(
+                &self.content,
+                &self.registry,
+                &WakingAdmissions::new(),
+                &waking,
+                None,
+            )
+            .expect("the Waking is authorized");
+            let values = values?;
+            let slots = values
+                .iter()
+                .map(|(slot, bytes)| {
+                    let value = self
+                        .content
+                        .preserve(DigestDomain::FileContent, bytes)
+                        .expect("a value preserves")
+                        .digest();
+                    SlotCandidate::new(name(slot), SlotKind::File, value)
+                })
+                .collect();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(giwri_core::RecordKind::ActivationResolution),
+                plan.activation(),
+                Basis::Waking(waking.waking()),
+                slots,
+            );
+            let body = self
+                .content
+                .preserve(
+                    ActivationResolution::DOMAIN,
+                    &resolution.to_canonical_bytes(),
+                )
+                .expect("the body preserves");
+            let mut transaction = self.registry.begin().expect("a transaction");
+            transaction
+                .admit(resolution.id(), body)
+                .expect("the resolution admits");
+            transaction.finalize().expect("the group finalizes");
+            Some(resolution.id())
+        }
+
+        fn find(&self, key: ReuseKey) -> (ReuseAnswer, Option<Substitution>) {
+            find_substitution(&self.content, &self.registry, key).expect("the histories read")
+        }
+    }
+
+    /// A store holding nothing has established nothing, and says so with the
+    /// reason an operator can act on.
+    #[test]
+    fn a_history_with_no_matching_contract_is_a_no_source_miss() {
+        let fixture = Fixture::new();
+        let (answer, found) = fixture.find(key(b"a contract"));
+        assert_eq!(
+            answer,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            }
+        );
+        assert!(found.is_none());
+
+        // An attempt under a different contract is not this Activation's.
+        fixture.attempt(
+            &exact_plan(),
+            Some(key(b"another contract")),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+            Some(&[("report", b"a value")]),
+        );
+        assert_eq!(
+            fixture.find(key(b"a contract")).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            }
+        );
+    }
+
+    /// Each eligibility test refuses with its own reason, and a candidate that
+    /// was refused says more than one that never existed.
+    #[test]
+    fn each_eligibility_test_produces_its_own_recorded_reason() {
+        let contract = key(b"a contract");
+
+        // A `never` producer is the author declaring nondeterminism, so its
+        // result is never a source — and its refusal is indistinguishable from
+        // absence, because there was never a claim to refuse.
+        let declared = Fixture::new();
+        declared.attempt(
+            &any_plan(),
+            Some(contract),
+            ReusePolicy::Never,
+            SandboxKind::LinuxNamespaces,
+            Some(&[("report", b"a value")]),
+        );
+        assert_eq!(
+            declared.find(contract).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            },
+            "a never producer is not a source"
+        );
+
+        // Under the weak unsandboxed path the process-visible contract is not
+        // what was enforced.
+        let unconfined = Fixture::new();
+        unconfined.attempt(
+            &exact_plan(),
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::Unsandboxed,
+            Some(&[("report", b"a value")]),
+        );
+        assert_eq!(
+            unconfined.find(contract).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::SourceUnconfined
+            }
+        );
+
+        // An unresolved Activation has no resolution at all, so it never
+        // enters the candidate set and has no moment at which it is refused.
+        let unresolved = Fixture::new();
+        unresolved.attempt(
+            &exact_plan(),
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+            None,
+        );
+        assert_eq!(
+            unresolved.find(contract).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            }
+        );
+
+        // A Waking whose realization identity was weak recorded no key, so it
+        // matches nothing.
+        let weak = Fixture::new();
+        weak.attempt(
+            &exact_plan(),
+            None,
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+            Some(&[("report", b"a value")]),
+        );
+        assert_eq!(
+            weak.find(contract).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            }
+        );
+    }
+
+    /// Residency is a property of the store being asked, and its absence is a
+    /// different fact from having found nothing.
+    #[test]
+    fn a_source_whose_value_this_store_cannot_produce_is_absent_rather_than_missing() {
+        let fixture = Fixture::new();
+        let contract = key(b"a contract");
+        let plan = exact_plan();
+        let waking = waking(
+            &plan,
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+        );
+        record_waking(
+            &fixture.content,
+            &fixture.registry,
+            &WakingAdmissions::new(),
+            &waking,
+            None,
+        )
+        .expect("the Waking is authorized");
+
+        // A resolution naming a value nothing preserved. Ordinary admission
+        // refuses that, so it is written directly to build the state a
+        // reclamation between two runs would leave.
+        let resolution = ActivationResolution::new(
+            RecordId::generate(giwri_core::RecordKind::ActivationResolution),
+            plan.activation(),
+            Basis::Waking(waking.waking()),
+            vec![SlotCandidate::new(
+                name("report"),
+                SlotKind::File,
+                ContentDigest::compute(DigestDomain::FileContent, b"reclaimed"),
+            )],
+        );
+        let body = fixture
+            .content
+            .preserve(
+                ActivationResolution::DOMAIN,
+                &resolution.to_canonical_bytes(),
+            )
+            .expect("the body preserves");
+        let mut transaction = fixture.registry.begin().expect("a transaction");
+        transaction
+            .admit(resolution.id(), body)
+            .expect("the resolution admits");
+        transaction.finalize().expect("it finalizes");
+
+        assert_eq!(
+            fixture.find(contract).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::SourceAbsent
+            },
+            "a refused candidate says more than one that never existed"
+        );
+    }
+
+    /// Two sources agreeing are one witness; two disagreeing are two, and the
+    /// selection is by canonical spelling rather than by anything a store
+    /// happens to remember.
+    #[test]
+    fn disagreeing_sources_are_counted_as_witnesses_and_selected_deterministically() {
+        let contract = key(b"a contract");
+
+        let agreeing = Fixture::new();
+        for _ in 0..2 {
+            agreeing.attempt(
+                &exact_plan(),
+                Some(contract),
+                ReusePolicy::Exact,
+                SandboxKind::LinuxNamespaces,
+                Some(&[("report", b"one answer")]),
+            );
+        }
+        let (answer, found) = agreeing.find(contract);
+        let found = found.expect("an eligible source");
+        assert_eq!(found.witnesses(), 1, "one program, one answer");
+        assert_eq!(
+            answer,
+            ReuseAnswer::Hit {
+                source: found.source(),
+                witnesses: 1
+            }
+        );
+        assert_eq!(found.values().len(), 1);
+        assert_eq!(found.values()[0].0, name("report"));
+        assert!(format!("{found:?}").contains("Substitution"));
+        assert_eq!(found, found.clone());
+
+        let disagreeing = Fixture::new();
+        let first = disagreeing
+            .attempt(
+                &exact_plan(),
+                Some(contract),
+                ReusePolicy::Exact,
+                SandboxKind::LinuxNamespaces,
+                Some(&[("report", b"one answer")]),
+            )
+            .expect("a resolution");
+        let second = disagreeing
+            .attempt(
+                &exact_plan(),
+                Some(contract),
+                ReusePolicy::Exact,
+                SandboxKind::LinuxNamespaces,
+                Some(&[("report", b"another answer")]),
+            )
+            .expect("a resolution");
+        let (answer, found) = disagreeing.find(contract);
+        let found = found.expect("an eligible source");
+        assert_eq!(found.witnesses(), 2, "the exact claim was false");
+        let expected = if first.to_string() < second.to_string() {
+            first
+        } else {
+            second
+        };
+        assert_eq!(found.source(), expected, "the canonical-lowest spelling");
+        assert_eq!(
+            answer,
+            ReuseAnswer::Hit {
+                source: expected,
+                witnesses: 2
+            }
+        );
+        assert_eq!(
+            disagreeing
+                .find(contract)
+                .1
+                .expect("the same answer")
+                .source(),
+            expected,
+            "the selection does not depend on when it was asked"
+        );
+    }
+
+    /// A store that cannot be read has established nothing, and answering
+    /// `no_source` for it would put a fabricated search into history.
+    #[test]
+    fn a_history_that_cannot_be_read_is_a_failure_rather_than_a_miss() {
+        let fixture = Fixture::new();
+        let contract = key(b"a contract");
+        let body = fixture
+            .content
+            .preserve(Waking::DOMAIN, b"{\"schema\":4}")
+            .expect("bytes preserve");
+        let mut transaction = fixture.registry.begin().expect("a transaction");
+        transaction
+            .admit(RecordId::generate(giwri_core::RecordKind::Waking), body)
+            .expect("it admits");
+        transaction.finalize().expect("it finalizes");
+
+        let failure = find_substitution(&fixture.content, &fixture.registry, contract)
+            .expect_err("this build cannot read that body");
+        assert!(matches!(failure, LookupFailure::Unreadable { .. }));
+        assert!(failure.to_string().contains("could not be read"));
+        assert!(std::error::Error::source(&failure).is_some());
+        assert!(format!("{failure:?}").contains("Unreadable"));
+
+        // A resolution body whose header this build reads and whose values it
+        // cannot: the two reads are separate refusals, and each names the
+        // record it failed on.
+        let plan = exact_plan();
+        let honest = crate::exec_records::ActivationResolution::new(
+            RecordId::generate(giwri_core::RecordKind::ActivationResolution),
+            plan.activation(),
+            Basis::Waking(WakingId::generate()),
+            Vec::new(),
+        )
+        .to_canonical_bytes();
+        for corrupted in [
+            b"{\"schema\":1}".to_vec(),
+            String::from_utf8(honest)
+                .expect("canonical bytes are UTF-8")
+                .replace(r#""slot":{}"#, r#""slot":{"report":7}"#)
+                .into_bytes(),
+        ] {
+            let fixture = Fixture::new();
+            fixture.attempt(
+                &plan,
+                Some(contract),
+                ReusePolicy::Exact,
+                SandboxKind::LinuxNamespaces,
+                None,
+            );
+            let body = fixture
+                .content
+                .preserve(
+                    crate::exec_records::ActivationResolution::DOMAIN,
+                    &corrupted,
+                )
+                .expect("bytes preserve");
+            let mut transaction = fixture.registry.begin().expect("a transaction");
+            transaction
+                .admit(
+                    RecordId::generate(giwri_core::RecordKind::ActivationResolution),
+                    body,
+                )
+                .expect("it admits");
+            transaction.finalize().expect("it finalizes");
+            let failure = find_substitution(&fixture.content, &fixture.registry, contract)
+                .expect_err("this build cannot read that resolution");
+            assert!(matches!(failure, LookupFailure::Unreadable { .. }));
+        }
+
+        let storage = LookupFailure::from(giwri_store::StoreError::new(
+            "the registry is unreachable",
+            giwri_store::StoreErrorKind::UnreadableObjectStore("no such registry".to_owned()),
+        ));
+        assert!(matches!(storage, LookupFailure::Storage(_)));
+        assert!(storage.to_string().contains("unreachable"));
+        assert!(std::error::Error::source(&storage).is_some());
+    }
+
+    /// The fault seam is a type with one inhabitant rather than a check that
+    /// can never fail: a second variant must be a compile error at every
+    /// decision site, not a place somebody remembers to look.
+    #[test]
+    fn the_fault_seam_is_total_over_one_inhabitant() {
+        let present = FaultPresence::None;
+        assert_eq!(present, FaultPresence::None);
+        assert!(format!("{present:?}").contains("None"));
+        match present {
+            FaultPresence::None => {}
+        }
+    }
+}

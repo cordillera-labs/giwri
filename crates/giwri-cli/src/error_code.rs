@@ -111,6 +111,7 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::DuplicateInputEntry { .. } => "duplicate_input_entry",
         GraphErrorKind::UndeclaredRuntime(_) => "undeclared_runtime",
         GraphErrorKind::UnselectedRuntime(_) => "unselected_runtime",
+        GraphErrorKind::EffectfulExactReuse { .. } => "effectful_exact_reuse",
         GraphErrorKind::UndeclaredProducer(_) => "undeclared_producer",
         GraphErrorKind::UndeclaredSlot(_) => "undeclared_slot",
         GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
@@ -205,7 +206,9 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
         ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
+        ExecErrorKind::ExecutionReuseLookup(_) => "execution_reuse_lookup_failed",
         ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
+        ExecErrorKind::ExecutionSubstitution(_) => "execution_substitution_failed",
         ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
         ExecErrorKind::EventStream(_) => "event_stream_unwritable",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
@@ -627,6 +630,13 @@ mod tests {
             (
                 GraphErrorKind::UnselectedRuntime(name("a")),
                 "unselected_runtime",
+            ),
+            (
+                GraphErrorKind::EffectfulExactReuse {
+                    summon: name("a"),
+                    runtime: name("net"),
+                },
+                "effectful_exact_reuse",
             ),
             (
                 GraphErrorKind::UndeclaredProducer(name("a")),
@@ -1069,8 +1079,6 @@ mod tests {
 
     #[test]
     fn every_execution_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code() {
-        use crate::exec_error::ExecError;
-
         let cases: &[(ExecErrorKind, &str)] = &[
             (
                 ExecErrorKind::ExecutionStaging(String::new()),
@@ -1081,8 +1089,16 @@ mod tests {
                 "execution_runtime_unavailable",
             ),
             (
+                ExecErrorKind::ExecutionReuseLookup(String::new()),
+                "execution_reuse_lookup_failed",
+            ),
+            (
                 ExecErrorKind::ExecutionAuthorization(String::new()),
                 "execution_authorization_failed",
+            ),
+            (
+                ExecErrorKind::ExecutionSubstitution(String::new()),
+                "execution_substitution_failed",
             ),
             (
                 ExecErrorKind::ExecutionUnobserved(String::new()),
@@ -1108,6 +1124,14 @@ mod tests {
                 },
                 "sandbox_helper_unconfined",
             ),
+        ];
+        assert_exec_codes(cases);
+    }
+
+    /// The boundary crossings' own infrastructure rejections.
+    #[test]
+    fn every_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code() {
+        let cases: &[(ExecErrorKind, &str)] = &[
             (
                 ExecErrorKind::CaptureRefinement(String::new()),
                 "capture_refinement_refused",
@@ -1164,6 +1188,14 @@ mod tests {
                 "unwritable_engine_substrate",
             ),
         ];
+        assert_exec_codes(cases);
+    }
+
+    /// One stable code per kind, asserted the same way wherever the kinds are
+    /// grouped.
+    fn assert_exec_codes(cases: &[(ExecErrorKind, &str)]) {
+        use crate::exec_error::ExecError;
+
         for (kind, expected) in cases {
             let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));

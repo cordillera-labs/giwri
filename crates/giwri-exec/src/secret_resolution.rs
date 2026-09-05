@@ -382,10 +382,15 @@ pub fn resolve_declared_secret<S: SecretSource + ?Sized>(
         })
 }
 
-/// Every secret the pinned Runtime requires, resolved through `source`.
+/// Every secret `required` names, resolved through `source`.
 ///
-/// The traversal is over the Runtime's own declared requirements, so a source
-/// configured for anything else is never asked for it.
+/// The traversal is over the requirement list the *plan* carries, so a source
+/// configured for anything else is never asked for it. The plan's list is the
+/// pinned Runtime's own, derived once when the plan was built; taking it here
+/// rather than re-reading the definition keeps one statement of what this
+/// attempt requires, which is also the statement the exact-reuse key is
+/// computed over — two readings could disagree about what was asked for, and
+/// a key that disagreed would describe a program nobody ran.
 ///
 /// # Errors
 ///
@@ -395,10 +400,11 @@ pub fn resolve_declared_secret<S: SecretSource + ?Sized>(
 pub fn resolve_runtime_secrets<S: SecretSource + ?Sized>(
     authority: &SecretAuthority,
     runtime: EffectiveRuntime<'_>,
+    required: &[SecretRequirement],
     source: &S,
 ) -> Result<ResolvedSecrets, SecretResolutionFailure> {
     let mut entries = Vec::new();
-    for requirement in &runtime.definition().secrets {
+    for requirement in required {
         let value = resolve_declared_secret(authority, runtime, source, &requirement.reference)?;
         entries.push((requirement.clone(), value));
     }
@@ -1176,7 +1182,13 @@ mod tests {
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph("secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n");
         let runtime = effective_runtime(&graph, &name("only")).unwrap();
-        let resolved = resolve_runtime_secrets(&authority, runtime, &source()).unwrap();
+        let resolved = resolve_runtime_secrets(
+            &authority,
+            runtime,
+            &runtime.definition().secrets,
+            &source(),
+        )
+        .unwrap();
 
         assert!(
             !resolved.needs_ephemeral_directory(),
@@ -1217,6 +1229,10 @@ mod tests {
             resolve_runtime_secrets(
                 &authority,
                 effective_runtime(&graph, &name("only")).unwrap(),
+                &effective_runtime(&graph, &name("only"))
+                    .unwrap()
+                    .definition()
+                    .secrets,
                 &both,
             )
             .unwrap(),
@@ -1230,7 +1246,8 @@ mod tests {
         assert_eq!(onto_host.provenance().secrets().len(), 2);
 
         let into_sandbox = deliver_secrets_into_sandbox(
-            resolve_runtime_secrets(&authority, runtime, &both).unwrap(),
+            resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, &both)
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(into_sandbox.paths().len(), 1);
@@ -1290,8 +1307,13 @@ mod tests {
         );
         assert!(over_configured.selection(&name("github")).is_some());
 
-        let resolved = resolve_runtime_secrets(&authority, runtime, &over_configured)
-            .expect("the one declared requirement resolves");
+        let resolved = resolve_runtime_secrets(
+            &authority,
+            runtime,
+            &runtime.definition().secrets,
+            &over_configured,
+        )
+        .expect("the one declared requirement resolves");
         assert_eq!(resolved.len(), 1);
         assert!(!resolved.is_empty());
         assert_eq!(
@@ -1384,8 +1406,13 @@ mod tests {
         let graph = graph(BOTH_ADAPTERS);
         let runtime = effective_runtime(&graph, &name("only")).expect("a declared Summon");
 
-        let failure = resolve_runtime_secrets(&authority, runtime, &source())
-            .expect_err("the second requirement has no configured selection");
+        let failure = resolve_runtime_secrets(
+            &authority,
+            runtime,
+            &runtime.definition().secrets,
+            &source(),
+        )
+        .expect_err("the second requirement has no configured selection");
         assert_eq!(failure.reference(), &name("github"));
         assert_eq!(failure.reason(), SecretUnresolved::Unconfigured);
 
@@ -1416,7 +1443,8 @@ mod tests {
         );
 
         let resolved =
-            resolve_runtime_secrets(&authority, runtime, &both).expect("both requirements resolve");
+            resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, &both)
+                .expect("both requirements resolve");
         assert!(resolved.needs_ephemeral_directory());
 
         let host = tempdir().unwrap();
@@ -1450,6 +1478,10 @@ mod tests {
         let nothing = resolve_runtime_secrets(
             &authority,
             effective_runtime(&bare, &name("only")).unwrap(),
+            &effective_runtime(&bare, &name("only"))
+                .unwrap()
+                .definition()
+                .secrets,
             &source(),
         )
         .expect("a Runtime requiring nothing resolves to nothing");
@@ -1464,6 +1496,10 @@ mod tests {
         let resolved = resolve_runtime_secrets(
             &authority,
             effective_runtime(&filed, &name("only")).unwrap(),
+            &effective_runtime(&filed, &name("only"))
+                .unwrap()
+                .definition()
+                .secrets,
             &source(),
         )
         .unwrap();
@@ -1496,7 +1532,13 @@ mod tests {
         // The name is already taken, so the create-new placement refuses.
         fs::write(placement.path().join("token"), b"already here").unwrap();
 
-        let resolved = resolve_runtime_secrets(&authority, runtime, &source()).unwrap();
+        let resolved = resolve_runtime_secrets(
+            &authority,
+            runtime,
+            &runtime.definition().secrets,
+            &source(),
+        )
+        .unwrap();
         let error = deliver_secrets(resolved, Some(&placement))
             .expect_err("the file already exists and delivery never overwrites");
         assert!(
@@ -1534,7 +1576,8 @@ mod tests {
             EphemeralSecretDirectory::create_within(&PlacementBoundary::new(), host.path())
                 .unwrap();
         let delivered = deliver_secrets(
-            resolve_runtime_secrets(&authority, runtime, &both).unwrap(),
+            resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, &both)
+                .unwrap(),
             Some(&placement),
         )
         .unwrap();
@@ -1755,7 +1798,8 @@ mod tests {
             EphemeralSecretDirectory::create_within(&PlacementBoundary::new(), host.path())
                 .unwrap();
         let delivered = deliver_secrets(
-            resolve_runtime_secrets(&authority, runtime, &both).unwrap(),
+            resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, &both)
+                .unwrap(),
             Some(&placement),
         )
         .unwrap();
@@ -1778,7 +1822,8 @@ mod tests {
             format!("{:?}", delivered.provenance()),
             format!(
                 "{:?}",
-                resolve_runtime_secrets(&authority, runtime, &both).unwrap()
+                resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, &both)
+                    .unwrap()
             ),
         ] {
             scan("a Debug rendering", rendered.as_bytes());
@@ -1801,7 +1846,9 @@ mod tests {
         );
         let expected = std::env::var(FIXTURE_VARIABLE).expect("cargo sets this");
 
-        let resolved = resolve_runtime_secrets(&authority, runtime, &source).expect("both resolve");
+        let resolved =
+            resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, &source)
+                .expect("both resolve");
         let delivered = deliver_secrets_into_sandbox(resolved).expect("nothing can refuse this");
 
         let delivery = delivered.delivery();

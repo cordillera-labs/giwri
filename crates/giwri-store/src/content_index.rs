@@ -60,7 +60,8 @@ impl ContentKind {
             | DigestDomain::Capture
             | DigestDomain::PublishAttempt
             | DigestDomain::BoundaryFailure
-            | DigestDomain::StdioFragment => Self::Record,
+            | DigestDomain::StdioFragment
+            | DigestDomain::ReuseDecision => Self::Record,
             DigestDomain::DefinitionText
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay
@@ -69,7 +70,10 @@ impl ContentKind {
             | DigestDomain::RuntimeDefinition
             | DigestDomain::EffectiveConfiguration
             | DigestDomain::CollectionValue
-            | DigestDomain::GatherPopulation => Self::Other,
+            | DigestDomain::GatherPopulation
+            // A key is a claim about a program rather than a record or a
+            // workflow value: it names no bytes the store ever holds.
+            | DigestDomain::ReuseKey => Self::Other,
         }
     }
 

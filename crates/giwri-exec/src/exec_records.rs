@@ -62,6 +62,8 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, body_with_schema, decode_timestamp, member, parsed,
     record_identity, timestamp_value,
 };
+use crate::reuse_decision::ReuseDecision;
+use crate::reuse_key::ReuseKey;
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
@@ -69,7 +71,9 @@ use giwri_core::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationDuration, ObservationTimestamp, RecordId, RecordKind, TreeEntryKind, WakingId,
 };
-use giwri_definition::{AmbiguousRetry, BindingKind, CanonicalJson, Disposition, Name, ViewPath};
+use giwri_definition::{
+    AmbiguousRetry, BindingKind, CanonicalJson, Disposition, Name, ReusePolicy, ViewPath,
+};
 use giwri_sandbox::{NetworkAuthority, SandboxKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -285,7 +289,14 @@ impl EnvelopeSummary {
         self.stderr
     }
 
-    fn to_canonical_value(&self) -> CanonicalJson {
+    /// The canonical value of this envelope.
+    ///
+    /// `pub(crate)` because the exact-reuse key is computed over the *same*
+    /// envelope value the Waking records, through this one encoder rather than
+    /// through a second spelling of it: two encodings of one contract could
+    /// drift, and a key that drifted from the record would answer a question
+    /// about a program nobody ran.
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("ceiling_ms", millis(self.ceiling)),
             member("network", CanonicalJson::string(self.network.keyword())),
@@ -378,6 +389,8 @@ pub struct Waking {
     envelope: EnvelopeSummary,
     ambiguous_retry: AmbiguousRetry,
     reuse: ReuseOutcome,
+    policy: ReusePolicy,
+    reuse_key: Option<ReuseKey>,
     sandbox: SandboxKind,
     effective_uid: u32,
     effective_gid: u32,
@@ -388,14 +401,17 @@ pub struct Waking {
 
 /// The Waking family's independently owned canonical body layout.
 ///
-/// Version 3 adds the two per-stream members of the effective envelope. The
-/// widening is additive in *shape* and still a version bump, because the
-/// envelope decoder claims both members: a body written before them is refused
-/// rather than read as a Waking whose streams happened to be uncaptured, and
-/// refusing it is the truthful answer — this build cannot tell what that
-/// Waking's stream contract was, and inventing "uncaptured" would put a
-/// fabricated execution contract into a value the engine treats as observed.
-pub const WAKING_RECORD_SCHEMA: i32 = 3;
+/// Version 3 added the two per-stream members of the effective envelope.
+/// Version 4 adds the declared reuse `policy` and, for every attempt whose
+/// Runtime identity was strong enough to compare, the exact-reuse `key` its
+/// execution contract derives. Both are additive in *shape* and still a
+/// version bump, because the decoder claims them: a body written before them
+/// is refused rather than read as a Waking that happened to declare `never`
+/// and compute no key. Refusing it is the truthful answer — this build cannot
+/// tell what that Waking's declared policy was, and inventing one would put a
+/// fabricated authorial declaration into a value the engine treats as
+/// observed, and then let source eligibility filter on it.
+pub const WAKING_RECORD_SCHEMA: i32 = 4;
 
 impl Waking {
     /// The identity domain this family's canonical bodies are digested in.
@@ -407,15 +423,17 @@ impl Waking {
     #[expect(
         clippy::too_many_arguments,
         reason = "a Waking is required to carry its identity, its plan's coordinates, the \
-                  reuse decision, the effective envelope, the isolation it ran under, the \
-                  executor that authorized it, and when — grouping them behind a second \
-                  struct would only give the same obligation another name"
+                  reuse decision and the key that decision was reached against, the \
+                  effective envelope, the isolation it ran under, the executor that \
+                  authorized it, and when — grouping them behind a second struct would \
+                  only give the same obligation another name"
     )]
     pub fn new(
         id: RecordId,
         waking: WakingId,
         plan: &ActivationPlan,
         reuse: ReuseOutcome,
+        reuse_key: Option<ReuseKey>,
         runtime: &ObtainedRuntimeReference,
         envelope: EnvelopeSummary,
         sandbox: SandboxKind,
@@ -435,6 +453,11 @@ impl Waking {
             envelope,
             ambiguous_retry: plan.ambiguous_retry(),
             reuse,
+            // Derived here rather than taken as an argument: the declared
+            // policy is a fact of the plan, and a caller allowed to state a
+            // different one could record an authorial declaration nobody made.
+            policy: plan.reuse(),
+            reuse_key,
             sandbox,
             effective_uid: payload_identity.0,
             effective_gid: payload_identity.1,
@@ -507,6 +530,43 @@ impl Waking {
     #[must_use]
     pub const fn ambiguous_retry(&self) -> AmbiguousRetry {
         self.ambiguous_retry
+    }
+
+    /// What reuse planning decided for this attempt.
+    ///
+    /// Always a miss on a recorded Waking: a hit produces no attempt at all,
+    /// and the decoder refuses the other spelling on this family by name.
+    #[must_use]
+    pub const fn reuse(&self) -> ReuseOutcome {
+        self.reuse
+    }
+
+    /// The reuse policy the pinned Summon declared for this attempt.
+    ///
+    /// Recorded rather than re-derived because source eligibility filters on
+    /// it: a Summon declaring `never` is the author saying this result is not
+    /// a function of its contract, so its Wakings are never substitution
+    /// sources — and a definition revised afterwards must not be able to make
+    /// them into sources retroactively.
+    ///
+    /// Distinct from [`Self::reuse`], which is what planning *decided*. A
+    /// recorded Waking's decision is always a miss, because a hit produces no
+    /// Waking at all.
+    #[must_use]
+    pub const fn policy(&self) -> ReusePolicy {
+        self.policy
+    }
+
+    /// The exact-reuse key of the contract this attempt ran under, absent when
+    /// the provider could not identify the userspace it realized.
+    ///
+    /// Recorded on every attempt whose realization identity is strong,
+    /// whatever the declared policy: a Summon switched to `exact` later is
+    /// then answerable from facts rather than from a recomputation against a
+    /// definition and a realization that have both moved on.
+    #[must_use]
+    pub const fn reuse_key(&self) -> Option<ReuseKey> {
+        self.reuse_key
     }
 
     /// The kind of isolation this attempt actually ran under.
@@ -595,6 +655,7 @@ impl Waking {
                 CanonicalJson::string(self.resolved_inputs.to_string()),
             ),
             member("reuse", CanonicalJson::string(self.reuse.keyword())),
+            member("reuse_policy", CanonicalJson::string(self.policy.keyword())),
             member(
                 "runtime_resolution_result",
                 CanonicalJson::string(self.runtime_result.to_string()),
@@ -611,6 +672,12 @@ impl Waking {
                 "previous_waking",
                 CanonicalJson::string(previous.to_string()),
             ));
+        }
+        // Absent rather than null for the same reason: a weak realization
+        // identity yields no key at all, and a null would be claiming a key
+        // whose value went unrecorded.
+        if let Some(key) = self.reuse_key {
+            members.push(member("reuse_key", CanonicalJson::string(key.to_string())));
         }
         body_with_schema(WAKING_RECORD_SCHEMA, members)
     }
@@ -677,7 +744,19 @@ impl Waking {
                 environment: reader.object("environment", decode_environment)?,
                 envelope: reader.object("envelope", EnvelopeSummary::decode)?,
                 ambiguous_retry: reader.named("ambiguous_retry", AmbiguousRetry::of_keyword)?,
-                reuse: reader.named("reuse", ReuseOutcome::from_keyword)?,
+                reuse: recorded_decision(reader)?,
+                policy: reader.named("reuse_policy", ReusePolicy::of_keyword)?,
+                reuse_key: reader
+                    .optional_text("reuse_key")?
+                    .map(|value| {
+                        ReuseKey::of_recorded(value).ok_or_else(|| {
+                            RecordDecodeError::UnreadableValue {
+                                member: "reuse_key".to_owned(),
+                                value: value.to_owned(),
+                            }
+                        })
+                    })
+                    .transpose()?,
                 sandbox: reader.named("sandbox", SandboxKind::from_keyword)?,
                 effective_uid: u32::try_from(reader.count("effective_uid")?).map_err(|_| {
                     RecordDecodeError::UnexpectedShape {
@@ -727,6 +806,27 @@ impl ObtainedRuntimeReference {
     #[must_use]
     pub const fn result(&self) -> RecordId {
         self.result
+    }
+}
+
+/// The reuse decision one `Waking` body states, refusing the one spelling a
+/// Waking can never truthfully carry.
+///
+/// [`ReuseOutcome::from_keyword`] accepts `hit`, because the vocabulary is one
+/// vocabulary and the [`crate::ReuseDecision`] family writes both spellings.
+/// What is refused is `hit` *here*: a substituted Activation runs no process,
+/// so a Waking recording one would be an authorization for an attempt that was
+/// decided not to happen. It is named as its own refusal rather than folded
+/// into "does not name anything", because the value does name something — it
+/// names something this family never records.
+fn recorded_decision(reader: &BodyReader<'_>) -> Result<ReuseOutcome, RecordDecodeError> {
+    let decision = reader.named("reuse", ReuseOutcome::from_keyword)?;
+    match decision {
+        ReuseOutcome::Miss => Ok(decision),
+        ReuseOutcome::Hit => Err(RecordDecodeError::ValueNotRecordedHere {
+            member: "reuse".to_owned(),
+            value: decision.keyword().to_owned(),
+        }),
     }
 }
 
@@ -1949,7 +2049,7 @@ impl WakingResultEvidence {
 pub struct ActivationResolutionFacts {
     id: RecordId,
     activation: ActivationId,
-    basis: WakingId,
+    basis: Basis,
 }
 
 impl ActivationResolutionFacts {
@@ -1965,7 +2065,7 @@ impl ActivationResolutionFacts {
             Ok(Self {
                 id: record_identity(reader, RecordKind::ActivationResolution)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
-                basis: reader.named("basis", |id| id.parse().ok())?,
+                basis: reader.named("basis", Basis::of_recorded)?,
             })
         })
     }
@@ -1982,10 +2082,83 @@ impl ActivationResolutionFacts {
         self.activation
     }
 
-    /// The attempt whose values resolved it.
+    /// What these values are the values of: an attempt, or a substitution.
     #[must_use]
-    pub const fn basis(&self) -> WakingId {
+    pub const fn basis(&self) -> Basis {
         self.basis
+    }
+}
+
+/// What an `ActivationResolution`'s values are the values *of*.
+///
+/// A resolution used to name one thing — the attempt that produced it — and
+/// exact substitution adds the second: a resolution reached without any
+/// attempt, whose values are the values another Activation's resolution
+/// already stated. The two are one member because they answer one question,
+/// and they are an enumeration rather than an optional `WakingId` because
+/// "resolved by nothing in particular" is not a state a resolution may be in.
+///
+/// The two spellings are discriminable without a tag: a [`WakingId`] is a bare
+/// UUID and a [`RecordId`] is `kind:uuid`, so a body written before this
+/// widening decodes as [`Self::Waking`] with no migration and no ambiguity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// The attempt whose values these are.
+    Waking(WakingId),
+    /// The prior `ActivationResolution` these values were substituted from.
+    Substitution(RecordId),
+}
+
+impl Basis {
+    /// The stable name of this basis kind, for a surface that groups by it.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Waking(_) => "waking",
+            Self::Substitution(_) => "substitution",
+        }
+    }
+
+    /// The attempt this basis names, absent for a substitution.
+    #[must_use]
+    pub const fn waking(self) -> Option<WakingId> {
+        match self {
+            Self::Waking(waking) => Some(waking),
+            Self::Substitution(_) => None,
+        }
+    }
+
+    /// The source resolution this basis names, absent for an attempt.
+    #[must_use]
+    pub const fn source(self) -> Option<RecordId> {
+        match self {
+            Self::Substitution(source) => Some(source),
+            Self::Waking(_) => None,
+        }
+    }
+
+    /// The basis one recorded spelling names, or `None` when it names none.
+    ///
+    /// A substitution basis that names a record of any other family is refused
+    /// rather than carried: the values a substituted Activation exposes are
+    /// another *resolution's* values, and a basis pointing at a Waking record
+    /// or a Capture would be a claim this build cannot honour.
+    #[must_use]
+    pub fn of_recorded(value: &str) -> Option<Self> {
+        if let Ok(waking) = value.parse::<WakingId>() {
+            return Some(Self::Waking(waking));
+        }
+        let record = value.parse::<RecordId>().ok()?;
+        (record.kind() == RecordKind::ActivationResolution).then_some(Self::Substitution(record))
+    }
+}
+
+impl fmt::Display for Basis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Waking(waking) => waking.fmt(f),
+            Self::Substitution(source) => source.fmt(f),
+        }
     }
 }
 
@@ -1999,7 +2172,7 @@ impl ActivationResolutionFacts {
 pub struct ActivationResolution {
     id: RecordId,
     activation: ActivationId,
-    basis: WakingId,
+    basis: Basis,
     slots: Vec<SlotCandidate>,
 }
 
@@ -2007,12 +2180,12 @@ impl ActivationResolution {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::ActivationResolution;
 
-    /// The resolution of `activation` by the attempt `basis`, exposing `slots`.
+    /// The resolution of `activation` on `basis`, exposing `slots`.
     #[must_use]
     pub const fn new(
         id: RecordId,
         activation: ActivationId,
-        basis: WakingId,
+        basis: Basis,
         slots: Vec<SlotCandidate>,
     ) -> Self {
         Self {
@@ -2034,13 +2207,44 @@ impl ActivationResolution {
         Self::new(
             id,
             activation,
-            basis,
+            Basis::Waking(basis),
             candidates
                 .iter()
                 .filter_map(SlotObservation::candidate)
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// The current-run resolution of `activation` by substitution from the
+    /// prior resolution `source`, exposing `slots`.
+    ///
+    /// The values are copied rather than referenced because the values *are*
+    /// the resolution: a downstream consumer reads this Activation's slots
+    /// through the ordinary path, and a resolution that named its values
+    /// indirectly would make every consumer follow provenance to read a value.
+    /// What is *not* copied is the identity: this is a fresh record of the
+    /// current run, and `basis` is what says where its values came from.
+    ///
+    /// `slots` is built by the caller rather than read whole off the source,
+    /// because a recorded resolution states each slot's *value* and not its
+    /// declared [`giwri_definition::SlotKind`] — see
+    /// [`ActivationResolutionFacts`]. The kinds come from the current
+    /// Activation's own declared contract, which key equality has already
+    /// established is the source's contract too: the declared slot names and
+    /// kinds are members of the exact-reuse key, so a source that shares the
+    /// key declared exactly these.
+    ///
+    /// `id` comes first, as it does for [`Self::new`] and
+    /// [`Self::of_candidates`].
+    #[must_use]
+    pub const fn of_substitution(
+        id: RecordId,
+        activation: ActivationId,
+        source: RecordId,
+        slots: Vec<SlotCandidate>,
+    ) -> Self {
+        Self::new(id, activation, Basis::Substitution(source), slots)
     }
 
     #[must_use]
@@ -2053,9 +2257,9 @@ impl ActivationResolution {
         self.activation
     }
 
-    /// The attempt whose values these are.
+    /// What these values are the values of: an attempt, or a substitution.
     #[must_use]
-    pub const fn basis(&self) -> WakingId {
+    pub const fn basis(&self) -> Basis {
         self.basis
     }
 
@@ -2106,6 +2310,47 @@ impl ActivationResolution {
             ),
         ])
     }
+}
+
+/// The slot values one recorded `ActivationResolution` body states, by name.
+///
+/// A second, narrower projection beside [`ActivationResolutionFacts`] rather
+/// than a widening of it: that one is `Copy` and answers the frontier's two
+/// questions, and this one answers substitution's — *what values would be
+/// copied*. Neither reconstructs a whole [`SlotCandidate`], because the body
+/// states each slot's value and not its declared kind, and choosing a kind the
+/// body never stated is exactly the invention a decoder must not perform.
+///
+/// # Errors
+///
+/// Returns [`RecordDecodeError`] when the body is not one this build can read,
+/// or names a value that is not a content identity.
+pub fn recorded_slot_values(bytes: &[u8]) -> Result<Vec<(Name, ContentDigest)>, RecordDecodeError> {
+    let body = parsed(bytes)?;
+    BodyReader::of_record_projection(&body, |reader| {
+        reader.object("slot", |slots| {
+            slots
+                .entries()
+                .iter()
+                .map(|(name, value)| {
+                    let slot = Name::new(name).map_err(|_| RecordDecodeError::UnreadableValue {
+                        member: "slot".to_owned(),
+                        value: name.clone(),
+                    })?;
+                    let text = value
+                        .text()
+                        .ok_or_else(|| BodyReader::wrong_shape("slot", "a string"))?;
+                    let digest = text.parse::<ContentDigest>().map_err(|_| {
+                        RecordDecodeError::UnreadableValue {
+                            member: name.clone(),
+                            value: text.to_owned(),
+                        }
+                    })?;
+                    Ok((slot, digest))
+                })
+                .collect()
+        })
+    })
 }
 
 /// The semantic fate a terminal attempt determined for its Activation.
@@ -2194,12 +2439,14 @@ pub enum TerminalGroupError {
         /// The disposition the fate claims.
         fate: Disposition,
     },
-    /// The resolution names a different attempt as its basis.
+    /// The resolution names a different basis than the attempt that produced
+    /// it — a different attempt, or a substitution, which is a resolution
+    /// reached without any attempt and therefore never a terminal group's.
     DivergentBasis {
         /// The attempt whose result this is.
         result: WakingId,
-        /// The attempt the resolution names.
-        basis: WakingId,
+        /// The basis the resolution names.
+        basis: Basis,
     },
     /// No admitted `Waking` authorizes the attempt this result reports. A
     /// terminal fact of an attempt that was never launch-authorized is forged
@@ -2360,10 +2607,19 @@ impl WakingAdmissions {
 
 /// Makes one Waking authoritative, which is what authorizes user code to run.
 ///
-/// The body is preserved and the identity admitted, alone, in its own
-/// transaction. Returning is the boundary; a caller that has not seen this
-/// return has no authority to spawn anything, and nothing this function is
-/// handed could spawn anything if it wanted to.
+/// The body is preserved and the identity admitted in its own transaction.
+/// Returning is the boundary; a caller that has not seen this return has no
+/// authority to spawn anything, and nothing this function is handed could spawn
+/// anything if it wanted to.
+///
+/// `decision` is the `exact` reuse miss this attempt exists *because of*, and
+/// it is admitted in the same transaction rather than beside it. A miss is only
+/// true of the attempt it authorized: recorded alone it would be a claim that
+/// substitution was declined for an Activation nothing then attempted, and an
+/// interruption between two transactions would leave exactly that. A Summon
+/// declaring `never` passes `None` — its miss is explained by the resolved
+/// keyword and the absence of any decision, and a record for it would be a
+/// second answer to a question the definition already answers.
 ///
 /// # Errors
 ///
@@ -2375,14 +2631,25 @@ pub fn record_waking<P, R>(
     registry: &R,
     admissions: &WakingAdmissions,
     waking: &Waking,
+    decision: Option<&ReuseDecision>,
 ) -> Result<Finalized, ExecutionRecordError>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
     let preserved = content.preserve(Waking::DOMAIN, &waking.to_canonical_bytes())?;
+    let explained = match decision {
+        Some(decision) => Some((
+            decision.id(),
+            content.preserve(ReuseDecision::DOMAIN, &decision.to_canonical_bytes())?,
+        )),
+        None => None,
+    };
     let mut transaction = registry.begin()?;
     transaction.admit(waking.id(), preserved)?;
+    if let Some((id, body)) = explained {
+        transaction.admit(id, body)?;
+    }
     let finalized = transaction.finalize()?;
     // Only after the admission is durable. An index entry naming a record the
     // registry never accepted would send `record_terminal` to a digest that is
@@ -2435,17 +2702,15 @@ where
         .and_then(ActivationFate::resolution)
         .map(ActivationResolution::referenced_values)
         .unwrap_or_default();
-    for value in result
+    let referenced = result
         .referenced_values()
         .into_iter()
-        .chain(resolved_values)
-    {
-        if !content.contains(&value)? {
-            return Err(ExecutionRecordError::Storage(StoreError::new(
-                value.to_string(),
-                giwri_store::StoreErrorKind::MissingContent,
-            )));
-        }
+        .chain(resolved_values);
+    if let Some(absent) = first_absent(content, referenced)? {
+        return Err(ExecutionRecordError::Storage(StoreError::new(
+            absent.to_string(),
+            giwri_store::StoreErrorKind::MissingContent,
+        )));
     }
 
     let result_body = content.preserve(WakingResult::DOMAIN, &result.to_canonical_bytes())?;
@@ -2460,6 +2725,29 @@ where
         transaction.admit(fate.id(), body)?;
     }
     Ok(transaction.finalize()?)
+}
+
+/// The first value of `referenced` the store cannot produce, or `None` when it
+/// can produce all of them.
+///
+/// The one place the preserve-before-record obligation of §"every body is
+/// preserved before any identity is admitted" is *checked* for referenced
+/// values, shared by every admission entry point that carries them rather than
+/// copied into each. What each caller does with an absence is its own — a
+/// terminal group answers with the store's own vocabulary for missing content,
+/// a substitution group with the refusal that says the source was reclaimed
+/// between the lookup and the admission — but *which* values must be present,
+/// and how the question is asked, is one implementation.
+pub(crate) fn first_absent<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    referenced: impl IntoIterator<Item = ContentDigest>,
+) -> Result<Option<ContentDigest>, StoreError> {
+    for value in referenced {
+        if !content.contains(&value)? {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
 }
 
 /// Refuses a terminal fact whose attempt no admitted `Waking` authorizes, or
@@ -2586,7 +2874,7 @@ fn agree(result: &WakingResult, fate: &ActivationFate) -> Result<(), TerminalGro
         });
     }
     if let ActivationFate::Resolved(resolution) = fate
-        && resolution.basis() != result.waking()
+        && resolution.basis() != Basis::Waking(result.waking())
     {
         return Err(TerminalGroupError::DivergentBasis {
             result: result.waking(),
@@ -2965,6 +3253,7 @@ mod tests {
             id,
             plan,
             ReuseOutcome::Miss,
+            None,
             &any_obtained_runtime(),
             envelope(),
             SandboxKind::Unsandboxed,
@@ -3072,10 +3361,11 @@ mod tests {
             format!(r#""effective_uid":{}"#, waking.effective_uid()),
             format!(r#""resolved_input_set":"{}""#, plan.resolved_inputs()),
             r#""reuse":"miss""#.to_owned(),
+            r#""reuse_policy":"never""#.to_owned(),
             r#""sandbox":"unsandboxed""#.to_owned(),
             r#""summon":"build""#.to_owned(),
             format!(r#""waking":"{waking_id}""#),
-            r#""schema":3"#.to_owned(),
+            r#""schema":4"#.to_owned(),
         ] {
             assert!(
                 rendered.contains(&expected),
@@ -3085,6 +3375,11 @@ mod tests {
         assert!(
             !rendered.contains("previous_waking"),
             "a first attempt follows nothing, and an explicit null would claim otherwise"
+        );
+        assert!(
+            !rendered.contains("reuse_key"),
+            "a weak realization identity yields no key, and an explicit null would claim one \
+             whose value went unrecorded"
         );
 
         let earlier = WakingId::generate();
@@ -3158,6 +3453,256 @@ mod tests {
         assert!(
             matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "reuse"),
             "{refused:?}"
+        );
+    }
+
+    /// The `hit` spelling is a value this vocabulary admits and this family
+    /// never records: a substituted Activation runs no process, so a Waking
+    /// recording one would be an authorization for an attempt that was decided
+    /// not to happen. It is refused as its own kind rather than folded into
+    /// "does not name anything", because the value does name something.
+    #[test]
+    fn a_waking_that_claims_a_reuse_hit_is_refused_by_name() {
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let honest = encoded(waking.to_canonical_bytes());
+        let claimed = honest.replace(r#""reuse":"miss""#, r#""reuse":"hit""#);
+        assert_eq!(
+            Waking::decode(claimed.as_bytes()).expect_err("a Waking is an attempt that happened"),
+            RecordDecodeError::ValueNotRecordedHere {
+                member: "reuse".to_owned(),
+                value: "hit".to_owned(),
+            }
+        );
+        assert!(
+            RecordDecodeError::ValueNotRecordedHere {
+                member: "reuse".to_owned(),
+                value: "hit".to_owned(),
+            }
+            .to_string()
+            .contains("never records"),
+        );
+        assert_eq!(
+            Waking::decode(
+                honest
+                    .replace(r#""reuse_policy":"never""#, r#""reuse_policy":"sometimes""#)
+                    .as_bytes()
+            )
+            .expect_err("that is not a declared policy"),
+            RecordDecodeError::UnreadableValue {
+                member: "reuse_policy".to_owned(),
+                value: "sometimes".to_owned(),
+            }
+        );
+    }
+
+    /// The contract a strong realization derived, recorded where a later
+    /// Activation can read it back as a fact rather than recompute it.
+    #[test]
+    fn a_waking_records_the_contract_its_realization_identified() {
+        let plan = planned();
+        let key = crate::reuse_key::ReuseKey::of_recorded(
+            &ContentDigest::compute(DigestDomain::ReuseKey, b"a contract").to_string(),
+        )
+        .expect("a contract digest is a key");
+        let waking = Waking::new(
+            plan.mint_record(RecordKind::Waking),
+            WakingId::generate(),
+            &plan,
+            ReuseOutcome::Miss,
+            Some(key),
+            &any_obtained_runtime(),
+            envelope(),
+            SandboxKind::Unsandboxed,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        );
+        assert_eq!(waking.reuse_key(), Some(key));
+        assert_eq!(waking.policy(), giwri_definition::ReusePolicy::Never);
+        let rendered = encoded(waking.to_canonical_bytes());
+        assert!(rendered.contains(&format!(r#""reuse_key":"{key}""#)));
+        assert_eq!(
+            Waking::decode(&waking.to_canonical_bytes()).expect("it reads back"),
+            waking
+        );
+        assert_eq!(
+            Waking::decode(
+                rendered
+                    .replace(&key.to_string(), "not a contract")
+                    .as_bytes()
+            )
+            .expect_err("that is not a key"),
+            RecordDecodeError::UnreadableValue {
+                member: "reuse_key".to_owned(),
+                value: "not a contract".to_owned(),
+            }
+        );
+    }
+
+    /// A resolution says what its values are the values *of*, and the two
+    /// spellings are discriminable without a tag — which is what lets a body
+    /// written before substitution existed decode with no migration.
+    #[test]
+    fn a_resolution_states_whether_it_was_attempted_or_substituted() {
+        let plan = planned();
+        let attempt = WakingId::generate();
+        let attempted = ActivationResolution::of_candidates(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            attempt,
+            &[candidate("report", b"an answer")],
+        );
+        assert_eq!(attempted.basis(), Basis::Waking(attempt));
+        assert_eq!(attempted.basis().keyword(), "waking");
+        assert_eq!(attempted.basis().waking(), Some(attempt));
+        assert_eq!(attempted.basis().source(), None);
+        assert_eq!(attempted.basis().to_string(), attempt.to_string());
+
+        let substituted = ActivationResolution::of_substitution(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            attempted.id(),
+            attempted.slots().to_vec(),
+        );
+        assert_eq!(substituted.basis(), Basis::Substitution(attempted.id()));
+        assert_eq!(substituted.basis().keyword(), "substitution");
+        assert_eq!(substituted.basis().waking(), None);
+        assert_eq!(substituted.basis().source(), Some(attempted.id()));
+        assert_eq!(
+            substituted.referenced_values(),
+            attempted.referenced_values(),
+            "the values are the resolution, so they are copied rather than named"
+        );
+        assert_ne!(substituted.id(), attempted.id(), "a fresh current-run fact");
+        assert!(format!("{:?}", substituted.basis()).contains("Substitution"));
+
+        for resolution in [&attempted, &substituted] {
+            let facts = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+                .expect("a resolution projects");
+            assert_eq!(facts.basis(), resolution.basis());
+            assert_eq!(facts.id(), resolution.id());
+            assert_eq!(
+                recorded_slot_values(&resolution.to_canonical_bytes()).expect("the values project"),
+                vec![(name("report"), digest(b"an answer"))],
+            );
+        }
+
+        // A substitution basis naming a record of any other family is a claim
+        // this build cannot honour.
+        let elsewhere = RecordId::generate(RecordKind::Waking);
+        let misdirected = encoded(substituted.to_canonical_bytes())
+            .replace(&attempted.id().to_string(), &elsewhere.to_string());
+        assert_eq!(
+            ActivationResolutionFacts::decode(misdirected.as_bytes())
+                .expect_err("a Waking record is not a resolution"),
+            RecordDecodeError::UnreadableValue {
+                member: "basis".to_owned(),
+                value: elsewhere.to_string(),
+            }
+        );
+
+        let unnamed = encoded(attempted.to_canonical_bytes()).replace(
+            &format!(r#""{}""#, digest(b"an answer")),
+            r#""not a value""#,
+        );
+        assert!(matches!(
+            recorded_slot_values(unnamed.as_bytes()).expect_err("that is not a value"),
+            RecordDecodeError::UnreadableValue { .. }
+        ));
+        let unshaped = encoded(attempted.to_canonical_bytes())
+            .replace(&format!(r#""{}""#, digest(b"an answer")), "7");
+        assert!(matches!(
+            recorded_slot_values(unshaped.as_bytes()).expect_err("a value is a string"),
+            RecordDecodeError::UnexpectedShape { .. }
+        ));
+        let unnamable =
+            encoded(attempted.to_canonical_bytes()).replace(r#""report""#, r#""Not A Name""#);
+        assert!(matches!(
+            recorded_slot_values(unnamable.as_bytes()).expect_err("that is not a slot"),
+            RecordDecodeError::UnreadableValue { .. }
+        ));
+        assert!(recorded_slot_values(b"{").is_err());
+    }
+
+    /// A resolution reached without any attempt has no place in a terminal
+    /// group, and the widened refusal says which basis it found instead.
+    #[test]
+    fn a_terminal_group_refuses_a_fate_reached_by_substitution() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let admissions = WakingAdmissions::new();
+
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let waking = waking_of(&plan, waking_id);
+        record_waking(&store, &registry, &admissions, &waking, None)
+            .expect("the Waking is authorized");
+
+        let source = RecordId::generate(RecordKind::ActivationResolution);
+        let fate = ActivationFate::Resolved(ActivationResolution::of_substitution(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            source,
+            Vec::new(),
+        ));
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        let refused = record_terminal(&store, &registry, &admissions, &result, Some(&fate))
+            .expect_err("a substitution is not this attempt's outcome");
+        assert!(matches!(
+            refused,
+            ExecutionRecordError::Group(TerminalGroupError::DivergentBasis {
+                result,
+                basis: Basis::Substitution(named),
+            }) if result == waking_id && named == source
+        ));
+        assert!(refused.to_string().contains(&source.to_string()));
+    }
+
+    /// A miss is only true of the attempt it authorized, so the two records
+    /// become durable together or not at all.
+    #[test]
+    fn an_exact_miss_is_admitted_in_the_transaction_that_authorizes_its_attempt() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let decision = crate::reuse_decision::ReuseDecision::new(
+            plan.mint_record(RecordKind::ReuseDecision),
+            plan.activation(),
+            None,
+            crate::reuse_decision::ReuseAnswer::Miss {
+                reason: crate::reuse_decision::MissReason::WeakRuntimeIdentity,
+            },
+        );
+        record_waking(
+            &store,
+            &registry,
+            &WakingAdmissions::new(),
+            &waking,
+            Some(&decision),
+        )
+        .expect("the launch-authorization group records");
+        assert!(registry.lookup(waking.id()).expect("a lookup").is_some());
+        assert!(registry.lookup(decision.id()).expect("a lookup").is_some());
+
+        // A `never` Summon mints none: the resolved keyword plus the absence
+        // of a decision is the whole explanation.
+        let alone = waking_of(&planned(), WakingId::generate());
+        record_waking(&store, &registry, &WakingAdmissions::new(), &alone, None)
+            .expect("an attempt with nothing to explain records alone");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::ReuseDecision))
+                .expect("an enumeration")
+                .len(),
+            1,
+            "exactly the one decision that had something to say"
         );
     }
 
@@ -3257,8 +3802,10 @@ mod tests {
 
     /// The independent-record-family layout law, stated where it can regress.
     ///
-    /// The Waking body grew the identity the payload observes, so the Waking
-    /// family — and only the Waking family — advanced its own layout. A shared
+    /// The Waking body grew the identity the payload observes, then its
+    /// per-stream contract, then the declared reuse policy and the key its
+    /// execution contract derives — so the Waking family, and only the Waking
+    /// family, has advanced its own layout four times. A shared
     /// constant would have renumbered every sibling record in this crate for a
     /// change none of them made, which is exactly what
     /// `docs/gather-population-record-encoding.md` settled against. The
@@ -3270,10 +3817,10 @@ mod tests {
         let plan = planned();
         let waking_id = WakingId::generate();
         let waking = waking_of(&plan, waking_id);
-        assert_eq!(WAKING_RECORD_SCHEMA, 3);
+        assert_eq!(WAKING_RECORD_SCHEMA, 4);
 
         let rendered = encoded(waking.to_canonical_bytes());
-        assert!(rendered.contains(r#""schema":3"#), "{rendered}");
+        assert!(rendered.contains(r#""schema":4"#), "{rendered}");
 
         let candidates = vec![candidate("workspace", b"tree")];
         for (family, sibling) in [
@@ -3319,12 +3866,15 @@ mod tests {
             );
         }
 
-        let superseded = rendered.replace(r#""schema":3"#, r#""schema":1"#);
-        assert_eq!(
-            Waking::decode(superseded.as_bytes())
-                .expect_err("a superseded development layout is refused, not migrated"),
-            RecordDecodeError::UnsupportedSchema(1)
-        );
+        for superseded in [1, 2, 3] {
+            let older = rendered.replace(r#""schema":4"#, &format!(r#""schema":{superseded}"#));
+            assert_eq!(
+                Waking::decode(older.as_bytes())
+                    .expect_err("a superseded development layout is refused, not migrated"),
+                RecordDecodeError::UnsupportedSchema(i64::from(superseded)),
+                "layout {superseded} must never be read as though it were this one"
+            );
+        }
 
         let decoded = Waking::decode(&waking.to_canonical_bytes()).expect("a Waking reads back");
         assert_eq!(decoded, waking);
@@ -3347,6 +3897,7 @@ mod tests {
             WakingId::generate(),
             &plan,
             ReuseOutcome::Miss,
+            None,
             &any_obtained_runtime(),
             envelope(),
             SandboxKind::LinuxNamespaces,
@@ -3425,7 +3976,7 @@ mod tests {
             .expect("the facts read back");
         assert_eq!(resolved.id(), resolution.id());
         assert_eq!(resolved.activation(), plan.activation());
-        assert_eq!(resolved.basis(), waking_id);
+        assert_eq!(resolved.basis(), Basis::Waking(waking_id));
         assert_eq!(resolved.clone(), resolved);
         assert!(format!("{resolved:?}").contains("ActivationResolutionFacts"));
 
@@ -3590,7 +4141,7 @@ mod tests {
             None,
             "an unsatisfied slot supplies no downstream value"
         );
-        assert_eq!(resolution.basis(), waking_id);
+        assert_eq!(resolution.basis(), Basis::Waking(waking_id));
         assert_eq!(resolution.activation(), plan.activation());
         assert_eq!(resolution.referenced_values(), [digest(b"tree")]);
 
@@ -3611,7 +4162,7 @@ mod tests {
         let waking = waking_of(&plan, WakingId::generate());
 
         let finalized =
-            record_waking(&store, &registry, &WakingAdmissions::new(), &waking).unwrap();
+            record_waking(&store, &registry, &WakingAdmissions::new(), &waking, None).unwrap();
         assert_eq!(finalized.len(), 1);
         assert_eq!(finalized.admitted()[0].id(), waking.id());
         assert_eq!(
@@ -3637,8 +4188,14 @@ mod tests {
             let registry = MemoryRecordRegistry::new();
             let plan = planned();
             let waking_id = WakingId::generate();
-            record_waking(&store, &registry, &admissions, &waking_of(&plan, waking_id))
-                .expect("the Waking is authorized");
+            record_waking(
+                &store,
+                &registry,
+                &admissions,
+                &waking_of(&plan, waking_id),
+                None,
+            )
+            .expect("the Waking is authorized");
 
             // The second pass asks with an index that never saw the admission,
             // which is what a restarted engine has.
@@ -3679,7 +4236,7 @@ mod tests {
 
         let admissions = WakingAdmissions::new();
         admissions.remember(waking_id, RecordId::generate(RecordKind::Waking));
-        record_waking(&store, &registry, &WakingAdmissions::new(), &waking)
+        record_waking(&store, &registry, &WakingAdmissions::new(), &waking, None)
             .expect("the Waking is authorized");
         // The stale entry stands, because `record_waking` was given another
         // index and overwrote nothing.
@@ -3705,7 +4262,14 @@ mod tests {
         let waking_id = WakingId::generate();
         let admissions = WakingAdmissions::new();
         store.preserve(DigestDomain::FileContent, b"tree").unwrap();
-        record_waking(&store, &registry, &admissions, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(
+            &store,
+            &registry,
+            &admissions,
+            &waking_of(&plan, waking_id),
+            None,
+        )
+        .unwrap();
 
         let resolved = result_of(
             &plan,
@@ -3742,6 +4306,7 @@ mod tests {
             &registry,
             &admissions,
             &waking_of(&failed_plan, failed_waking),
+            None,
         )
         .unwrap();
         let failed = result_of(
@@ -3770,10 +4335,15 @@ mod tests {
         );
         assert_eq!(terminal.domain(), TerminalDisposition::DOMAIN);
         assert!(!terminal.to_canonical_bytes().is_empty());
+    }
 
-        // A retryable failure records alone, and the Activation stays
-        // unresolved: that is the recorded state meaning another attempt may
-        // still be allowed.
+    /// The third group, which is not a group at all: a retryable failure
+    /// records alone, and the Activation stays unresolved on purpose.
+    #[test]
+    fn a_retryable_failure_records_alone_and_leaves_the_activation_unresolved() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let admissions = WakingAdmissions::new();
         let retryable_plan = planned();
         let retryable_waking = WakingId::generate();
         record_waking(
@@ -3781,6 +4351,7 @@ mod tests {
             &registry,
             &admissions,
             &waking_of(&retryable_plan, retryable_waking),
+            None,
         )
         .unwrap();
         let retryable = result_of(
@@ -3796,9 +4367,8 @@ mod tests {
             registry
                 .enumerate(Some(RecordKind::ActivationResolution))
                 .unwrap()
-                .len()
-                == 1,
-            "only the one resolved Activation resolved; a retryable failure resolves nothing"
+                .is_empty(),
+            "a retryable failure resolves nothing"
         );
     }
 
@@ -3846,12 +4416,12 @@ mod tests {
                 ActivationFate::Resolved(ActivationResolution::new(
                     plan.mint_record(RecordKind::ActivationResolution),
                     plan.activation(),
-                    other_waking,
+                    Basis::Waking(other_waking),
                     Vec::new(),
                 )),
                 TerminalGroupError::DivergentBasis {
                     result: waking_id,
-                    basis: other_waking,
+                    basis: Basis::Waking(other_waking),
                 },
             ),
         ];
@@ -3892,7 +4462,14 @@ mod tests {
         let waking_id = WakingId::generate();
         let admissions = WakingAdmissions::new();
         store.preserve(DigestDomain::FileContent, b"tree").unwrap();
-        record_waking(&store, &registry, &admissions, &waking_of(&plan, waking_id)).unwrap();
+        record_waking(
+            &store,
+            &registry,
+            &admissions,
+            &waking_of(&plan, waking_id),
+            None,
+        )
+        .unwrap();
 
         let result = result_of(
             &plan,
@@ -3986,6 +4563,7 @@ mod tests {
             &registry,
             &WakingAdmissions::new(),
             &waking_of(&plan, waking_id),
+            None,
         )
         .unwrap();
         let other_activation = planned();
@@ -4112,7 +4690,7 @@ mod tests {
         // The honest admission — the same body under the identity it states —
         // still authorizes the same terminal fact.
         let honest = MemoryRecordRegistry::new();
-        record_waking(&store, &honest, &WakingAdmissions::new(), &waking).unwrap();
+        record_waking(&store, &honest, &WakingAdmissions::new(), &waking, None).unwrap();
         assert!(record_terminal(&store, &honest, &WakingAdmissions::new(), &result, None).is_ok());
     }
 
@@ -4130,6 +4708,7 @@ mod tests {
             &registry,
             &WakingAdmissions::new(),
             &waking_of(&plan, waking_id),
+            None,
         )
         .unwrap();
 
@@ -4142,7 +4721,7 @@ mod tests {
         let fate = ActivationFate::Resolved(ActivationResolution::new(
             plan.mint_record(RecordKind::ActivationResolution),
             plan.activation(),
-            waking_id,
+            Basis::Waking(waking_id),
             vec![SlotCandidate::new(
                 name("workspace"),
                 giwri_definition::SlotKind::File,
@@ -4199,6 +4778,7 @@ mod tests {
             &registry,
             &WakingAdmissions::new(),
             &waking_of(&plan, waking_id),
+            None,
         )
         .unwrap();
         let result = result_of(
@@ -4241,7 +4821,7 @@ mod tests {
         let plan = planned();
         let waking = waking_of(&plan, WakingId::generate());
 
-        let error = record_waking(&store, &registry, &WakingAdmissions::new(), &waking)
+        let error = record_waking(&store, &registry, &WakingAdmissions::new(), &waking, None)
             .expect_err("the admission was stopped mid transaction");
         assert!(matches!(error, ExecutionRecordError::Storage(_)));
         assert!(registry.lookup(waking.id()).unwrap().is_none());
@@ -4630,6 +5210,7 @@ mod tests {
             waking_id,
             &plan,
             ReuseOutcome::Miss,
+            None,
             &reference,
             envelope(),
             SandboxKind::Unsandboxed,

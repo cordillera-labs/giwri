@@ -1569,8 +1569,13 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
         held: BTreeMap::from([(name("model-service"), CREDENTIAL.to_owned())]),
     };
     let delivered = deliver_secrets_into_sandbox(
-        resolve_runtime_secrets(&authorized_waking(&content, &records), runtime, &vault)
-            .expect("the vault answers the one reference this Runtime declares"),
+        resolve_runtime_secrets(
+            &authorized_waking(&content, &records),
+            runtime,
+            &runtime.definition().secrets,
+            &vault,
+        )
+        .expect("the vault answers the one reference this Runtime declares"),
     )
     .expect("an environment-delivered secret needs no path at all");
 

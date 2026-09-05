@@ -46,6 +46,7 @@
 //! portable floor of that; kernel-level enforcement is the sandbox's job, not
 //! this layer's.
 
+use crate::exec_records::EnvelopeScope;
 use crate::execution_view::{
     Alias, ExecutionView, HarvestRoot, ResolvedScope, discard_tree, host_path, specificity,
 };
@@ -428,6 +429,72 @@ fn build<P: PhysicalObjectStore>(
 /// refinements through its containment relation, resolves each scope's origin,
 /// and orders the result from broadest to narrowest.
 fn compose(spec: &ViewSpec, root: &Path) -> Result<Vec<EffectiveScope>, AssemblyError> {
+    let joined = composed_scopes(spec)?;
+
+    let mut effective = Vec::with_capacity(joined.len());
+    for scope in joined {
+        let origin = match (scope.kind, scope.source) {
+            (BindingKind::Read | BindingKind::Edit, Some(source)) => Origin::Inherited(source),
+            (BindingKind::Read | BindingKind::Edit, None) => {
+                return Err(AssemblyError::new(
+                    scope.path.to_authored(),
+                    AssemblyErrorKind::MissingInput(scope.kind),
+                ));
+            }
+            (BindingKind::Create | BindingKind::Scratch, None) => Origin::Fresh,
+            (kind, Some(_)) => {
+                return Err(AssemblyError::new(
+                    scope.path.to_authored(),
+                    AssemblyErrorKind::UnexpectedInput(kind),
+                ));
+            }
+        };
+        effective.push(EffectiveScope {
+            host: host_path(root, &scope.path),
+            path: scope.path,
+            kind: scope.kind,
+            origin,
+        });
+    }
+
+    effective.sort_by_key(|scope| specificity(&scope.path));
+    Ok(effective)
+}
+
+/// The composed scopes of `spec`, as the *process-visible* execution envelope
+/// states them.
+///
+/// The one thing an exact-reuse key needs from view composition and the one
+/// thing it must not learn from staging: which scopes the payload could see,
+/// and under which binding kind. No host path, no origin, no materialization —
+/// `docs/storage-and-execution-view-semantics.md` §14 keeps the mechanism out
+/// of the envelope, and this is the shape that has none to leak.
+///
+/// It is the same fold [`assemble`] performs, called rather than copied: two
+/// spec orderings that compose to one envelope must produce one key, and a
+/// second implementation of the join could reach a different answer than the
+/// one the Waking records.
+///
+/// # Errors
+///
+/// Returns the same [`AssemblyError`] assembly would: scopes that contradict at
+/// one node, or a refinement the containment relation refuses. A contract that
+/// cannot compose is a staging failure and decides nothing about reuse.
+pub fn composed_envelope_scopes(spec: &ViewSpec) -> Result<Vec<EnvelopeScope>, AssemblyError> {
+    let mut composed: Vec<BoundScope> = composed_scopes(spec)?;
+    composed.sort_by_key(|scope| specificity(&scope.path));
+    Ok(composed
+        .into_iter()
+        .map(|scope| EnvelopeScope::new(scope.path, scope.kind))
+        .collect())
+}
+
+/// Folds equal scopes through the definition layer's join and checks the
+/// surviving refinements through its containment relation.
+///
+/// The half of composition that reads only the declaration, extracted so that
+/// the envelope and the assembled view are composed by one implementation.
+fn composed_scopes(spec: &ViewSpec) -> Result<Vec<BoundScope>, AssemblyError> {
     let mut joined: Vec<BoundScope> = Vec::new();
     for declared in &spec.scopes {
         let Some(existing) = joined
@@ -475,34 +542,7 @@ fn compose(spec: &ViewSpec, root: &Path) -> Result<Vec<EffectiveScope>, Assembly
         }
     }
 
-    let mut effective = Vec::with_capacity(joined.len());
-    for scope in joined {
-        let origin = match (scope.kind, scope.source) {
-            (BindingKind::Read | BindingKind::Edit, Some(source)) => Origin::Inherited(source),
-            (BindingKind::Read | BindingKind::Edit, None) => {
-                return Err(AssemblyError::new(
-                    scope.path.to_authored(),
-                    AssemblyErrorKind::MissingInput(scope.kind),
-                ));
-            }
-            (BindingKind::Create | BindingKind::Scratch, None) => Origin::Fresh,
-            (kind, Some(_)) => {
-                return Err(AssemblyError::new(
-                    scope.path.to_authored(),
-                    AssemblyErrorKind::UnexpectedInput(kind),
-                ));
-            }
-        };
-        effective.push(EffectiveScope {
-            host: host_path(root, &scope.path),
-            path: scope.path,
-            kind: scope.kind,
-            origin,
-        });
-    }
-
-    effective.sort_by_key(|scope| specificity(&scope.path));
-    Ok(effective)
+    Ok(joined)
 }
 
 /// Creates the structural directories a scope's node hangs from.
@@ -1150,6 +1190,91 @@ mod tests {
                 "a rejected declaration never creates a view directory"
             );
         }
+    }
+
+    /// The envelope's scopes are composed from the declaration alone, through
+    /// the same fold assembly performs — so two spec orderings that compose to
+    /// one view state one envelope, and a contract that cannot compose refuses
+    /// here exactly as it would there.
+    #[test]
+    fn the_envelope_composes_from_the_declaration_without_staging_anything() {
+        let store = store();
+        let tree = app_tree(&store);
+
+        let one = ViewSpec::new([
+            BoundScope::fresh(BindingKind::Create, path("/dist")),
+            BoundScope::inheriting(
+                BindingKind::Read,
+                path("/app"),
+                MaterializationSource::Tree(tree),
+            ),
+        ]);
+        let other = ViewSpec::new([
+            BoundScope::inheriting(
+                BindingKind::Read,
+                path("/app"),
+                MaterializationSource::Tree(tree),
+            ),
+            BoundScope::fresh(BindingKind::Create, path("/dist")),
+        ]);
+        let composed = composed_envelope_scopes(&one).expect("the declaration composes");
+        assert_eq!(
+            composed,
+            composed_envelope_scopes(&other).expect("and so does the other ordering"),
+            "two orderings that compose to one view state one envelope"
+        );
+        assert_eq!(
+            composed
+                .iter()
+                .map(|scope| (scope.path().as_node(), scope.kind()))
+                .collect::<Vec<_>>(),
+            [("/app", BindingKind::Read), ("/dist", BindingKind::Create)],
+        );
+
+        // Equal nodes fold through the definition layer's own join before the
+        // envelope sees them, so two declarations at one node reach the
+        // envelope as the one scope the payload actually received.
+        assert_eq!(
+            composed_envelope_scopes(&ViewSpec::new([
+                BoundScope::inheriting(
+                    BindingKind::Read,
+                    path("/app"),
+                    MaterializationSource::Tree(tree),
+                ),
+                BoundScope::inheriting(
+                    BindingKind::Edit,
+                    path("/app"),
+                    MaterializationSource::Tree(tree),
+                ),
+            ]))
+            .expect("read and edit at one node join"),
+            [EnvelopeScope::new(path("/app"), BindingKind::Edit)],
+        );
+
+        let contradictory = composed_envelope_scopes(&ViewSpec::new([
+            BoundScope::fresh(BindingKind::Create, path("/dist")),
+            BoundScope::fresh(BindingKind::Scratch, path("/dist")),
+        ]))
+        .expect_err("two kinds at one node are not one contract");
+        assert!(matches!(
+            contradictory.kind(),
+            AssemblyErrorKind::ContradictoryScopes { .. }
+        ));
+
+        let incoherent = composed_envelope_scopes(&ViewSpec::new([
+            BoundScope::fresh(BindingKind::Scratch, path("/app/src")),
+            BoundScope::inheriting(
+                BindingKind::Edit,
+                path("/app/src/cli"),
+                MaterializationSource::Tree(tree),
+            ),
+        ]))
+        .expect_err("a refinement the containment relation refuses");
+        assert!(matches!(
+            incoherent.kind(),
+            AssemblyErrorKind::IncoherentRefinement { .. }
+        ));
+        assert_eq!(incoherent.class(), FailureClass::Declaration);
     }
 
     #[test]

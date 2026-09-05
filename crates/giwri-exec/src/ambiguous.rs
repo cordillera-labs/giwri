@@ -314,6 +314,7 @@ mod tests {
             plan.mint_waking(),
             &plan,
             ReuseOutcome::Miss,
+            None,
             &any_obtained_runtime(),
             EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::ZERO),
             SandboxKind::Unsandboxed,

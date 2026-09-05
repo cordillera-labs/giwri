@@ -14,8 +14,8 @@ use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
 use crate::path_overlap::{Containment, containment, equal_scope_join, refines};
 use crate::ritual::{
-    AccessMode, BindingKind, BoundarySummon, Disposition, InputEntry, InputSource, Ritual,
-    RuntimeDefinition, SlotKind, Summon,
+    AccessMode, BindingKind, BoundarySummon, Disposition, InputEntry, InputSource, ReusePolicy,
+    Ritual, RuntimeDefinition, SlotKind, Summon,
 };
 use crate::scope::ViewPath;
 use std::collections::{BTreeMap, BTreeSet};
@@ -372,6 +372,23 @@ fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError>
                 )
             })?,
         };
+        // Asked here, inside the loop that just resolved the reference,
+        // because this is the first moment both halves of the contradiction
+        // are in hand: the Summon that declared `exact` and the exact Runtime
+        // definition whose capabilities decide effect authority. Asking later
+        // would mean resolving the selection a second time.
+        let definition = &ritual.runtimes[&selected];
+        if summon.reuse == Some(ReusePolicy::Exact)
+            && summon.has_external_effect_authority(definition)
+        {
+            return Err(GraphError::new(
+                format!("ritual.summon.{name}.reuse"),
+                GraphErrorKind::EffectfulExactReuse {
+                    summon: name.clone(),
+                    runtime: selected,
+                },
+            ));
+        }
         selection.insert(name.clone(), selected);
     }
     Ok(selection)
@@ -1242,6 +1259,91 @@ mod tests {
 
     fn kind(body: &str) -> GraphErrorKind {
         error(body).kind().clone()
+    }
+
+    /// A Ritual whose `net` Runtime grants effect authority, so a Summon may
+    /// select it explicitly or receive it as the Ritual default.
+    fn effectful(body: &str) -> Result<ValidatedRitual, GraphError> {
+        let text = format!(
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+             runtime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\n\
+             name = \"r\"\n{body}"
+        );
+        ValidatedRitual::validate(document(&text))
+    }
+
+    /// `exact` is the author's assertion that a result is a function of the
+    /// execution contract; effect authority says running the command changes
+    /// the world. The pair is refused where the reference was just resolved,
+    /// so the location names the Summon rather than the whole Ritual — and it
+    /// is refused the same way whether the Runtime was selected by name or
+    /// inherited as the Ritual default.
+    #[test]
+    fn an_asserted_deterministic_summon_may_not_also_be_an_effectful_one() {
+        let selected = effectful(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "runtime = \"net\"\n",
+            "reuse = \"exact\"\n",
+        ))
+        .expect_err("an effectful Summon cannot assert determinism");
+        assert_eq!(selected.location(), "ritual.summon.a.reuse");
+        assert_eq!(
+            selected.kind(),
+            &GraphErrorKind::EffectfulExactReuse {
+                summon: name("a"),
+                runtime: name("net"),
+            }
+        );
+
+        let text = concat!(
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.net.capabilities = [\"network\"]\n",
+            "default-runtime = \"net\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "[ritual.summon.a]\ncommand = [\"true\"]\nreuse = \"exact\"\n",
+        );
+        assert_eq!(
+            ValidatedRitual::validate(document(text))
+                .expect_err("the Ritual default grants the same authority")
+                .kind(),
+            &GraphErrorKind::EffectfulExactReuse {
+                summon: name("a"),
+                runtime: name("net"),
+            },
+            "the derivation reads the resolved Runtime, however it was selected"
+        );
+
+        assert!(
+            effectful(concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\n",
+                "command = [\"true\"]\n",
+                "runtime = \"net\"\n",
+                "reuse = \"never\"\n",
+            ))
+            .is_ok(),
+            "an effectful Summon that declares no determinism is ordinary"
+        );
+        assert!(
+            effectful(concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\n",
+                "command = [\"true\"]\n",
+                "reuse = \"exact\"\n",
+            ))
+            .is_ok(),
+            "a private Runtime grants nothing, so the assertion stands"
+        );
+        assert!(
+            effectful(concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\n",
+                "command = [\"true\"]\n",
+                "runtime = \"net\"\n",
+            ))
+            .is_ok(),
+            "an omitted `reuse` is the conservative default and never contradicts anything"
+        );
     }
 
     /// A stdin declaration derives the producer→consumer edge and contributes

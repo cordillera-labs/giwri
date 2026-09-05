@@ -35,7 +35,7 @@ use std::sync::OnceLock;
 /// unsandboxed Waking resolves *a* bootstrap Runtime before it launches, not
 /// that every fixture thread its own graph through to prove it. Tests that
 /// do care what the definition says build their own graph instead.
-fn shared_graph() -> &'static ValidatedRitual {
+pub(crate) fn shared_graph() -> &'static ValidatedRitual {
     static GRAPH: OnceLock<ValidatedRitual> = OnceLock::new();
     GRAPH.get_or_init(|| {
         let document = "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\

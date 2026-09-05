@@ -2008,6 +2008,7 @@ mod tests {
                 WakingId::generate(),
                 &plan,
                 ReuseOutcome::Miss,
+                None,
                 &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
                 EnvelopeSummary::new(
                     Vec::new(),
