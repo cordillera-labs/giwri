@@ -382,7 +382,7 @@ something CI discovers is missing.
 
 The CI step is **report-only** (`continue-on-error`), with its witness test
 (`scripts/duplication.test.sh`) run immediately before it, the way the
-architecture check's pair runs. Blocking authority is a separate, deliberate
+repository rules check's pair runs. Blocking authority is a separate, deliberate
 decision carrying the evidence this document requires of any rule: failure
 classes observed in the field, the classifier's known false-positive boundaries,
 current repository hits, the ratchet shape, and per-run cost.
