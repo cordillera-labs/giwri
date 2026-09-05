@@ -142,9 +142,14 @@ The authoritative registry stores `RecordId -> ContentDigest` and currently main
 **Why this was chosen:**
 At current scale, deriving history from retained evidence keeps the authority model simple and prevents convenient indexes from becoming hidden state that must participate in synchronization or durability semantics. It also forces the record bodies to remain sufficient for reconstruction.
 
+**[Added 2026-09-05]** Exact-reuse source lookup is the newest reader on these terms, and it is deliberately a scan rather than a persisted key→source index. Each planned `exact` Activation costs one CAS read and one canonical decode per `Waking` in the histories the store holds, plus one per candidate resolution. That number is what the triggers below are measured against for this reader. The projection is never written, never merged, and never authority: rebuilding it from any identity-compatible history yields the same answer, so losing it costs a scan and never an answer.
+
+A second, unrelated refinement is worth recording here rather than building. The reuse key names the provider's **strong realization identity**, so it cannot exist before the provider has answered — which means a substitution still pays for Runtime realization and cannot happen at all while the provider is unreachable. If that cost ever dominates, the migration path is a provider-asserted *this definition pins its realization* strength that would let the key name the pinned definition instead. It is unsound for providers whose definition does not determine the realization (a mutable OCI tag), so it is a per-provider strength claim and not a global switch.
+
 **Trigger conditions:**
 - Project startup or recovery requires scanning enough records to become user-visible.
 - `why`, lineage, continuation, GraphInstance, Activation, or Runtime provenance queries become dominated by repeated full-family scans.
+- Exact-reuse planning becomes dominated by the per-Activation `Waking`-family scan above.
 - Projects accumulate millions of durable observations and interactive history exploration needs bounded-latency queries.
 - Analytics workloads repeatedly derive the same joins/aggregations from immutable history.
 

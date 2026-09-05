@@ -422,7 +422,7 @@ Richer visibility provenance improves explanation and reuse safety but risks ove
 The engine should preserve a reconstructable effective activation envelope without indiscriminate environment capture.
 
 **Persistence / provenance consequence**  
-Visibility/capability differences that can change semantics must participate in exact-reuse eligibility and activation-level comparability.
+Visibility/capability differences that can change semantics must participate in exact-reuse eligibility and activation-level comparability. **Satisfied:** the exact-reuse key is a digest over the process-visible execution contract, and the composed scope list — the same composition view assembly performs, called rather than copied — is one of its members. A scope set that differs is a different key and therefore never substitutes. Mechanism is equally excluded: no host path, no materialization strategy, and no realization record identity reaches the key.
 
 **`--why` requirement**  
 The kernel can answer what was visible, bound, missing, or denied. It must not make a domain claim that a particular artifact was “necessary evidence.”
@@ -511,26 +511,32 @@ A workflow may need at least four different behaviors:
 3. forced fresh execution;
 4. fresh execution with prior evidence bound as an input/context source.
 
-**Decision:** **REFINE**
+**Decision:** **REFINE** — **resolved**.
 
 **Invariant**  
 Substitution answers whether a new Waking is necessary. Prior-evidence binding answers what historical evidence is visible to a fresh Waking. They are independent decisions.
+
+That independence holds **vacuously**, and the resolution says so rather than adding a member to express it. `evidence-from` is statically valid only on the `execution_failed` and `contract_failed` branches, and a substitution source must have *resolved*; so a substituted Activation can never be the producer of an `evidence-from` edge, and a substituted consumer has already resolved its inputs before reuse planning is reached. The two never meet, and no `via_substitution` member is minted — a frozen member no fixture could exercise would be worse than the law stated here and pinned by static validation.
 
 For mapped workflows, exact substitution of a deterministic collection producer may reuse the same immutable collection value, but the current graph instance still receives a new `ExpansionInstance`; its mapped child activations are current-run activations and may independently substitute or execute.
 
 A stochastic producer executed fresh produces a new collection observation and therefore a new expansion observation even when values happen to be equal.
 
 **Persistence / provenance consequence**  
-Need `ReuseDecision` and `PriorEvidenceBinding` or equivalent typed records rather than one overloaded reuse flag.
+`ReuseDecision` is its own record family, minted exactly where no other family can state the answer: every substitution — which records no `Waking` at all — and every `exact` miss, whose `Waking` records *that* planning missed and has nowhere to record which eligibility test refused. A Summon declaring `reuse = "never"` mints none: the resolved keyword plus the absence of a decision is the whole explanation, and a second record for a question the definition already answers is what the launch-authorization boundary refuses.
+
+`PriorEvidenceBinding` is **not** minted, for the reason above: `evidence-from` is already recorded on the `ResolvedInputSet` and is unchanged.
+
+A resolution's `basis` widens from an attempt identity to `waking | substitution`, discriminable by spelling, so a body written before the widening decodes unchanged.
 
 **`--why` requirement**  
-Explain whether an activation did not run because of exact substitution, or did run with prior evidence available.
+`why activation` renders the recorded decision: hit with its source and witness count, or miss with the eligibility test that refused. A `never` Summon is explained by the resolved keyword and the absence of any decision.
 
 **Required fixture**  
 Deterministic collection exact reuse; stochastic collection fresh execution; child-level mixed reuse.
 
-**Uncertainty**  
-Whether non-exact policy substitution belongs in the first durable schema should be decided explicitly.
+**Uncertainty — closed as *no*.**  
+Non-exact policy substitution does **not** belong in the first durable schema. `exact` is the author's determinism assertion and the only substitution the frozen vocabulary admits; evidence-based substitution would need a policy language, a comparability metric, and a way to record which of them applied, none of which the model has settled.
 
 ---
 
@@ -747,8 +753,8 @@ The following must be resolved before the durable persistence schema is frozen:
 3. concrete merge-safe lower-level identity, including continuation identity;
 4. external-effect attempt, ambiguity, idempotency/dedupe, retry safety, and compensation records;
 5. exact record/publication protocol and crash recovery boundaries;
-6. final durable vocabulary/records for substitution versus prior-evidence binding;
-7. effective activation envelope and activation-level comparability/reuse identity.
+6. ~~final durable vocabulary/records for substitution versus prior-evidence binding~~ — **discharged**: `ReuseDecision` is its own family, `ActivationResolution.basis` distinguishes an attempt from a substitution, and prior-evidence binding stays exactly where it was, on the `ResolvedInputSet`;
+7. ~~effective activation envelope and activation-level comparability/reuse identity~~ — **discharged**: the reuse key names the envelope, the resolved inputs, the declared result contract, the Runtime's secret requirements, and the provider's own strong realization identity, and nothing else.
 
 These are schema-shape blockers. They are not reasons to pull analytics, distributed orchestration, or domain ontology into the kernel.
 

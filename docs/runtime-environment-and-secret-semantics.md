@@ -691,6 +691,19 @@ Runtime realization identity / fingerprint
 
 These remain distinct identity kinds. RuntimeResolutionResult is a historical UUIDv7 observation; a strong Runtime realization identity is provider/content-derived and participates in later comparison/reuse. A weak result may carry only coarse provenance and must not be upgraded into a strong equivalence claim.
 
+**[Stated 2026-09-05] Exact-reuse consequence.** The key an Activation's execution contract derives names the **strong realization identity** and nothing else from this triple: never the `RuntimeResolutionResult` record identity, which is a historical observation rather than a statement about which userspace was obtained, and never a host path.
+
+A **weak** identity therefore yields **no key at all**, and reuse planning records a miss with the reason `weak_runtime_identity`. This is the law above enforced structurally rather than remembered: there is no comparison to perform, so there is nothing for the engine to be tempted to strengthen.
+
+Two consequences follow and are worth stating because neither is obvious:
+
+- Because the strong identity is *inside* the key, key equality already establishes realization equivalence. No second equivalence check is asked at lookup, and adding one would be a check with no reachable failure.
+- Because the key needs the provider's answer, it cannot exist before the provider has been asked. A substitution therefore still pays for Runtime realization and still records honest `RuntimeResolution`/`RuntimeResolutionResult` facts — real provider work happened — and a store holding a perfectly good prior result cannot substitute while the provider is unreachable. That coupling is accepted deliberately at present scale; the migration path, if realization cost ever dominates, is a provider-asserted "this definition pins its realization" strength that would let the key name the definition instead.
+
+**Secret values never enter the key.** §8 forbids retaining a resolved secret, and a digest computed over one would be worse than retention: anyone holding the recorded key could confirm a guessed credential offline. What the key carries is the *requirement* — which reference, delivered how, to which destination name — read from the same requirement list the delivery path resolves, so the two can never disagree about what an attempt asked for.
+
+The consequence is deliberate and is a property of what `exact` means, not an oversight: a Summon whose only change is a **rotated credential** computes the same key and substitutes. A secret is authentication, not data. An author whose output depends on a secret's *value* has misdeclared `exact`, and the alternative — making every secret-declaring Runtime ineligible for substitution — would exclude most real commands for the sake of a case the assertion already disclaims.
+
 ### 9.1 Record-encoding impact on the Waking body
 
 Retaining the runtime link extends an **existing frozen record family**. The Waking record body gains an authoritative reference to the successful RuntimeResolutionResult whose local realization it used.

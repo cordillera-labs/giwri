@@ -206,6 +206,14 @@ A substituted Activation still receives a current-run `ActivationResolution` who
 
 Exact substitution applies to a new Activation, including revenance. It does not apply to retry.
 
+**[Stated 2026-09-05] What compatibility is, and what `--why` says about it.** Compatibility is equality of an **exact-reuse key**: one canonical digest over the Activation's process-visible execution contract — argv, the authored environment, the resolved inputs at their targets, the declared standard-input value, the declared result contract, the Runtime's secret requirements, the effective envelope, and the provider's own strong identity for the userspace realized — and over nothing else. `technical-spec.md` states the member list and each exclusion; the two that most change how a graph behaves are that secret *values* are outside the key and that physical mechanism is.
+
+Eligibility is a property of the source as well as of the contract: a prior result may substitute only when its own Waking declared `reuse = "exact"`, ran under kernel-enforced isolation, resolved its Activation, and still has every slot value present in the store being asked.
+
+Because reuse planning needs the provider's strong identity, it now runs **after** Runtime resolution rather than before it. The frozen ordering law is untouched — the decision still precedes any staged view, which is the thing the law is about — but two consequences are worth stating plainly: a substituted Activation still records honest `RuntimeResolution`/`RuntimeResolutionResult` facts, because real provider work happened; and a store holding a perfectly good prior result cannot substitute while the provider is unreachable.
+
+`--why activation` answers from the recorded decision rather than by re-deriving one. A hit renders the source resolution it substituted from and how many distinct results were seen under that contract — a count above one is recorded evidence that the author's `exact` assertion was false, and every one of those facts is kept. A miss renders which eligibility test refused, in a closed vocabulary: `retry_attempt`, `weak_runtime_identity`, `no_source`, `source_unconfined`, `source_absent`. A Summon declaring `never` records no decision at all, and `--why` explains it from the resolved keyword and that absence — the two together are the whole answer, which is why no record is minted for it. The resolution itself says which kind of basis it has, so a reader never infers substitution from the shape of an identity.
+
 ### Always execute without prior evidence
 
 Every semantic Activation executes even when its resolved inputs match earlier work. Prior attempts are not automatically exposed.
@@ -400,12 +408,16 @@ resolve Activation inputs
         |
         +-- coherent ResolvedInputSet
                     |
-             reuse miss / physical execution required
-                    |
              select the pinned Runtime definition
                     |
              obtain a successful RuntimeResolutionResult
                     |     (a provider refusal stops here: no Waking exists)
+                    |
+             compute the exact-reuse key and plan reuse
+                    |
+                    +-- hit -> ActivationResolution by substitution, no Waking
+                    |
+             reuse miss / physical execution required
                     |
              prepare and materialize private execution view
                     |

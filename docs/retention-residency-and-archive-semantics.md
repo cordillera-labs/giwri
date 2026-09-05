@@ -534,6 +534,12 @@ V1 should reserve at least these abstraction boundaries:
 
 A simple V1 may have only one local physical object store and therefore collapse operational availability to `resident` versus `absent`, while preserving the interfaces needed for later provider-aware resolution.
 
+### 15.1 Exact-reuse substitution under the V1 collapse
+
+**[Stated 2026-09-05]** Exact-reuse source eligibility requires every slot value of the candidate resolution to be **present** in the store being asked, checked at lookup time through the same presence primitive the terminal admission path uses. Under the V1 collapse above, a source whose payloads are archived-with-provider is therefore a **miss**, recorded with the reason `source_absent`, rather than a hit that hydrates first. §9's compose-automatically law is not violated: it governs an Activation that has *decided to execute* and needs its declared inputs, and this decision is whether to execute at all. Hydrate-on-hit is the natural successor once operational availability stops being a two-valued question, and it is recorded in `DEFERRED.md`.
+
+Residency is checked, not **held**. Nothing pins a source's payloads between the lookup and the admission of the substitution, so a reclamation in that window is refused at admission — the whole group or none of it — rather than producing a resolution naming content the store cannot provide. Substitution is likewise **not** a retention obligation: a substituted result creates no claim on the source's payloads, and the follow-up to make it a retention *reference* is recorded in `DEFERRED.md`.
+
 ---
 
 ## 16. Reserved terminology

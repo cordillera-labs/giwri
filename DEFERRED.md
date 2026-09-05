@@ -499,3 +499,39 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Prerequisite:** None.
 - **Until then:** The law itself is enforced where it matters: every production decode closes, and the record families' own round-trip specimens exercise that path.
 - **Status:** Pending
+
+## An authored way to declare an effect idempotent (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, ratified decision R5.
+- **What was decided:** `reuse = "exact"` on a Summon whose resolved Runtime grants external-effect authority is a located validation error naming both. The two declarations contradict each other: substituting is a decision not to run the command, and an effectful command's running is part of what it means.
+- **What remains:** A vocabulary for saying *this effect is idempotent* — performing it twice is indistinguishable from performing it once — so that `exact` and effect authority could coexist for the effects where it is true. It needs its own authored surface, its own provenance, and its own conformance story about what an author is entitled to assert on an adapter's behalf.
+- **Why deferred:** None of that is settled, and inferring idempotency from a capability name would be exactly the domain claim `docs/effect-authority-semantics.md` §3 keeps out of the kernel. Refusing the pair is the conservative answer and is reversible; admitting it on a guess is not.
+- **Prerequisite:** A settled typed effect-interface surface, which graduated network authority is the nearest approach to.
+- **Until then:** The conservative composition is available and is the one to reach for: the effectful step in its own `reuse = "never"` Summon, with the deterministic computation around it asserting `exact`.
+- **Status:** Pending
+
+## Substitution as a retention reference (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, ratified decision R4.
+- **What was decided:** Source eligibility checks that every slot value of a candidate resolution is *present* at lookup time, and nothing more. Residency is checked, not held: a substituted resolution creates no retention claim on the source's payloads.
+- **What remains:** Deciding whether a substitution should count as a retention *reference* to the values it copied — the current-run resolution names the same immutable values, so reclamation reasoning already reaches them through the new record, but nothing states that relationship as an obligation.
+- **Why deferred:** It is a retention-policy question rather than an execution one, and `docs/retention-residency-and-archive-semantics.md` owns it; deciding it inside a substitution slice would settle a reclamation rule from the wrong end.
+- **Prerequisite:** None.
+- **Until then:** A reclamation between the lookup and the admission is refused at admission — the whole group or none of it — so no resolution ever names content the store cannot provide.
+- **Status:** Pending
+
+## Hydrate-on-hit for an archived substitution source (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, maintainer decision D3.
+- **What was decided:** Under the V1 collapse of operational availability to present-or-absent (`docs/retention-residency-and-archive-semantics.md` §15), a source whose payloads are archived-with-provider is a **miss**, recorded with the reason `source_absent`, rather than a hit that hydrates first.
+- **What remains:** Hydrating an eligible source's values on a hit, once availability stops being a two-valued question, as §9's compose-automatically law does for an Activation that has decided to execute.
+- **Why deferred:** There is no remote object store, no promised payload, and no automatic Hydration in V1, so there is nothing to hydrate *from*; the reason spelling exists so that a later build changes behaviour rather than vocabulary.
+- **Prerequisite:** Provider-aware physical resolution, per §15's reserved abstraction boundaries.
+- **Until then:** The refusal is honest rather than silent: `why` names `source_absent`, which is a different fact from `no_source`.
+- **Status:** Pending
+
+## A `source_faulted` reuse-miss reason (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, ratified decision R4.
+- **What was decided:** No `source_faulted` miss reason is minted. Nothing in this tree records a fault intervention on a Waking — `crates/giwri-fault/src/lib.rs` is three lines with no dependents — so "no fault is active on the source" is vacuously true, and a reason no history can hold would be a spelling frozen before anything could mean it.
+- **What remains:** The reason itself, and the eligibility test that reaches it, once interventions are recordable.
+- **Why deferred:** The fault engine is post-V1 (`docs/technical-spec.md`).
+- **Until then:** The seam is a type rather than a comment: eligibility is a total function over a one-inhabitant `FaultPresence`, so a second variant makes every decision site a compile error rather than a place to remember to look.
+- **Prerequisite:** The V1 fault engine.
+- **Status:** Pending

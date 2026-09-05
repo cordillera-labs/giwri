@@ -224,6 +224,8 @@ After interruption, either neither admission is authoritative or both are author
 
 The same pattern applies to execution-side atomic record groups already required by the architecture, such as a terminal `WakingResult` together with the semantic terminal fact it determines.
 
+**[Added 2026-09-05]** The `ReuseDecision` family joins the registry on these terms and adds no new mechanism. It reserves no observation identity of its own — the reserved-identity inventory is keyed on observation-id types, and this family has none: its `RecordId` references the `ActivationId` it was decided for. It never records alone, and its two groups are ordinary instances of the pattern above: a miss is admitted with the `Waking` it explains, and a hit with the `ActivationResolution` it produced.
+
 Most user-facing porcelain operations remain compositions of separately finalized primitive observations. A later optional `BloodlineAdvance` must not be folded into the transaction that records a truthful `RitualRevision` or `TetherResolution` merely because one backend makes a larger transaction convenient.
 
 ---

@@ -179,7 +179,7 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 
 - ~~Add local CAS and Merkle-style directory/state trees.~~ **Done in Milestone 2.**
 - ~~Keep logical content identity independent of whole-file/chunk physical representation and physical location.~~ **Done in Milestone 2.**
-- Implement exact reuse for controlled contracts and recorded task records.
+- ~~Implement exact reuse for controlled contracts and recorded task records.~~ **Done:** `reuse = "exact"` substitutes an eligible prior resolved result without a Waking, keyed on the process-visible execution contract, recorded as its own `ReuseDecision` family and explained by `why`. Evidence-based substitution stays out of the first durable schema by decision.
 - Complete the deterministic typed **causal history/provenance** surface with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis; do not introduce one authoritative global event order where the causal fact graph is only partially ordered.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
