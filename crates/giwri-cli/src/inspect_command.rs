@@ -423,6 +423,38 @@ mod tests {
         assert!(order_only.order_only);
         assert!(order_only.bindings.is_empty());
 
+        // A stream slot names the stream it claims and the ceiling it claims
+        // it under, and no path: there is no view node a stream is read at.
+        let list = payload
+            .plan
+            .iter()
+            .find(|summon| summon.name == "list-scenarios")
+            .unwrap();
+        assert_eq!(list.slots.len(), 1);
+        assert_eq!(list.slots[0].name, "scenarios");
+        assert_eq!(list.slots[0].path, None);
+        assert_eq!(list.slots[0].stream.as_deref(), Some("stdout"));
+        assert_eq!(
+            list.slots[0].limit.as_deref(),
+            Some("8MiB"),
+            "the authored ceiling, as it was authored"
+        );
+        assert_eq!(
+            fetch.slots[0].stream, None,
+            "and a path slot claims no stream"
+        );
+        assert_eq!(fetch.slots[0].limit, None);
+        assert_eq!(fetch.stdin, None);
+
+        // Standard input names a producer slot and no target, which is why it
+        // is reported beside the slots rather than among the edges.
+        let vigil = payload
+            .plan
+            .iter()
+            .find(|summon| summon.name == "vigil")
+            .unwrap();
+        assert_eq!(vigil.stdin.as_deref(), Some("report.report"));
+
         assert_eq!(payload.relations.len(), 3);
         assert_eq!(payload.expansions.len(), 1);
         assert_eq!(payload.expansions[0].name, "scenario-runs");
@@ -447,6 +479,18 @@ mod tests {
         assert!(table.contains("digests:"));
         assert!(table.contains("normalized-fault-overlay:"));
         assert!(table.contains("normalized-run-metadata:"));
+        assert!(
+            table.contains("slot scenarios (collection) <- stdout <= 8MiB"),
+            "a stream slot's row names the stream and its ceiling: {table}"
+        );
+        assert!(
+            table.contains("slot sources (tree) @ /workspace"),
+            "and a path slot's row still names its node: {table}"
+        );
+        assert!(
+            table.contains("stdin <- report.report"),
+            "standard input is a row of its own beneath the slots: {table}"
+        );
     }
 
     #[test]

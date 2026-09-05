@@ -426,6 +426,23 @@ impl<'body> BodyReader<'body> {
         })
     }
 
+    /// The content identity this member is, when it is present at all.
+    ///
+    /// Beside [`Self::digest`] rather than replacing it: a member that is
+    /// *absent* is a fact about the record — no tail was kept because nothing
+    /// was dropped — while a member that is present and malformed is a refusal
+    /// either way.
+    pub(crate) fn optional_digest(
+        &self,
+        member: &str,
+        domain: DigestDomain,
+    ) -> Result<Option<ContentDigest>, RecordDecodeError> {
+        if self.optional_member(member).is_none() {
+            return Ok(None);
+        }
+        self.digest(member, domain).map(Some)
+    }
+
     /// The content identity this member is, in the one domain the record's
     /// shape admits here.
     ///
@@ -444,23 +461,6 @@ impl<'body> BodyReader<'body> {
     /// comparison and is the only place it can be done once for every member
     /// that needs it — which is why this lives here rather than being spelled
     /// out again beside each decoder.
-    /// The content identity this member is, when it is present at all.
-    ///
-    /// Beside [`Self::digest`] rather than replacing it: a member that is
-    /// *absent* is a fact about the record — no tail was kept because nothing
-    /// was dropped — while a member that is present and malformed is a refusal
-    /// either way.
-    pub(crate) fn optional_digest(
-        &self,
-        member: &str,
-        domain: DigestDomain,
-    ) -> Result<Option<ContentDigest>, RecordDecodeError> {
-        if self.optional_member(member).is_none() {
-            return Ok(None);
-        }
-        self.digest(member, domain).map(Some)
-    }
-
     pub(crate) fn digest(
         &self,
         member: &str,

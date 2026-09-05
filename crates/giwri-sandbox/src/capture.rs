@@ -34,6 +34,7 @@ use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write as _};
 use std::os::fd::AsFd;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -215,6 +216,10 @@ fn read_through<S: Read + AsFd>(
     ReadOutcome::GaveUp
 }
 
+/// The mode a spill is created with: owner read/write only, matching the
+/// FIFO the same capture arrives through.
+const SPILL_MODE: u32 = 0o600;
+
 /// A semantic capture: everything, up to one byte past the ceiling, spilling
 /// to a file once the resident budget is gone.
 struct SemanticSink {
@@ -274,8 +279,18 @@ impl SemanticSink {
     /// stopping would turn an engine-side storage fault into a payload's
     /// truncated statement, and the caller refuses the capture on the recorded
     /// error instead.
+    ///
+    /// Minted owner-only, as the FIFO beside it is: the spill holds whatever
+    /// the payload wrote, and its mode is stated here rather than left to the
+    /// process umask. And minted new: a node already at the path is somebody
+    /// else's, and is refused rather than truncated into.
     fn opened(&mut self) -> bool {
-        match File::create(&self.spill_at) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(SPILL_MODE)
+            .open(&self.spill_at)
+        {
             Ok(file) => {
                 self.spill = Some((self.spill_at.clone(), file));
                 let flushed = std::mem::take(&mut self.resident);
@@ -372,7 +387,14 @@ pub fn capture<S: Read + AsFd>(
         CaptureMode::Semantic { limit } => {
             let mut sink = SemanticSink::new(limit, spill_at);
             let mut outcome = read_through(&mut stream, &mut sink, give_up);
-            if outcome == ReadOutcome::Breached {
+            // This stream's own fact, decided by this stream's own read. The
+            // flag is shared by every reader of one attempt, because the
+            // group is ended for whichever of them breached — but a neighbour
+            // ended by that is incomplete, not overlong, and reading the
+            // shared flag back here would record one stream's excess against
+            // another.
+            let breached_here = outcome == ReadOutcome::Breached;
+            if breached_here {
                 // Raised at once, because ending the process group is the
                 // supervisor's job and a payload this side has stopped keeping
                 // would otherwise block on a full pipe until the wall-clock
@@ -401,13 +423,13 @@ pub fn capture<S: Read + AsFd>(
                 // A breach is the observation that there was more, so what was
                 // written is stated as more than what is held whatever the
                 // discarded remainder came to.
-                if breached.load(Ordering::SeqCst) {
+                if breached_here {
                     sink.taken.saturating_add(1)
                 } else {
                     sink.taken
                 },
-                outcome == ReadOutcome::Ended && !breached.load(Ordering::SeqCst),
-                breached.load(Ordering::SeqCst),
+                outcome == ReadOutcome::Ended && !breached_here,
+                breached_here,
             ))
         }
         CaptureMode::Diagnostic => {
@@ -544,6 +566,7 @@ impl EngineWriteEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -899,6 +922,102 @@ mod tests {
         );
     }
 
+    /// A breach is one stream's own fact. Every reader of one attempt shares
+    /// the flag that asks the supervisor to end the group, and the group is
+    /// ended for all of them — but the stream that exceeded its ceiling is the
+    /// only one that breached. A stream that finished on its own while the
+    /// group was coming down said everything it had to say, and a stream the
+    /// give-up ended is incomplete without having been overlong: recording
+    /// either as a breach would attribute one stream's excess to another.
+    #[test]
+    fn a_breach_on_one_stream_is_not_recorded_against_the_others() {
+        let scratch = tempfile::tempdir().unwrap();
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+        let reading = |name: &str, limit: u64| {
+            let (reader, writer) = std::io::pipe().expect("a pipe");
+            let spill = scratch.path().join(name);
+            let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
+            let thread = std::thread::spawn(move || {
+                capture(
+                    reader,
+                    CaptureMode::Semantic { limit },
+                    spill,
+                    &raising,
+                    &giving_up,
+                )
+                .expect("nothing to spill")
+            });
+            (thread, writer)
+        };
+        let (overlong, mut overlong_writer) = reading("overlong", 16);
+        let (finished, mut finished_writer) = reading("finished", 1_024);
+        let (cut_short, mut cut_short_writer) = reading("cut-short", 1_024);
+
+        finished_writer
+            .write_all(b"whole")
+            .expect("a writable pipe");
+        cut_short_writer
+            .write_all(b"so far")
+            .expect("a writable pipe");
+        overlong_writer
+            .write_all(&[b'x'; 64])
+            .expect("a writable pipe");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !breached.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "the overlong stream never breached"
+            );
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        // The group is coming down. One neighbour's writer closes on its own
+        // before the give-up reaches its reader; the other's is still open
+        // when it does, which is the supervisor ending the attempt.
+        drop(finished_writer);
+        let finished = finished.join().expect("the reader thread");
+        drop(overlong_writer);
+        give_up.store(true, Ordering::SeqCst);
+        let overlong = overlong.join().expect("the reader thread");
+        let cut_short = cut_short.join().expect("the reader thread");
+        drop(cut_short_writer);
+
+        assert!(
+            overlong.breached(),
+            "the stream that had more than its contract"
+        );
+        assert!(!overlong.complete());
+        assert_eq!(overlong.retained(), 17);
+        assert!(
+            overlong.truncated(),
+            "more was written than is held: there was more"
+        );
+
+        assert!(
+            !finished.breached(),
+            "a neighbour that stayed under its own ceiling"
+        );
+        assert!(
+            finished.complete(),
+            "and reached its own end before the give-up"
+        );
+        assert!(!finished.truncated());
+        assert_eq!(captured(&finished), b"whole");
+        assert_eq!(finished.retained(), 5);
+
+        assert!(
+            !cut_short.breached(),
+            "a neighbour the give-up ended did not breach"
+        );
+        assert!(
+            !cut_short.complete(),
+            "though it is not the whole of what was said"
+        );
+        assert!(!cut_short.truncated(), "and nothing it said was dropped");
+        assert_eq!(captured(&cut_short), b"so far");
+        assert_eq!(cut_short.retained(), 6);
+    }
+
     /// The diagnostic window: a bounded head, a bounded tail, and a
     /// discontinuity that is structural rather than a marker inside the bytes.
     #[test]
@@ -1006,6 +1125,48 @@ mod tests {
             says
         );
         assert!(observed.complete());
+        // Owner-only, as the FIFO beside it is: the spill holds whatever the
+        // payload wrote, and its mode is stated at creation rather than left to
+        // the process umask. Asserted under the test process's own umask, which
+        // an explicit `0o600` is unaffected by unless the umask strips owner
+        // bits — and no umask a test runner runs under does.
+        assert_eq!(
+            std::fs::metadata(scratch.path().join("spill"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            SPILL_MODE,
+            "the spill is owner-only whatever the umask"
+        );
+    }
+
+    /// A node already at the spill path is refused, not truncated into. The
+    /// spill is minted for exactly one capture, so anything already there is
+    /// somebody else's — and writing a payload's bytes into a file this side
+    /// did not create is the one thing an engine-owned spill must never do.
+    #[test]
+    fn a_spill_path_that_is_already_occupied_is_refused_rather_than_truncated_into() {
+        let scratch = tempfile::tempdir().unwrap();
+        let occupied = scratch.path().join("spill");
+        std::fs::write(&occupied, b"somebody else's").unwrap();
+        let says = CAPTURE_BUDGET_BYTES + 1_024;
+
+        let refused = drained(
+            scratch.path(),
+            CaptureMode::Semantic {
+                limit: says as u64 * 2,
+            },
+            &format!("head -c {says} /dev/zero | tr '\\0' p >&3"),
+            occupied.clone(),
+        )
+        .expect_err("the node is there");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&occupied).unwrap(),
+            b"somebody else's",
+            "and what was there is untouched"
+        );
     }
 
     /// A spill the engine cannot open, and one it can open and not write, are
@@ -1029,11 +1190,23 @@ mod tests {
         .expect_err("there is no directory to spill into");
         assert_eq!(unopenable.kind(), std::io::ErrorKind::NotFound);
 
-        // `/dev/full` opens and refuses every write, which is the other half of
-        // the fault and the half a missing directory cannot reach.
-        let unwritable = drained(scratch.path(), mode, &writes, PathBuf::from("/dev/full"))
-            .expect_err("a device that accepts nothing keeps nothing");
-        assert_eq!(unwritable.kind(), std::io::ErrorKind::StorageFull);
+        // The other half of the fault: a spill that opened and then refuses a
+        // write. `/dev/full` refuses every write, but it is a node that already
+        // exists and the reader refuses to open one of those — so the write end
+        // of the fault is reached on the sink itself, with the device standing
+        // in for the file the reader would have minted.
+        let mut sink = SemanticSink::new(says as u64 * 2, PathBuf::from("/dev/full"));
+        sink.spill = Some((
+            PathBuf::from("/dev/full"),
+            OpenOptions::new().write(true).open("/dev/full").unwrap(),
+        ));
+        sink.take(b"kept nowhere");
+        assert_eq!(
+            sink.refused
+                .expect("a device that accepts nothing keeps nothing")
+                .kind(),
+            std::io::ErrorKind::StorageFull
+        );
     }
 
     /// Creating the endpoint twice at one path is refused rather than reusing

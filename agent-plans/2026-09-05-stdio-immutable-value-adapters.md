@@ -82,7 +82,7 @@ Sandbox (`capture.rs`, `spec.rs`, `protocol.rs`, `supervision.rs`, `unsandboxed.
 - [x] FIFO reader in-crate unit tests (mkfifo + `/bin/sh` writer, no kernel specimen): no-writer-yet does not EOF; never-a-writer ends by give-up; writer close after engine drops its `O_WRONLY` end is EOF; `take(limit+1)` breach; head+tail window with `truncated`; spill beyond `DIAGNOSTIC_HEAD+TAIL`
 - [x] breach outranks: read end held open until group ended; recorded outcome is not `Signalled(13)`
 - [x] protocol v5 round-trips `Pipe` and `InputRouting`; `validate` refuses relative/absent paths
-- [ ] kernel specimen: stdin bytes exact, host path unseen; streams arrive through FIFOs; a descendant outliving the payload does not hold the write end past stage 2's exit _(pending CI verdict)_
+- [x] kernel specimen: stdin bytes exact, host path unseen; streams arrive through FIFOs; a descendant outliving the payload does not hold the write end past stage 2's exit — **verified on CI 2026-09-05** (run 33966187452, `quality` green): both specimens ran against a real kernel rather than skipping, alongside `criterion_2_availability_is_established_by_launching_a_real_sandbox`
 - [x] unsandboxed: same bytes; child-exit-with-open-stream ends after grace with group ended; helper path unchanged by the grace step
 - [x] `SandboxHandle::wait` returns streams + outcome
 

@@ -364,6 +364,20 @@ impl EphemeralSecretDirectory {
     }
 }
 
+/// The mode of the directory holding a Waking's capture transport: owner-only
+/// traversal and access, for the ordinary reason an engine-private directory
+/// is.
+///
+/// Its own constant rather than the secret directory's, so that the two
+/// directories share the [`PlacementBoundary`] and nothing else: a change made
+/// to what "secret" placement permits for a credential's sake does not silently
+/// become a change to what a payload's own bytes are stored as.
+const CAPTURE_DIRECTORY_MODE: u32 = 0o700;
+
+/// The mode of one file within it: owner read/write only, so a captured
+/// payload is never more readable than the directory holding it.
+const CAPTURE_FILE_MODE: u32 = 0o600;
+
 /// One owner-only directory holding a Waking's capture transport: the FIFOs
 /// its streams are drained through, whatever a large semantic capture spills
 /// to, and the ephemeral file a declared value reaches its standard input from.
@@ -418,7 +432,7 @@ impl EphemeralCaptureDirectory {
     ) -> Result<Self, PlacementError> {
         let directory = Builder::new()
             .prefix("giwri-capture-")
-            .permissions(fs::Permissions::from_mode(SECRET_DIRECTORY_MODE))
+            .permissions(fs::Permissions::from_mode(CAPTURE_DIRECTORY_MODE))
             .tempdir_in(parent)
             .map_err(PlacementError::Unavailable)?;
         if let Err(refusal) = boundary.admits(directory.path()) {
@@ -455,7 +469,7 @@ impl EphemeralCaptureDirectory {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(SECRET_FILE_MODE)
+            .mode(CAPTURE_FILE_MODE)
             .open(&path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -827,6 +841,7 @@ mod tests {
                 .is_some_and(|name| name.starts_with("giwri-capture-")),
             "its own prefix, because it holds a payload's bytes rather than a credential"
         );
+        assert_eq!(mode_of(held.path()), CAPTURE_DIRECTORY_MODE);
         assert_eq!(
             held.at("stdout"),
             held.path().join("stdout"),
@@ -839,9 +854,11 @@ mod tests {
         assert_eq!(std::fs::read(&placed).unwrap(), b"the declared value");
         assert_eq!(
             std::fs::metadata(&placed).unwrap().permissions().mode() & 0o777,
-            SECRET_FILE_MODE,
+            CAPTURE_FILE_MODE,
             "never, even momentarily, more readable than the directory it is in"
         );
+        assert_eq!(CAPTURE_DIRECTORY_MODE, 0o700);
+        assert_eq!(CAPTURE_FILE_MODE, 0o600);
         assert!(
             held.place("stdin", b"again").is_err(),
             "and a name is written once"

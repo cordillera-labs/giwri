@@ -187,6 +187,15 @@ impl CaptureRouting {
 
     /// The same routing, additionally draining `stream` through `endpoint`
     /// under `mode`.
+    ///
+    /// # Panics
+    ///
+    /// When `stream` is already routed. One stream has one reader:
+    /// [`DrainedStreams::take`] answers a name with the one capture recorded
+    /// under it, so a second reader under the same name would run to its end
+    /// and never be collected. That is a caller constructing the routing
+    /// wrongly, never a condition of the Waking, so it is refused here rather
+    /// than tolerated as data.
     #[must_use]
     pub fn draining(
         mut self,
@@ -194,6 +203,10 @@ impl CaptureRouting {
         endpoint: CaptureEndpoint,
         mode: CaptureMode,
     ) -> Self {
+        assert!(
+            self.streams.iter().all(|(routed, ..)| *routed != stream),
+            "{stream} is already routed: one stream has one reader"
+        );
         self.streams.push((stream, endpoint, mode));
         self
     }
@@ -534,8 +547,23 @@ mod tests {
         assert!(format!("{outcome:?}").contains("Exited"));
     }
 
-    /// A sandbox that cannot be waited on has reported nothing, so what is in
-    /// question is the host rather than the Waking.
+    /// One stream, one reader. A second routing under a name already routed
+    /// would spawn a reader nothing can ever collect — `DrainedStreams::take`
+    /// answers the first by name, and the orphan keeps `is_empty` false for
+    /// good — so it is refused at construction as the programming error it is
+    /// rather than tolerated as data.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[should_panic(expected = "stdout is already routed: one stream has one reader")]
+    fn routing_one_stream_twice_is_refused_at_construction() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = CaptureEndpoint::create(scratch.path().join("out")).unwrap();
+        let second = CaptureEndpoint::create(scratch.path().join("out-again")).unwrap();
+        let _ = CaptureRouting::none()
+            .draining(StreamName::Stdout, first, CaptureMode::Discard)
+            .draining(StreamName::Stdout, second, CaptureMode::Discard);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn an_unwaitable_sandbox_is_unavailability_rather_than_a_terminal_fact() {
