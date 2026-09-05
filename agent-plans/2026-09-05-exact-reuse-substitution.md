@@ -1,7 +1,7 @@
 # Plan: exact reuse — `ReuseKey`, source eligibility, and `ReuseDecision`
 
 **Date:** 2026-09-05 (v7; v2–v7 each revised after an Opus review round the same day)
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Make `reuse = exact` do what its name says: a new Activation whose `ReuseKey` matches an eligible prior resolved result is resolved by substitution without a physical Waking, receiving a current-run `ActivationResolution` whose provenance names the source. Ratifies the eight maintainer-approved decisions of 2026-09-05 (below): the key is a canonical digest of the process-visible execution contract and nothing else; `exact` is the author's determinism assertion; distinct bodies under one key are recorded evidence of a false assertion and are selected among deterministically, never treated as an integrity failure; source eligibility is resolved + unfaulted + kernel-confined + strong Runtime identity + resident outputs; `exact` on an effectful Summon is a located validation error; `ReuseDecision` is its own record family; `evidence-from` on a substituted Activation follows provenance to the source Waking; the key→source index is a rebuildable projection over the causal fact graph. Freeze-synthesis blockers C.6 and C.7 and Issue 14 close.
 **Consumes:** `docs/architecture-freeze-synthesis.md` (Issue 14 `:501-536`; visibility issue `:415-431`; blockers C.6/C.7 `:750-751`; retained invariant `:725`; freeze fixtures 8–10 `:818-820`; scoped-visibility fixture `:430`, list item `:813`); `docs/technical-spec.md` (`:286-288`, `:579`, `:639-647`, `:709`); `docs/waking-resource-ceiling-semantics.md` §5; `docs/storage-and-execution-view-semantics.md` (§14, `:541`); `docs/causal-history-and-convergence-semantics.md` (projection law; same-identity/different-body); `docs/workflow-tooling-failure-matrix-research.md` (`:287`, I5 `:369-375`); `docs/effect-authority-semantics.md`; `docs/retention-residency-and-archive-semantics.md`; `docs/reconstruction-fidelity-metric.md`; `docs/runtime-environment-and-secret-semantics.md` §8, §9 (`:681`, `:697-699` weak-identity law), §9.1; `docs/execution-identity-and-environment.md` (run identity and environment cohorts — a hit still resolves its Runtime, see R1a); `docs/fault-injection-semantics-and-conformance.md` (`:12`, `:80-90`, `:350-361`); `docs/record-registry-semantics.md`; `docs/observation-timing-semantics.md` (`:11-13`, `:90` — no order from wall clock); `FUTURE_SCALING_CONCERNS.md` (`:137-152` minimal rebuildable indexes); `docs/definition-bundling-and-continuation-semantics.md` (`:60`, `:114`); `docs/gather-projection-and-materialization-semantics.md` (`:173`); `DEFERRED.md:276` (confinement is an invocation mode); the STDIO plan (`agent-plans/2026-09-05-stdio-immutable-value-adapters.md`; its v4a/v4b amendments live on the STDIO branch: envelope streams become `Captured { limit_bytes } | Uncaptured`, disposition on `StreamFact.mode`); `crates/giwri-definition/src/ritual.rs` (`ReusePolicy` `:29-59`, `reuse` `:852-855`, `has_external_effect_authority` `:1046-1057`); `crates/giwri-exec/src/activation.rs` (`ReuseOutcome` `:64-85`, `plan_reuse` `:103`, `ActivationPlan` `:178-193`, ordering comment `:30-34`); `crates/giwri-exec/src/exec_records.rs` (`EnvelopeSummary` `:132-137`, canonical form `:191-201`; launch-authorization precedent `:238-241`; `Waking` members `:259-280` incl. `environment` `:269`, `reuse` `:272`, `sandbox` `:273`, encode/decode `:481-486`/`:564-565`, unrecorded-keyword pin `:2751`; `ActivationResolutionFacts` `:1559-1600`; `ActivationResolution` `:1608-1640`; `agree` / `TerminalGroupError::{DivergentBasis, UnauthorizedAttempt}` `:2185-2207`); `crates/giwri-exec/src/waking.rs` (`plan_reuse` call `:386-388` and its ordering comment; `resolve_runtime` `:396-400`); `crates/giwri-exec/src/instance_recovery.rs` (the fact-graph→state projection precedent; `FrontierState::Resolved { basis }` `:211-215`, constructed `:878`, `:1498`, `:2235`, `:2259`; `is_terminal` `:249-259`; `unresolved` `:373-378`; `ActivationResolutionFacts` consumer `:708-709`); `crates/giwri-cli/src/why_execution_command.rs` (`WhyResolution.basis: String` `:328`, `:608`, `:1225`); `crates/giwri-exec/src/runtime_realization.rs` (`RealizationIdentity::{Strong, Weak}`, `establishes_equivalence` `:195-215`); `crates/giwri-definition/src/graph_structural.rs` (`ValueSource` `:41-48`), `graph_error.rs` (`EvidenceInputUnavailable` Display `:195`; the raising site is `graph.rs:176-190` (`:184`), not `graph_structural.rs`; `GraphErrorKind` siblings `UnselectedRuntime`/`UndeclaredRuntime`), `elaborated_graph.rs` (`:216` resolved Runtime available), `error.rs` (`:166-168` boundary-Summon field prose); `crates/giwri-fault/src/lib.rs` (3 lines; no dependents — nothing records an intervention yet); `crates/giwri-core/src/record.rs` (`RecordKind::ALL` 25 `:100`, completeness claim `:57-64`, `RecordId` derives and no-ordering comment `:200-203`, `BoundaryFailure` precedent `:92-95`); `crates/giwri-core/src/digest.rs` (`DigestDomain::ALL` 28 `:115`); `crates/giwri-store/src/record_registry.rs` (`enumerate(Some(kind))` `:393`; `holds_body` `:350`), `object_store.rs` (`PhysicalObjectStore::contains` `:253`).
 **Unblocks:** roadmap M-item "Implement exact reuse for controlled contracts" (`roadmap.md:182`); freeze blockers C.6/C.7; the `why` explanation freeze Issue 14 requires; deterministic collection-producer reuse fixture (`architecture-freeze-synthesis.md:817`); later composed-slot work.
@@ -114,9 +114,9 @@ CLI:
 
 ### 6. Reconciliation and validation
 - [x] `roadmap.md`, `DEFERRED.md` follow-ups
-- [ ] `scripts/check.sh`, `scripts/dylint.sh`
-- [ ] `scripts/coverage.sh` (100% lines/functions, ≥99% regions)
-- [ ] `cargo clean` in the agent worktree
+- [x] `scripts/check.sh`, `scripts/dylint.sh`
+- [x] `scripts/coverage.sh` (100% lines/functions, ≥99% regions)
+- [x] `cargo clean` in the agent worktree
 
 ## Decisions for maintainer review (morning)
 
@@ -134,6 +134,30 @@ CLI:
 - **D13 — `ActivationOutcome::Attempted` is boxed.** An `Attempt` carries a whole `Waking` and a whole `WakingResult`; a substitution carries two much smaller records. Pedantic Clippy refuses the size difference, and boxing the common-but-large variant is the honest fix rather than an `expect`.
 - **D14 — `expect_attempted` is public rather than `#[cfg(test)]`.** The plan scoped it to `#[cfg(test)]`, which reaches only `giwri-exec`'s own suite; `giwri-cli`'s tests and `tests/public_registry.rs` are other crates. It is documented as the falsified-premise accessor production code never uses — production matches on the outcome, because the substituted arm is a resolution to push downstream rather than an error.
 - **D3 — V1 presence check is present/absent.** An archived-with-provider source is a miss (`source_absent`) rather than hydrated on hit; §15 `:533` permits the collapse, §9 wants hydration eventually — DEFERRED entry. Confirm the collapse is acceptable for now.
+
+## Gate result (2026-09-05)
+
+`scripts/check.sh` passed whole, including the coverage gate:
+
+```text
+TOTAL   144500  1120  99.22%   7637  0  100.00%   88379  11  99.99%
+Line gate passed: zero uncovered lines in the lcov export.
+```
+
+Regions 99.22% against the documented 99% threshold, functions 100%, and zero
+uncovered lines in the lcov export. `scripts/dylint.sh` and
+`scripts/portable-check.sh` pass. `scripts/duplication.sh` warns that absolute
+production duplicate lines rose 390 → 423 against a baseline recorded on
+2026-09-03, before the stacked STDIO slice grew the denominator from 67 645 to
+77 829 production lines; the *ratio* fell (0.58% → 0.54%) and none of the
+largest duplicated pairs is in this slice, so the baseline is left where the
+maintainer recorded it rather than re-recording somebody else's rise.
+
+**Inherited:** the stacked base (`feat/stdio-immutable-value-adapters` @
+86c9719) does **not** itself pass `--fail-under-functions 100` — measured
+directly: `7427 functions, 3 missed, 99.96%`, all three closures in
+`waking.rs` that assert over empty iterators. This branch fixes those three
+as well, so the gate is green here and would not have been on the base alone.
 
 ## Deviations from the plan as written
 
