@@ -130,6 +130,8 @@ Introduce an executor/worker transport around the existing durable boundaries ra
 
 Do **not** introduce a graph-instance-wide runtime pin merely to support distributed workers. Executor changes and mutable Runtime sources may legitimately produce different recorded realizations between Wakings; comparability is recovered from retained provenance.
 
+Remote execution must also preserve the concurrency boundary: hard simultaneous-execution limits are owned and enforced by the **execution machine/host**. A Servitor/coordinator may schedule against advertised capacity, but neither a workflow nor a Servitor identity owns the hard ceiling, and a remote coordinator cannot override a host's admission decision. If multiple coordinators can target one host, host-local admission remains the safety boundary. A Waking is not a capacity reservation; any future remote lease/reservation protocol is a separate scheduling/admission fact.
+
 ---
 
 ## History Discovery: Minimal Rebuildable Indexes → Rich Derived Indexes / Materialized Views

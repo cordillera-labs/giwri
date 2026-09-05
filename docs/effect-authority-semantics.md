@@ -100,6 +100,19 @@ A Runtime declares ambient process authority once; a Summon selects that Runtime
 
 Current V1 effective Waking effect authority is therefore derived from the effect-capable capabilities of the resolved Runtime definition.
 
+The current `network` capability is deliberately coarse bootstrap semantics, not the intended final granularity of network authority. A later graduated network grant should be able to describe a narrower effective extent across independently meaningful dimensions such as:
+
+- destination identity, including domain names and/or address/CIDR sets where the mechanism can enforce them truthfully;
+- transport/protocol such as TCP or UDP;
+- destination port or port range;
+- resolver/DNS policy where name-based authority requires it.
+
+The exact authored surface, normalization rules, and enforcement mechanism are not frozen here. In particular, a domain-name grant must not be silently reduced to whatever address happened to resolve once if that would weaken the declared authority; DNS changes, rebinding, shared addresses, redirects, proxies, and similar cases need their own mechanism evidence before name-level semantics are claimed. Address/protocol/port filtering and name-level policy may therefore use different enforcement mechanisms while remaining one semantic network-authority extent.
+
+> **Network authority is granted only to its declared extent; the current all-or-nothing `network` capability is an implementation limitation, not the final authority model.**
+
+The complete effective network extent used by a Waking is behavior-affecting authority and therefore belongs in the effective Waking execution envelope and retained non-secret provenance.
+
 Future effect mechanisms should be added only when their actual semantics are known. Some may fit the Runtime capability vocabulary; others may require a more specific typed interface with identity and parameters of its own. GIWRI should not invent a generic string/path `effect` surface merely to reserve syntax.
 
 A future typed effect interface must state at least:
@@ -157,7 +170,7 @@ This is separate from engine-side Publish or RuntimeResolution ambiguity. Those 
 
 A Waking's durable envelope should retain the non-secret semantic authority that could have affected its behavior, not incidental POSIX representation details.
 
-For a Runtime capability such as network, record the effective capability and the enforcement strength required by its owning semantics. For a future typed device/socket/channel interface, record the stable interface identity and behaviorally relevant parameters necessary to compare or explain Wakings.
+For the current coarse Runtime capability `network`, record that effective capability and the enforcement strength required by its owning semantics. When graduated network authority lands, record its complete effective destination/name/address, protocol, port, and resolver policy to the extent those dimensions are part of the accepted semantic contract. For a future typed device/socket/channel interface, record the stable interface identity and behaviorally relevant parameters necessary to compare or explain Wakings.
 
 Do not record a host pathname merely because the Linux implementation used one unless that pathname itself is semantically observable and behaviorally relevant under the typed interface contract.
 
@@ -195,7 +208,9 @@ Network authority already has its own surface:
 capabilities = ["network"]
 ```
 
-No generic replacement `effect = [...]` syntax is introduced by this decision. New Waking-authority syntax appears with a concrete typed capability/interface, not before. The separate filesystem-boundary surface is Capture/Publish under [`boundary-summon-semantics.md`](boundary-summon-semantics.md), not a generic effect escape hatch.
+No generic replacement `effect = [...]` syntax is introduced by this decision. New Waking-authority syntax appears with a concrete typed capability/interface, not before.
+
+Typed result values, output-policy branches, and Vigils may carry or adjudicate a workflow-level request for additional authority, but none of those mechanisms grants authority by itself. A later Waking receives only the authority declared for its own pinned Summon/Runtime/interface contract. GIWRI therefore needs no generic escalation authority primitive and never mutates an already-authorized Waking envelope in place. The separate filesystem-boundary surface is Capture/Publish under [`boundary-summon-semantics.md`](boundary-summon-semantics.md), not a generic effect escape hatch.
 
 Because removal of an accepted key value is breaking while the major version is zero, this decision advanced the Ritual authored surface to `0.3.0`. Pre-alpha `0.2.4` documents are not promised automatic migration; development stores and fixtures were regenerated under the repository's accepted pre-1.0 compatibility policy.
 

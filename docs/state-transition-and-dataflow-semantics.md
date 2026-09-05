@@ -14,6 +14,10 @@ The central architecture laws are:
 
 > **Preserve makes immutable values durable. Record makes historical facts authoritative. Capture composes preservation and recording when importing mutable filesystem state. Materialize projects immutable state into a private Waking view. Publish applies selected immutable state to an external mutable filesystem. Neither Preserve nor Record implies Publish.**
 
+> **Observation is not authority. Preserving observed bytes makes them durable evidence; only the appropriate authoritative record gives them historical or semantic standing.**
+
+> **GIWRI-controlled views are projections over authoritative immutable history; the view is not the history. Mutable external roots may diverge and become authoritative only through Capture.**
+
 > **The mutable project root is a working projection, not authoritative GIWRI state.**
 
 > **GIWRI-controlled mutation of a mutable filesystem root is preservation-first. State that would be overwritten or deleted becomes recoverable immutable GIWRI state before GIWRI makes it unreachable from the mutable root.**
@@ -33,6 +37,8 @@ The following terms have distinct meanings and should not be overloaded.
 Preservation is about values, not success, approval, or historical observation. Successful outputs, failed candidate evidence, captured project trees, merge results, and other immutable values may all be preserved. Byte-identical values may share one physical representation while remaining referenced by distinct historical observations.
 
 Preserve does **not** by itself assert that a workflow event occurred, select a value for downstream dataflow, or mutate an external filesystem.
+
+Likewise, observing or preserving bytes does not promote them into an `ActivationResolution`, a successful output slot, a resource-limit cause, or any other authority-bearing fact. Those transitions require the record family that owns that meaning.
 
 ### Record
 
@@ -143,6 +149,61 @@ Activation A19:
 This distinction is essential for parallel branch execution: many branch states may coexist in CAS while each downstream activation receives only the values selected by its realized causal predecessors.
 
 An input binding contributes a deterministic materialization projection at its declared target. Several bindings may name overlapping scopes without introducing priority or merge semantics. They are compatible exactly when every process-visible node in their overlap is described identically by all projections. Exact same-target/same-value convergence is the trivial case; a broad tree and a narrower file/tree value can also agree when the narrower value is already exactly the corresponding state inside the broad tree. If the projections require different content, different node kinds, or presence versus absence at any common path, they conflict.
+
+### 3.1 Process I/O crosses the graph only through immutable values
+
+A command Waking uses ordinary process standard I/O internally, but STDIO is not a second graph-dataflow model.
+
+> **STDIO crosses the GIWRI execution boundary only through immutable values. Live streams are never graph values, graph edges, authoritative state, or resumable state.**
+
+The adapters are deliberately one-way across the process boundary:
+
+```text
+immutable semantic value
+        |
+        v
+stdin adapter
+        |
+        v
+ephemeral process stdin
+
+ephemeral process stdout / stderr
+        |
+        v
+engine-owned capture
+        |
+        v
+terminal finalization
+        |
+        v
+immutable semantic value or retained evidence
+```
+
+The resulting rules are:
+
+- a declared immutable value may be materialized as ephemeral process stdin;
+- stdout and stderr may be captured while a Waking runs, but captured bytes are provisional execution evidence while the process is live;
+- after a **known successful terminal outcome**, a declared completed capture may be preserved as an immutable semantic value and selected into a declared output slot according to the Summon's contract;
+- after a **known execution or contract failure**, a declared capture may be preserved as immutable retained failure evidence;
+- if a Waking becomes **ambiguous** before an authoritative terminal result exists, any partial capture that survived may be preserved only as diagnostic evidence. It cannot establish success, populate successful output slots, prove that an external effect did or did not occur, resolve effect ambiguity, or otherwise advance graph state.
+
+Every enabled stdout/stderr capture is finite. Its effective byte ceiling is part of the Waking's `EffectiveResourceCeilings`, even though the enforcement mechanism is engine-owned capture storage rather than a kernel `setrlimit`.
+
+The overflow rule depends on semantic role:
+
+- **semantic capture is exact or failed.** A stdout/stderr capture intended to satisfy a declared semantic output slot must never be silently truncated. If the stream exceeds its effective capture ceiling, the Waking cannot produce that semantic value and terminalizes as `execution_failed` with the registered detail code `stdio_capture_limit_exceeded`. Any bytes already retained are failure evidence only.
+- **diagnostic capture may be bounded and explicitly incomplete.** A capture retained only for diagnostics/failure analysis may keep a bounded fragment after its ceiling is reached, but the retained attachment must state that it is truncated/incomplete and record the effective ceiling. Truncation by itself does not replace the Waking's actual terminal disposition.
+- **ambiguity stays ambiguity.** A truncated or complete partial capture from a Waking with no `WakingResult` remains diagnostic evidence only. Its existence, size, or apparent final line cannot promote the Waking to a known outcome.
+
+The exact authored spelling of capture bindings/ceilings and the physical retained-fragment strategy remain implementation-surface decisions. The semantic prohibition is frozen: GIWRI never presents a truncated stream as the complete immutable semantic value emitted by the process.
+
+There is no live inter-Waking pipe or channel edge. GIWRI does not define cross-node backpressure, stream fan-out, consumer offsets, partial-stream checkpointing, or restart semantics for connected processes. An implementation may observe or display bytes while a Waking is running, but that observation is not authoritative execution state.
+
+GIWRI also does not resume an arbitrary process in the middle of a Waking. Recovery occurs at durable graph boundaries: a later policy decision may authorize another Waking, reconcile an ambiguous attempt, or choose another declared control path. A new Waking starts from its Activation's exact immutable resolved inputs rather than from a process-memory image, descriptor set, pipe cursor, or partially consumed stream.
+
+> **GIWRI resumes workflows, not processes.**
+
+See [`control-execution-semantics.md`](control-execution-semantics.md) for how successful, failed, and ambiguous Wakings terminalize or recover, and [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) for why Runtime selection is orthogonal to these adapters.
 
 ---
 

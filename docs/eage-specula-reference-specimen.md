@@ -342,7 +342,7 @@ This track is longer-term and should not block the initial architecture freeze o
 
 ## Immediate next step
 
-Before committing Specula to the first EAGE experiment suite, perform a **workflow reconstruction audit** of the current Specula repository and paper:
+Before adopting Specula for the first EAGE experiment suite, perform a **workflow reconstruction audit** of the current Specula repository and paper:
 
 1. enumerate every executable stage and nested corrective loop;
 2. identify stage inputs/outputs and persisted artifacts;

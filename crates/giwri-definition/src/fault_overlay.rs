@@ -7,7 +7,7 @@
 //! is deliberately small but closed and versioned: unknown fields require a
 //! future schema-version change rather than being silently accepted.
 //!
-//! This surface settlement does not settle the Milestone-5 fault engine. The
+//! This surface settlement does not settle the Milestone-7 fault engine. The
 //! fault-family vocabulary remains open, and concrete interventions, richer
 //! policy, and fault execution semantics remain deferred. What is additionally
 //! settled here is cardinality: a declared Summon carries at most one rule.

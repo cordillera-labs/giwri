@@ -6,6 +6,8 @@ Treat the current repository as authoritative for GIWRI architecture and impleme
 
 Before proposing architecture changes motivated primarily by scale, read `FUTURE_SCALING_CONCERNS.md`. Treat its current approaches as deliberate present-scale choices unless their stated trigger conditions have actually appeared; preserve the listed semantic invariants when following or revising a migration path.
 
+Treat durable GIWRI authority as an **immutable causal fact graph**, not a mutable current-state database or one globally ordered event log. Explicit recorded relationships define causal order; compatible histories converge by identity-preserving union; legitimate concurrent facts survive; same-identity/different-body input is an integrity failure; and mutable-looking lineage/frontier/analysis state is a derived projection unless a specialist document explicitly says otherwise. Read `docs/causal-history-and-convergence-semantics.md` before changing history merge, causality, replica convergence, current-state projections, or conflict/reconciliation behavior.
+
 Keep implementation, tests, and documentation consistent. Preserve the repository quality gate: 100% line and function coverage, plus the documented region threshold in `scripts/coverage.sh`. The region gate is currently 99% only because of a confirmed LLVM coverage-instrumentation artifact; do not lower it further or use that exception to excuse genuinely uncovered code, and restore 100% regions when the toolchain artifact is resolved.
 
 ## Authoritative documents
@@ -17,6 +19,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/technical-spec.md` — architecture snapshot
 - `docs/engineering-rules.md` — engineering constraints and local gates
 - `docs/architecture-freeze-synthesis.md` — freeze decisions and rationale
+- `docs/architecture-test-contract-assessment.md` — architecture claims, required evidence classes, conformance gaps, and Reference Ritual test backlog
 
 **Graph model and execution:**
 - `docs/control-execution-semantics.md` — control flow, Waking lifecycle, sandbox contract, retry
@@ -27,6 +30,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/effect-authority-semantics.md` — Waking external-effect authority; effects are not filesystem bindings; Capture/Publish own persistent filesystem crossings
 - `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety and ambiguous Waking policy
 - `docs/execution-sandbox-isolation.md` — kernel-level Waking isolation: namespaces, Landlock, seccomp, composition strategy
+- `docs/waking-resource-ceiling-semantics.md` — `EffectiveResourceCeilings` within the effective Waking execution envelope; per-Waking bounded-work semantics and enforcement/refusal boundary
 - `docs/waking-host-filesystem-boundary.md` — ordinary Wakings receive engine-constructed private views; Capture/Publish are the normal mutable-filesystem crossings; effect authority does not imply a raw host-path bind
 - `docs/fault-injection-semantics-and-conformance.md` — fault families, injection, conformance
 - `docs/authored-surface-schema.md` — V1 authored workflow surface
@@ -39,6 +43,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify, one-way migration
 
 **History and identity:**
+- `docs/causal-history-and-convergence-semantics.md` — causal partial order, identity-compatible history join, concurrency, projection semantics, consistency vocabulary, and formal proof obligations
 - `docs/workflow-definition-lineage.md` — revision history, lineage, provenance
 - `docs/history-identity-vocabulary.md` — Grimoire/Bloodline/Scion/Chronicle/Quill/Strand vocabulary
 - `docs/bloodline-advancement-semantics.md` — Bloodline advancement freeze

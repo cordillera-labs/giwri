@@ -8,6 +8,8 @@ A complete project state may be copied to another machine, worked on independent
 
 This is a design direction for the authoritative state model. Exact CLI vocabulary, wire protocols, packing formats, signatures, and remote-service implementations remain open.
 
+The cross-cutting merge algebra and causal-order vocabulary are specified in [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md): durable authority is an immutable causal fact graph, compatible histories converge by an identity-preserving commutative/associative/idempotent join, and derived conflict state is not the same thing as fact-layer merge failure.
+
 ## Tentative vocabulary for independently advancing histories
 
 GIWRI has several genuinely similar but operationally independent history domains. A mutable project root may advance while a Ritual definition does not; a Ritual definition may advance while the mutable project root does not; both histories may diverge into multiple concurrently maintained experimental alternatives; and external Git history may move independently of either. Because GIWRI is expected to integrate with Git, its own user-facing vocabulary should not overload Git's `branch`, `HEAD`, checkout, or related source-control terms.
@@ -126,9 +128,9 @@ The merge operation is therefore itself durable workflow-definition history. GIW
 
 Raw-text editing, unbound lineage, and apocryphal imports remain compatible with this model: exact definitions are still immutable objects that can be exchanged, while uncertain lineage remains explicit rather than being fabricated during synchronization.
 
-## Execution evidence converges primarily by set union
+## Execution evidence converges by identity-compatible set union
 
-Execution history has a different merge character from workflow definitions.
+Execution history has a different merge character from workflow definitions. In the conventional distributed-systems formulation, these observations are the simplest case of the compatible-history join: copied stable identities reconverge idempotently, independent observations coexist, and ingestion order carries no authority.
 
 > **Definitions may need semantic reconciliation. Observations normally need identity-preserving union.**
 

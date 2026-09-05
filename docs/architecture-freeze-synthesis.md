@@ -7,7 +7,7 @@
 
 This document records the result of that review. The issue records below preserve the review-time state of the architecture, including places where then-current documents contradicted the synthesis. They should therefore be read as **historical decision records**, not as a competing source of current canonical semantics. Where this synthesis identified a correction that has since been reconciled, the normative repository documents now win.
 
-The architecture is broadly viable. The central design survives: GIWRI is a semantically generic, local-first graph execution engine with a deliberately boring execution kernel and unusually rich immutable evidence. The main architecture correction discovered by this review was that the old absolute rule that runtime may only traverse a fully precomputed graph was too strong. Real agentic and analysis workflows require a narrower form of runtime multiplicity: a declared expansion site may consume a preserved finite collection and instantiate mapped activations of an already declared operation. That is materially different from dynamic dependency discovery or arbitrary runtime construction of new topology.
+The architecture is broadly viable. The central design survives: GIWRI is a semantically generic, local-first graph execution engine with a deliberately boring execution kernel and unusually rich immutable evidence. The cross-cutting distributed-history formulation is now explicit in `causal-history-and-convergence-semantics.md`: authoritative history is an immutable causal fact graph, happens-before is an explicit partial order, and compatible replica histories converge by an identity-preserving commutative/associative/idempotent join rather than recency or merge direction. The main architecture correction discovered by this review was that the old absolute rule that runtime may only traverse a fully precomputed graph was too strong. Real agentic and analysis workflows require a narrower form of runtime multiplicity: a declared expansion site may consume a preserved finite collection and instantiate mapped activations of an already declared operation. That is materially different from dynamic dependency discovery or arbitrary runtime construction of new topology.
 
 The corrected architectural boundary is:
 
@@ -25,6 +25,8 @@ GIWRI's core architecture should continue to be organized around the following p
 - **Semantic opacity.** GIWRI does not know that one node is an agent, another a validator, another a scorer, another a planner, or another a renderer. Those are workflow-level meanings expressed using generic graph operations.
 - **Immutable shared artifacts, private mutable execution state, and explicitly declared external authority.** Filesystem mutation crosses through Capture/Publish; Waking effects are a separate authority dimension. Authority over recorded evidence remains engine-owned.
 - **Artifact causality remains acyclic.** Control may recur through bounded explicit recurrence, but realized execution history is an acyclic provenance structure.
+- **Causal order is explicit and partial.** Recorded relationships define happens-before; timestamps, UUID ordering, scheduler order, insertion order, and merge direction do not.
+- **Compatible history convergence is algebraic.** Fact-layer merge preserves stable identities and is commutative, associative, and idempotent; legitimate concurrent claims survive, and a more complete fact set may make a derived projection diverged or ambiguous without retracting history.
 - **Execution identity is layered.** A declared operation, a semantic activation, and a physical attempt are different entities.
 - **Reuse is substitution, not retroactive erasure of current-run identity.** A current activation may resolve from compatible recorded evidence without a new physical Waking.
 - **Resume reconstructs work from recorded facts.** It must not guess from process state or silently reinterpret a changed definition.
@@ -701,6 +703,12 @@ The following should be treated as settled unless implementation reveals a contr
 15. Runtime-produced finite collections may instantiate mapped activations at declared expansion sites.
 16. Mapped expansion does not permit arbitrary undeclared runtime topology.
 17. Independent resumed execution is represented through explicit continuation ancestry rather than last-writer-wins collapse.
+18. Views are projections over authoritative immutable history; materialized trees, mutable project roots, indexes, caches, operator views, analytics, and physical whole/chunked representations do not become state authority merely because they are convenient projections.
+19. Requests for additional authority, budget, review, clarification, or other judgment are ordinary typed workflow values and output-policy branches. GIWRI has no generic escalation operation; a Vigil selects among declared continuations and never widens an already-authorized Waking.
+20. Semantic correspondence inside arbitrary artifacts is a domain-analysis concern, not a GIWRI identity primitive. Source-span/symbol continuity for Woundkeeping may be emitted as ordinary derived artifacts with GIWRI provenance.
+21. Preserve has no hidden domain-specific semantic post-processing hook. Derived interpretation is explicit workflow computation over immutable values; storage-only representation/indexing work may remain transparent only when it does not manufacture new domain semantics.
+22. Network authority is semantic extent, not a Boolean forever. The current all-or-nothing `network` capability is a coarse implementation point; future graduated authority may refine destination/domain/address, protocol, port/range, and resolver policy, with the complete effective extent retained in the Waking execution contract. Exact syntax and enforcement remain evidence-gated.
+23. Filesystem authorization must remain attached to the filesystem object actually authorized across check/use boundaries. A pathname inspected as one object and later re-resolved to bind another violates the frozen execution-view contract.
 
 ---
 
@@ -720,7 +728,13 @@ The architecture review identified the following required refinements. The seman
 10. clarify reuse terminology so substitution and prior evidence are not conflated — **reconciled semantically**;
 11. add expansion-site lineage to definition history — **reserved requirement**;
 12. add explicit definition migration/fork semantics — **reserved requirement**;
-13. keep mapped identity/conformance work ahead of durable schema freeze — **reconciled in freeze requirements**.
+13. keep mapped identity/conformance work ahead of durable schema freeze — **reconciled in freeze requirements**;
+14. generalize the state-view law from documents/files to all GIWRI-controlled projections — **reconciled in `technical-spec.md`, `storage-and-execution-view-semantics.md`, `state-transition-and-dataflow-semantics.md`, and README**;
+15. remove the proposed generic escalation primitive and express petitions through typed result values, output policy, and Vigils — **reconciled in `technical-spec.md`, `control-execution-semantics.md`, and `roadmap.md`; persistence explicitly reserves no escalation record family**;
+16. keep stable semantic sub-artifact correspondence out of the kernel — **reconciled as a genericity boundary; Woundkeeping may consume/produce correspondence artifacts as an ordinary tool**;
+17. keep Preserve free of hidden/domain-specific post-processing — **reconciled in `storage-and-execution-view-semantics.md` and `technical-spec.md`; derived analysis is explicit workflow computation**;
+18. reserve graduated network authority as a structured future effect extent rather than treating today's Boolean `network` capability as final semantics — **reconciled in `effect-authority-semantics.md`, `technical-spec.md`, and `DEFERRED.md`; exact syntax/mechanism remain open**;
+19. treat SHI-S2 as an implementation wound to be measured before repair — **reconciled in `execution-sandbox-isolation.md`, `architecture-test-contract-assessment.md`, `DEFERRED.md`, and the exploit/hardening plan**.
 
 ---
 
@@ -737,6 +751,8 @@ The following must be resolved before the durable persistence schema is frozen:
 7. effective activation envelope and activation-level comparability/reuse identity.
 
 These are schema-shape blockers. They are not reasons to pull analytics, distributed orchestration, or domain ontology into the kernel.
+
+Two negative conclusions are equally important for schema freeze: **do not add an `EscalationId`/escalation-specific record family**, because requests are ordinary typed workflow data plus gate history; and **do not add a generic source-region/sub-artifact identity family**, because semantic correspondence belongs to domain analyzers that can emit ordinary immutable artifacts.
 
 ---
 
@@ -783,6 +799,8 @@ The persistence freeze checklist should add or explicitly resolve the following 
 
 These are in addition to the existing freeze blockers around merge-safe lower-level IDs, timing semantics, actor/origin versus executor identity, decentralized reclamation/tombstones, and canonical encoding/digest agility.
 
+The delta is intentionally **not** extended with an escalation identity/record family or with source-span/symbol correspondence records. The former composes from ordinary typed result/output-policy/Vigil records; the latter is higher-level derived analysis.
+
 ---
 
 # F. Reference Ritual delta
@@ -809,6 +827,10 @@ The Reference Ritual / conformance suite should be expanded with fixtures that f
 
 These fixtures should be treated as executable architecture tests, not merely examples.
 
+The 17-item list above remains the historical Reference Ritual architecture-test backlog produced by this freeze. [`architecture-test-contract-assessment.md`](architecture-test-contract-assessment.md) now owns the current cross-document assessment of what evidence class each architecture claim requires, what executable evidence exists, and which post-freeze obligations (including the immutable STDIO boundary and bounded-Waking resource ceilings) have joined that backlog. It does not replace the specialist semantic documents that define the expected outcomes.
+
+SHI-S2 is one such post-freeze implementation-evidence obligation. The accepted sequence is deliberately two-stage: first run an unmodified real-helper/kernel specimen that attempts to substitute a forbidden object between authorization and bind, preserving either a reproducible breach or an environment-qualified negative result; then add a deterministic inspect→swap→bind challenge and require descriptor-anchored hardening to make that exact challenge fail closed. The synthetic challenge proves the regression stays fixed; it does not substitute for measuring the original wound.
+
 ---
 
 # G. Documentation reconciliation status
@@ -819,7 +841,10 @@ Current status:
 
 - `docs/control-execution-semantics.md` contains the declared-structure / runtime-mapped-multiplicity boundary and remains the normative control-semantics source.
 - `docs/persistence-schema-freeze-requirements.md` explicitly reserves mapped expansion/gather and lower-level record questions as schema blockers.
-- `docs/technical-spec.md` has been reconciled to the EAGE framing, repository authority, and declared mapped multiplicity.
+- `docs/technical-spec.md` has been reconciled to the EAGE framing, repository authority, declared mapped multiplicity, state-view law, generic request/Vigil composition, and the non-goal of assigning semantic identity inside arbitrary artifacts.
+- `docs/control-execution-semantics.md` and `docs/roadmap.md` no longer reserve a privileged escalation path; requests are ordinary typed workflow data and a Vigil only selects declared continuations.
+- `docs/persistence-schema-freeze-requirements.md` explicitly records that no `EscalationId` or escalation-specific durable record family is required.
+- `docs/execution-sandbox-isolation.md`, `docs/architecture-test-contract-assessment.md`, `DEFERRED.md`, and the SHI-S2 agent plan preserve the exploit-first real-helper measurement and deterministic descriptor-anchored regression obligation.
 - README architecture-law wording has been reconciled to the same boundary.
 - the failure-matrix and research artifacts remain evidence for the architectural trade-offs rather than independent runtime semantics.
 - this synthesis remains the decision record explaining **why** the static-topology rule was changed and which questions still block durable schema freeze.

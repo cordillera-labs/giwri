@@ -29,14 +29,14 @@ V1 must include:
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
-- basic resource/concurrency ceilings;
+- finite `EffectiveResourceCeilings` as a sub-component of each effective Waking execution envelope; execution-machine concurrent-admission limits are a later, separate scheduler/admission design and are not specified by the per-Waking model;
 - preserved finite collection results, declared mapped expansion, authoritative expansion membership, per-item mapped Activations, and gather/completion semantics;
 - mapped occurrence identity that remains distinct from content equality and survives duplicate values, ordering changes, interruption, and reuse;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
 - storage/materialization interfaces that address logical content rather than assuming permanent binding to one local physical path/store;
-- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, decentralized replication, retention claims, physical placement, and storage representations without redefining core identities.
+- schema/record fields that can later describe cleanup residue, richer resources, gates, attention, treatments, longitudinal definition lineage, decentralized replication, retention claims, physical placement, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require general cyclic workflow control, arbitrary runtime topology construction, dynamic dependency discovery, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, Archive/Hydrate, Embalm/Exhume, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, autonomous code modification, autonomous workflow search, candidate-selection policy, automated promotion of descendants, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require general cyclic workflow control, arbitrary runtime topology construction, dynamic dependency discovery, graph composition, human gates, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, Archive/Hydrate, Embalm/Exhume, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, autonomous code modification, autonomous workflow search, candidate-selection policy, automated promotion of descendants, or Necropolis-specific workflow roles.
 
 The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
 
@@ -99,7 +99,8 @@ The rest of the original M2 list is **implemented in code** on this branch, incl
 
 Implemented code is not the same as a validated guarantee, and three M2/V1 commitments are landed in code but not yet established, each tracked as an open item rather than presented as complete:
 
-- **Resource and concurrency ceilings.** The sandbox carries a real `setrlimit` seam, but the executor supplies no ceilings, so only the wall-clock timeout is currently enforced. The basic resource/concurrency ceilings V1 requires are not yet wired.
+- **Per-Waking resource ceilings.** The bounded-work law is now explicit in [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md). Wall-clock is finite and enforced today; the sandbox carries real `setrlimit` seams but the executor supplies none. The first additional generic resource vocabulary must be truth-tested before authored/schema freeze, then every Waking must resolve and record `EffectiveResourceCeilings` inside its existing effective execution envelope and either enforce them or refuse pre-launch. Tracked in `agent-plans/2026-09-03-waking-resource-ceiling-plan.md` and `DEFERRED.md`.
+- **Execution-machine admission limits and Servitor scheduling.** Deliberately later and not yet designed. Hard simultaneous-execution ceilings attach to the machine/host where payloads run, not to a workflow or Servitor identity. The later architecture pass must design those machine-owned limits together with Servitor scheduling so remotely managed execution and multiple schedulers cannot bypass host admission. It begins only after the single-Waking `EffectiveResourceCeilings` model is fully defined, implemented, and conformance-tested.
 - **Native unprivileged sandbox operation.** Kernel isolation is validated in a privileged container; on a stock Ubuntu host `apparmor_restrict_unprivileged_userns` denies the user-namespace creation the composition rests on, and the shipped-AppArmor-profile remedy remains an unvalidated design hypothesis (`docs/packaging-and-host-integration.md`, PR #24).
 - **Device-level durability.** The Preserve-before-Record barrier is structural, but device-level power-loss validation of the write barrier itself remains open.
 
@@ -109,6 +110,7 @@ These gaps are recorded in `DEFERRED.md`; treat M2 as implemented-and-unit-cover
 - Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` bindings. Waking effects are a separate authority dimension; persistent filesystem mutation leaves through Capture/Publish.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
+- Implement process STDIO strictly as immutable-value adapters: declared immutable value -> stdin; captured stdout/stderr -> immutable declared output on known success or retained immutable evidence on known failure. Live inter-Waking stream edges and mid-Waking process resume are non-goals.
 - Implement Waking authorization, scratch cleanup, transactional result record, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.
 - Implement `ambiguous_retry = safe | unsafe` for the Waking-without-`WakingResult` recovery case: default `safe` with no external-effect authority and `unsafe` when any external-effect authority is declared, with explicit workflow override. Known Waking outcomes remain governed by ordinary retry policy. The authored override is a `giwri_schema` change and arrived with the bump to `0.1.0`, and it forced the runtime capability vocabulary closed at exactly `{ network }`: the derived default is read off how declared capabilities are *classified*, and an open string list cannot be classified without guessing what the process would do.
 - Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative record boundaries without requiring a fine-grained transition log.
@@ -178,7 +180,7 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - ~~Add local CAS and Merkle-style directory/state trees.~~ **Done in Milestone 2.**
 - ~~Keep logical content identity independent of whole-file/chunk physical representation and physical location.~~ **Done in Milestone 2.**
 - Implement exact reuse for controlled contracts and recorded task records.
-- Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
+- Complete the deterministic typed **causal history/provenance** surface with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis; do not introduce one authoritative global event order where the causal fact graph is only partially ordered.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
 - Ensure repeated import/merge of the same immutable observation can be idempotent by stable identity even before network synchronization exists.
@@ -199,26 +201,71 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Represent every mapped item as an occurrence identity distinct from content equality, retaining content digest, optional stable key, and ordering/display metadata as appropriate.
 - Preserve duplicate values and ordering changes without collapsing distinct mapped occurrences or making ordinal position the sole durable identity.
 - Create current-run mapped Activations from recorded membership; retries remain additional Wakings of the same mapped Activation, while a later recurrence through the expansion site creates a new expansion instance.
-- Keep mapped cardinality independent from scheduler concurrency and resource ceilings.
+- Keep mapped cardinality independent from both per-Waking `EffectiveResourceCeilings` and the later execution-machine admission / Servitor scheduling design.
 - Allow mapped children to execute or exact-substitute independently according to the ordinary reuse rules.
 - Implement gather/completion against the authoritative expected membership set rather than inferring completeness from whichever outputs happen to exist.
 - Represent zero-cardinality expansion as a valid recorded empty membership rather than globally treating it as `SKIPPED`.
 - Preserve explicit per-member resolution so gather can distinguish pending, resolved, failed, skipped/abandoned where those states exist, and validly empty membership.
 - Resume from recorded collection and expansion membership without rerunning a producer merely to reconstruct cardinality.
 - Make `--why` trace any mapped Activation through its expansion instance, recorded collection occurrence, declared expansion site, bindings, and eventual gather relationship.
-- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership record, partial child completion, mixed per-item reuse, collection-producer reuse, bounded concurrency, and nested mapped structure where permitted by the definition model.
+- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership record, partial child completion, mixed per-item reuse, collection-producer reuse, and nested mapped structure where permitted by the definition model. Concurrency fixtures belong to the later execution-machine admission / Servitor scheduling design, not mapped-expansion semantics.
 - Reject attempts to use mapping as a back door for undeclared executable definitions, undeclared connectivity, or dynamic dependency discovery.
 
 **A release after Milestone 4 is the minimal V1 target.** The late placement is intentional: mapped expansion is required for a practically useful V1, but the simpler execution substrate should exist before the capstone feature is wired through it.
 
-### Milestone 5: fault engine
+## Post-V1 research sequence and EAGE publication boundary
 
-- Implement fault registry/manifests and fixture-safe fault families.
-- Add inject/revert/campaign commands.
-- Test blast-radius controls, reversion, and reproducibility.
-- Keep invalidation, reclamation, and destructive fault authority separate.
+Milestone 4 remains the **minimal V1 release boundary**. The immediate milestones after it are deliberately ordered around the next research objective rather than around infrastructure completeness: GIWRI must first represent a large fraction of realistic agentic control structures, then support longitudinal controlled comparison over retained evidence, then add reusable fault campaigns. Large-object scaling, tiered storage, lifecycle hardening, human gates, notification infrastructure, and self-hosting remain valuable, but they are not prerequisites for the first Empirical Agentic Graph Engineering results paper.
 
-### Milestone 6: large-object/storage hardening and substantial workloads
+The research sequence therefore has two explicit gates:
+
+- **After Milestone 6, GIWRI is research-capable for longitudinal EAGE pilot studies.** It can represent the required bounded control motifs and derive repeated-cohort/treatment analyses from immutable execution history.
+- **After Milestone 7, GIWRI reaches the intended EAGE publication-readiness target.** The fault engine adds the explicit controlled-fault campaign already required by the paper's minimum evidentiary bar. Publication still depends on obtaining the actual multi-workflow, multi-intervention evidence corpus; the milestone is a tooling boundary, not a claim that results exist automatically.
+
+### Milestone 5: research-capable control flow and bounded recurrence
+
+This milestone pulls forward the subset of the former general-control milestone required to represent the EAGE paper's reference workflows. It does **not** pull forward all graph composition, human-gate, or daemon machinery.
+
+- Add the declarative workflow-control layer above the artifact DAG where V1 producer-disposition routing is insufficient.
+- Extend V1 disposition-based producer output policy with deterministic predicates over declared typed result envelopes.
+- Support explicit conditional routing and recovery paths without encoding domain-specific meanings such as evaluator, reviewer, planner, or fixer into GIWRI.
+- Add bounded revenance/corrective recurrence, explicit stop predicates, and hard iteration/budget ceilings.
+- Preserve the semantic distinction between retry and recurrence: retry is another Waking of one Activation under the same exact contract; revenance creates a new semantic Activation that resolves current inputs anew.
+- Keep control decisions and recurrence ancestry reconstructable from authoritative history and explainable through `--why`.
+- Add conformance specimens for an evaluator-driven bounded revision loop, a conditional recovery path, recurrence exhaustion, and a branch whose stop predicate terminates without another Waking.
+- Leave reusable graph components, richer general reduce/composition policy, durable manual Vigils, capability attenuation, and broader human-in-the-loop control to Milestone 10 unless a reference workflow proves one of them is required earlier.
+
+### Milestone 6: EAGE longitudinal experiment and analysis layer
+
+This milestone is intentionally **analysis-side rather than execution-kernel ontology**. It consumes GIWRI's retained immutable evidence and produces recomputable experimental datasets, statistics, and reports. Exact packaging may be a companion crate/CLI or ordinary analysis workflows; the architecture law remains **preserve observations; recompute interpretations**.
+
+- Define versioned experiment/treatment descriptions that reference exact workflow-definition revisions, workload/cohort membership, treatment configuration, Runtime/resource context, and predeclared outcome metrics without turning cohort or treatment into Waking semantics.
+- Derive machine-readable cohort tables from the authoritative causal fact history, including relevant Activations, Wakings, mapped populations, control traversal, retries/revenance, outcomes, timing, resource observations, reuse/substitution, and exact definition/treatment identity.
+- Support longitudinal comparison across explicit workflow/project descendants so an intervention can be compared against its control/baseline without relying on mutable "current" state.
+- Support randomized, keyed, or explicitly matched treatment assignment where practical, retaining enough provenance to reconstruct cohort construction.
+- Provide basic repeated-cohort descriptive statistics and uncertainty estimates with the statistical method and assumptions recorded alongside the derived result.
+- Make **multiplicity is not independence** operational: preserve/consume the execution hierarchy needed to group correlated observations and avoid treating mapped siblings, retries, or repeated observations sharing upstream context as automatically IID.
+- Separate directly observed facts, statistical estimates, causal claims under controlled intervention, and simulated/counterfactual quantities in analysis output.
+- Version metric/analysis definitions so published tables and figures can be recomputed from retained evidence rather than becoming authoritative kernel state.
+- Produce standard machine-readable result artifacts plus publication-oriented tables/plots for timing, quality/success, failure/recovery, traversal, recurrence, reuse, and resource/cost measures where those measures are actually available.
+- Implement the initial reference-workflow harnesses and run pilot cohorts across at least the deterministic baseline, a stochastic mapped workflow, and a bounded agent/evaluator recurrence workflow.
+
+**Research-capable boundary:** after Milestone 6, non-fault graph interventions such as ablation, component replacement, evaluator relocation, retry/recovery changes, recurrence-budget changes, and repartitioning can already be represented as explicit definition/treatment revisions and evaluated longitudinally. M7 is not required to begin accumulating useful evidence.
+
+### Milestone 7: fault engine, intervention campaigns, and EAGE publication target
+
+- Implement the fault registry/manifests and fixture-safe fault families already reserved by the `fault_overlay` authored domain.
+- Add inject/revert/campaign commands with deterministic derivation, reproducible treatment identity, and explicit blast-radius controls.
+- Test reversion, reproducibility, containment, and the separation between fault authority, invalidation, reclamation, and destructive storage authority.
+- Integrate fault campaigns with the Milestone-6 experiment/cohort layer so fault presence, family, target, derivation, and probability are retained as explicit treatment provenance rather than inferred from outcomes.
+- Exercise normally rare recovery paths under controlled faults and compare them against matched/control cohorts using the same longitudinal analysis path as ordinary graph revisions.
+- Treat graph-structure interventions that do not require runtime fault injection — ablation, repartitioning, component replacement, evaluator movement, retry/recovery changes, recurrence-budget changes, and similar edits — as explicit versioned workflow/treatment revisions rather than inventing privileged mutation semantics for each intervention family.
+- Run the EAGE 3 x N evidence campaign: at least three structurally distinct workflow specimens, several intervention families on the primary workflow, repeated cohorts with basic uncertainty, at least one controlled fault campaign, and at least one useful null/negative intervention result.
+- Demonstrate that reported metrics and cohort membership can be recomputed from retained raw evidence and exact workflow/treatment revisions.
+
+**Publication-readiness target:** completion of Milestone 7 plus a satisfactory empirical corpus is the intended boundary for serious drafting/submission of the first EAGE results paper. Milestones 8 and later should not block that paper unless the experiments themselves expose a concrete dependency.
+
+### Milestone 8: large-object/storage hardening and substantial workloads
 
 - Add whole-file/chunk storage descriptors if not already active.
 - Implement and benchmark content-defined large-object chunking before high-volume 3D/simulation adoption.
@@ -226,11 +273,10 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Reserve the Archive/Hydrate abstraction: archived payload keeps the same logical identity while physical placement changes.
 - Prototype policy-checked Archive/Hydrate behavior without making a remote provider part of execution semantics.
 - Add portable project-history bundle/export/import experiments before introducing hosted synchronization, preserving immutable identities across copies.
-- Exercise the system on substantial deterministic, scientific-data, and 3D/asset-generation workloads.
-- Begin cohort-aware historical duration/resource/reuse telemetry.
+- Exercise the system on substantial deterministic, scientific-data, and 3D/asset-generation workloads, feeding their retained evidence through the Milestone-6 analysis layer where useful.
 - Verify that evidence histories collected independently on multiple authority replicas can be unioned without double-counting copied observations and analyzed as one provenance-preserving corpus.
 
-### Milestone 7: lifecycle and tiered-storage hardening
+### Milestone 9: lifecycle and tiered-storage hardening
 
 - Add activation resource/residue ledgers and stronger quiescence checks.
 - Add process-group/cgroup/Job-Object cleanup where practical.
@@ -244,16 +290,17 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Support authority-complete but payload-sparse replicas without treating physical absence as deletion intent.
 - Add richer reclamation/eviction policy using observed recomputation/storage economics.
 
-### Milestone 8: general graph/loop control, composition, and human gates
+### Milestone 10: general graph composition and human gates
 
-- Add declarative workflow-control graph above the artifact DAG where not already required by the V1 execution substrate.
-- Extend V1 disposition-based producer output policy with richer deterministic predicates over declared typed result envelopes; add bounded revenance, stop predicates, and hard budgets.
-- Add richer reduce policies and reusable graph components while retaining global scheduler/provenance visibility; basic V1 map/gather remains the primitive foundation.
+This milestone broadens Milestone 5's deliberately narrow research-capable control subset into richer reusable workflow-control facilities.
+
+- Add richer reduce policies and reusable graph components while retaining global scheduler/provenance visibility; V1 map/gather remains the primitive population foundation.
 - Add durable manual gates/Vigils, `pending`, `review`, and `resume`.
 - Add capability attenuation across nested scopes.
-- Add the generic escalation-request primitive; escalation requests may route to gates but never grant themselves authority.
+- Broaden control/composition features beyond the bounded recurrence and conditional routing required for the initial EAGE specimens, while preserving declared connectivity and explicit authority.
+- Model requests for additional authority, budget, review, clarification, or other judgment through ordinary typed result-envelope values, producer output policy, and Vigils. Do not add a generic escalation node/operation; a Vigil selects among declared continuations and never mutates an existing Waking's authority.
 
-### Milestone 9: Bell Tower attention and optional daemon infrastructure
+### Milestone 11: Bell Tower attention and optional daemon infrastructure
 
 - Add durable attention-event/outbox model distinct from event history and gate state.
 - Add deduplication/correlation/severity policy and terminal inspection first.
@@ -261,12 +308,12 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Add external adapters only when maintainable; no adapter is required for correctness.
 - Experiment with an optional daemon for outbox delivery/waiting/scheduled work without moving semantic ownership out of the core library.
 
-### Milestone 10: Necropolis workflows and self-hosting integration
+### Milestone 12: Necropolis workflows and self-hosting integration
 
 - Implement the generic capabilities needed by Necropolis workflows; do not add Necropolis-specific node roles to GIWRI.
 - Let the Necropolis repository define reconstruction, scoring/evaluation, Woundkeeping, selection, review, and treatment/control graph definitions from ordinary primitives.
 - Run GIWRI control and treatment histories through those external workflow definitions.
-- Preserve generic lineage/provenance sufficient for Necropolis to perform lineage-aware statistics and decay-aware Woundkeeping analysis.
+- Preserve generic lineage/provenance sufficient for Necropolis to perform lineage-aware statistics and decay-aware Woundkeeping analysis, using the longitudinal analysis boundary established in Milestone 6 rather than moving those interpretations into the GIWRI kernel.
 - Treat closed-loop self-development as an integration specimen: candidate source/workflow descendants may be generated and evaluated automatically, but evaluation does not itself grant authority to change the selected project/workflow head.
 - Keep promotion policy explicit and outside the execution kernel; it may be automated under a declared policy or require a Vigil/human decision, but the promoted descendant becomes a new explicit historical state rather than silently rewriting the system that evaluated it.
 - Use self-hosting to test composition across source/project history, workflow history, execution evidence, evaluation, and promotion boundaries rather than as a prerequisite for GIWRI's core usefulness.
@@ -275,4 +322,4 @@ This is the final major V1 capability. It is intentionally implemented after the
 
 Direct communication between simultaneously executing Activations is intentionally outside the current roadmap and is not required for V1 or the initial research program. A future extension may investigate explicitly declared, GIWRI-brokered communication between co-executing Activations while preserving isolation as the default execution model.
 
-Any such extension should keep communication connectivity declared and observable rather than permitting arbitrary hidden inter-Activation networking. Supporting it may require coordinated scheduling and explicit resource admission, including for dynamically mapped cardinalities. Its semantics, failure model, provenance requirements, and security boundaries require separate design work before commitment.
+Any such extension should keep communication connectivity declared and observable rather than permitting arbitrary hidden inter-Activation networking. It would require a distinct communication primitive and must not reinterpret stdin/stdout/stderr as live graph edges or weaken the immutable STDIO boundary. Supporting it may require coordinated scheduling and explicit resource admission, including for dynamically mapped cardinalities. Its semantics, failure model, provenance requirements, and security boundaries require separate design work before commitment.

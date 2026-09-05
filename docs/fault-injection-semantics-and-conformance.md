@@ -365,7 +365,7 @@ For a retry, `--why` must explain:
 
 # Normative conformance cases
 
-The following cases should become executable fixtures when the fault engine and relevant control features exist. Until then they are architecture tests: an implementation design that cannot represent the expected behavior fails the specification.
+The following cases should become executable fixtures when the fault engine and relevant control features exist. Until then they are architecture tests: an implementation design that cannot represent the expected behavior fails the specification. The broader distinction between representability-only obligations and executable conformance evidence is tracked in [`architecture-test-contract-assessment.md`](architecture-test-contract-assessment.md).
 
 ## FI-01 — Deterministic repeat of one Waking locus
 

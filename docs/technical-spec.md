@@ -18,6 +18,8 @@ The generic substrate is intentionally mundane: shell commands connected by a de
 
 GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
 
+GIWRI is equally opaque to semantic identity **inside** arbitrary artifacts. It does not define a generic “same meaningful sub-artifact” relation for source spans, symbols, mesh regions, image regions, model components, or binary structure. Domain analyzers such as a future Woundkeeping source-correspondence tool may derive those relations and emit ordinary immutable artifacts; GIWRI preserves, routes, and records provenance for those outputs without turning their ontology into an execution primitive. Preserve itself does not invoke such analyzers or perform hidden domain-specific post-processing: if a Ritual wants derived interpretation, that interpretation is explicit workflow computation over immutable values.
+
 GIWRI governs declared inputs, outputs, private filesystem bindings, resources, external-effect authority, reuse, scheduling, gates, attention, and provenance.
 
 Its runtime boundary is:
@@ -38,7 +40,7 @@ It should **not** contain the analytical meaning later derived from those facts.
 
 The kernel records facts. Higher layers interpret them.
 
-That means the kernel may record detailed immutable or append-only evidence such as:
+That means the kernel may record detailed immutable typed evidence such as:
 
 - exact workflow-definition revision and canonical elaborated graph identity;
 - normalized effective non-secret configuration and execution/treatment configuration;
@@ -55,13 +57,50 @@ The kernel should not own derived concepts such as path entropy, p90 latency, re
 
 > **Preserve observations; recompute interpretations.**
 
+> **Observation is not authority. Preserved evidence acquires historical or semantic standing only through the authoritative record that owns that meaning.**
+
+> **Views are projections over authoritative immutable history; the view is not the history.** Materialized trees, mutable project projections, operator views, indexes, caches, and physical whole/chunked representations may change or be rebuilt without becoming the logical state or authoritative facts they project.
+
 Facts should flow outward from authoritative execution and definition history into analytics, simulation, visualization, and policy research. Analytical authority must not silently flow backward into historical execution.
+
+## Every Waking is bounded work
+
+> **Every Waking is bounded work.**
+
+Before a command Waking may launch, GIWRI resolves `EffectiveResourceCeilings`: the generic machine-resource-ceiling sub-component of the already-established effective Waking execution envelope. Every active dimension is finite. Omitted authoring resolves from pinned execution resource policy rather than becoming unlimited or adopting an executor's ambient defaults.
+
+The existing finite wall-clock ceiling is the first implemented member of this sub-component. Additional generic dimensions are mechanism-gated: the current Linux sandbox has `setrlimit` seams for CPU, address space, file size, descriptors, processes, and core files, but their public semantic names are not frozen until real mechanism tests establish what each can honestly guarantee at Waking scope. In particular, per-file `RLIMIT_FSIZE` is not a whole-Waking storage bound, and enabled engine-owned stdout/stderr capture must itself be finitely bounded.
+
+An executor that cannot enforce required `EffectiveResourceCeilings` refuses before payload launch; it does not silently weaken or clamp the Waking's contract. Retry preserves the same ceilings. Hard simultaneous-execution limits are not part of the Waking envelope: they belong to the execution machine/host and will be designed later together with Servitor scheduling policy, including remotely managed execution, after the single-Waking ceiling model is fully defined and implemented.
+
+GIWRI does not infer API request counts, model tokens, agent turns, provider credits, dollar costs, SaaS quotas, or similar application-specific economics from arbitrary commands. A future typed harness/interface may own such semantics; the generic execution kernel does not.
+
+See [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md) for the normative model and [`execution-sandbox-isolation.md`](execution-sandbox-isolation.md) for backend enforcement mechanics.
 
 A later system may use historical evidence to propose a new Ritual revision, retry policy, evaluator placement, recovery path, or other graph change. That proposal becomes a new explicit definition revision and, when executed, a new experiment. The scheduler does not silently mutate the graph because an analytical layer decided a prior choice looked inefficient.
 
 This separation is the primary defense against integration coupling as GIWRI grows into richer graph measurement, longitudinal analysis, fault campaigns, workflow-definition lineage, and simulation tooling.
 
 Detailed evidence does not mean indiscriminate environment capture. Secrets and credentials must be referenced, redacted, or omitted rather than immortalized in provenance, and incidental host state should only be recorded where it is declared, observable, and useful to execution explanation or later analysis.
+
+## Causal fact history and replica convergence
+
+GIWRI's durable authority is an **immutable causal fact graph**, not one mutable current-state database and not one globally ordered event log.
+
+The cross-cutting distributed-history laws are:
+
+- **explicit happens-before:** causal order is the transitive closure of recorded ancestry, dataflow, continuation, observed-frontier, and other domain-owned causal relationships;
+- **no order-by-recency shortcut:** wall-clock timestamps, UUIDv7 order, scheduler sequence, database insertion order, and merge direction do not create causal order;
+- **identity-compatible convergence:** copied observations preserve identity and compatible histories converge by identity-preserving union; the fact-layer join is commutative, associative, and idempotent;
+- **concurrency survives:** causally incomparable legitimate observations remain concurrent rather than collapsing through last-writer-wins;
+- **integrity failure is not concurrency:** one observation identity naming two different canonical bodies fails closed;
+- **facts are monotone; projections may not be:** more converged history may change a derived answer from resolved to diverged/ambiguous without retracting any prior fact;
+- **non-monotone choices are explicit authority:** Promotion, reconciliation, Vigil decisions, and similar selection operations add new facts rather than rewriting the evidence they resolve;
+- **views are rebuildable:** runnable frontiers, lineage state, `--why`, indexes, materializations, and EAGE analyses are projections over authoritative history.
+
+This gives GIWRI CRDT-like convergence at the compatible immutable-fact substrate without claiming that the whole engine is one CRDT or that every projection is monotone. CALM-style monotonicity is a useful design test, not yet a formal theorem claim for the implementation.
+
+The normative synthesis and its algebraic/model-checking obligations live in [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md).
 
 ## Workflow authoring is history-aware; execution is revision-pinned
 
@@ -116,7 +155,7 @@ The filesystem binding algebra is defined by both origin and lifecycle:
 
 `create` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
 
-Effects are not filesystem bindings. The closed filesystem algebra above describes only the Waking's private view. Waking external-effect authority is modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md); persistent host-filesystem mutation uses engine-side Capture/Publish rather than a writable host alias.
+Effects are not filesystem bindings. The closed filesystem algebra above describes only the Waking's private view. Waking external-effect authority is modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md); persistent host-filesystem mutation uses engine-side Capture/Publish rather than a writable host alias. The current Runtime `network` capability is a coarse implementation point, not the final semantic granularity: future network authority is intended to admit narrower declared extents such as destination/domain/address, transport protocol, and port or port range, with the effective extent retained as part of the Waking's execution contract.
 
 ### Filesystem path scopes
 
@@ -230,6 +269,8 @@ A Linux-native execution-view backend is an early optimization target. It should
 The CAS may contain enormous numbers of immutable branch states produced concurrently. Ordinary graph execution never discovers inputs by searching that storage for a producer name, pathname, newest object, or most recent completion.
 
 > **Data flows through the graph by immutable value reference.**
+
+Process STDIO follows the same law. Declared immutable values may be materialized as stdin, and captured stdout/stderr may be finalized into immutable values at known terminal boundaries. Live inter-Waking stream dataflow and mid-Waking process resume are explicit non-goals; live streams are never authoritative GIWRI state.
 
 Each Activation receives an immutable resolved input set selected from its realized causal predecessors and other declared sources before reuse planning or physical execution. The same process-visible path may therefore contain different immutable content in different activations:
 
@@ -615,15 +656,17 @@ The seed, derivation/PRNG algorithm version, policy revision, effective executio
 
 The complete normative requirements and conformance fixtures are in [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md).
 
-## Authority and escalation
+## Authority, requests, and human judgment
 
 Authority narrows through delegation. A nested component may receive a subset of its caller's permitted envelope; it may not silently widen it.
 
-Future escalation is a generic request mechanism, not an agent-specific semantic:
+GIWRI does **not** define a generic escalation request operation. A command that determines it needs additional authority, budget, review, clarification, or other judgment expresses that fact through its ordinary declared result values and output-policy branches. A Ritual may route such a branch to a Vigil, another ordinary computation, or a declared terminal outcome.
 
 > **The dead may petition the living. They may not license themselves.**
 
-A node may be allowed to request additional judgment, budget, or a delegable capability. Making the request grants nothing. Engine-reserved authority is not grantable even through escalation.
+The petition is workflow data, not engine authority. A Vigil consumes the declared request/evidence and records a human-selected declared outcome. It does not mutate the authority of an already-authorized Waking. Any later Waking runs under the authority and execution contract declared for that later Summon/Activation.
+
+Engine-reserved authority remains ungrantable by workflow computation or Vigil choice. A workflow can select among declared continuations; it cannot manufacture a new authority class at runtime.
 
 ## Human gates and attention
 
@@ -631,9 +674,9 @@ A future **Manual Gate** durably suspends workflow progress until structured hum
 
 The **Bell Tower** is a separate future attention system:
 
-- event log: what happened;
+- causal history/event view: what happened;
 - Bell Tower: what deserves attention;
-- Vigil/escalation: what human decision or authority is required.
+- request value + Vigil: what human judgment or material input is requested; any later authority comes from that continuation's declared execution contract.
 
 Delivery mechanisms must remain pluggable and non-authoritative.
 
@@ -679,12 +722,12 @@ Minimal V1 is the release after Milestone 4 in [`roadmap.md`](roadmap.md). It pr
 - ungrantable engine-private namespaces, including lifecycle/retention/reclamation administration;
 - terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result Record;
 - deterministic provenance/events and `--why`;
-- basic resource ceilings;
+- finite `EffectiveResourceCeilings` inside each Waking's effective execution envelope, with execution-machine admission and Servitor scheduling treated as a later separate design;
 - conservative dedicated local reclamation with retention logic separate from Interment;
 - preserved finite collection values, declared mapped expansion, authoritative membership, per-occurrence mapped Activations, and gather/completion semantics using the ordinary Activation/Waking/reuse machinery.
 
 A static-only executable bootstrap is acceptable during implementation, but it is not the V1 release boundary. The mapped collection/occurrence/gather semantics are frozen in [`control-execution-semantics.md`](control-execution-semantics.md), [`gather-population-record-encoding.md`](gather-population-record-encoding.md), and [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md), while runtime mapped expansion is deliberately implemented late as Milestone 4.
 
-Minimal V1 does **not** require general cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, shared-machine synchronization, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+Minimal V1 does **not** require general cyclic control, graph composition, human gates, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, shared-machine synchronization, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.
