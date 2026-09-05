@@ -54,8 +54,12 @@ tokio.workspace = true
 # which is what makes the boundary walks unable to be redirected by a path
 # swapped underneath them.
 #
+# `poll`: the Nix transport's stdout reader waits on a non-blocking descriptor
+# with a timeout rather than inside a read only a descendant can end, which is
+# what makes the reader thread bounded by the invocation.
+#
 # Bound as `posix`: see the workspace manifest.
-posix = { workspace = true, features = ["signal", "fs", "dir"] }
+posix = { workspace = true, features = ["signal", "fs", "dir", "poll"] }
 
 [dev-dependencies]
 tempfile.workspace = true
