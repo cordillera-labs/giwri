@@ -102,9 +102,10 @@ Implemented code is not the same as a validated guarantee, and three M2/V1 commi
 - **Per-Waking resource ceilings.** The bounded-work law is now explicit in [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md). Wall-clock is finite and enforced today; the sandbox carries real `setrlimit` seams but the executor supplies none. The first additional generic resource vocabulary must be truth-tested before authored/schema freeze, then every Waking must resolve and record `EffectiveResourceCeilings` inside its existing effective execution envelope and either enforce them or refuse pre-launch. Tracked in `agent-plans/2026-09-03-waking-resource-ceiling-plan.md` and `DEFERRED.md`.
 - **Execution-machine admission limits and Servitor scheduling.** Deliberately later and not yet designed. Hard simultaneous-execution ceilings attach to the machine/host where payloads run, not to a workflow or Servitor identity. The later architecture pass must design those machine-owned limits together with Servitor scheduling so remotely managed execution and multiple schedulers cannot bypass host admission. It begins only after the single-Waking `EffectiveResourceCeilings` model is fully defined, implemented, and conformance-tested.
 - **Native unprivileged sandbox operation.** Kernel isolation is validated in a privileged container; on a stock Ubuntu host `apparmor_restrict_unprivileged_userns` denies the user-namespace creation the composition rests on, and the shipped-AppArmor-profile remedy remains an unvalidated design hypothesis (`docs/packaging-and-host-integration.md`, PR #24).
-- **Device-level durability.** The Preserve-before-Record barrier is structural, but device-level power-loss validation of the write barrier itself remains open.
 
 These gaps are recorded in `DEFERRED.md`; treat M2 as implemented-and-unit-covered rather than fully validated until they are closed or explicitly removed from scope.
+
+**Scope correction (2026-09-05).** Device-level power-loss validation of the Preserve-before-Record write barrier is removed from the M2/V1 gate and rescheduled into Milestone 8. The barrier itself is structural and process-crash conformance is established; what remains is validation of the host storage stack's flush behavior, which needs a root-capable host with a spare block device and is not a correctness risk for the workloads V1 targets. Until it runs, process-death evidence must still not be cited as power-loss evidence (`DEFERRED.md`, "Device-level power-loss durability validation").
 
 - Freeze/import source state as immutable trees rather than mutating the live checkout by default.
 - Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` bindings. Waking effects are a separate authority dimension; persistent filesystem mutation leaves through Capture/Publish.
@@ -267,6 +268,7 @@ This milestone is intentionally **analysis-side rather than execution-kernel ont
 
 ### Milestone 8: large-object/storage hardening and substantial workloads
 
+- Execute device-level power-loss validation of the Preserve-before-Record write barrier (`dm-log-writes` replay, `dm-flakey` barrier dropping, VM hard reset) against the landed CAS and RecordRegistry adapters on ext4 and btrfs, and close the two fsync weak points the M2 durability report names. Rescheduled here from Milestone 2 on 2026-09-05.
 - Add whole-file/chunk storage descriptors if not already active.
 - Implement and benchmark content-defined large-object chunking before high-volume 3D/simulation adoption.
 - Add compression/storage-tier experiments and provider-neutral remote `PhysicalObjectStore` interface work as justified.
