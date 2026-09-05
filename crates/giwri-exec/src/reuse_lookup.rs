@@ -13,11 +13,16 @@
 //!
 //! `RecordRegistry::enumerate` yields identities and body digests, so each
 //! planned `exact` Activation costs one CAS read and one canonical decode per
-//! `Waking` in the histories the store holds, plus one per candidate
-//! resolution. `FUTURE_SCALING_CONCERNS.md` asks for minimal rebuildable
-//! indexes first and names the trigger conditions under which a persisted index
-//! becomes worth its migration; none of them has appeared, and this is the
-//! number those triggers are measured against.
+//! `Waking` in the histories the store holds, and — only once some attempt has
+//! survived the eligibility filters — one more per admitted
+//! `ActivationResolution`, taken in a single pass into the by-Activation
+//! projection every candidate then reads. The cost is the sum of the two
+//! families and never their product: a store holding no candidate reads no
+//! resolution at all, and a second candidate re-reads nothing.
+//! `FUTURE_SCALING_CONCERNS.md` asks for minimal rebuildable indexes first and
+//! names the trigger conditions under which a persisted index becomes worth its
+//! migration; none of them has appeared, and this is the number those triggers
+//! are measured against.
 //!
 //! # Eligibility, and why each test is where it is
 //!
@@ -70,11 +75,11 @@ use crate::exec_records::{ActivationResolutionFacts, Waking, recorded_slot_value
 use crate::record_encoding::RecordDecodeError;
 use crate::reuse_decision::{MissReason, ReuseAnswer};
 use crate::reuse_key::ReuseKey;
-use giwri_core::{ContentDigest, RecordId, RecordKind};
+use giwri_core::{ActivationId, ContentDigest, RecordId, RecordKind};
 use giwri_definition::{Name, ReusePolicy};
 use giwri_sandbox::SandboxKind;
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, StoreError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// What one resolution states, by declared slot name.
 ///
@@ -86,6 +91,15 @@ type SlotValues = Vec<(Name, ContentDigest)>;
 /// spelling — which is both the deterministic selection order and the order a
 /// `BTreeMap` already holds.
 type Eligible = BTreeMap<String, (RecordId, SlotValues)>;
+
+/// Every admitted resolution, by the Activation it resolves.
+///
+/// Built once per lookup, from one pass over the `ActivationResolution` family,
+/// so that a second candidate costs a map read rather than a second scan. No
+/// order is asked of it: the selection order lives in [`Eligible`], and the
+/// registry order this is built in only decides which of two resolutions of one
+/// Activation is kept.
+type Resolutions = HashMap<ActivationId, (RecordId, SlotValues)>;
 
 /// Whether a recorded fault intervention applies to one attempt.
 ///
@@ -199,11 +213,11 @@ where
 {
     let mut unconfined = false;
     let mut absent = false;
-    // Keyed by the source's canonical `kind:uuid` spelling, which is both the
-    // deterministic selection order and the order a `BTreeMap` already holds:
-    // the first entry is the selected source, and no second ordering notion is
-    // introduced to get it.
-    let mut eligible: Eligible = BTreeMap::new();
+    // The Activation of every attempt the key, the declaration, and the
+    // confinement test admit — collected first so that the resolution family is
+    // read once, after it is known that some candidate will read it, rather
+    // than once per candidate.
+    let mut candidates: Vec<ActivationId> = Vec::new();
 
     for registered in registry.enumerate(Some(RecordKind::Waking))? {
         let bytes = content.load(&registered.digest())?;
@@ -226,14 +240,26 @@ where
             }
             (SandboxKind::LinuxNamespaces, FaultPresence::None) => {}
         }
-        let Some((source, values)) = resolution_of(content, registry, waking.activation())? else {
-            continue;
-        };
-        if first_absent_value(content, &values)?.is_some() {
-            absent = true;
-            continue;
+        candidates.push(waking.activation());
+    }
+
+    // Keyed by the source's canonical `kind:uuid` spelling, which is both the
+    // deterministic selection order and the order a `BTreeMap` already holds:
+    // the first entry is the selected source, and no second ordering notion is
+    // introduced to get it.
+    let mut eligible: Eligible = BTreeMap::new();
+    if !candidates.is_empty() {
+        let resolutions = admitted_resolutions(content, registry)?;
+        for activation in candidates {
+            let Some((source, values)) = resolutions.get(&activation) else {
+                continue;
+            };
+            if first_absent_value(content, values)?.is_some() {
+                absent = true;
+                continue;
+            }
+            eligible.insert(source.to_string(), (*source, values.clone()));
         }
-        eligible.insert(source.to_string(), (source, values));
     }
 
     let Some((_, (source, values))) = eligible.iter().next() else {
@@ -290,20 +316,24 @@ fn distinct_witnesses(eligible: &Eligible) -> u32 {
     u32::try_from(vectors.len()).unwrap_or(u32::MAX)
 }
 
-/// The admitted resolution of `activation`, when one exists.
+/// Every admitted resolution, by the Activation it resolves, from one pass.
 ///
-/// Read through the ordinary trusted path — the projection to find which
-/// record it is, then the whole-record decode of that one body — so the values
-/// a substitution copies are read by the same decoder that wrote them.
-fn resolution_of<P, R>(
+/// Each body is read through the ordinary trusted path — the projection to find
+/// which record it is, then the whole-record decode of that one body — so the
+/// values a substitution copies are read by the same decoder that wrote them.
+///
+/// Where two resolutions state one Activation, the one the registry enumerates
+/// first is kept, which is the resolution the per-candidate walk this replaced
+/// would have stopped at.
+fn admitted_resolutions<P, R>(
     content: &ContentStore<P>,
     registry: &R,
-    activation: giwri_core::ActivationId,
-) -> Result<Option<(RecordId, SlotValues)>, LookupFailure>
+) -> Result<Resolutions, LookupFailure>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    let mut resolutions = Resolutions::new();
     for registered in registry.enumerate(Some(RecordKind::ActivationResolution))? {
         let bytes = content.load(&registered.digest())?;
         let facts = ActivationResolutionFacts::decode(&bytes).map_err(|cause| {
@@ -312,16 +342,15 @@ where
                 cause,
             }
         })?;
-        if facts.activation() != activation {
-            continue;
-        }
         let values = recorded_slot_values(&bytes).map_err(|cause| LookupFailure::Unreadable {
             record: registered.id(),
             cause,
         })?;
-        return Ok(Some((facts.id(), values)));
+        resolutions
+            .entry(facts.activation())
+            .or_insert((facts.id(), values));
     }
-    Ok(None)
+    Ok(resolutions)
 }
 
 /// The first slot value of `resolution` this store cannot produce.
@@ -818,6 +847,122 @@ mod tests {
         assert!(matches!(storage, LookupFailure::Storage(_)));
         assert!(storage.to_string().contains("unreachable"));
         assert!(std::error::Error::source(&storage).is_some());
+    }
+
+    /// A registry that remembers which families were enumerated through it.
+    ///
+    /// The header's cost claim is a claim about how many times each record
+    /// family is read, and a claim like that is only kept by something that can
+    /// fail. Everything it does not count it delegates.
+    struct CountingRegistry<'registry> {
+        inner: &'registry MemoryRecordRegistry,
+        asked: std::cell::RefCell<Vec<Option<RecordKind>>>,
+    }
+
+    impl<'registry> CountingRegistry<'registry> {
+        fn new(inner: &'registry MemoryRecordRegistry) -> Self {
+            Self {
+                inner,
+                asked: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        /// How many times the `kind` family was enumerated.
+        fn scans(&self, kind: RecordKind) -> usize {
+            self.asked
+                .borrow()
+                .iter()
+                .filter(|asked| **asked == Some(kind))
+                .count()
+        }
+    }
+
+    impl RecordRegistry for CountingRegistry<'_> {
+        type Transaction<'registry>
+            = giwri_store::MemoryTransaction<'registry>
+        where
+            Self: 'registry;
+
+        fn lookup(
+            &self,
+            id: RecordId,
+        ) -> giwri_store::StoreResult<Option<giwri_store::RegisteredRecord>> {
+            self.inner.lookup(id)
+        }
+
+        fn enumerate(
+            &self,
+            kind: Option<RecordKind>,
+        ) -> giwri_store::StoreResult<Vec<giwri_store::RegisteredRecord>> {
+            self.asked.borrow_mut().push(kind);
+            self.inner.enumerate(kind)
+        }
+
+        fn begin(&self) -> giwri_store::StoreResult<Self::Transaction<'_>> {
+            self.inner.begin()
+        }
+
+        fn capabilities(&self) -> giwri_store::RegistryCapabilities {
+            self.inner.capabilities()
+        }
+    }
+
+    /// The cost the header states: the resolution family is read once for the
+    /// whole lookup however many candidates read it, and not at all when none
+    /// does.
+    #[test]
+    fn the_resolution_family_is_read_once_for_the_whole_lookup() {
+        let fixture = Fixture::new();
+        let contract = key(b"a contract");
+        for _ in 0..3 {
+            fixture.attempt(
+                &exact_plan(),
+                Some(contract),
+                ReusePolicy::Exact,
+                SandboxKind::LinuxNamespaces,
+                Some(&[("report", b"one answer")]),
+            );
+        }
+
+        let counting = CountingRegistry::new(&fixture.registry);
+        let (answer, found) =
+            find_substitution(&fixture.content, &counting, contract).expect("the histories read");
+        assert!(matches!(answer, ReuseAnswer::Hit { .. }));
+        assert_eq!(found.expect("an eligible source").witnesses(), 1);
+        assert_eq!(
+            counting.scans(RecordKind::Waking),
+            1,
+            "one pass over the attempts"
+        );
+        assert_eq!(
+            counting.scans(RecordKind::ActivationResolution),
+            1,
+            "one pass over the resolutions, however many candidates read it"
+        );
+
+        // A search that reaches no candidate pays nothing for the resolutions
+        // it would never have read.
+        let counting = CountingRegistry::new(&fixture.registry);
+        assert_eq!(
+            find_substitution(&fixture.content, &counting, key(b"another contract"))
+                .expect("the histories read")
+                .0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            }
+        );
+        assert_eq!(counting.scans(RecordKind::ActivationResolution), 0);
+
+        // The double is the registry underneath it in everything it does not
+        // count.
+        assert_eq!(counting.capabilities(), fixture.registry.capabilities());
+        assert!(
+            counting
+                .lookup(RecordId::generate(giwri_core::RecordKind::Waking))
+                .expect("the registry answers")
+                .is_none()
+        );
+        drop(counting.begin().expect("a transaction"));
     }
 
     /// The fault seam is a type with one inhabitant rather than a check that
