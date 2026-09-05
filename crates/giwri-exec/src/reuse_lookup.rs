@@ -699,11 +699,11 @@ mod tests {
         let (answer, found) = disagreeing.find(contract);
         let found = found.expect("an eligible source");
         assert_eq!(found.witnesses(), 2, "the exact claim was false");
-        let expected = if first.to_string() < second.to_string() {
-            first
-        } else {
-            second
-        };
+        // The one canonical `kind:uuid` spelling, sorted by the same
+        // lexicographic order the registry enumerates in.
+        let mut ordered = [first, second];
+        ordered.sort_by_key(ToString::to_string);
+        let expected = ordered[0];
         assert_eq!(found.source(), expected, "the canonical-lowest spelling");
         assert_eq!(
             answer,

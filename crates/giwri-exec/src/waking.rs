@@ -1864,6 +1864,19 @@ impl ActivationOutcome {
         }
     }
 
+    /// The decision that reached a substitution, absent for an attempt.
+    ///
+    /// An attempt's *own* reuse decision, when it had one, is recorded beside
+    /// the Waking it authorized rather than carried here: this answers only
+    /// "was this outcome a substitution, and which one".
+    #[must_use]
+    pub const fn decision(&self) -> Option<&ReuseDecision> {
+        match self {
+            Self::Substituted { decision, .. } => Some(decision),
+            Self::Attempted(_) => None,
+        }
+    }
+
     /// The disposition this outcome reached.
     ///
     /// A substitution is `resolved` by construction: the whole of what a hit
@@ -5776,12 +5789,8 @@ mod tests {
         )
         .expect("a file value");
         let routed = crate::dataflow_fixture::routed("out", "/in/source.txt", value);
-        let crate::input_resolution::Resolution::Coherent(set) =
-            crate::input_resolution::resolve_inputs(store, activation, &[routed], None)
-                .expect("one input composes")
-        else {
-            panic!("one input never contradicts itself")
-        };
+        let set = crate::dataflow_fixture::coherent_at(store, activation, &[routed])
+            .expect("one input never contradicts itself");
         crate::input_resolution::record_resolved_inputs(store, registry, &set)
             .expect("the set becomes durable");
         ActivationPlan::of_summon(
@@ -6092,13 +6101,14 @@ mod tests {
         let outcome = executor
             .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
             .expect("the Activation is resolved");
-        let ActivationOutcome::Substituted {
-            decision,
-            resolution,
-        } = outcome
-        else {
-            panic!("an eligible source resolves the Activation by substitution")
-        };
+        let decision = outcome
+            .decision()
+            .expect("an eligible source resolves the Activation by substitution")
+            .clone();
+        let resolution = outcome
+            .resolution()
+            .expect("and hands it the values it was resolved with")
+            .clone();
 
         assert_eq!(
             wakings(&engine.store, &registry).len(),
@@ -6367,6 +6377,11 @@ mod tests {
             "a hit decides only that this Activation's values are a prior resolution's"
         );
         assert_eq!(substituted.waking(), None, "no process ran");
+        assert!(substituted.decision().is_some());
+        assert!(
+            attempted.decision().is_none(),
+            "an attempt's own decision is recorded beside the Waking it authorized"
+        );
         assert_eq!(
             substituted.undelivered_launch(),
             None,

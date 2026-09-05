@@ -719,6 +719,13 @@ mod tests {
                 reason: MissReason::WeakRuntimeIdentity
             })),
         );
+        assert_eq!(
+            plan_reuse(ReusePolicy::Exact, AttemptCoordinates::first(), key, refuse),
+            Ok(Some(ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            })),
+            "and where the current side permits it, the lookup's own answer is the answer"
+        );
 
         let source = RecordId::generate(RecordKind::ActivationResolution);
         assert_eq!(
