@@ -186,7 +186,7 @@ impl Realization {
         // worse, pass) an assertion for a reason that has nothing to do with
         // the authority boundary being measured.
         let mut programs = vec![PathBuf::from("/bin/sh")];
-        for utility in ["ls", "sort", "tr", "cat", "stat"] {
+        for utility in ["ls", "sort", "tr", "cat", "stat", "id", "sed"] {
             let Some(found) = ["/usr/bin", "/bin"]
                 .iter()
                 .map(|directory| Path::new(directory).join(utility))
@@ -527,7 +527,7 @@ fn a_projected_payload_runs_as_the_fixed_non_root_identity() {
         "printf 'uid=%s gid=%s groups=%s owner=%s ' \"$(id -u)\" \"$(id -g)\" \"$(id -G)\" \
          \"$(stat -c %u /run/giwri-secrets/publish-token)\"; \
          printf 'secret=%s ' \"$(cat /run/giwri-secrets/publish-token)\"; \
-         sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\|CapBnd\\):/\\1=/p' /proc/self/status \
+         sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\|CapBnd\\):[[:space:]]*/\\1=/p' /proc/self/status \
          | tr '\\n' ' '; \
          echo projected > /out/identity-output",
         secrets,

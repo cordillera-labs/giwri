@@ -6,13 +6,15 @@ if ! cargo llvm-cov --version >/dev/null 2>&1; then
   exit 2
 fi
 
-# --lib: measure coverage from library unit tests only. The bin target is a
-# three-line shim (`main -> giwri_cli::run`); including it causes LLVM to
+# --lib: measure instrumented coverage from library targets only. The bin target
+# is a three-line shim (`main -> giwri_cli::run`); including it causes LLVM to
 # instrument a second copy of every library function linked into the binary,
 # and those copies show as uncovered because the binary's own test never
-# exercises them. Integration tests (tests/) are excluded for the same reason:
-# they run the binary as a subprocess and contribute nothing to instrumented
-# coverage.
+# exercises them. Cargo integration tests and doctests are deliberately outside
+# this measurement contract. They are executed independently by
+# `cargo test --workspace --all-features` in scripts/check.sh and CI, so this
+# script cannot silently substitute a narrower coverage run for the ordinary
+# test suite.
 # REGION GATE: 99% instead of 100% ONLY because LLVM's region-level coverage
 # marks sub-expression points inside complex return-Err match arms as separate
 # uncovered regions even when the code path demonstrably executes (confirmed:
