@@ -89,6 +89,8 @@ mod spec;
 #[cfg(target_os = "linux")]
 mod availability;
 #[cfg(target_os = "linux")]
+mod capture;
+#[cfg(target_os = "linux")]
 mod linux_namespaces;
 #[cfg(target_os = "linux")]
 mod supervision;
@@ -115,6 +117,8 @@ pub use spec::{
 pub use availability::{Availability, availability, probe};
 #[cfg(target_os = "linux")]
 pub use boundary::{Sandbox, SandboxHandle};
+#[cfg(target_os = "linux")]
+pub use capture::{COMPLETION_GRACE, POLL_INTERVAL, drain};
 #[cfg(target_os = "linux")]
 pub use linux_namespaces::LinuxNamespaceSandbox;
 #[cfg(target_os = "linux")]

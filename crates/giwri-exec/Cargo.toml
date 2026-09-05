@@ -63,7 +63,7 @@ tokio.workspace = true
 # what makes the reader thread bounded by the invocation.
 #
 # Bound as `posix`: see the workspace manifest.
-posix = { workspace = true, features = ["signal", "fs", "dir", "user", "poll"] }
+posix = { workspace = true, features = ["signal", "fs", "dir", "user"] }
 
 [dev-dependencies]
 tempfile.workspace = true

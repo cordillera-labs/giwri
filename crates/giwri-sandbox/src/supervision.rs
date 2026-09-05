@@ -17,6 +17,7 @@
 //! sandbox this is a second line behind the PID namespace collapsing; for the
 //! development implementation it is the only line there is.
 
+use crate::capture::POLL_INTERVAL;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
@@ -25,13 +26,6 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-
-/// How often the supervisor asks whether the child has ended.
-///
-/// Small enough that the overshoot on a ceiling is a rounding error against
-/// the roughly 10ms a sandboxed launch costs, and large enough that a long
-/// Waking does not spin a core waiting for it.
-const POLL_INTERVAL: Duration = Duration::from_millis(2);
 
 /// How long a spawn refused with `ETXTBSY` keeps being retried.
 ///
