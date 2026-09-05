@@ -639,6 +639,19 @@ const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
 /// own transport is an authored surface.
 const SAID_CEILING: usize = 64 * 1024 * 1024;
 
+/// How long a tool whose file is busy at launch is retried before the launch
+/// is refused.
+///
+/// Exec of a file some process holds open for writing fails with `ETXTBSY`,
+/// and the writer need not be another process: a descriptor this engine
+/// opened on one thread is inherited by a child another thread forks until
+/// that child execs, so an executable being placed into a view while a tool
+/// launches elsewhere is busy for exactly the width of that window — microseconds.
+/// A retry a few poll intervals long spans it many times over, and a tool
+/// still busy after half a second is being written to by something that is
+/// not this engine's fork timing, which is a tool that cannot run.
+const BUSY_GRACE: Duration = Duration::from_millis(500);
+
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
 /// ambient environment" section; everything absent from this list is scrubbed
@@ -783,6 +796,27 @@ struct HostInstallation<'tooling> {
     said_ceiling: usize,
 }
 
+/// Launches the command, retrying a launch that failed only because the
+/// executable was momentarily busy, for at most [`BUSY_GRACE`].
+///
+/// Any other launch failure — and a busy file that stays busy past the grace —
+/// is returned as the launch's own error, so the refusal upstream reads as
+/// the operating system's words for it.
+fn spawn_through_busy(command: &mut Command) -> std::io::Result<Child> {
+    let began = Instant::now();
+    loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && began.elapsed() < BUSY_GRACE =>
+            {
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            launched => return launched,
+        }
+    }
+}
+
 impl LocatedNix for HostInstallation<'_> {
     fn origin(&self) -> &'static str {
         self.installation.origin().keyword()
@@ -809,7 +843,7 @@ impl LocatedNix for HostInstallation<'_> {
             // everything the tool started and can never reach the engine.
             .process_group(0);
         self.environment.state(&mut command);
-        let mut child = command.spawn().map_err(|error| {
+        let mut child = spawn_through_busy(&mut command).map_err(|error| {
             NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
         })?;
 
@@ -1554,6 +1588,67 @@ mod tests {
             at_kill,
             "the whole process group stops dead at the byte ceiling too"
         );
+    }
+
+    /// Holding a tool open for writing makes its exec fail with `ETXTBSY`,
+    /// which is what a write descriptor another thread holds across this
+    /// process's fork looks like from the child. The hold here is real rather
+    /// than a fork accident so the test is not itself a race: released a
+    /// moment later, the launch is retried and the invocation is ordinary.
+    #[test]
+    fn a_tool_briefly_busy_at_launch_is_retried_rather_than_refused() {
+        let root = temporary();
+        let nix = installation(root.path(), "echo ran\nexit 0");
+        let held = fs::OpenOptions::new()
+            .append(true)
+            .open(&nix)
+            .expect("the tool is writable");
+        let releasing = std::thread::spawn(move || {
+            std::thread::sleep(BUSY_GRACE / 4);
+            drop(held);
+        });
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
+
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("a tool busy for a moment still runs");
+        releasing.join().expect("the hold was released");
+
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(answered.stdout().trim(), "ran");
+    }
+
+    /// A tool that stays busy past the grace is one this transport cannot run,
+    /// and the refusal says so in the launch's own words rather than waiting
+    /// on it indefinitely.
+    #[test]
+    fn a_tool_busy_past_the_grace_is_refused_as_unable_to_run() {
+        let root = temporary();
+        let nix = installation(root.path(), "echo ran\nexit 0");
+        let _held = fs::OpenOptions::new()
+            .append(true)
+            .open(&nix)
+            .expect("the tool is writable");
+        let tooling = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()));
+
+        let began = Instant::now();
+        let refused = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect_err("a tool held busy cannot run");
+        let took = began.elapsed();
+
+        assert!(took >= BUSY_GRACE, "the grace was waited out: {took:?}");
+        assert!(took < BUSY_GRACE * 4, "and not much longer: {took:?}");
+        let message = refused.detail();
+        assert!(
+            message.contains(&format!("{} would not run", nix.display())),
+            "{message}"
+        );
+        assert!(message.contains("Text file busy"), "{message}");
     }
 
     /// A tool that ends while something it started still holds the standard
