@@ -1,7 +1,7 @@
 # Plan: architecture-test contract audit and conformance closure
 
 **Date:** 2026-09-03
-**Status:** In Progress
+**Status:** Complete
 **Scope:** turn the architecture-test contract assessment into a maintained evidence inventory, trace existing tests to normative claims, identify proxy-only and missing evidence, and close the highest-value architecture-conformance gaps without forcing unrelated proof mechanisms into one harness.
 **Consumes:** [`docs/architecture-test-contract-assessment.md`](../docs/architecture-test-contract-assessment.md); [`docs/architecture-freeze-synthesis.md`](../docs/architecture-freeze-synthesis.md); the specialist normative semantic documents named by the assessment; existing conformance tests and mechanism reports.
 **Already landed with the assessment:** the old architecture-check script names are retired in favor of `scripts/rules-check.sh` and `scripts/rules-check.test.sh`, with CI/current documentation updated to reserve "architecture test" for behavioral conformance.
