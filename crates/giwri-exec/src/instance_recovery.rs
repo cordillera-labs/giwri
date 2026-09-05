@@ -972,180 +972,19 @@ mod tests {
     use crate::exec_records::{
         CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult, record_terminal,
     };
+    use crate::execution_specimen::{Project, ambiguously, name, runtime_of, shell, summon};
     use crate::input_conflict::record_input_conflict;
-    use crate::materialization_cache::{CopyMechanism, MaterializationCache};
+
     use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
     use crate::view_assembly::{BoundScope, ViewSpec};
-    use crate::waking::{Attempt, ExecutionFailure, Executor};
+    use crate::waking::ExecutionFailure;
     use giwri_core::{
         ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
         WakingId,
     };
-    use giwri_definition::{
-        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon,
-        ValidatedRitual, ViewPath,
-    };
-    use giwri_sandbox::{TerminalOutcome, Unsandboxed};
-    use giwri_store::{
-        CrashProject, DurabilityObservation, DurabilityPoint, FailPoint, InterruptedAt,
-        OpenProject, RegistryFailPoint, physical_identity,
-    };
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    fn name(value: &str) -> Name {
-        Name::new(value).expect("a canonical name")
-    }
-
-    /// One project on disk: a real object layout, a real registry file, and the
-    /// materialization cache an executor needs.
-    struct Project {
-        scratch: crate::execution_view::Scratch,
-        crash: CrashProject,
-        cache: MaterializationCache,
-    }
-
-    impl Project {
-        fn new() -> Self {
-            let scratch = crate::execution_view::Scratch::new();
-            let root = scratch.path().join("project");
-            std::fs::create_dir_all(&root).expect("the project root is created");
-            let cache =
-                MaterializationCache::with_mechanism(scratch.path(), CopyMechanism::Copying);
-            Self {
-                crash: CrashProject::at(&root),
-                cache,
-                scratch,
-            }
-        }
-
-        fn workspace(&self) -> PathBuf {
-            self.scratch.path().join("work")
-        }
-
-        /// Runs one attempt with `observation` watching every durability
-        /// boundary, and closes the project again afterwards.
-        fn attempt(
-            &self,
-            plan: &ActivationPlan,
-            observation: &DurabilityObservation,
-        ) -> Result<Attempt, ExecutionFailure> {
-            let open = self.crash.open(observation).expect("the project opens");
-            let sandbox = Unsandboxed::new();
-            Executor::new(
-                open.content(),
-                open.registry(),
-                &sandbox,
-                &self.cache,
-                self.workspace(),
-                ExecutorInstanceId::generate(),
-            )
-            .clocked(ClockQuality::Synchronized)
-            .execute(plan, crate::runtime_fixture::any_effective_runtime())
-            .map(crate::waking::ActivationOutcome::expect_attempted)
-        }
-
-        /// Runs one attempt with nobody watching.
-        fn run(&self, plan: &ActivationPlan) -> Result<Attempt, ExecutionFailure> {
-            self.attempt(plan, &DurabilityObservation::unobserved())
-        }
-
-        /// Runs one attempt stopped the `occurrence`-th time it reaches `point`.
-        fn interrupted(
-            &self,
-            plan: &ActivationPlan,
-            point: DurabilityPoint,
-            occurrence: usize,
-        ) -> Result<Attempt, ExecutionFailure> {
-            self.attempt(
-                plan,
-                &DurabilityObservation::by(Arc::new(InterruptedAt::arrival(point, occurrence))),
-            )
-        }
-
-        /// Does something to the reopened project that only an engine operation
-        /// may do.
-        fn with<T>(&self, act: impl FnOnce(&OpenProject) -> T) -> T {
-            let open = self.crash.opened().expect("the project reopens");
-            act(&open)
-        }
-
-        /// Reopens the project and reconstructs its frontier, promising
-        /// nothing — an ordinary restart remembers nothing.
-        fn frontier(&self) -> ExecutionFrontier {
-            self.recovered(&Promised::nothing())
-                .expect("the recovered state is valid")
-        }
-
-        fn recovered(&self, promised: &Promised) -> Result<ExecutionFrontier, RecoveryFailure> {
-            let open = self.crash.opened().expect("the project reopens");
-            reconstruct(open.content(), open.registry(), promised)
-        }
-    }
-
-    fn fixture(body: &str) -> ValidatedRitual {
-        let document = format!(
-            "giwri_schema = \"0.3.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
-             [ritual.summon.build]\n{body}"
-        );
-        let ritual = RitualDocument::parse(&document)
-            .expect("the document parses")
-            .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
-    }
-
-    /// The Summon this fixture declares.
-    fn summon(body: &str) -> Summon {
-        fixture(body).ritual().summons[&name("build")].clone()
-    }
-
-    /// The Runtime that Summon selects, resolved by the same graph rule
-    /// execution uses rather than by a second copy of it.
-    fn runtime_of(body: &str) -> RuntimeDefinition {
-        fixture(body)
-            .runtime(&name("build"))
-            .expect("every declared Summon resolves to one Runtime")
-            .clone()
-    }
-
-    /// A plan running `script` under `/bin/sh` into a `create` scope.
-    fn shell(script: &str, extra: &str) -> ActivationPlan {
-        let body = format!("command = [\"/bin/sh\", \"-c\", \"{script}\"]\n{extra}");
-        ActivationPlan::of_summon(
-            ActivationId::generate(),
-            ExecutionContinuationId::generate(),
-            name("build"),
-            &summon(&body),
-            &runtime_of(&body),
-            None,
-            RecordId::generate(RecordKind::ResolvedInputSet),
-            ViewSpec::new([BoundScope::fresh(
-                BindingKind::Create,
-                ViewPath::new("/dist").expect("an absolute view path"),
-            )]),
-        )
-    }
-
-    /// The boundary the terminal group's transaction crosses. Every attempt
-    /// against `Unsandboxed` now performs two authoritative admissions before
-    /// the Waking's own (R3): the bootstrap `RuntimeResolution`, then its
-    /// `RuntimeResolutionResult`. So the fourth crossing is the terminal
-    /// group's: the first is the resolution, the second its result, the third
-    /// the Waking itself, and the fourth the terminal group — stopping there
-    /// leaves a durable Waking and no result.
-    const FINALIZATION: DurabilityPoint =
-        DurabilityPoint::Registry(RegistryFailPoint::BeforeFinalizationBarrier);
-
-    /// Runs `plan` and loses observation of it after its Waking is
-    /// authoritative, which is the one state `ambiguous_retry` governs.
-    fn ambiguously(project: &Project, plan: &ActivationPlan) -> WakingId {
-        let failure = project
-            .interrupted(plan, FINALIZATION, 4)
-            .expect_err("the terminal group could not be recorded");
-        failure
-            .ambiguous_waking()
-            .expect("a Waking was authorized before observation was lost")
-    }
+    use giwri_definition::{AmbiguousRetry, BindingKind, ViewPath};
+    use giwri_sandbox::TerminalOutcome;
+    use giwri_store::{DurabilityPoint, FailPoint, RegistryFailPoint, physical_identity};
 
     /// A genuine, real-process observation failure through this module's
     /// own `Executor<Unsandboxed>` instantiation: the payload really exits
@@ -1268,7 +1107,7 @@ mod tests {
     fn a_completed_boundary_capture_is_resolved_by_its_own_observation() {
         let project = Project::new();
         let activation = ActivationId::generate();
-        let root = project.scratch.path().join("observed");
+        let root = project.scratch().join("observed");
         let observation = project.with(|open| {
             std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
             std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
@@ -1331,7 +1170,7 @@ mod tests {
     #[test]
     fn a_capture_with_no_boundary_cause_belongs_to_no_activation() {
         let project = Project::new();
-        let root = project.scratch.path().join("observed");
+        let root = project.scratch().join("observed");
         project.with(|open| {
             std::fs::create_dir_all(&root).expect("the fixture directory");
             std::fs::write(root.join("note.txt"), b"note\n").expect("written");
