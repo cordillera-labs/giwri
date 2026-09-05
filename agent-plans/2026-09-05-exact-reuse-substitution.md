@@ -131,6 +131,7 @@ CLI:
 
 ## Risks and notes
 
+- **Stacked-base facts (STDIO landed on `feat/stdio-immutable-value-adapters` @ 86c9719, PR #73):** STDIO already advanced `WAKING_RECORD_SCHEMA` 2 → 3 for the envelope's stream members, so **this plan's bump is 3 → 4** and every "2 → 3" above reads as "3 → 4" on the stacked base; `ResolvedInputSet.stdin` exists; `RecordKind::ALL` is 26 and grows to 27; `SummonSlot` carries `adapter`. The implementer reads the code on the stacked base as the source of truth for these numbers.
 - **Hard precondition (review round 4, M1):** the STDIO slice (`feat/stdio-immutable-value-adapters`) is on the base this plan executes against — the Phase 1 tests for `diagnostic_capture` exclusion, stream `limit_bytes`, and slot `{adapter, kind}` are unwritable without it (`SummonSlot.path` is the pre-STDIO shape, `ritual.rs:983`). Until STDIO merges to `main`, the executing branch is **stacked on** `feat/stdio-immutable-value-adapters`; nothing in this plan is deferred on its account.
 - `RecordId` derives no `Ord` and must not gain one; the comparator is the canonical spelling at the selection site.
 - A hit is coupled to provider availability (R1a); accepted and pinned.
