@@ -14,6 +14,22 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+      - name: Host tooling the shell scripts need
+        # `runs-on: [self-hosted, linux]` promises only a Linux box, and a
+        # freshly registered runner has whatever its distro shipped: Ubuntu
+        # 22.04's python3 is 3.10, which predates the `tomllib` that
+        # scripts/alias-check.py imports, and node is absent unless someone
+        # installed it. Provisioning these from the workflow rather than by
+        # hand on each runner keeps any registered runner usable and makes the
+        # job's prerequisites visible in one place. Versions are pinned per
+        # TOOL-S3, matching what bootstrap-dev.sh expects locally
+        # (python >= 3.11, node >= 18).
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - name: Repository rules
         run: |
           bash ./scripts/rules-check.test.sh
@@ -119,7 +135,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
+        # Bootstrap rustup the same way the quality and coverage jobs do: this
+        # job may land on a different runner than they did, so their install
+        # is no guarantee of one here.
         run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal
           rustup target add "$GIWRI_TARGET" --toolchain stable
       - name: Install cargo-deb
