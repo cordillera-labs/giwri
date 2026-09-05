@@ -163,12 +163,13 @@ fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
     // substitution source or a substituted consumer. The refusal names the
     // field rather than leaving an author to guess which of the listed ones
     // was theirs.
-    assert!(
-        DefinitionErrorKind::CommandFieldOnBoundarySummon
-            .to_string()
-            .contains("reuse"),
-        "the refusal names every command-only field it refuses"
-    );
+    let refusal = DefinitionErrorKind::CommandFieldOnBoundarySummon.to_string();
+    for named in ["reuse", "ambiguous-retry"] {
+        assert!(
+            refusal.contains(named),
+            "the refusal names every command-only field it refuses: {named}"
+        );
+    }
 }
 
 #[test]
