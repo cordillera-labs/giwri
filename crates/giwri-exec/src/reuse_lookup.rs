@@ -110,6 +110,13 @@ pub enum FaultPresence {
 pub enum LookupFailure {
     /// The registry or the content store refused.
     Storage(StoreError),
+    /// No admitted record states a fact reuse planning must read. History
+    /// that cannot supply an Activation's own inputs cannot say what that
+    /// Activation would run.
+    Absent {
+        /// The record nothing admitted.
+        record: RecordId,
+    },
     /// A recorded body could not be read by this build.
     Unreadable {
         /// The record whose body refused.
@@ -123,6 +130,7 @@ impl std::fmt::Display for LookupFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Storage(error) => error.fmt(f),
+            Self::Absent { record } => write!(f, "no admitted record is {record}"),
             Self::Unreadable { record, cause } => {
                 write!(f, "{record} could not be read: {cause}")
             }
@@ -134,6 +142,7 @@ impl std::error::Error for LookupFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Storage(error) => Some(error),
+            Self::Absent { .. } => None,
             Self::Unreadable { cause, .. } => Some(cause),
         }
     }
@@ -791,6 +800,16 @@ mod tests {
                 .expect_err("this build cannot read that resolution");
             assert!(matches!(failure, LookupFailure::Unreadable { .. }));
         }
+
+        // History that cannot supply an Activation's own inputs cannot say what
+        // that Activation would run: an absence, with nothing beneath it to
+        // explain.
+        let absent = LookupFailure::Absent {
+            record: RecordId::generate(giwri_core::RecordKind::ResolvedInputSet),
+        };
+        assert!(absent.to_string().contains("no admitted record is"));
+        assert!(std::error::Error::source(&absent).is_none());
+        assert!(format!("{absent:?}").contains("Absent"));
 
         let storage = LookupFailure::from(giwri_store::StoreError::new(
             "the registry is unreachable",

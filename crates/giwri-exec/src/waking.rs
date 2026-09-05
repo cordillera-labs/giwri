@@ -596,7 +596,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             substitution = found;
             Ok::<_, LookupFailure>(answer)
         })
-        .map_err(|error| ExecutionFailure::Lookup(Box::new(error)))?;
+        .map_err(unreadable_histories)?;
 
         let decision = answer.map(|answer| {
             ReuseDecision::new(
@@ -733,7 +733,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let RealizationIdentity::Strong(identity) = identity else {
             return Ok(None);
         };
-        let inputs = self.resolved_inputs(plan)?;
+        let inputs = self.resolved_inputs(plan).map_err(unreadable_histories)?;
         Ok(Some(ReuseKeyBody::new(
             plan.command().to_vec(),
             plan.environment().clone(),
@@ -757,25 +757,15 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     }
 
     /// The recorded input set this attempt executes against.
-    fn resolved_inputs(&self, plan: &ActivationPlan) -> Result<ResolvedInputSet, ExecutionFailure> {
-        let unreadable = |detail: String| {
-            ExecutionFailure::Lookup(Box::new(LookupFailure::Storage(
-                giwri_store::StoreError::new(
-                    plan.resolved_inputs().to_string(),
-                    giwri_store::StoreErrorKind::MalformedTreeRecord(detail),
-                ),
-            )))
-        };
+    fn resolved_inputs(&self, plan: &ActivationPlan) -> Result<ResolvedInputSet, LookupFailure> {
+        let record = plan.resolved_inputs();
         let registered = self
             .registry
-            .lookup(plan.resolved_inputs())
-            .map_err(|error| ExecutionFailure::Lookup(Box::new(LookupFailure::Storage(error))))?
-            .ok_or_else(|| unreadable("no admitted record states these inputs".to_owned()))?;
-        let bytes = self
-            .content
-            .load(&registered.digest())
-            .map_err(|error| ExecutionFailure::Lookup(Box::new(LookupFailure::Storage(error))))?;
-        ResolvedInputSet::decode(&bytes).map_err(|error| unreadable(error.to_string()))
+            .lookup(record)?
+            .ok_or(LookupFailure::Absent { record })?;
+        let bytes = self.content.load(&registered.digest())?;
+        ResolvedInputSet::decode(&bytes)
+            .map_err(|cause| LookupFailure::Unreadable { record, cause })
     }
 
     /// Resolves this Activation by substitution, recording the whole of the
@@ -807,7 +797,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             slots,
         );
         record_substitution(self.content, self.registry, decision, &resolution)
-            .map_err(|cause| ExecutionFailure::Substitution(Box::new(cause)))?;
+            .map_err(unrecorded_substitution)?;
         Ok(ActivationOutcome::Substituted {
             decision: decision.clone(),
             resolution,
@@ -1576,6 +1566,23 @@ fn kept<P: PhysicalObjectStore>(
         .preserve(DigestDomain::FileContent, bytes)
         .map_err(SlotObservationError::Storage)?
         .digest())
+}
+
+/// The one refusal for every way the recorded histories could not be read.
+///
+/// A named function rather than a closure at each site, and for the reason the
+/// distinction matters here: reuse planning reads history in two places — the
+/// input set the contract is computed from, and the `Waking` family the source
+/// projection scans — and both mean the same thing. Neither is a *miss*: a
+/// search that could not be performed has established nothing, and recording
+/// `no_source` for it would put a fabricated search into history.
+fn unreadable_histories(error: LookupFailure) -> ExecutionFailure {
+    ExecutionFailure::Lookup(Box::new(error))
+}
+
+/// The refusal a substitution group the store would not accept becomes.
+fn unrecorded_substitution(error: SubstitutionError) -> ExecutionFailure {
+    ExecutionFailure::Substitution(Box::new(error))
 }
 
 /// One reason the capture transport could not be established, as the engine's
@@ -4797,11 +4804,7 @@ mod tests {
             DetailCode::SecretUnresolved
         );
         assert!(!attempt.result().outcome().ran());
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(!entries(&timeline).concat().contains("launch:"));
     }
 
     /// §8.0's placement law is checked against the directory that was actually
@@ -4849,11 +4852,7 @@ mod tests {
             Some(&CleanupOutcome::Removed),
             "a refused placement is removed before the refusal, so nothing remains"
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(!entries(&timeline).concat().contains("launch:"));
     }
 
     /// The provider-default half of R4's composition: a realization that
@@ -5212,11 +5211,7 @@ mod tests {
         assert_eq!(said.retained_bytes(), 17, "one byte past the ceiling");
         assert_eq!(said.limit_bytes(), 16);
         assert!(
-            attempt
-                .result()
-                .candidates()
-                .iter()
-                .all(|observed| observed.slot() != &name("said")),
+            attempt.result().candidates().is_empty(),
             "a breached capture is no value, so it is no candidate"
         );
     }
@@ -5353,9 +5348,7 @@ mod tests {
             "not `spawn_failed`, which would assert a spawn was attempted"
         );
         assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
+            !entries(&timeline).concat().contains("launch:"),
             "and no payload ran, which is what the code asserts"
         );
     }
@@ -5436,11 +5429,7 @@ mod tests {
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::CaptureUnenforceable
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(!entries(&timeline).concat().contains("launch:"));
     }
 
     /// A Waking whose outcome the engine could not observe records a
@@ -6290,19 +6279,104 @@ mod tests {
         );
     }
 
-    /// A substitution group the store refuses leaves the Activation exactly as
-    /// unresolved as it was.
+    /// A history whose own `Waking` family this build cannot read has
+    /// established nothing about whether a source exists, so planning stops
+    /// rather than recording a search it never performed.
     #[test]
-    fn a_substitution_that_cannot_be_recorded_is_its_own_failure_class() {
-        let failure = ExecutionFailure::Substitution(Box::new(
-            crate::reuse_decision::SubstitutionError::Group(
-                crate::reuse_decision::SubstitutionGroupError::NotASubstitution,
-            ),
-        ));
+    fn a_source_projection_that_cannot_be_read_stops_before_any_decision() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let plan = exact_plan(&engine.store, &registry);
+        let body = engine
+            .store
+            .preserve(Waking::DOMAIN, b"{\"schema\":4}")
+            .expect("bytes preserve");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(RecordId::generate(RecordKind::Waking), body)
+            .expect("it admits");
+        transaction.finalize().expect("it finalizes");
+
+        let failure = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect_err("this build cannot read that attempt");
+        assert!(matches!(failure, ExecutionFailure::Lookup(_)));
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::ReuseDecision))
+                .expect("an enumeration")
+                .is_empty(),
+            "a search that could not be performed is not a miss"
+        );
+    }
+
+    /// A substitution group the store will not accept leaves the Activation
+    /// exactly as unresolved as it was: nothing ran, and nothing was recorded.
+    #[test]
+    fn a_substitution_the_store_refuses_leaves_the_activation_unresolved() {
+        let engine = engine();
+        let armed = Arc::new(AtomicBool::new(false));
+        let timeline: Timeline = Arc::default();
+        let store = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            DurabilityObservation::by(Watching::refusing_after(&timeline, &armed)),
+        );
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let first = exact_plan(&store, &registry);
+        let key = executor
+            .realized(&first, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the first attempt reached a known outcome")
+            .expect_attempted()
+            .waking()
+            .reuse_key()
+            .expect("a strong realization identifies the contract");
+        source_of(&store, &registry, &first, key, b"the prior answer");
+
+        let plan = exact_plan(&store, &registry);
+        // Everything preserved from here is refused, so the substitution's own
+        // bodies never become durable.
+        armed.store(true, Ordering::SeqCst);
+        let failure = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect_err("the group could not be made authoritative");
+        assert!(matches!(failure, ExecutionFailure::Substitution(_)));
         assert!(failure.to_string().contains("the Activation is"));
         assert!(std::error::Error::source(&failure).is_some());
-        assert!(!failure.may_have_executed());
+        assert!(
+            !failure.may_have_executed(),
+            "nothing ran, so nothing can have run"
+        );
         assert_eq!(failure.ambiguous_waking(), None);
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::ActivationResolution))
+                .expect("an enumeration")
+                .len()
+                == 1,
+            "only the source stands; the refused group recorded nothing"
+        );
     }
 
     /// One outcome answers the four questions a caller has, for both rows —

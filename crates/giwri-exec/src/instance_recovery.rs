@@ -1605,10 +1605,9 @@ mod tests {
             "and nothing may attempt it again"
         );
         assert!(state.to_string().contains("exact substitution from"));
-        assert!(
-            !frontier
-                .unresolved()
-                .any(|row| row.activation() == substituted.activation()),
+        assert_eq!(
+            frontier.unresolved().count(),
+            0,
             "the scheduler must not see a substituted Activation as work"
         );
         assert!(format!("{state:?}").contains("SubstitutionResolved"));

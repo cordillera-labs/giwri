@@ -4484,10 +4484,15 @@ mod tests {
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
         let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let key = giwri_exec::ReuseKey::of_recorded(
+            &giwri_core::ContentDigest::compute(giwri_core::DigestDomain::ReuseKey, b"a contract")
+                .to_string(),
+        )
+        .expect("a contract digest is a key");
         let decision = ReuseDecision::new(
             RecordId::generate(RecordKind::ReuseDecision),
             activation,
-            None,
+            Some(key),
             giwri_exec::ReuseAnswer::Hit {
                 source,
                 witnesses: 2,
@@ -4521,7 +4526,7 @@ mod tests {
         assert_eq!(reuse.source, Some(source.to_string()));
         assert_eq!(reuse.witnesses, Some(2));
         assert_eq!(reuse.reason, None);
-        assert_eq!(reuse.key, None);
+        assert_eq!(reuse.key, Some(key.to_string()));
         assert!(reuse.statement.contains("2 distinct witnesses"));
 
         let rendered = render_activation(&answer);
