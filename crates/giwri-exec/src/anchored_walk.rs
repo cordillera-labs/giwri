@@ -320,7 +320,7 @@ pub const ACCESS_BITS: u32 = 0o7777;
 /// that replaces a node owes both — the bits, which §2.4 has it reapply, and
 /// the owner and group, which it has no authority to change and therefore has
 /// to be able to refuse over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct AccessState {
     /// The access bits, masked to [`ACCESS_BITS`].
     pub bits: u32,
@@ -1101,13 +1101,9 @@ impl Directory {
     /// Returns the operating system's refusal, `EPERM` for a group this
     /// process does not belong to among them.
     pub fn set_group(&self, name: &OsStr, group: u32) -> io::Result<()> {
-        Ok(fchownat(
-            self.fd(),
-            name,
-            None,
-            Some(Gid::from_raw(group)),
-            posix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW,
-        )?)
+        let group = Gid::from_raw(group);
+        let flag = posix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW;
+        Ok(fchownat(self.fd(), name, None, Some(group), flag)?)
     }
 
     /// Renames `from` to `to` inside this one directory.

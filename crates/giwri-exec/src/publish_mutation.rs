@@ -801,7 +801,7 @@ fn preserve_directory_of<P: PhysicalObjectStore>(
 /// process's own: the only way an ownership GIWRI may not change survives a
 /// publication is for the publication to be the owner already, or to refuse.
 /// This is the half of that reading that describes the publisher.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Publisher {
     /// The user a staged replacement is created as.
     pub(crate) user: u32,

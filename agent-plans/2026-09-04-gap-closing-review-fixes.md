@@ -22,7 +22,7 @@
    - [x] PMA-F1: `displaced: std::mem::take(&mut self.residue)` on the `Unestablished` settle path.
    - [x] ASD-S1 ownership refusal + gid restoration at the `access_bits` read, before `displace`; rewrite the `publish_mutation.rs` setuid comment; replace §2.4's asymmetry paragraph and delete the wrong sentence; keep line 100.
    - [x] PMA-M5 drop `mode` from `reach()`; PMA-M10 drop `ops` from `sweep()`; PMA-M3 `const _` assertions tying `PublicationMode::ALL` and the `node_state_of` array to variant counts; PMA-M11 rename `is` → `is_directory` in the test double.
-3. - [ ] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
+3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
 
 ## Slice B — CLI diagnostics and plans (`giwri-cli`, `giwri-definition`, Sonnet)
 

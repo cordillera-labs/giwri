@@ -4901,10 +4901,10 @@ mod tests {
             b"before\n",
             "the destination is exactly as it was found"
         );
+        let staged = beside(&destination);
         assert!(
-            beside(&destination).is_empty(),
-            "and nothing was staged beside it: {:?}",
-            beside(&destination)
+            staged.is_empty(),
+            "and nothing was staged beside it: {staged:?}"
         );
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }
@@ -4973,10 +4973,10 @@ mod tests {
             b"before\n",
             "the destination is exactly as it was found"
         );
+        let staged = beside(&destination);
         assert!(
-            beside(&destination).is_empty(),
-            "and nothing was staged beside it: {:?}",
-            beside(&destination)
+            staged.is_empty(),
+            "and nothing was staged beside it: {staged:?}"
         );
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }
@@ -5010,10 +5010,10 @@ mod tests {
             b"before\n",
             "the destination is exactly as it was found"
         );
+        let staged = beside(&destination);
         assert!(
-            beside(&destination).is_empty(),
-            "and neither the staged node nor the displaced one was left: {:?}",
-            beside(&destination)
+            staged.is_empty(),
+            "and neither the staged node nor the displaced one was left: {staged:?}"
         );
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }
@@ -6198,11 +6198,11 @@ mod tests {
             .iter()
             .filter(|path| path.to_string_lossy().contains(".displaced."))
             .collect();
+        let displaced = reported.displaced();
         assert_eq!(
             stranded.len(),
             1,
-            "and the staging this settlement could not clear is named beside it: {:?}",
-            reported.displaced()
+            "and the staging this settlement could not clear is named beside it: {displaced:?}"
         );
         assert!(
             stranded[0].exists(),
