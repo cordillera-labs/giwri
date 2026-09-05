@@ -421,7 +421,6 @@ mod tests {
             .launch(&spec)
             .expect("the payload started")
             .draining(routing)
-            .expect("the read ends reached their readers")
             .wait_draining()
             .expect("the payload ended");
         let said = streams.take(StreamName::Stdout).unwrap().unwrap();
@@ -460,6 +459,34 @@ mod tests {
         assert!(said.complete() && !said.breached());
         assert_eq!(bytes(&complained), b"went wrong");
         assert_eq!(complained.mode(), CaptureMode::Diagnostic);
+    }
+
+    /// A semantic capture larger than the resident budget spills to a file
+    /// beside its own endpoint, and the value read back is the whole of it.
+    #[test]
+    fn a_large_semantic_capture_spills_beside_its_own_endpoint() {
+        let scratch = tempfile::tempdir().unwrap();
+        let says = crate::spec::CAPTURE_BUDGET_BYTES + 4_096;
+        let (outcome, said, _) = piped(
+            scratch.path(),
+            &format!("head -c {says} /dev/zero | tr '\\0' p"),
+            InputRouting::Null,
+            (
+                CaptureMode::Semantic {
+                    limit: says as u64 * 2,
+                },
+                CaptureMode::Discard,
+            ),
+        );
+
+        assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+        assert_eq!(
+            said.head(),
+            &CapturedBytes::Spilled(scratch.path().join("capture").join("stdout.spill")),
+            "the spill is derived from the capture's own endpoint path"
+        );
+        assert_eq!(bytes(&said).len(), says);
+        assert!(said.complete() && !said.breached());
     }
 
     /// An undeclared standard input is empty rather than the engine's own.

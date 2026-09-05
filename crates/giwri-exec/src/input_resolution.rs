@@ -1196,11 +1196,7 @@ mod tests {
         assert_eq!(read.stdin(), Some(&stdin));
         assert_eq!(read, set);
 
-        let none = resolve_inputs(&content, ActivationId::generate(), &[], None)
-            .expect("the store answers");
-        let Resolution::Coherent(none) = none else {
-            panic!("nothing contradicts nothing");
-        };
+        let none = fixture::reading(&content, &[], None).expect("nothing contradicts nothing");
         assert_eq!(none.stdin(), None);
         assert!(
             !String::from_utf8(none.to_canonical_bytes())
@@ -1233,15 +1229,12 @@ mod tests {
             "the declaration and its supply must name one slot"
         );
 
-        let Resolution::Coherent(set) = resolve_inputs(
+        let set = fixture::reading(
             &content,
-            ActivationId::generate(),
             &[],
             Some(ResolvedStdin::new(fixture::name("value"), &supply).unwrap()),
         )
-        .expect("the store answers") else {
-            panic!("one value contradicts nothing");
-        };
+        .expect("one value contradicts nothing");
         let misattributed = String::from_utf8(set.to_canonical_bytes())
             .unwrap()
             .replace("activation_resolution:", "capture:");

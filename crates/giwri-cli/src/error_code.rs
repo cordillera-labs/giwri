@@ -304,6 +304,53 @@ mod tests {
         }
     }
 
+    /// The one-way STDIO boundary's own rejections, each with its own stable
+    /// code so a machine reader can route on which mistake was made rather
+    /// than on prose.
+    #[test]
+    fn every_stdio_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::CaptureSlotStream,
+                "capture_slot_stream",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSlotAdapter,
+                "conflicting_slot_adapter",
+            ),
+            (
+                DefinitionErrorKind::LimitWithoutStreamAdapter,
+                "limit_without_stream_adapter",
+            ),
+            (
+                DefinitionErrorKind::DuplicateStreamSlot(giwri_definition::StreamName::Stdout),
+                "duplicate_stream_slot",
+            ),
+            (DefinitionErrorKind::StreamSlotKind, "stream_slot_kind"),
+            (
+                DefinitionErrorKind::InvalidByteLimit(giwri_definition::ByteLimitError::ZeroCount),
+                "invalid_byte_limit",
+            ),
+            (
+                DefinitionErrorKind::StdinEvidenceSource,
+                "stdin_evidence_source",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+
+        let unroutable = GiwriError::Graph(GraphError::new(
+            "ritual.summon.b.stdin.from",
+            giwri_definition::GraphErrorKind::StdinSourceKind {
+                reference: giwri_definition::SlotRef::parse("a.out").unwrap(),
+                kind: giwri_definition::SlotKind::Tree,
+            },
+        ));
+        assert_eq!(code(&unroutable), "stdin_source_kind");
+    }
+
     #[test]
     fn every_definition_error_kind_has_a_stable_code() {
         let cases: &[(DefinitionErrorKind, &str)] = &[

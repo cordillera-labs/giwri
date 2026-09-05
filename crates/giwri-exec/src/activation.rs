@@ -641,4 +641,49 @@ mod tests {
             RecordKind::WakingResult
         );
     }
+
+    /// The two STDIO facts a plan resolves once: the effective retention
+    /// policy, and the declaration whose value the payload reads.
+    #[test]
+    fn a_plan_resolves_its_stdio_declaration_and_its_retention_policy_once() {
+        let bare = plan("");
+        assert_eq!(bare.diagnostic_capture(), DiagnosticCapture::Retain);
+        assert_eq!(bare.stdin(), None);
+        assert_eq!(bare.stdin_value(), None);
+
+        // The plan is built from the Summon rather than from a graph, so the
+        // declaration is read straight off one that names a producer this
+        // fixture's single Summon has no reason to declare.
+        let summon = giwri_definition::RitualDocument::parse(
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+             default-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\
+             [ritual.summon.build]\ncommand = [\"make\"]\n\
+             diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n",
+        )
+        .expect("the document parses")
+        .ritual
+        .summons[&Name::new("build").unwrap()]
+            .clone();
+        let declared = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            Name::new("build").unwrap(),
+            &summon,
+            &RuntimeDefinition::default(),
+            None,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new(Vec::new()),
+        );
+        assert_eq!(declared.diagnostic_capture(), DiagnosticCapture::Discard);
+        assert_eq!(
+            declared.stdin().map(ToString::to_string),
+            Some("produce.value".to_owned())
+        );
+
+        let value = giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"the declared value",
+        );
+        assert_eq!(declared.reading(value).stdin_value(), Some(value));
+    }
 }

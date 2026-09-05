@@ -197,12 +197,6 @@ impl CaptureRouting {
         self.streams.push((stream, endpoint, mode));
         self
     }
-
-    /// Whether anything is drained at all.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.streams.is_empty()
-    }
 }
 
 /// A launched sandbox, waiting to report how it ended.
@@ -273,28 +267,19 @@ impl SandboxHandle {
     /// started afterwards would be a ceiling measured after the fact, which is
     /// the thing the FIFO transport exists to avoid.
     ///
-    /// # Errors
-    ///
-    /// Returns [`SandboxError::Refused`] when a read end could not be handed to
-    /// its reader. Nothing is left running: the launched payload is still
-    /// reachable through the returned handle's own teardown.
-    pub fn draining(mut self, routing: CaptureRouting) -> Result<Self, SandboxError> {
+    #[must_use]
+    pub fn draining(mut self, routing: CaptureRouting) -> Self {
         let breached = Arc::new(AtomicBool::new(false));
         let give_up = Arc::new(AtomicBool::new(false));
-        let mut endpoints = Vec::new();
+        let mut engine_ends = Vec::new();
         let mut readers = Vec::new();
         for (stream, endpoint, mode) in routing.streams {
-            let reading = endpoint.reader().map_err(|error| {
-                SandboxError::Refused(format!(
-                    "the engine's own read end of {stream} could not be handed to its reader: \
-                     {error}"
-                ))
-            })?;
             // Beside the endpoint rather than inside the capture directory's
             // own naming: a spill belongs to exactly one capture, and deriving
             // it from that capture's own path is what keeps the two from ever
             // being paired wrongly.
             let spill = endpoint.path().with_extension("spill");
+            let (reading, engine_end) = endpoint.split();
             let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
             readers.push(Reader {
                 stream,
@@ -302,10 +287,10 @@ impl SandboxHandle {
                     crate::capture::capture(reading, mode, spill, &raising, &giving_up)
                 }),
             });
-            endpoints.push(endpoint);
+            engine_ends.push(engine_end);
         }
-        self.drain = Some(StreamDrain::new(endpoints, readers, breached, give_up));
-        Ok(self)
+        self.drain = Some(StreamDrain::new(engine_ends, readers, breached, give_up));
+        self
     }
 
     /// What kind of isolation this Waking is running under.

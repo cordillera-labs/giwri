@@ -1116,11 +1116,7 @@ fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
         .fragments
         .iter()
         .find(|fragment| fragment.waking() == waking.waking())
-        .map(|fragment| WhyFragment {
-            record: fragment.id().to_string(),
-            stdout: stream_of(fragment.stdio().stdout()),
-            stderr: stream_of(fragment.stdio().stderr()),
-        });
+        .map(fragment_of);
     WhyAmbiguity {
         ambiguous_retry: decision.policy().keyword().to_owned(),
         replays: decision.replays(),
@@ -1133,6 +1129,15 @@ fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
     }
 }
 
+/// What one recorded fragment says.
+fn fragment_of(fragment: &StdioFragment) -> WhyFragment {
+    WhyFragment {
+        record: fragment.id().to_string(),
+        stdout: stream_of(fragment.stdio().stdout()),
+        stderr: stream_of(fragment.stdio().stderr()),
+    }
+}
+
 /// Why an ambiguous attempt left no diagnostic fragment, read from the capture
 /// modes the Waking itself recorded rather than from a guess.
 fn no_fragment(waking: &Waking) -> String {
@@ -1140,10 +1145,12 @@ fn no_fragment(waking: &Waking) -> String {
     if envelope.stdout() == giwri_exec::StreamEnvelope::Uncaptured
         && envelope.stderr() == giwri_exec::StreamEnvelope::Uncaptured
     {
-        "no fragment survived: this attempt's streams were drained by readers that died with          the engine, which is the ordinary case for a Waking lost to engine death"
+        "no fragment survived: this attempt's streams were drained by readers that died \
+         with the engine, which is the ordinary case for a Waking lost to engine death"
             .to_owned()
     } else {
-        "no fragment survived: this attempt's streams were drained by readers that died with          the engine, so whatever a declared slot would have claimed was never observed"
+        "no fragment survived: this attempt's streams were drained by readers that died \
+         with the engine, so whatever a declared slot would have claimed was never observed"
             .to_owned()
     }
 }
@@ -5507,5 +5514,169 @@ mod tests {
         let answer =
             explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
         assert!(!render_waking(&answer).to_lowercase().contains("publish"));
+    }
+
+    /// Every stream fact is explained in the engine's own words, so a reader is
+    /// never left inferring what a missing head or an absent tail meant.
+    #[test]
+    fn every_recorded_stream_says_what_it_means() {
+        use giwri_exec::{CaptureRetention, StreamFact};
+
+        let digest = giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"what it said",
+        );
+        let fact = |mode, retained, head, tail: Option<giwri_core::ContentDigest>| {
+            StreamFact::new(mode, true, tail.is_some(), retained, 128, head, tail)
+        };
+
+        let value = stream_of(&fact(CaptureRetention::Semantic, 12, Some(digest), None));
+        assert_eq!(value.mode, "semantic");
+        assert_eq!(value.retained_bytes, 12);
+        assert_eq!(value.head.as_deref(), Some(digest.to_string().as_str()));
+        assert!(value.statement.contains("12 bytes are the value"));
+
+        let empty = stream_of(&fact(CaptureRetention::Semantic, 0, Some(digest), None));
+        assert!(
+            empty.statement.contains("said nothing"),
+            "an empty capture is the empty value of its kind, not a contract failure: {}",
+            empty.statement
+        );
+
+        let failed = stream_of(&fact(CaptureRetention::Semantic, 0, None, None));
+        assert!(
+            failed.statement.contains("exact or failed"),
+            "{}",
+            failed.statement
+        );
+
+        let fragment = stream_of(&fact(CaptureRetention::Diagnostic, 24, Some(digest), None));
+        assert!(fragment.statement.contains("failure evidence"));
+        assert!(!fragment.statement.contains("between them"));
+
+        let windowed = stream_of(&fact(
+            CaptureRetention::Diagnostic,
+            24,
+            Some(digest),
+            Some(digest),
+        ));
+        assert!(
+            windowed.statement.contains("between them is gone"),
+            "the discontinuity is stated rather than left to be noticed: {}",
+            windowed.statement
+        );
+        assert!(windowed.truncated);
+
+        let dropped = stream_of(&fact(CaptureRetention::Diagnostic, 0, None, None));
+        assert!(dropped.statement.contains("nothing was kept"));
+
+        let discarded = stream_of(&fact(CaptureRetention::Discard, 0, None, None));
+        assert!(
+            discarded
+                .statement
+                .contains("drained under the same discipline"),
+            "a discarded stream is still drained, which is what makes the policy a \
+             retention decision: {}",
+            discarded.statement
+        );
+    }
+
+    /// A recorded fragment renders both of its streams, and the record it came
+    /// from, so an operator can go and read what survived.
+    #[test]
+    fn a_recorded_fragment_renders_both_of_its_streams() {
+        use giwri_exec::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
+
+        let digest = giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"what it said",
+        );
+        let id = RecordId::generate(RecordKind::StdioFragment);
+        let fragment = StdioFragment::new(
+            id,
+            WakingId::generate(),
+            &StdioFacts::new(
+                StreamFact::new(CaptureRetention::Discard, false, false, 0, 0, None, None),
+                StreamFact::new(
+                    CaptureRetention::Diagnostic,
+                    false,
+                    false,
+                    12,
+                    131_072,
+                    Some(digest),
+                    None,
+                ),
+            ),
+        );
+
+        let rendered = fragment_of(&fragment);
+        assert_eq!(rendered.record, id.to_string());
+        assert_eq!(
+            rendered.stderr.head.as_deref(),
+            Some(digest.to_string().as_str())
+        );
+        assert!(!rendered.stderr.complete, "a fragment never claims an end");
+        assert_eq!(rendered.stdout.mode, "discard");
+    }
+
+    /// Why there is no fragment is *said*, from the capture modes the Waking
+    /// itself recorded, because "nothing survived" and "nothing was ever
+    /// captured" are different facts a reader cannot tell apart from a missing
+    /// member.
+    #[test]
+    fn an_absent_fragment_says_why_it_is_absent() {
+        use giwri_exec::{EnvelopeSummary, StreamEnvelope};
+
+        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let ritual = scratch.path().join("ci.giwri");
+        std::fs::write(&ritual, LINEAR).expect("the fixture is written");
+        let loaded = crate::document_loading::load(&ritual).expect("it loads");
+        let name = giwri_definition::Name::new("build").expect("a canonical name");
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name.clone(),
+            loaded
+                .graph
+                .ritual()
+                .summons
+                .get(&name)
+                .expect("the Summon"),
+            loaded.graph.runtime(&name).expect("its Runtime"),
+            None,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new(Vec::new()),
+        );
+
+        let of = |envelope: EnvelopeSummary| {
+            no_fragment(&Waking::new(
+                RecordId::generate(RecordKind::Waking),
+                WakingId::generate(),
+                &plan,
+                ReuseOutcome::Miss,
+                &giwri_exec::ObtainedRuntimeReference::new(
+                    RecordId::generate(RecordKind::RuntimeResolutionResult),
+                    &giwri_exec::EffectiveEnvironment::default(),
+                ),
+                envelope,
+                SandboxKind::Unsandboxed,
+                ExecutorInstanceId::generate(),
+                ObservationTimestamp::new(0, ClockQuality::Unknown),
+            ))
+        };
+        let bare = EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING);
+
+        let unclaimed = of(bare.clone());
+        assert!(unclaimed.contains("died with the engine"), "{unclaimed}");
+        assert!(unclaimed.contains("ordinary case"), "{unclaimed}");
+
+        let claimed = of(bare.capturing(
+            StreamEnvelope::Captured { limit_bytes: 16 },
+            StreamEnvelope::Uncaptured,
+        ));
+        assert!(
+            claimed.contains("a declared slot would have claimed"),
+            "a Waking whose slot claimed a stream lost a value as well as a diagnosis: {claimed}"
+        );
     }
 }

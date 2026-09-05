@@ -802,4 +802,73 @@ mod tests {
             Err(ViewPathError::Backslash)
         );
     }
+
+    /// The capture directory answers to the same placement law and keeps its
+    /// own removal as a recorded fact, exactly as the secret directory does —
+    /// and shares nothing else with it.
+    #[test]
+    fn a_capture_directory_is_placed_under_the_same_law_and_removed_on_the_record() {
+        let parent = tempdir().expect("a parent directory");
+        let held =
+            EphemeralCaptureDirectory::create_within(&PlacementBoundary::new(), parent.path())
+                .expect("an unconstrained boundary admits it");
+        assert!(held.path().starts_with(parent.path()));
+        assert!(
+            held.path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("giwri-capture-")),
+            "its own prefix, because it holds a payload's bytes rather than a credential"
+        );
+        assert_eq!(
+            held.at("stdout"),
+            held.path().join("stdout"),
+            "a name within it is a path within it"
+        );
+
+        let placed = held
+            .place("stdin", b"the declared value")
+            .expect("it is written");
+        assert_eq!(std::fs::read(&placed).unwrap(), b"the declared value");
+        assert_eq!(
+            std::fs::metadata(&placed).unwrap().permissions().mode() & 0o777,
+            SECRET_FILE_MODE,
+            "never, even momentarily, more readable than the directory it is in"
+        );
+        assert!(
+            held.place("stdin", b"again").is_err(),
+            "and a name is written once"
+        );
+        assert!(format!("{held:?}").contains("EphemeralCaptureDirectory"));
+
+        let path = held.path().to_path_buf();
+        assert_eq!(held.discard(), CleanupOutcome::Removed);
+        assert!(
+            !path.exists(),
+            "removal is a fact rather than an assumption"
+        );
+
+        let refused = EphemeralCaptureDirectory::create_within(
+            &PlacementBoundary::new().outside_engine_root(parent.path()),
+            parent.path(),
+        )
+        .expect_err("a directory inside an engine-private root is refused");
+        assert!(matches!(refused, PlacementError::Refused(_)));
+
+        let unavailable = EphemeralCaptureDirectory::create_within(
+            &PlacementBoundary::new(),
+            &parent.path().join("no-such-directory"),
+        )
+        .expect_err("there is no parent to create it in");
+        assert!(matches!(unavailable, PlacementError::Unavailable(_)));
+
+        // The unconfigured form reaches the host's own temporary directory,
+        // which is where a deployment that states nothing wants it.
+        assert_eq!(
+            EphemeralCaptureDirectory::create(&PlacementBoundary::new())
+                .expect("the host temporary directory admits one")
+                .discard(),
+            CleanupOutcome::Removed
+        );
+    }
 }

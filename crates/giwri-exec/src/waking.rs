@@ -761,7 +761,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
                     secrets: delivered.provenance().clone(),
                     streams: DrainedStreams::default(),
-                    capture_cleanup: directory.discard(),
+                    capture_directory: Some(directory),
                 };
             }
         };
@@ -777,7 +777,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     .iter()
                     .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
             );
-        let (outcome, drained, capture_cleanup) = self.run(
+        let (outcome, drained, capture_directory) = self.run(
             view,
             plan,
             sandbox_root,
@@ -790,7 +790,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             outcome,
             secrets: delivered.provenance().clone(),
             streams: drained,
-            capture_cleanup,
+            capture_directory,
         }
     }
 
@@ -822,7 +822,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 Err(error) => {
                     let (_, directory) = streams.draining();
                     let mut refused = AttemptedOutcome::unplaceable(&error);
-                    refused.capture_cleanup = directory.discard();
+                    refused.capture_directory = Some(directory);
                     return refused;
                 }
             }
@@ -838,7 +838,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 let (_, directory) = streams.draining();
                 let mut refused = AttemptedOutcome::undelivered(&refusal);
                 refused.secrets = refused.secrets.with_cleanup(cleanup);
-                refused.capture_cleanup = directory.discard();
+                refused.capture_directory = Some(directory);
                 return refused;
             }
         };
@@ -853,7 +853,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
                     secrets: delivered.provenance().clone().with_cleanup(cleanup),
                     streams: DrainedStreams::default(),
-                    capture_cleanup: directory.discard(),
+                    capture_directory: Some(directory),
                 };
             }
         };
@@ -876,7 +876,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .map(|(name, value)| (name.clone(), DeliveredSecret::new(value.as_str())))
                 .collect(),
         );
-        let (outcome, drained, capture_cleanup) = self.run(
+        let (outcome, drained, capture_directory) = self.run(
             view,
             plan,
             sandbox_root,
@@ -894,7 +894,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             outcome,
             secrets: delivered.provenance_after(cleanup),
             streams: drained,
-            capture_cleanup,
+            capture_directory,
         }
     }
 
@@ -945,7 +945,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
         streams: CaptureTransport,
-    ) -> (AttemptOutcome, DrainedStreams, CleanupOutcome) {
+    ) -> (
+        AttemptOutcome,
+        DrainedStreams,
+        Option<EphemeralCaptureDirectory>,
+    ) {
         let specification = sandbox_spec(
             view,
             plan,
@@ -970,13 +974,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let ended = self
             .sandbox
             .launch(&specification)
-            .and_then(|handle| handle.draining(routing))
+            .map(|handle| handle.draining(routing))
             .and_then(SandboxHandle::wait_draining);
-        // Removal is part of the recorded terminal fact and happens as soon as
-        // the payload is finished with the transport, rather than being
-        // deferred to a caller who might not perform it. The captures are
-        // already in memory or content-addressed by now; nothing below reads
-        // this directory again.
+        // The directory is handed back rather than discarded here. A large
+        // semantic capture *spilled* into it, and the terminal boundary has
+        // not read that spill yet: removing it now would delete the value the
+        // record is about to name. Removal is still a recorded fact, taken as
+        // soon as the observation that needs it is done.
         let (outcome, streams) = match ended {
             Ok((outcome, streams)) => (AttemptOutcome::Ended(outcome), streams),
             Err(error) => (
@@ -984,7 +988,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 DrainedStreams::default(),
             ),
         };
-        (outcome, streams, directory.discard())
+        (outcome, streams, Some(directory))
     }
 
     /// Observes, classifies, harvests, cleans up, and records — in that order,
@@ -1009,7 +1013,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             outcome,
             secrets,
             mut streams,
-            capture_cleanup,
+            capture_directory,
         } = attempted;
 
         // The streams first, and before anything that can fail. Everything
@@ -1018,6 +1022,12 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // the store refuses — and when it does, what the readers already had is
         // the only thing left to say. It is held here so those paths have it.
         let drained = self.observe_streams(plan, &mut streams)?;
+        // Now that every capture has been read out of it — a spill included —
+        // the transport's private directory goes. Removal is part of the
+        // recorded terminal fact rather than a step a caller is trusted to
+        // have taken.
+        let capture_cleanup =
+            capture_directory.map_or(CleanupOutcome::Removed, EphemeralCaptureDirectory::discard);
 
         match self.terminalize(
             plan,
@@ -1426,10 +1436,10 @@ struct AttemptedOutcome {
     /// What the payload's own streams came to, empty for every attempt that
     /// never reached a launch.
     streams: DrainedStreams,
-    /// Whether the capture transport's private directory was removed, recorded
-    /// for the same reason the secret directory's removal is: it is a fact
-    /// rather than an assumption.
-    capture_cleanup: CleanupOutcome,
+    /// The capture transport's private directory, still standing because a
+    /// spilled capture is read out of it at the terminal boundary. Its removal
+    /// is a recorded fact rather than an assumption, taken there.
+    capture_directory: Option<EphemeralCaptureDirectory>,
 }
 
 impl AttemptedOutcome {
@@ -1457,7 +1467,7 @@ impl AttemptedOutcome {
             }),
             secrets,
             streams: DrainedStreams::default(),
-            capture_cleanup: CleanupOutcome::Removed,
+            capture_directory: None,
         }
     }
 
@@ -1482,7 +1492,7 @@ impl AttemptedOutcome {
             }),
             secrets: refusal.provenance().clone(),
             streams: DrainedStreams::default(),
-            capture_cleanup: CleanupOutcome::Removed,
+            capture_directory: None,
         }
     }
 
@@ -1502,7 +1512,7 @@ impl AttemptedOutcome {
             }),
             secrets: SecretDeliveryProvenance::default().with_cleanup(CleanupOutcome::Removed),
             streams: DrainedStreams::default(),
-            capture_cleanup: CleanupOutcome::Removed,
+            capture_directory: None,
         }
     }
 
@@ -1519,7 +1529,7 @@ impl AttemptedOutcome {
             }),
             secrets: SecretDeliveryProvenance::default(),
             streams: DrainedStreams::default(),
-            capture_cleanup: CleanupOutcome::Removed,
+            capture_directory: None,
         }
     }
 }
@@ -5091,6 +5101,115 @@ mod tests {
                 .enumerate(Some(RecordKind::StdioFragment))
                 .expect("the registry answers")
                 .is_empty()
+        );
+    }
+
+    /// A capture larger than the resident budget spills, and the terminal
+    /// boundary reads it back from there — a diagnostic fragment wide enough to
+    /// have dropped something keeps a head *and* a tail, separately addressed.
+    #[test]
+    fn a_large_capture_spills_and_a_wide_fragment_keeps_both_ends() {
+        let engine = engine();
+        let says = giwri_sandbox::CAPTURE_BUDGET_BYTES + 4_096;
+        let plan = shell(
+            &format!(
+                "head -c {says} /dev/zero | tr '\\\\0' p ; \
+                 head -c {says} /dev/zero | tr '\\\\0' d >&2 ; printf END >&2 ; exit 3"
+            ),
+            "slots.said = { stream = \"stdout\", limit = \"1GiB\", kind = \"file\" }\n",
+        );
+        let attempt = attempted(&engine, &plan);
+
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        let said = attempt.result().stdio().stdout();
+        assert_eq!(
+            kept(&engine, said.head()).map(|bytes| bytes.len()),
+            Some(says),
+            "a spilled semantic capture is read back whole from its spill"
+        );
+
+        let complained = attempt.result().stdio().stderr();
+        assert!(complained.truncated(), "the window could not hold it all");
+        assert_eq!(
+            kept(&engine, complained.head()).map(|bytes| bytes.len()),
+            Some(giwri_sandbox::DIAGNOSTIC_HEAD_BYTES)
+        );
+        let tail =
+            kept(&engine, complained.tail()).expect("something was dropped, so there is a tail");
+        assert_eq!(tail.len(), giwri_sandbox::DIAGNOSTIC_TAIL_BYTES);
+        assert!(
+            tail.ends_with(b"END"),
+            "the tail is the end, which is where a failure explains itself"
+        );
+        assert_ne!(
+            complained.head(),
+            complained.tail(),
+            "the two ends are separate values, so the discontinuity is structural"
+        );
+    }
+
+    /// The engine's own observation failures render and chain, including the
+    /// one a stream reader raises.
+    #[test]
+    fn an_unobservable_stream_renders_as_the_engine_side_fault_it_is() {
+        let failure = ObservationFailure::Streams(io::Error::other("the reader came apart"));
+        assert!(
+            failure
+                .to_string()
+                .contains("a payload stream could not be observed"),
+            "{failure}"
+        );
+        assert!(std::error::Error::source(&failure).is_some());
+        assert!(format!("{failure:?}").contains("Streams"));
+    }
+
+    /// A Waking that lost observation and had nothing drained records nothing.
+    /// A record of silence would be a record of a payload that never existed.
+    #[test]
+    fn a_lost_attempt_with_nothing_drained_writes_no_fragment() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("true", "");
+        let waking = Waking::new(
+            plan.mint_record(RecordKind::Waking),
+            plan.mint_waking(),
+            &plan,
+            crate::activation::ReuseOutcome::Miss,
+            &ObtainedRuntimeReference::new(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                &composed(&plan),
+            ),
+            EnvelopeSummary::new(
+                Vec::new(),
+                NetworkAuthority::Denied,
+                plan.effective_ceiling(),
+            ),
+            SandboxKind::Unsandboxed,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::observe(ClockQuality::Synchronized),
+        );
+
+        executor.diagnose(&waking, &[]);
+        executor.diagnose(
+            &waking,
+            &[(StreamName::Stdout, ObservedStream::undrained())],
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::StdioFragment))
+                .expect("the registry answers")
+                .is_empty(),
+            "nothing was drained, so there is nothing to say"
         );
     }
 }

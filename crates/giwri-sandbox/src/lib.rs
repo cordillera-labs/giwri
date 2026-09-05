@@ -120,7 +120,9 @@ pub use availability::{Availability, availability, probe};
 #[cfg(target_os = "linux")]
 pub use boundary::{CaptureRouting, DrainedStreams, Sandbox, SandboxHandle};
 #[cfg(target_os = "linux")]
-pub use capture::{COMPLETION_GRACE, CaptureEndpoint, POLL_INTERVAL, capture, drain};
+pub use capture::{
+    COMPLETION_GRACE, CaptureEndpoint, EngineWriteEnd, POLL_INTERVAL, capture, drain,
+};
 #[cfg(target_os = "linux")]
 pub use linux_namespaces::LinuxNamespaceSandbox;
 #[cfg(target_os = "linux")]

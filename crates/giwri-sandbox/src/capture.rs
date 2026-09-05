@@ -256,16 +256,15 @@ impl Sink for SemanticSink {
         // The first byte past the budget moves the whole capture to a file:
         // what is already resident goes with it, so the file is the capture
         // rather than its remainder and nothing has to be joined back together
-        // at the terminal boundary.
+        // at the terminal boundary. The already-resident bytes go through the
+        // same write as everything after them, so there is one place a refused
+        // spill is recorded rather than two that could disagree.
         if self.spill.is_none() {
             match File::create(&self.spill_at) {
-                Ok(mut file) => {
-                    if let Err(error) = file.write_all(&self.resident) {
-                        self.refused = Some(error);
-                        return;
-                    }
-                    self.resident = Vec::new();
+                Ok(file) => {
                     self.spill = Some((self.spill_at.clone(), file));
+                    let flushed = std::mem::take(&mut self.resident);
+                    self.spilling(&flushed);
                 }
                 Err(error) => {
                     // A spill this side cannot open is recorded and the read
@@ -277,6 +276,13 @@ impl Sink for SemanticSink {
                 }
             }
         }
+        self.spilling(bytes);
+    }
+}
+
+impl SemanticSink {
+    /// Writes into the spill, recording a refusal rather than raising one.
+    fn spilling(&mut self, bytes: &[u8]) {
         if let Some((_, file)) = self.spill.as_mut()
             && let Err(error) = file.write_all(bytes)
         {
@@ -493,24 +499,37 @@ impl CaptureEndpoint {
         &self.path
     }
 
-    /// Closes the engine's own write end, so that an end of stream from here
-    /// on means the payload tree closed.
+    /// Splits this endpoint into the read end its reader drains and the write
+    /// end the engine holds until the payload tree has ended.
     ///
-    /// Called once the payload exists. Idempotent, because the caller that
-    /// knows the payload started and the caller that is tearing an attempt
-    /// down are not always the same one.
-    pub fn release(&mut self) {
-        self.write = None;
+    /// Consuming rather than lending, and infallible: there is exactly one read
+    /// end and exactly one reader, so handing it over is a move. Lending a
+    /// duplicate would introduce a descriptor nobody owns and a failure mode —
+    /// a refused `dup` — that only a caller could then be asked what to do
+    /// about.
+    #[must_use]
+    pub fn split(self) -> (File, EngineWriteEnd) {
+        (self.read, EngineWriteEnd(self.write))
     }
+}
 
-    /// Takes the read end, for the reader thread that will drain it.
+/// The write end the engine holds so that a FIFO with no writer yet does not
+/// read as a stream that ended.
+///
+/// Its own type rather than a bare `Option<File>` because the *moment* it is
+/// let go is a decision — the payload tree has ended — and a descriptor whose
+/// closing time is load-bearing should not be closed by falling out of scope.
+#[derive(Debug)]
+pub struct EngineWriteEnd(Option<File>);
+
+impl EngineWriteEnd {
+    /// Closes it, so that an end of stream from here on means the payload tree
+    /// closed.
     ///
-    /// # Errors
-    ///
-    /// Returns the filesystem error the descriptor could not be duplicated
-    /// with.
-    pub fn reader(&self) -> io::Result<File> {
-        self.read.try_clone()
+    /// Idempotent, because the caller that knows the payload ended and the
+    /// caller tearing an attempt down are not always the same one.
+    pub fn release(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -657,10 +676,10 @@ mod tests {
 
     /// A `/bin/sh` writer on the far side of a real FIFO, so every ordering
     /// below is measured against the kernel rather than against a stand-in.
-    fn writing(endpoint: &CaptureEndpoint, script: &str) -> std::process::Child {
+    fn writing(path: &std::path::Path, script: &str) -> std::process::Child {
         std::process::Command::new("/bin/sh")
             .arg("-c")
-            .arg(format!("exec 3>{} ; {script}", endpoint.path().display()))
+            .arg(format!("exec 3>{} ; {script}", path.display()))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -690,28 +709,38 @@ mod tests {
         mode: CaptureMode,
         script: &str,
     ) -> (StreamCapture, Arc<AtomicBool>) {
-        let mut endpoint = endpoint(directory, "out");
-        let spill = directory.join("spill");
+        drained(directory, mode, script, directory.join("spill"))
+            .expect("nothing the engine could not write")
+    }
+
+    /// The same, answering with the engine's own refusal when there was one.
+    fn drained(
+        directory: &std::path::Path,
+        mode: CaptureMode,
+        script: &str,
+        spill: PathBuf,
+    ) -> io::Result<(StreamCapture, Arc<AtomicBool>)> {
+        // Named for the spill it belongs to, so two attempts in one directory
+        // are two FIFOs rather than one the second cannot create.
+        let endpoint = endpoint(
+            directory,
+            &format!("out-{}", spill.file_name().unwrap_or_default().display()),
+        );
+        let path = endpoint.path().to_path_buf();
+        let (stream, mut engine_end) = endpoint.split();
         let breached = Arc::new(AtomicBool::new(false));
         let give_up = Arc::new(AtomicBool::new(false));
         let reading = {
-            let (stream, raising, giving_up) = (
-                endpoint.reader().unwrap(),
-                Arc::clone(&breached),
-                Arc::clone(&give_up),
-            );
+            let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
             std::thread::spawn(move || capture(stream, mode, spill, &raising, &giving_up))
         };
 
-        let mut writer = writing(&endpoint, script);
+        let mut writer = writing(&path, script);
         drop(writer.wait());
-        endpoint.release();
+        engine_end.release();
 
-        let observed = reading
-            .join()
-            .expect("the reader thread")
-            .expect("nothing the engine could not write");
-        (observed, breached)
+        let observed = reading.join().expect("the reader thread")?;
+        Ok((observed, breached))
     }
 
     /// The first of the three orderings: a FIFO nobody has written to yet must
@@ -726,16 +755,12 @@ mod tests {
     #[test]
     fn a_fifo_with_no_writer_yet_is_not_a_stream_that_ended() {
         let scratch = tempfile::tempdir().unwrap();
-        let endpoint = endpoint(scratch.path(), "out");
+        let (stream, _engine_end) = endpoint(scratch.path(), "out").split();
         let breached = Arc::new(AtomicBool::new(false));
         let give_up = Arc::new(AtomicBool::new(false));
 
         let reading = {
-            let (stream, raising, giving_up) = (
-                endpoint.reader().unwrap(),
-                Arc::clone(&breached),
-                Arc::clone(&give_up),
-            );
+            let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
             std::thread::spawn(move || {
                 capture(
                     stream,
@@ -769,13 +794,13 @@ mod tests {
     #[test]
     fn a_fifo_that_never_gets_a_writer_ends_at_the_give_up() {
         let scratch = tempfile::tempdir().unwrap();
-        let mut endpoint = endpoint(scratch.path(), "out");
+        let (stream, mut engine_end) = endpoint(scratch.path(), "out").split();
         let breached = AtomicBool::new(false);
         let give_up = AtomicBool::new(true);
-        endpoint.release();
+        engine_end.release();
 
         let observed = capture(
-            endpoint.reader().unwrap(),
+            stream,
             CaptureMode::Discard,
             PathBuf::from("/nonexistent"),
             &breached,
@@ -967,6 +992,7 @@ mod tests {
             "the capture is the file rather than a remainder beside a buffer"
         );
         assert_eq!(observed.retained(), says as u64);
+        assert_eq!(captured(&observed).len(), says);
         assert_eq!(
             std::fs::read(scratch.path().join("spill")).unwrap().len(),
             says
@@ -974,47 +1000,32 @@ mod tests {
         assert!(observed.complete());
     }
 
-    /// A spill the engine cannot open is an engine-side storage fault, and it
-    /// is reported as one rather than as a payload's truncated statement.
+    /// A spill the engine cannot open, and one it can open and not write, are
+    /// both engine-side storage faults, and both are reported as such rather
+    /// than as a payload's truncated statement.
     #[test]
-    fn a_spill_that_cannot_be_written_is_refused_rather_than_truncated() {
+    fn a_spill_that_cannot_be_kept_is_refused_rather_than_truncated() {
         let scratch = tempfile::tempdir().unwrap();
-        let mut endpoint = endpoint(scratch.path(), "out");
         let says = CAPTURE_BUDGET_BYTES + 1_024;
-        let breached = Arc::new(AtomicBool::new(false));
-        let give_up = Arc::new(AtomicBool::new(false));
-        let reading = {
-            let (stream, raising, giving_up) = (
-                endpoint.reader().unwrap(),
-                Arc::clone(&breached),
-                Arc::clone(&give_up),
-            );
-            let nowhere = scratch.path().join("no-such-directory").join("spill");
-            std::thread::spawn(move || {
-                capture(
-                    stream,
-                    CaptureMode::Semantic {
-                        limit: says as u64 * 2,
-                    },
-                    nowhere,
-                    &raising,
-                    &giving_up,
-                )
-            })
+        let writes = format!("head -c {says} /dev/zero | tr '\\0' p >&3");
+        let mode = CaptureMode::Semantic {
+            limit: says as u64 * 2,
         };
 
-        let mut writer = writing(
-            &endpoint,
-            &format!("head -c {says} /dev/zero | tr '\\0' p >&3"),
-        );
-        drop(writer.wait());
-        endpoint.release();
+        let unopenable = drained(
+            scratch.path(),
+            mode,
+            &writes,
+            scratch.path().join("no-such-directory").join("spill"),
+        )
+        .expect_err("there is no directory to spill into");
+        assert_eq!(unopenable.kind(), std::io::ErrorKind::NotFound);
 
-        let refused = reading
-            .join()
-            .expect("the reader thread")
-            .expect_err("there is no directory to spill into");
-        assert_eq!(refused.kind(), std::io::ErrorKind::NotFound);
+        // `/dev/full` opens and refuses every write, which is the other half of
+        // the fault and the half a missing directory cannot reach.
+        let unwritable = drained(scratch.path(), mode, &writes, PathBuf::from("/dev/full"))
+            .expect_err("a device that accepts nothing keeps nothing");
+        assert_eq!(unwritable.kind(), std::io::ErrorKind::StorageFull);
     }
 
     /// Creating the endpoint twice at one path is refused rather than reusing
@@ -1041,10 +1052,10 @@ mod tests {
     #[test]
     fn releasing_the_engines_write_end_twice_is_the_same_as_releasing_it_once() {
         let scratch = tempfile::tempdir().unwrap();
-        let mut endpoint = endpoint(scratch.path(), "out");
-        endpoint.release();
-        endpoint.release();
-        endpoint.reader().expect("the read end is untouched");
+        let endpoint = endpoint(scratch.path(), "out");
+        let (_, mut engine_end) = endpoint.split();
+        engine_end.release();
+        engine_end.release();
     }
 
     /// The vocabulary's own shape, which the recorded facts are written from.

@@ -17,7 +17,7 @@
 //! sandbox this is a second line behind the PID namespace collapsing; for the
 //! development implementation it is the only line there is.
 
-use crate::capture::{COMPLETION_GRACE, CaptureEndpoint, POLL_INTERVAL};
+use crate::capture::{COMPLETION_GRACE, EngineWriteEnd, POLL_INTERVAL};
 use crate::spec::StreamCapture;
 use giwri_definition::StreamName;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
@@ -297,10 +297,21 @@ impl Supervised {
 /// two flags so that a reader can end an attempt and be ended by one.
 #[derive(Debug)]
 pub(crate) struct StreamDrain {
-    endpoints: Vec<CaptureEndpoint>,
+    engine_ends: Vec<EngineWriteEnd>,
     readers: Vec<Reader>,
     breached: Arc<AtomicBool>,
     give_up: Arc<AtomicBool>,
+}
+
+/// What one reader thread's join answered.
+///
+/// A panicking reader is a thread that ended, which is all the join waits for;
+/// there is nothing in the panic payload to act on, and the caller wants an
+/// engine-side fault it can report rather than a second panic. Separated from
+/// the join so the mapping is testable without contriving a panic inside a
+/// reader.
+fn joined(result: std::thread::Result<io::Result<StreamCapture>>) -> io::Result<StreamCapture> {
+    result.unwrap_or_else(|_| Err(io::Error::other("the stream reader thread panicked")))
 }
 
 /// One stream's reader thread, named by the stream it drains.
@@ -312,13 +323,13 @@ pub(crate) struct Reader {
 
 impl StreamDrain {
     pub(crate) const fn new(
-        endpoints: Vec<CaptureEndpoint>,
+        engine_ends: Vec<EngineWriteEnd>,
         readers: Vec<Reader>,
         breached: Arc<AtomicBool>,
         give_up: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            endpoints,
+            engine_ends,
             readers,
             breached,
             give_up,
@@ -329,21 +340,14 @@ impl StreamDrain {
     pub(crate) fn collect(self) -> Vec<(StreamName, io::Result<StreamCapture>)> {
         self.readers
             .into_iter()
-            .map(|reader| {
-                (
-                    reader.stream,
-                    reader.reading.join().unwrap_or_else(|_| {
-                        Err(io::Error::other("the stream reader thread panicked"))
-                    }),
-                )
-            })
+            .map(|reader| (reader.stream, joined(reader.reading.join())))
             .collect()
     }
 
     /// Lets the engine's own write ends go.
     fn release(&mut self) {
-        for endpoint in &mut self.endpoints {
-            endpoint.release();
+        for engine_end in &mut self.engine_ends {
+            engine_end.release();
         }
     }
 
@@ -669,6 +673,31 @@ mod tests {
                 code: 3,
                 captured: String::new()
             }
+        );
+    }
+
+    /// A reader that panicked is a thread that ended, which is all the join
+    /// waits for. What the caller wants back is an engine-side fault it can
+    /// report, not a second panic thrown from the wait.
+    #[test]
+    fn a_reader_that_panicked_is_reported_rather_than_repanicked() {
+        let panicked = std::thread::spawn(|| -> io::Result<StreamCapture> {
+            panic!("a reader came apart");
+        })
+        .join();
+        let reported = joined(panicked).expect_err("a panicking reader observed nothing");
+        assert!(reported.to_string().contains("reader thread panicked"));
+
+        let ordinary = std::thread::spawn(|| -> io::Result<StreamCapture> {
+            Err(io::Error::other("the engine could not keep it"))
+        })
+        .join();
+        assert!(
+            joined(ordinary)
+                .expect_err("its own refusal survives")
+                .to_string()
+                .contains("could not keep it"),
+            "a reader's own answer is passed through rather than replaced"
         );
     }
 }

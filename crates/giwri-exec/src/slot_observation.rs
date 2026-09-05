@@ -931,4 +931,93 @@ mod tests {
         assert!(error.to_string().contains("could not be preserved"));
         assert!(std::error::Error::source(&error).is_some());
     }
+
+    /// The stream adapter's own rules, which differ from the path adapter's in
+    /// exactly one place and say so.
+    #[test]
+    fn a_stream_slot_observes_its_bytes_by_its_declared_kind() {
+        let store = store();
+
+        let value = observe_stream(&store, &name("said"), SlotKind::File, b"the value")
+            .expect("the engine observed it");
+        assert_eq!(
+            store.load(&value.candidate().unwrap().value()).unwrap(),
+            b"the value"
+        );
+
+        let empty_file = observe_stream(&store, &name("said"), SlotKind::File, b"")
+            .expect("the engine observed it");
+        assert_eq!(
+            store
+                .load(&empty_file.candidate().unwrap().value())
+                .unwrap(),
+            b"",
+            "an empty stream is the empty file value"
+        );
+
+        let empty_collection = observe_stream(&store, &name("said"), SlotKind::Collection, b"")
+            .expect("the engine observed it");
+        assert_eq!(
+            store
+                .load(&empty_collection.candidate().unwrap().value())
+                .unwrap(),
+            b"[]",
+            "a command that printed nothing found nothing, which is the empty collection"
+        );
+
+        let array = observe_stream(&store, &name("said"), SlotKind::Collection, b"[2, 1]")
+            .expect("the engine observed it");
+        assert_eq!(
+            store.load(&array.candidate().unwrap().value()).unwrap(),
+            b"[2,1]",
+            "and a collection is recorded canonically"
+        );
+
+        // The only `SlotFailure` a stream produces, in both of its shapes.
+        for malformed in [b"not an array".as_slice(), b"{\"a\":1}".as_slice()] {
+            let refused = observe_stream(&store, &name("said"), SlotKind::Collection, malformed)
+                .expect("the engine observed it");
+            assert!(
+                matches!(
+                    refused.unsatisfied(),
+                    Some((_, SlotFailure::AdapterRefused(_)))
+                ),
+                "for {malformed:?}"
+            );
+        }
+
+        // Definition validation refuses this, and the arm still says what it
+        // would mean rather than pretending it could happen.
+        let treeless = observe_stream(&store, &name("said"), SlotKind::Tree, b"anything")
+            .expect("the engine observed it");
+        assert!(matches!(
+            treeless.unsatisfied(),
+            Some((_, SlotFailure::AdapterRefused(_)))
+        ));
+    }
+
+    /// A stream slot is absent from the path-slot observations: its value was
+    /// never in the view at all.
+    #[test]
+    fn a_stream_slot_is_not_observed_against_the_terminal_view() {
+        let store = store();
+        let scratch = tempfile::tempdir().unwrap();
+        let view = ExecutionView::new(scratch.path().to_path_buf(), Vec::new(), Vec::new());
+        let mut slots = BTreeMap::new();
+        slots.insert(
+            name("said"),
+            SummonSlot {
+                adapter: Some(Adapter::Stream(giwri_definition::StreamSlot {
+                    stream: giwri_definition::StreamName::Stdout,
+                    limit: None,
+                })),
+                kind: SlotKind::File,
+            },
+        );
+        assert!(
+            observe_slots(&store, &view, &slots)
+                .expect("nothing was there to fail")
+                .is_empty()
+        );
+    }
 }

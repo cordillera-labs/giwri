@@ -157,7 +157,17 @@ pub(crate) fn coherent<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     routed: &[RoutedInput],
 ) -> Option<ResolvedInputSet> {
-    match resolve(store, routed) {
+    reading(store, routed, None)
+}
+
+/// The same, additionally resolving one payload standard input.
+pub(crate) fn reading<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    routed: &[RoutedInput],
+    stdin: Option<crate::input_resolution::ResolvedStdin>,
+) -> Option<ResolvedInputSet> {
+    match resolve_inputs(store, ActivationId::generate(), routed, stdin).expect("the store answers")
+    {
         Resolution::Coherent(set) => Some(set),
         Resolution::Conflicted(_) => None,
     }

@@ -5059,4 +5059,91 @@ mod tests {
             "a secret-delivery envelope of the wrong shape was admitted"
         );
     }
+
+    /// The per-stream vocabularies are closed and read back exactly, because a
+    /// Waking records the effective values and every reader of that record
+    /// inverts the same table that wrote them.
+    #[test]
+    fn the_stream_vocabularies_round_trip_their_recorded_spellings() {
+        for mode in CaptureRetention::ALL {
+            assert_eq!(CaptureRetention::of_keyword(mode.keyword()), Some(mode));
+            assert_eq!(mode.to_string(), mode.keyword());
+        }
+        assert_eq!(CaptureRetention::of_keyword("kept"), None);
+        assert_ne!(CaptureRetention::Semantic, CaptureRetention::Discard);
+        assert!(format!("{:?}", CaptureRetention::Diagnostic).contains("Diagnostic"));
+
+        assert_eq!(StreamEnvelope::default(), StreamEnvelope::Uncaptured);
+        assert_eq!(StreamEnvelope::Uncaptured.keyword(), "uncaptured");
+        assert_eq!(StreamEnvelope::Uncaptured.limit_bytes(), None);
+        assert_eq!(
+            StreamEnvelope::Captured { limit_bytes: 7 }.limit_bytes(),
+            Some(7)
+        );
+        assert!(format!("{:?}", StreamEnvelope::Uncaptured).contains("Uncaptured"));
+    }
+
+    /// Both stream members of the envelope read back, and a mode this build
+    /// never wrote is refused rather than read as one it did.
+    #[test]
+    fn the_envelope_reads_its_stream_members_back_and_refuses_an_unknown_mode() {
+        let envelope =
+            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(5))
+                .capturing(
+                    StreamEnvelope::Captured { limit_bytes: 4_096 },
+                    StreamEnvelope::Uncaptured,
+                );
+        assert_eq!(
+            envelope.stdout(),
+            StreamEnvelope::Captured { limit_bytes: 4_096 }
+        );
+        assert_eq!(envelope.stderr(), StreamEnvelope::Uncaptured);
+
+        let rendered = String::from_utf8(envelope.to_canonical_value().to_canonical_bytes())
+            .expect("canonical bytes");
+        let parsed_body =
+            giwri_definition::CanonicalJson::parse(rendered.as_bytes()).expect("it parses");
+        let read = BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode)
+            .expect("what was written reads back");
+        assert_eq!(read, envelope);
+
+        let foreign = rendered.replace("\"uncaptured\"", "\"maybe\"");
+        let parsed_body =
+            giwri_definition::CanonicalJson::parse(foreign.as_bytes()).expect("it parses");
+        assert!(matches!(
+            BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode).unwrap_err(),
+            RecordDecodeError::Malformed(_)
+        ));
+    }
+
+    /// One attempt now owns two ephemeral directories, and the record carries
+    /// one cleanup fact. The join keeps the worse of the two, because "removed"
+    /// beside a failure would claim residue was cleared when some of it was
+    /// not.
+    #[test]
+    fn two_removals_join_to_the_worse_of_them() {
+        let failed = CleanupOutcome::Failed("the view would not go".to_owned());
+        let other = CleanupOutcome::Failed("nor would the capture".to_owned());
+
+        assert_eq!(
+            CleanupOutcome::Removed.merged(CleanupOutcome::Removed),
+            CleanupOutcome::Removed
+        );
+        assert_eq!(
+            CleanupOutcome::Removed.merged(CleanupOutcome::Retained),
+            CleanupOutcome::Retained
+        );
+        assert_eq!(
+            CleanupOutcome::Retained.merged(CleanupOutcome::Removed),
+            CleanupOutcome::Retained
+        );
+        assert_eq!(failed.clone().merged(CleanupOutcome::Removed), failed);
+        assert_eq!(CleanupOutcome::Removed.merged(failed.clone()), failed);
+        assert_eq!(CleanupOutcome::Retained.merged(failed.clone()), failed);
+        assert_eq!(
+            failed.clone().merged(other),
+            failed,
+            "and the first failure is the one that is kept, so the answer is stable"
+        );
+    }
 }

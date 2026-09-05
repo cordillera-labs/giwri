@@ -1867,4 +1867,44 @@ mod tests {
         });
         assert!(encoded(&enormous.to_canonical_value()).contains("timed_out"));
     }
+
+    /// The capture-transport refusal renders both ways — durably, and for an
+    /// operator watching — and is never `spawn_failed`, which would assert a
+    /// spawn was attempted.
+    #[test]
+    fn a_capture_transport_refusal_states_what_could_not_be_established() {
+        let refusal = PreLaunchFailure::CaptureUnenforceable {
+            detail: "the FIFO could not be created".to_owned(),
+        };
+
+        assert_eq!(refusal.detail(), DispositionDetail::capture_unenforceable());
+        assert_eq!(refusal.detail().code(), DetailCode::CaptureUnenforceable);
+        assert_eq!(
+            refusal.detail().code().disposition(),
+            Disposition::ExecutionFailed
+        );
+        assert_eq!(refusal.sandbox(), None, "the engine's own side refused");
+        assert!(
+            refusal
+                .canonical_detail()
+                .contains("the capture transport could not be established")
+        );
+        assert!(
+            refusal
+                .to_string()
+                .contains("the FIFO could not be created")
+        );
+
+        assert_eq!(
+            DispositionDetail::stdio_capture_limit_exceeded().code(),
+            DetailCode::StdioCaptureLimitExceeded,
+            "and the overflow code carries no evidence: a ceiling is not a slot"
+        );
+        assert_eq!(
+            DispositionDetail::stdio_capture_limit_exceeded()
+                .evidence()
+                .shape(),
+            EvidenceShape::Absent
+        );
+    }
 }

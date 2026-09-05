@@ -1130,6 +1130,9 @@ mod tests {
         }
 
         assert_eq!(InputRouting::default(), InputRouting::Null);
+        assert_eq!(InputRouting::Null.keyword(), "null");
+        assert_eq!(InputRouting::File(PathBuf::from("/v")).keyword(), "file");
+        assert_eq!(OutputRouting::default(), OutputRouting::Discard);
         assert_eq!(InputRouting::Null.to_string(), "null");
         assert_eq!(
             InputRouting::File(PathBuf::from("/v")).to_string(),

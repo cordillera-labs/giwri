@@ -1615,7 +1615,6 @@ fn the_one_way_stdio_boundary_crosses_a_real_sandbox_in_both_directions() {
         .launch(&spec)
         .expect("the sandbox launched")
         .draining(routing)
-        .expect("the read ends reached their readers")
         .wait_draining()
         .expect("the sandbox ended");
 
@@ -1691,7 +1690,6 @@ fn a_descendant_does_not_hold_a_stream_open_past_the_payload_namespace() {
         .launch(&spec)
         .expect("the sandbox launched")
         .draining(routing)
-        .expect("the read end reached its reader")
         .wait_draining()
         .expect("the sandbox ended");
     let took = began.elapsed();

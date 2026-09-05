@@ -2170,6 +2170,14 @@ fn a_slot_declares_exactly_one_adapter() {
         "a ceiling on a path slot is deliberately out of the surface"
     );
     assert_eq!(
+        kindless_kind_of(concat!(
+            "capture = { source = \"out/\" }\n",
+            "slots.snapshot = { limit = \"1MiB\", kind = \"tree\" }\n"
+        )),
+        DefinitionErrorKind::LimitWithoutStreamAdapter,
+        "nor on a slot that adapts nothing at all"
+    );
+    assert_eq!(
         kind_of("slots.a = { stream = \"standard-output\", kind = \"file\" }\n"),
         DefinitionErrorKind::UnknownValue {
             value: "standard-output".to_owned(),
