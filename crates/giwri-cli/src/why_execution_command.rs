@@ -1756,6 +1756,35 @@ pub fn explain_input_conflict(
     })
 }
 
+/// One stream's line in the effective envelope: what the payload itself could
+/// observe of that stream, and the ceiling it was enforced under.
+fn render_stream_envelope(label: &str, envelope: &WhyStreamEnvelope) -> String {
+    match envelope.limit_bytes {
+        Some(limit) => format!(
+            "    {label}: {} under a {limit}-byte ceiling",
+            envelope.mode
+        ),
+        None => format!(
+            "    {label}: {}, claimed by no declared slot",
+            envelope.mode
+        ),
+    }
+}
+
+/// What became of one stream, in the engine's own words, followed by the
+/// identity of whatever it kept, so a reader can go and read the bytes rather
+/// than only be told they exist.
+fn render_stream(indent: &str, label: &str, stream: &WhyStream) -> Vec<String> {
+    let mut lines = vec![format!("{indent}{label}: {}", stream.statement)];
+    if let Some(head) = &stream.head {
+        lines.push(format!("{indent}  head {head}"));
+    }
+    if let Some(tail) = &stream.tail {
+        lines.push(format!("{indent}  tail {tail}"));
+    }
+    lines
+}
+
 /// Renders the human-readable answer to `why waking`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -1811,6 +1840,8 @@ pub fn render_waking(answer: &WhyWaking) -> String {
     for scope in &answer.envelope.scopes {
         lines.push(format!("    scope {} {}", scope.kind, scope.path));
     }
+    lines.push(render_stream_envelope("stdout", &answer.envelope.stdout));
+    lines.push(render_stream_envelope("stderr", &answer.envelope.stderr));
     lines.push(format!(
         "  runtime: result {} is {}",
         answer.runtime.runtime_resolution_result, answer.runtime.status
@@ -1877,6 +1908,8 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         for candidate in &result.candidates {
             lines.push(format!("    {}", candidate.statement));
         }
+        lines.extend(render_stream("    ", "stdout", &result.stdout));
+        lines.extend(render_stream("    ", "stderr", &result.stderr));
         if !result.secrets.is_empty() {
             lines.push("    secrets:".to_owned());
             for secret in &result.secrets {
@@ -1892,6 +1925,17 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 .to_owned(),
         );
         lines.push(format!("    {}", ambiguity.statement));
+        if let Some(fragment) = &ambiguity.fragment {
+            lines.push(format!(
+                "    fragment {}: what its streams had said, which decides nothing above",
+                fragment.record
+            ));
+            lines.extend(render_stream("      ", "stdout", &fragment.stdout));
+            lines.extend(render_stream("      ", "stderr", &fragment.stderr));
+        }
+        if let Some(absence) = &ambiguity.no_fragment {
+            lines.push(format!("    {absence}"));
+        }
     }
     lines.join("\n")
 }
@@ -5693,6 +5737,152 @@ mod tests {
         assert!(
             claimed.contains("a declared slot would have claimed"),
             "a Waking whose slot claimed a stream lost a value as well as a diagnosis: {claimed}"
+        );
+    }
+
+    /// The plain-text answer accounts for the payload's own streams: what the
+    /// envelope let each of them be, and what became of each of them. An
+    /// operator reading `why waking` is not sent to `--json` to learn what
+    /// happened to a stream a slot claimed.
+    #[test]
+    fn the_rendered_waking_says_what_became_of_each_stream() {
+        use giwri_exec::{CaptureRetention, StreamEnvelope, StreamFact};
+
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let mut answer =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
+
+        let digest = giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"what it said",
+        );
+        answer.envelope.stdout = stream_envelope_of(StreamEnvelope::Captured { limit_bytes: 4096 });
+        answer.envelope.stderr = stream_envelope_of(StreamEnvelope::Uncaptured);
+        let result = answer.result.as_mut().expect("a reported attempt");
+        result.stdout = stream_of(&StreamFact::new(
+            CaptureRetention::Semantic,
+            true,
+            false,
+            12,
+            4096,
+            Some(digest),
+            None,
+        ));
+        result.stderr = stream_of(&StreamFact::new(
+            CaptureRetention::Diagnostic,
+            false,
+            true,
+            24,
+            131_072,
+            Some(digest),
+            Some(digest),
+        ));
+
+        let rendered = render_waking(&answer);
+        assert!(
+            rendered.contains("    stdout: captured under a 4096-byte ceiling"),
+            "the envelope says what the payload could observe: {rendered}"
+        );
+        assert!(
+            rendered.contains("    stderr: uncaptured"),
+            "and says so of the stream no slot claimed: {rendered}"
+        );
+        assert!(
+            rendered.contains("    stdout: a declared slot claimed this stream, and its 12 bytes"),
+            "the result says what became of the claimed stream: {rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("      head {digest}")),
+            "and where to go and read it: {rendered}"
+        );
+        assert!(
+            rendered.contains("    stderr: "),
+            "both streams are accounted for: {rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("      tail {digest}")),
+            "including a windowed fragment's kept end: {rendered}"
+        );
+    }
+
+    /// An ambiguous attempt's plain-text answer says what its streams left
+    /// behind, or says in words why nothing did — never leaves the reader with
+    /// an absence to interpret.
+    #[test]
+    fn the_rendered_ambiguity_says_what_its_streams_left_behind() {
+        use giwri_exec::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
+
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let ambiguous = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+        );
+        let recorded = reopen(root.path());
+        let mut answer = explain_waking(&recorded, &ambiguous.to_string()).unwrap();
+
+        let absent = render_waking(&answer);
+        assert!(
+            absent.contains("died with the engine"),
+            "why there is no fragment is said, not left as a missing line: {absent}"
+        );
+
+        let digest = giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"what it managed to say",
+        );
+        let record = RecordId::generate(RecordKind::StdioFragment);
+        let fragment = fragment_of(&StdioFragment::new(
+            record,
+            ambiguous,
+            &StdioFacts::new(
+                StreamFact::new(CaptureRetention::Discard, false, false, 0, 0, None, None),
+                StreamFact::new(
+                    CaptureRetention::Diagnostic,
+                    false,
+                    false,
+                    22,
+                    131_072,
+                    Some(digest),
+                    None,
+                ),
+            ),
+        ));
+        let ambiguity = answer.ambiguity.as_mut().expect("an unreported attempt");
+        ambiguity.no_fragment = None;
+        ambiguity.fragment = Some(fragment);
+
+        let rendered = render_waking(&answer);
+        assert!(
+            rendered.contains(&format!("    fragment {record}")),
+            "the record the surviving bytes are named by: {rendered}"
+        );
+        assert!(
+            rendered.contains("decides nothing"),
+            "a fragment is diagnostic only, and the line says so: {rendered}"
+        );
+        assert!(
+            rendered.contains("      stderr: "),
+            "and both of its streams are rendered: {rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("        head {digest}")),
+            "with the identity of what survived: {rendered}"
+        );
+        assert!(
+            !rendered.contains("died with the engine"),
+            "there is a fragment, so nothing explains an absence: {rendered}"
         );
     }
 
