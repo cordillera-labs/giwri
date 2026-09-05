@@ -213,9 +213,11 @@ pub struct SandboxHandle {
 ///
 /// Empty for a Waking whose streams nothing drained, which is every Waking the
 /// availability probe and the boundary's own specimens run.
+#[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 pub struct DrainedStreams(Vec<(StreamName, std::io::Result<StreamCapture>)>);
 
+#[cfg(target_os = "linux")]
 impl DrainedStreams {
     /// What `stream`'s reader observed, or `None` when nothing drained it.
     ///
