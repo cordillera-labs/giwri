@@ -817,9 +817,7 @@ fn a_malformed_oci_reference_is_a_located_rejection() {
     assert_eq!(rejected.location(), "ritual.runtime.agent.source.oci");
     assert_eq!(
         rejected.kind(),
-        &DefinitionErrorKind::InvalidOciReference(
-            crate::runtime_source::OciReferenceError::Empty
-        )
+        &DefinitionErrorKind::InvalidOciReference(crate::runtime_source::OciReferenceError::Empty)
     );
 }
 
@@ -1042,9 +1040,7 @@ fn a_file_delivered_secret_claims_its_companion_path_variable() {
     .expect_err("the companion variable is already an authored destination");
     assert_eq!(
         authored.kind(),
-        &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
-            "GIWRI_SECRET_FILE_GITHUB".to_owned()
-        )
+        &DefinitionErrorKind::DuplicateSecretDeliveryTarget("GIWRI_SECRET_FILE_GITHUB".to_owned())
     );
 
     // An env-delivered secret claims a variable the same way, and the
@@ -1056,9 +1052,7 @@ fn a_file_delivered_secret_claims_its_companion_path_variable() {
     .expect_err("an env delivery already claims that variable");
     assert_eq!(
         delivered.kind(),
-        &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
-            "GIWRI_SECRET_FILE_GITHUB".to_owned()
-        )
+        &DefinitionErrorKind::DuplicateSecretDeliveryTarget("GIWRI_SECRET_FILE_GITHUB".to_owned())
     );
 
     // References that canonicalize apart, beside an unrelated authored
@@ -1292,8 +1286,7 @@ fn an_input_entry_declares_exactly_one_source_class() {
 
 #[test]
 fn a_summon_slot_requires_its_observation_adapter() {
-    let parsed =
-        summon("slots.report = { path = \"/report.json\", kind = \"file\" }\n").unwrap();
+    let parsed = summon("slots.report = { path = \"/report.json\", kind = \"file\" }\n").unwrap();
     assert_eq!(
         parsed.slots[&name("report")],
         SummonSlot {
@@ -1601,10 +1594,9 @@ fn gather_slots_are_constrained_to_the_v0_0_1_population_shape() {
         );
     }
 
-    let missing_population =
-        gather("expansion = \"runs\"\nmember-slot = \"result\"\nslots = {}\n")
-            .err()
-            .unwrap();
+    let missing_population = gather("expansion = \"runs\"\nmember-slot = \"result\"\nslots = {}\n")
+        .err()
+        .unwrap();
     assert_eq!(missing_population.location(), "ritual.gather.results");
     assert_eq!(
         missing_population.kind(),
