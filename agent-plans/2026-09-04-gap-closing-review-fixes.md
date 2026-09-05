@@ -13,15 +13,15 @@
 ## Slice A — publish and acquisition (`giwri-exec`, Opus)
 
 1. Tests first:
-   - [ ] `name_acquisition.rs`: mock whose `identity()` succeeds at the contested name and fails at the private name after the rename; assert the occupant is restored at `contested` and a clean refusal is returned; second variant where the restore rename is also refused → "retained at" refusal (BCAW-F1).
-   - [ ] `publish_mutation.rs`/`publish.rs`: one `settle()` entry driven to `unresolved` and another to residue in the same `Apply::run`; assert the `Ambiguous` outcome reports both (PMA-F1).
-   - [ ] Ownership rule: through the stat/`Mutations` seam, a found file whose `st_uid` ≠ euid → refusal at the recorded path with nothing displaced; a found file whose `st_gid` differs but is a group the process belongs to → gid preserved on the placed node; a gid the process cannot set → refusal, nothing displaced (ASD-S1).
+   - [x] `name_acquisition.rs`: mock whose `identity()` succeeds at the contested name and fails at the private name after the rename; assert the occupant is restored at `contested` and a clean refusal is returned; second variant where the restore rename is also refused → "retained at" refusal (BCAW-F1).
+   - [x] `publish_mutation.rs`/`publish.rs`: one `settle()` entry driven to `unresolved` and another to residue in the same `Apply::run`; assert the `Ambiguous` outcome reports both (PMA-F1).
+   - [x] Ownership rule: through the stat/`Mutations` seam, a found file whose `st_uid` ≠ euid → refusal at the recorded path with nothing displaced; a found file whose `st_gid` differs but is a group the process belongs to → gid preserved on the placed node; a gid the process cannot set → refusal, nothing displaced (ASD-S1).
 2. Implementation:
-   - [ ] BCAW-F1 restore/retain arm replacing the `?`.
-   - [ ] BCAW-F2: state the placeholder-removal exception in `acquire`'s contract instead of pretending to clear it.
-   - [ ] PMA-F1: `displaced: std::mem::take(&mut self.residue)` on the `Unestablished` settle path.
-   - [ ] ASD-S1 ownership refusal + gid restoration at the `access_bits` read, before `displace`; rewrite the `publish_mutation.rs` setuid comment; replace §2.4's asymmetry paragraph and delete the wrong sentence; keep line 100.
-   - [ ] PMA-M5 drop `mode` from `reach()`; PMA-M10 drop `ops` from `sweep()`; PMA-M3 `const _` assertions tying `PublicationMode::ALL` and the `node_state_of` array to variant counts; PMA-M11 rename `is` → `is_directory` in the test double.
+   - [x] BCAW-F1 restore/retain arm replacing the `?`.
+   - [x] BCAW-F2: state the placeholder-removal exception in `acquire`'s contract instead of pretending to clear it.
+   - [x] PMA-F1: `displaced: std::mem::take(&mut self.residue)` on the `Unestablished` settle path.
+   - [x] ASD-S1 ownership refusal + gid restoration at the `access_bits` read, before `displace`; rewrite the `publish_mutation.rs` setuid comment; replace §2.4's asymmetry paragraph and delete the wrong sentence; keep line 100.
+   - [x] PMA-M5 drop `mode` from `reach()`; PMA-M10 drop `ops` from `sweep()`; PMA-M3 `const _` assertions tying `PublicationMode::ALL` and the `node_state_of` array to variant counts; PMA-M11 rename `is` → `is_directory` in the test double.
 3. - [ ] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
 
 ## Slice B — CLI diagnostics and plans (`giwri-cli`, `giwri-definition`, Sonnet)

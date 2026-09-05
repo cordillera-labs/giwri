@@ -69,7 +69,7 @@ use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 use posix::dir::Dir;
 use posix::fcntl::{AT_FDCWD, Flock, FlockArg, OFlag, RenameFlags, openat, readlinkat, renameat2};
 use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
-use posix::unistd::{UnlinkatFlags, symlinkat, unlinkat};
+use posix::unistd::{Gid, UnlinkatFlags, fchownat, symlinkat, unlinkat};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -312,6 +312,23 @@ const FRESH_DIRECTORY_MODE: u32 = 0o755;
 /// and the whole of what a mode read reports, kept apart from the kind bits
 /// `stat` returns in the same word.
 pub const ACCESS_BITS: u32 = 0o7777;
+
+/// The access state one node stands under: the bits it carries and the
+/// identity those bits speak about.
+///
+/// Read together, by [`Directory::access_state`], because a boundary crossing
+/// that replaces a node owes both — the bits, which §2.4 has it reapply, and
+/// the owner and group, which it has no authority to change and therefore has
+/// to be able to refuse over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccessState {
+    /// The access bits, masked to [`ACCESS_BITS`].
+    pub bits: u32,
+    /// The user the node belongs to.
+    pub owner: u32,
+    /// The group it belongs to.
+    pub group: u32,
+}
 
 /// How far a creation got before the operating system refused it.
 ///
@@ -1044,7 +1061,7 @@ impl Directory {
         Ok(readlinkat(&fd, "")?)
     }
 
-    /// The access bits `name` currently carries, read without following a
+    /// The access state `name` currently carries, read without following a
     /// link.
     ///
     /// This is the *read* half of the read-merge-reapply
@@ -1053,11 +1070,44 @@ impl Directory {
     /// state has to be known before a replacement can preserve the parts of
     /// it GIWRI has no opinion about.
     ///
+    /// The bits and the identity they speak about come from one `stat` and
+    /// not from two. A mode preserved from one reading and an ownership
+    /// checked against another describe two different moments, and a caller
+    /// that acted on the pair would be acting on a node neither reading
+    /// wholly saw.
+    ///
     /// # Errors
     ///
     /// Returns the operating system's refusal when `name` cannot be stated.
-    pub fn access_bits(&self, name: &OsStr) -> io::Result<u32> {
-        Ok(self.stat(name)?.st_mode & ACCESS_BITS)
+    pub fn access_state(&self, name: &OsStr) -> io::Result<AccessState> {
+        let status = self.stat(name)?;
+        Ok(AccessState {
+            bits: status.st_mode & ACCESS_BITS,
+            owner: status.st_uid,
+            group: status.st_gid,
+        })
+    }
+
+    /// Gives `name` the group `group`, without following a link.
+    ///
+    /// The owning half is deliberately absent. A publisher may hand a node it
+    /// owns to a group it belongs to, which is the whole of what preserving a
+    /// replacement's group needs; handing a node to another *user* is an
+    /// authority GIWRI has no business exercising and every boundary crossing
+    /// refuses rather than reaches for.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal, `EPERM` for a group this
+    /// process does not belong to among them.
+    pub fn set_group(&self, name: &OsStr, group: u32) -> io::Result<()> {
+        Ok(fchownat(
+            self.fd(),
+            name,
+            None,
+            Some(Gid::from_raw(group)),
+            posix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW,
+        )?)
     }
 
     /// Renames `from` to `to` inside this one directory.

@@ -56,7 +56,9 @@
 //! its staging name — recorded in the attempt, and recoverable from the CAS
 //! besides.
 
-use crate::anchored_walk::{Directory, NodeCreation, NodeIdentity, NodeState, ReservedNamePolicy};
+use crate::anchored_walk::{
+    AccessState, Directory, NodeCreation, NodeIdentity, NodeState, ReservedNamePolicy,
+};
 use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored_at};
 use crate::materialization_cache::MaterializationCache;
 use crate::name_acquisition::{Acquired, Mutations, acquire, release, substituted, vacate};
@@ -64,6 +66,7 @@ use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
 use giwri_core::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
 use giwri_definition::Capture;
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
+use posix::unistd::{Gid, getegid, geteuid, getgroups};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -789,6 +792,124 @@ fn preserve_directory_of<P: PhysicalObjectStore>(
     content.preserve_tree(&record, &children)
 }
 
+/// Who a publication is, as the ownership law reads it.
+///
+/// `docs/portable-tree-and-effect-semantics.md` §2.4 gives GIWRI authority
+/// over a replaced node's access bits and none at all over the identity those
+/// bits speak about. Preservation-first replacement stages a new node and
+/// renames it over the old one, so the replacement is necessarily this
+/// process's own: the only way an ownership GIWRI may not change survives a
+/// publication is for the publication to be the owner already, or to refuse.
+/// This is the half of that reading that describes the publisher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Publisher {
+    /// The user a staged replacement is created as.
+    pub(crate) user: u32,
+    /// The group it is created under, absent a setgid directory above it.
+    pub(crate) group: u32,
+    /// The supplementary groups this process belongs to, which are the other
+    /// groups it may hand one of its own nodes to.
+    pub(crate) groups: Vec<u32>,
+}
+
+impl Publisher {
+    /// This process, as the operating system reports it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the supplementary groups
+    /// cannot be listed.
+    fn now() -> io::Result<Self> {
+        let observed = Self {
+            user: geteuid().as_raw(),
+            group: getegid().as_raw(),
+            groups: getgroups()?.into_iter().map(Gid::as_raw).collect(),
+        };
+        // Substituted after the real reading rather than instead of it, so the
+        // syscalls above are the ones every other test in this crate takes.
+        #[cfg(test)]
+        let observed = PUBLISHER
+            .with(|slot| slot.borrow().clone())
+            .unwrap_or(observed);
+        Ok(observed)
+    }
+
+    /// Whether a node this process owns may be given the group `group`.
+    ///
+    /// POSIX lets an owner set a file's group to any group it belongs to,
+    /// which is a preservation and not an exercise of authority: the group the
+    /// replacement ends up under is the group the node it replaces already
+    /// stood under.
+    fn may_set_group(&self, group: u32) -> bool {
+        group == self.group || self.groups.contains(&group)
+    }
+
+    /// Why this publisher may not replace a node standing under `host`, or
+    /// `None` where it may.
+    ///
+    /// Both answers are reached before anything is displaced. A refusal after
+    /// the move would be a refusal about a destination the attempt had already
+    /// changed, and the whole point of the rule is that a node whose ownership
+    /// GIWRI cannot carry is never touched at all.
+    fn cannot_replace(&self, host: AccessState) -> Option<String> {
+        if host.owner != self.user {
+            return Some(format!(
+                "it belongs to user {}, and this publication is user {}: replacing it stages a                  new node and renames it over the old one, so the node standing here afterwards                  would be owned by the publisher — and publication has no authority to give a                  destination a new owner",
+                host.owner, self.user
+            ));
+        }
+        if !self.may_set_group(host.group) {
+            return Some(format!(
+                "it belongs to group {}, which this publication is not a member of, so the                  replacement could not be given the group the destination stands under",
+                host.group
+            ));
+        }
+        None
+    }
+}
+
+/// Gives the staged replacement the group of the node it is about to replace.
+///
+/// Only ever a group [`Publisher::may_set_group`] has already answered for, so
+/// a refusal here is the host's rather than this process's — a read-only
+/// filesystem, or the destination's group revoked between the check and the
+/// call. It is still a refusal, and it arrives before the rename, so the
+/// rollback puts the displaced node back and nothing carries a group it was
+/// not given.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal.
+fn restore_group(held: &Directory, staged: &OsStr, group: u32) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSED_GROUP.with(std::cell::Cell::get) {
+        return Err(io::Error::from_raw_os_error(
+            posix::errno::Errno::EPERM as i32,
+        ));
+    }
+    held.set_group(staged, group)
+}
+
+// A second user account is not something a test suite can conjure: every node
+// a test creates belongs to the process that created it, so the one case the
+// ownership law exists for — a destination somebody else owns — has no way to
+// arrive on a real filesystem here. What is substituted is therefore the
+// *publisher*, which is a reading and not a syscall, and a host refusal of the
+// group restoration, which no permission a test can set will produce in a
+// directory it can otherwise write. Test-only, and no production path reads
+// either.
+#[cfg(test)]
+thread_local! {
+    /// Who [`Publisher::now`] answers with, where a test needs somebody else.
+    pub(crate) static PUBLISHER: std::cell::RefCell<Option<Publisher>> =
+        const { std::cell::RefCell::new(None) };
+
+    /// Whether the group restoration is refused by the host.
+    pub(crate) static REFUSED_GROUP: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
 /// The access state a node the destination did not already hold is created
 /// with: the ordinary published mode, or the executable one when the tree
 /// records the bit.
@@ -1263,30 +1384,49 @@ impl Apply<'_> {
         // The host's own declared access state, read before anything is
         // displaced, because after the rename there is nothing left to read.
         // §2.4's read half; the reapply half is the mode the staged node is
-        // built with, below.
+        // built with, below, and the ownership half is the refusal that
+        // follows immediately.
         //
-        // This pair is what makes the swap an edit. Preservation-first
+        // The bits are what make the swap an edit. Preservation-first
         // replacement stages a new node and renames it over the destination
         // even when the operator is merely updating an existing file's
         // contents, so without read-and-reapply every update would silently
         // drop access state the host declared and GIWRI has no flag for.
         //
-        // `access_bits` masks ACCESS_BITS (0o7777), so setuid/setgid/sticky
+        // `access_state` masks ACCESS_BITS (0o7777), so setuid/setgid/sticky
         // ride along, and deliberately. Stripping them on substitution has
         // been proposed in review and is wrong twice over: it would disarm a
         // setuid binary on every content update, and it would single out the
         // one case where the new bytes are the operator's own published
         // content. Nothing GAINS such a bit here — `found` that is not a file
-        // takes `fresh_mode` below, which never sets them. What the reapply
-        // cannot carry is ownership: the replacement belongs to the publishing
-        // process, so a preserved setuid bit elevates to the publisher, not to
-        // the former owner. §2.4 records that asymmetry.
+        // takes `fresh_mode` below, which never sets them.
+        //
+        // What the reapply cannot carry is ownership, and that is why it is
+        // not asked to. §2.4 gives publication no authority to change who a
+        // destination belongs to, so a destination belonging to another user
+        // is refused here — before anything moves — rather than replaced by a
+        // node belonging to the publisher; a group the publisher may set is
+        // put back on the staged node below. Under that rule every preserved
+        // setuid or setgid bit still names the identity it named before, which
+        // is the only reading on which preserving one is safe.
         let host = match found {
-            Some(PlannedNode::File { .. }) => Some(
+            Some(_) => Some(
                 self.open(&directory)?
-                    .access_bits(&name)
+                    .access_state(&name)
                     .refused_at(&recorded)?,
             ),
+            None => None,
+        };
+        let publisher = Publisher::now().refused_at(&recorded)?;
+        if let Some(host) = host
+            && let Some(why) = publisher.cannot_replace(host)
+        {
+            return Err(Refusal::at(recorded, why));
+        }
+        // Only a file's bits are reapplied: a destination of any other kind is
+        // replaced rather than edited, and a tree records no flag about one.
+        let preserved = match found {
+            Some(PlannedNode::File { .. }) => host.map(|state| state.bits),
             _ => None,
         };
 
@@ -1298,7 +1438,7 @@ impl Apply<'_> {
             self.displace(path, found, *found == PlannedNode::Directory, ops)?;
         }
         let staged = staging_name(&name, "incoming");
-        let mode = host.map_or_else(
+        let mode = preserved.map_or_else(
             || fresh_mode(executable),
             |bits| merged_access_bits(bits, executable),
         );
@@ -1326,6 +1466,18 @@ impl Apply<'_> {
             holds: Some(witness),
             identity: None,
         });
+        // After the staged node is in the ledger and before it is renamed in.
+        // A node created under the publisher's own group where the destination
+        // stood under another would change the destination's group by the mere
+        // act of updating its contents, and this is the one moment at which
+        // the replacement can be given the group without the destination name
+        // ever holding a node under the wrong one — a refusal here is rolled
+        // back like any other, staged node and displaced node both.
+        if let Some(host) = host
+            && host.group != publisher.group
+        {
+            restore_group(self.at(&directory), &staged, host.group).refused_at(&recorded)?;
+        }
         let anchored = self.open(&directory)?;
         ops.rename(anchored, &staged, &name).refused_at(&recorded)?;
         // The staging name is gone and the destination name is this attempt's

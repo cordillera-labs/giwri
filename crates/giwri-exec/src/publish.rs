@@ -2822,6 +2822,7 @@ mod tests {
     use crate::capture::capture;
     use crate::capture_walk::{CaptureBoundary, preserve_root};
     use crate::execution_view::aliases_beneath;
+    use crate::publish_mutation::{PUBLISHER, Publisher, REFUSED_GROUP};
     use giwri_core::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
         TreeEntry, TreeRecord,
@@ -2832,6 +2833,7 @@ mod tests {
         DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,
         RegistryFailPoint, verify,
     };
+    use posix::unistd::{getegid, geteuid};
     use std::collections::BTreeMap;
     use std::fs;
     use std::os::unix::ffi::OsStringExt as _;
@@ -4831,6 +4833,187 @@ mod tests {
         assert!(
             based.join("mine").is_dir(),
             "directory or file, it is not managed"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// The identity a publication reads about itself, substituted.
+    ///
+    /// Every node these tests create belongs to the process that created them,
+    /// so the case the ownership law exists for — a destination somebody else
+    /// owns — cannot be staged on a real filesystem here. The publisher is a
+    /// reading rather than a syscall, so it is the reading that is moved.
+    fn publishing_as(user: u32, group: u32, groups: Vec<u32>) {
+        PUBLISHER.with(|slot| {
+            *slot.borrow_mut() = Some(Publisher {
+                user,
+                group,
+                groups,
+            });
+        });
+    }
+
+    /// Whatever the destination directory holds beside the paths a target
+    /// names, which is where anything left standing by a refusal shows up.
+    fn beside(destination: &Path) -> Vec<String> {
+        fs::read_dir(destination)
+            .expect("the destination lists")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| name.contains(".giwri-publish."))
+            .collect()
+    }
+
+    /// A destination another user owns is refused, and nothing is moved.
+    ///
+    /// Preservation-first replacement stages a new node and renames it over
+    /// the old one, so the node standing at the destination afterwards belongs
+    /// to whoever published it. §2.4 gives publication no authority to change
+    /// who a destination belongs to, and the only way to honour that is to
+    /// refuse before the displacement rather than to hand the path a new
+    /// owner and record it as an update.
+    #[test]
+    fn a_destination_another_user_owns_is_refused_before_it_is_displaced() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+        let stranger = geteuid().as_raw().wrapping_add(1);
+        publishing_as(stranger, getegid().as_raw(), vec![getegid().as_raw()]);
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        let refusal = reported.refusal().expect("a reverted outcome says why");
+        assert!(
+            refusal.message().contains("belongs to user"),
+            "the refusal names the ownership it would have changed: {refusal:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"before\n",
+            "the destination is exactly as it was found"
+        );
+        assert!(
+            beside(&destination).is_empty(),
+            "and nothing was staged beside it: {:?}",
+            beside(&destination)
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A destination standing under a group the publisher belongs to keeps
+    /// that group.
+    ///
+    /// The replacement is created under the publisher's own group, so a
+    /// destination whose group differs would silently change group on every
+    /// content update. An owner may hand a node it owns to any group it
+    /// belongs to, which preserves rather than exercises authority — and it
+    /// happens on the staged node, before the rename, so the destination name
+    /// never holds a node under the wrong group at all.
+    #[test]
+    fn a_destination_group_the_publisher_belongs_to_is_carried_onto_the_replacement() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+        let held = fs::metadata(destination.join("one.txt")).unwrap().gid();
+        // A publisher whose own group is not the destination's, but which
+        // belongs to the destination's.
+        publishing_as(geteuid().as_raw(), held.wrapping_add(1), vec![held]);
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "applied", "{reported:?}");
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"target\n",
+            "the content the caller asked for is what stands there"
+        );
+        assert_eq!(
+            fs::metadata(destination.join("one.txt")).unwrap().gid(),
+            held,
+            "under the group the destination stood under before"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A destination standing under a group the publisher does not belong to
+    /// is refused, and nothing is moved.
+    #[test]
+    fn a_destination_group_the_publisher_cannot_set_is_refused_before_it_is_displaced() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+        let held = fs::metadata(destination.join("one.txt")).unwrap().gid();
+        publishing_as(geteuid().as_raw(), held.wrapping_add(1), Vec::new());
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        let refusal = reported.refusal().expect("a reverted outcome says why");
+        assert!(
+            refusal.message().contains("belongs to group"),
+            "the refusal names the group it could not carry: {refusal:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"before\n",
+            "the destination is exactly as it was found"
+        );
+        assert!(
+            beside(&destination).is_empty(),
+            "and nothing was staged beside it: {:?}",
+            beside(&destination)
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A group restoration the host refuses stops the attempt, and the
+    /// rollback puts back both the staged node and the displaced one.
+    ///
+    /// The membership answer is taken before anything moves, so this is the
+    /// host's refusal rather than the publisher's — a read-only filesystem, or
+    /// a group revoked between the answer and the call. It arrives before the
+    /// rename either way, so no destination ever holds a node under a group it
+    /// was not given.
+    #[test]
+    fn a_group_restoration_the_host_refuses_reverts_the_whole_attempt() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
+        let held = fs::metadata(destination.join("one.txt")).unwrap().gid();
+        publishing_as(geteuid().as_raw(), held.wrapping_add(1), vec![held]);
+        REFUSED_GROUP.with(|refused| refused.set(true));
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        REFUSED_GROUP.with(|refused| refused.set(false));
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"before\n",
+            "the destination is exactly as it was found"
+        );
+        assert!(
+            beside(&destination).is_empty(),
+            "and neither the staged node nor the displaced one was left: {:?}",
+            beside(&destination)
         );
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }
