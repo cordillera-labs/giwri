@@ -125,12 +125,19 @@ fn a_zero_exit_with_an_unsatisfied_slot_manufactures_no_semantic_value() {
 }
 
 /// Bytes the payload wrote where nothing was bound are observed by nobody and
-/// become nothing, however many of them there are.
+/// become nothing, however many of them there are. The second write lands
+/// under the project's own scratch root — a real host path outside the
+/// declared `/dist` scope, but one the fixture's `Drop` cleans up itself
+/// rather than a fixed path shared across runs on a persistent host.
 #[test]
 fn bytes_written_outside_every_declared_scope_become_no_value() {
     let project = Project::new();
+    let witness = project.scratch().join("loose-witness");
     let plan = shell(
-        "printf 'evidence' > ../loose && printf 'more' > /tmp/giwri-loose-witness && exit 0",
+        &format!(
+            "printf 'evidence' > ../loose && printf 'more' > {} && exit 0",
+            witness.display()
+        ),
         "",
     );
 
