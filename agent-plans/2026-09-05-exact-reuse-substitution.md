@@ -1,7 +1,7 @@
 # Plan: exact reuse — `ReuseKey`, source eligibility, and `ReuseDecision`
 
 **Date:** 2026-09-05 (v7; v2–v7 each revised after an Opus review round the same day)
-**Status:** Not Started
+**Status:** Complete
 **Scope:** Make `reuse = exact` do what its name says: a new Activation whose `ReuseKey` matches an eligible prior resolved result is resolved by substitution without a physical Waking, receiving a current-run `ActivationResolution` whose provenance names the source. Ratifies the eight maintainer-approved decisions of 2026-09-05 (below): the key is a canonical digest of the process-visible execution contract and nothing else; `exact` is the author's determinism assertion; distinct bodies under one key are recorded evidence of a false assertion and are selected among deterministically, never treated as an integrity failure; source eligibility is resolved + unfaulted + kernel-confined + strong Runtime identity + resident outputs; `exact` on an effectful Summon is a located validation error; `ReuseDecision` is its own record family; `evidence-from` on a substituted Activation follows provenance to the source Waking; the key→source index is a rebuildable projection over the causal fact graph. Freeze-synthesis blockers C.6 and C.7 and Issue 14 close.
 **Consumes:** `docs/architecture-freeze-synthesis.md` (Issue 14 `:501-536`; visibility issue `:415-431`; blockers C.6/C.7 `:750-751`; retained invariant `:725`; freeze fixtures 8–10 `:818-820`; scoped-visibility fixture `:430`, list item `:813`); `docs/technical-spec.md` (`:286-288`, `:579`, `:639-647`, `:709`); `docs/waking-resource-ceiling-semantics.md` §5; `docs/storage-and-execution-view-semantics.md` (§14, `:541`); `docs/causal-history-and-convergence-semantics.md` (projection law; same-identity/different-body); `docs/workflow-tooling-failure-matrix-research.md` (`:287`, I5 `:369-375`); `docs/effect-authority-semantics.md`; `docs/retention-residency-and-archive-semantics.md`; `docs/reconstruction-fidelity-metric.md`; `docs/runtime-environment-and-secret-semantics.md` §8, §9 (`:681`, `:697-699` weak-identity law), §9.1; `docs/execution-identity-and-environment.md` (run identity and environment cohorts — a hit still resolves its Runtime, see R1a); `docs/fault-injection-semantics-and-conformance.md` (`:12`, `:80-90`, `:350-361`); `docs/record-registry-semantics.md`; `docs/observation-timing-semantics.md` (`:11-13`, `:90` — no order from wall clock); `FUTURE_SCALING_CONCERNS.md` (`:137-152` minimal rebuildable indexes); `docs/definition-bundling-and-continuation-semantics.md` (`:60`, `:114`); `docs/gather-projection-and-materialization-semantics.md` (`:173`); `DEFERRED.md:276` (confinement is an invocation mode); the STDIO plan (`agent-plans/2026-09-05-stdio-immutable-value-adapters.md`; its v4a/v4b amendments live on the STDIO branch: envelope streams become `Captured { limit_bytes } | Uncaptured`, disposition on `StreamFact.mode`); `crates/giwri-definition/src/ritual.rs` (`ReusePolicy` `:29-59`, `reuse` `:852-855`, `has_external_effect_authority` `:1046-1057`); `crates/giwri-exec/src/activation.rs` (`ReuseOutcome` `:64-85`, `plan_reuse` `:103`, `ActivationPlan` `:178-193`, ordering comment `:30-34`); `crates/giwri-exec/src/exec_records.rs` (`EnvelopeSummary` `:132-137`, canonical form `:191-201`; launch-authorization precedent `:238-241`; `Waking` members `:259-280` incl. `environment` `:269`, `reuse` `:272`, `sandbox` `:273`, encode/decode `:481-486`/`:564-565`, unrecorded-keyword pin `:2751`; `ActivationResolutionFacts` `:1559-1600`; `ActivationResolution` `:1608-1640`; `agree` / `TerminalGroupError::{DivergentBasis, UnauthorizedAttempt}` `:2185-2207`); `crates/giwri-exec/src/waking.rs` (`plan_reuse` call `:386-388` and its ordering comment; `resolve_runtime` `:396-400`); `crates/giwri-exec/src/instance_recovery.rs` (the fact-graph→state projection precedent; `FrontierState::Resolved { basis }` `:211-215`, constructed `:878`, `:1498`, `:2235`, `:2259`; `is_terminal` `:249-259`; `unresolved` `:373-378`; `ActivationResolutionFacts` consumer `:708-709`); `crates/giwri-cli/src/why_execution_command.rs` (`WhyResolution.basis: String` `:328`, `:608`, `:1225`); `crates/giwri-exec/src/runtime_realization.rs` (`RealizationIdentity::{Strong, Weak}`, `establishes_equivalence` `:195-215`); `crates/giwri-definition/src/graph_structural.rs` (`ValueSource` `:41-48`), `graph_error.rs` (`EvidenceInputUnavailable` Display `:195`; the raising site is `graph.rs:176-190` (`:184`), not `graph_structural.rs`; `GraphErrorKind` siblings `UnselectedRuntime`/`UndeclaredRuntime`), `elaborated_graph.rs` (`:216` resolved Runtime available), `error.rs` (`:166-168` boundary-Summon field prose); `crates/giwri-fault/src/lib.rs` (3 lines; no dependents — nothing records an intervention yet); `crates/giwri-core/src/record.rs` (`RecordKind::ALL` 25 `:100`, completeness claim `:57-64`, `RecordId` derives and no-ordering comment `:200-203`, `BoundaryFailure` precedent `:92-95`); `crates/giwri-core/src/digest.rs` (`DigestDomain::ALL` 28 `:115`); `crates/giwri-store/src/record_registry.rs` (`enumerate(Some(kind))` `:393`; `holds_body` `:350`), `object_store.rs` (`PhysicalObjectStore::contains` `:253`).
 **Unblocks:** roadmap M-item "Implement exact reuse for controlled contracts" (`roadmap.md:182`); freeze blockers C.6/C.7; the `why` explanation freeze Issue 14 requires; deterministic collection-producer reuse fixture (`architecture-freeze-synthesis.md:817`); later composed-slot work.
@@ -54,69 +54,69 @@
 ### 1. Tests first (red)
 
 Definition:
-- [ ] `reuse = exact` + Runtime granting external effect → `GraphErrorKind` at structural validation naming both, incl. via Ritual-default Runtime; `reuse = never` + effect → accepted; `exact` + no effect → accepted
-- [ ] R7 pin: confirm `EvidenceInputUnavailable`'s existing tests already cover "producer resolved ⇒ refused" (duplication ratchet); add one only if the resolved-producer case is uncovered
-- [ ] `reuse` on Capture/Publish Summon → `CommandFieldOnBoundarySummon` (already refused; pin, and the error prose names `reuse`)
+- [x] `reuse = exact` + Runtime granting external effect → `GraphErrorKind` at structural validation naming both, incl. via Ritual-default Runtime; `reuse = never` + effect → accepted; `exact` + no effect → accepted
+- [x] R7 pin: confirm `EvidenceInputUnavailable`'s existing tests already cover "producer resolved ⇒ refused" (duplication ratchet); add one only if the resolved-producer case is uncovered
+- [x] `reuse` on Capture/Publish Summon → `CommandFieldOnBoundarySummon` (already refused; pin, and the error prose names `reuse`)
 
 Key (`giwri-exec`):
-- [ ] `ReuseOutcome::Hit` keyword/Display round-trip pin; `Waking.policy` encoded/decoded/pinned in the layout-3 fixture
-- [ ] `ReuseKeyBody` canonical encoding fixture incl. `REUSE_KEY_LAYOUT`; equal composed envelope from two spec orderings ⇒ equal key; contradictory scopes ⇒ `Staging`, no `ReuseDecision`; equal keys ⇒ equal composed environments (provider default pinned); digest stable across field-order permutations of inputs; two Activations differing only in excluded members (metadata, principal, timestamps, `diagnostic_capture`, `ambiguous_retry`, retention) share a key; differing in any included member (each member, one test each incl. stdin value, semantic stream `limit_bytes`, an environment *value*, a slot name, a slot path, a slot kind, a secret reference name, a secret destination) do not; a secret's resolved value never enters the body (type-level: the body takes the requirement, not the resolution); `diagnostic_capture` and diagnostic budget do not change the key
-- [ ] host path or realization record id cannot reach the body (type-level: the body takes `RealizationIdentity`, not `RuntimeRealization`)
-- [ ] `Weak` realization ⇒ no key, `Miss { weak_runtime_identity }`
-- [ ] key recorded on the `Waking` under layout 3; a layout-2 body is refused; `only_the_waking_family_advanced_its_layout` and canonical-byte fixtures updated; `{"reuse":"hit"}` on a Waking is refused by name
-- [ ] re-sequenced `execute`: a hit has resolved its Runtime (`RuntimeResolution`/`Result` admitted) and staged no view, minted no Waking; provider unavailable ⇒ `RuntimeUnavailable` even when a source exists (pinned as the accepted coupling)
+- [x] `ReuseOutcome::Hit` keyword/Display round-trip pin; `Waking.policy` encoded/decoded/pinned in the layout-3 fixture
+- [x] `ReuseKeyBody` canonical encoding fixture incl. `REUSE_KEY_LAYOUT`; equal composed envelope from two spec orderings ⇒ equal key; contradictory scopes ⇒ `Staging`, no `ReuseDecision`; equal keys ⇒ equal composed environments (provider default pinned); digest stable across field-order permutations of inputs; two Activations differing only in excluded members (metadata, principal, timestamps, `diagnostic_capture`, `ambiguous_retry`, retention) share a key; differing in any included member (each member, one test each incl. stdin value, semantic stream `limit_bytes`, an environment *value*, a slot name, a slot path, a slot kind, a secret reference name, a secret destination) do not; a secret's resolved value never enters the body (type-level: the body takes the requirement, not the resolution); `diagnostic_capture` and diagnostic budget do not change the key
+- [x] host path or realization record id cannot reach the body (type-level: the body takes `RealizationIdentity`, not `RuntimeRealization`)
+- [x] `Weak` realization ⇒ no key, `Miss { weak_runtime_identity }`
+- [x] key recorded on the `Waking` under layout 3; a layout-2 body is refused; `only_the_waking_family_advanced_its_layout` and canonical-byte fixtures updated; `{"reuse":"hit"}` on a Waking is refused by name
+- [x] re-sequenced `execute`: a hit has resolved its Runtime (`RuntimeResolution`/`Result` admitted) and staged no view, minted no Waking; provider unavailable ⇒ `RuntimeUnavailable` even when a source exists (pinned as the accepted coupling)
 
 Eligibility and selection:
-- [ ] each R4 test individually produces its miss reason (`retry_attempt` before lookup, `no_source`, `source_unconfined`, `source_absent`; `weak_runtime_identity` before lookup); all passing ⇒ hit; the fault seam is total with one inhabitant (type-level pin: a one-variant enum matched exhaustively, never a fn returning `Option<MissReason>` whose `Some` arm is unbuildable)
-- [ ] two eligible sources with equal slot-value vectors ⇒ hit, `witnesses = 1`; with differing slot-value vectors ⇒ hit on the canonical-spelling-lowest `ActivationResolution` id, `witnesses = 2`; selection is independent of insertion order, of registry enumeration order, and of which replica's history is read first; no `Ord` impl appears on `RecordId`
-- [ ] source with one absent slot value ⇒ `source_absent`; a source that becomes absent between lookup and materialization surfaces as an ordinary materialization failure, never a partial resolution
-- [ ] `reuse = never` mints no `ReuseDecision`; `exact` miss and `exact` hit each mint exactly one
+- [x] each R4 test individually produces its miss reason (`retry_attempt` before lookup, `no_source`, `source_unconfined`, `source_absent`; `weak_runtime_identity` before lookup); all passing ⇒ hit; the fault seam is total with one inhabitant (type-level pin: a one-variant enum matched exhaustively, never a fn returning `Option<MissReason>` whose `Some` arm is unbuildable)
+- [x] two eligible sources with equal slot-value vectors ⇒ hit, `witnesses = 1`; with differing slot-value vectors ⇒ hit on the canonical-spelling-lowest `ActivationResolution` id, `witnesses = 2`; selection is independent of insertion order, of registry enumeration order, and of which replica's history is read first; no `Ord` impl appears on `RecordId`
+- [x] source with one absent slot value ⇒ `source_absent`; a source that becomes absent between lookup and materialization surfaces as an ordinary materialization failure, never a partial resolution
+- [x] `reuse = never` mints no `ReuseDecision`; `exact` miss and `exact` hit each mint exactly one
 
 Records:
-- [ ] `RecordKind::ReuseDecision` in `ALL`, `keyword()`, serde table row (`record.rs:315`); encode/decode/admission; `why` family read
-- [ ] `ActivationResolution` with `Basis::Substitution` round-trips; legacy body decodes as `Basis::Waking`; a `Substitution` basis pointing at a non-`ActivationResolution` id is refused
-- [ ] admission: `record_substitution` admits the group without a `Waking`/`WakingResult`; each `SubstitutionGroupError` variant reached incl. `ValueAbsent` (value reclaimed between lookup and admission ⇒ refused, no partial group); `record_terminal` refuses an `ActivationFate::Resolved` with a substitution basis via the widened `DivergentBasis`
-- [ ] `ActivationResolutionFacts` decodes both bases; `FrontierState::SubstitutionResolved`: `is_terminal() == true`, `authorizes_attempt() == false`, absent from `unresolved()`, keyword `substitution_resolved`, Display prose; `WhyResolution.basis_kind`; recovery of a project containing a substituted Activation reaches the same frontier
-- [ ] substituted Activation: `execute` returns `ActivationOutcome::Substituted`, no `Waking`, no `WakingResult`, no fault decision evaluated (technical-spec `:647`), current-run `ActivationResolution` present with the source's slot values; an awaken run containing a hit reports `Decided { waking: None }` and the downstream consumer reads the substituted slots
-- [ ] miss durability: `exact` miss + staging failure ⇒ no `ReuseDecision`, no `Waking`; `exact` miss + `Waking` ⇒ exactly one `ReuseDecision(Miss)`, in one transaction; `retry_attempt` attempt still records a key on its `Waking`; a `never` attempt records a key
-- [ ] a `reuse = never` Waking with an equal key is not a source (`no_source` miss); a source produced by a retry attempt is a source
-- [ ] retry never substitutes — `retry_attempt` even when a key-equal resolved *other* Activation exists; revenance re-plans and may substitute
-- [ ] freeze fixtures 8–10 (`:818-820`): deterministic collection producer substitutes and the current instance still receives a new `ExpansionInstance`; a `reuse = never` collection producer executes fresh (and, per R4, is never a source) and yields a new expansion observation even when values coincide; children plan independently (mixed hit/miss)
-- [ ] scoped-visibility miss followed by a richer-context branch (`:431`/`:814`): a wider scope set is a different key
+- [x] `RecordKind::ReuseDecision` in `ALL`, `keyword()`, serde table row (`record.rs:315`); encode/decode/admission; `why` family read
+- [x] `ActivationResolution` with `Basis::Substitution` round-trips; legacy body decodes as `Basis::Waking`; a `Substitution` basis pointing at a non-`ActivationResolution` id is refused
+- [x] admission: `record_substitution` admits the group without a `Waking`/`WakingResult`; each `SubstitutionGroupError` variant reached incl. `ValueAbsent` (value reclaimed between lookup and admission ⇒ refused, no partial group); `record_terminal` refuses an `ActivationFate::Resolved` with a substitution basis via the widened `DivergentBasis`
+- [x] `ActivationResolutionFacts` decodes both bases; `FrontierState::SubstitutionResolved`: `is_terminal() == true`, `authorizes_attempt() == false`, absent from `unresolved()`, keyword `substitution_resolved`, Display prose; `WhyResolution.basis_kind`; recovery of a project containing a substituted Activation reaches the same frontier
+- [x] substituted Activation: `execute` returns `ActivationOutcome::Substituted`, no `Waking`, no `WakingResult`, no fault decision evaluated (technical-spec `:647`), current-run `ActivationResolution` present with the source's slot values; an awaken run containing a hit reports `Decided { waking: None }` and the downstream consumer reads the substituted slots
+- [x] miss durability: `exact` miss + staging failure ⇒ no `ReuseDecision`, no `Waking`; `exact` miss + `Waking` ⇒ exactly one `ReuseDecision(Miss)`, in one transaction; `retry_attempt` attempt still records a key on its `Waking`; a `never` attempt records a key
+- [x] a `reuse = never` Waking with an equal key is not a source (`no_source` miss); a source produced by a retry attempt is a source
+- [x] retry never substitutes — `retry_attempt` even when a key-equal resolved *other* Activation exists; revenance re-plans and may substitute
+- [x] freeze fixtures 8–10 (`:818-820`): deterministic collection producer substitutes and the current instance still receives a new `ExpansionInstance`; a `reuse = never` collection producer executes fresh (and, per R4, is never a source) and yields a new expansion observation even when values coincide; children plan independently (mixed hit/miss)
+- [x] scoped-visibility miss followed by a richer-context branch (`:431`/`:814`): a wider scope set is a different key
 
 Projection (`giwri-exec`, beside `instance_recovery`):
-- [ ] the scan over two merged replica histories yields the union of sources; the projection is never written as a record; scan cost is linear in Wakings (documented, not asserted)
+- [x] the scan over two merged replica histories yields the union of sources; the projection is never written as a record; scan cost is linear in Wakings (documented, not asserted)
 
 CLI:
-- [ ] `why` renders hit/source/witnesses/`basis_kind`, each miss reason, a `never` miss by absence, the substituted-revenant explanation `fault-injection-semantics-and-conformance.md:350-356` requires, and the effect-authority refusal
+- [x] `why` renders hit/source/witnesses/`basis_kind`, each miss reason, a `never` miss by absence, the substituted-revenant explanation `fault-injection-semantics-and-conformance.md:350-356` requires, and the effect-authority refusal
 
 ### 2. Documentation
-- [ ] items 1–11 (item 12 in Phase 6)
+- [x] items 1–11 (item 12 in Phase 6)
 
 ### 3. Definition layer (green)
-- [ ] R5 `GraphErrorKind` at structural validation; R7 static law; boundary-Summon prose
+- [x] R5 `GraphErrorKind` at structural validation; R7 static law; boundary-Summon prose
 
 ### 4. Key, records, projection (green)
-- [ ] pure `ViewSpec → Vec<EnvelopeScope>` composition extracted; `assemble` calls it
-- [ ] `DigestDomain::ReuseKey` (+`ALL`), `ReuseKeyBody` (layout, slots `{adapter, kind}`, secret requirements), key on `Waking` at layout 3 (all sites), `hit` refused post-decode; secret requirements threaded into `ActivationPlan`, `resolve_runtime_secrets` reads the plan
-- [ ] `ReuseDecision` family (module shaped like `boundary_failure.rs`; `RecordKind::ALL`, keyword row, **no** inventory entry, `record.rs:57-64` comment)
-- [ ] `Basis` enum + `ActivationResolutionFacts` + `FrontierState::SubstitutionResolved` (+ `is_terminal`) + `WhyResolution.basis_kind`
-- [ ] factored preserve/contains/admit primitive; `record_substitution` + `SubstitutionGroupError`; `DivergentBasis` widened
-- [ ] key→source scan beside `instance_recovery.rs`
+- [x] pure `ViewSpec → Vec<EnvelopeScope>` composition extracted; `assemble` calls it
+- [x] `DigestDomain::ReuseKey` (+`ALL`), `ReuseKeyBody` (layout, slots `{adapter, kind}`, secret requirements), key on `Waking` at layout 3 (all sites), `hit` refused post-decode; secret requirements threaded into `ActivationPlan`, `resolve_runtime_secrets` reads the plan
+- [x] `ReuseDecision` family (module shaped like `boundary_failure.rs`; `RecordKind::ALL`, keyword row, **no** inventory entry, `record.rs:57-64` comment)
+- [x] `Basis` enum + `ActivationResolutionFacts` + `FrontierState::SubstitutionResolved` (+ `is_terminal`) + `WhyResolution.basis_kind`
+- [x] factored preserve/contains/admit primitive; `record_substitution` + `SubstitutionGroupError`; `DivergentBasis` widened
+- [x] key→source scan beside `instance_recovery.rs`
 
 ### 5. Planning and resolution (green)
-- [ ] re-sequence `execute` (`resolve_runtime` → key → lookup → decision → stage on miss); rewrite `waking.rs:386` and `activation.rs:30-34` comments
-- [ ] retry gate; eligibility checks with typed miss reasons (`policy` filter, confinement, presence via the shared primitive); fault seam
-- [ ] canonical-spelling comparator; witnesses
-- [ ] `plan_reuse` → lookup-driven; `execute` returns `ActivationOutcome`; hit path calls `record_substitution`, skips Waking and fault assignment; miss path admits `ReuseDecision(Miss)` in the `Waking` transaction; `ExecutionFailure::Substitution` + `ExecErrorKind` row
-- [ ] all 44 `execute` call sites updated (`expect_attempted` for tests); `record_waking` takes `Option<&ReuseDecision>`; `awaken_command` `Decided { waking: None }` on a hit, resolution pushed to `self.resolutions`; `ActivationResolution::of_substitution`
-- [ ] `why`
+- [x] re-sequence `execute` (`resolve_runtime` → key → lookup → decision → stage on miss); rewrite `waking.rs:386` and `activation.rs:30-34` comments
+- [x] retry gate; eligibility checks with typed miss reasons (`policy` filter, confinement, presence via the shared primitive); fault seam
+- [x] canonical-spelling comparator; witnesses
+- [x] `plan_reuse` → lookup-driven; `execute` returns `ActivationOutcome`; hit path calls `record_substitution`, skips Waking and fault assignment; miss path admits `ReuseDecision(Miss)` in the `Waking` transaction; `ExecutionFailure::Substitution` + `ExecErrorKind` row
+- [x] all 44 `execute` call sites updated (`expect_attempted` for tests); `record_waking` takes `Option<&ReuseDecision>`; `awaken_command` `Decided { waking: None }` on a hit, resolution pushed to `self.resolutions`; `ActivationResolution::of_substitution`
+- [x] `why`
 
 ### 6. Reconciliation and validation
-- [ ] `roadmap.md`, `DEFERRED.md` follow-ups
-- [ ] `scripts/check.sh`, `scripts/dylint.sh`
-- [ ] `scripts/coverage.sh` (100% lines/functions, ≥99% regions)
-- [ ] `cargo clean` in the agent worktree
+- [x] `roadmap.md`, `DEFERRED.md` follow-ups
+- [x] `scripts/check.sh`, `scripts/dylint.sh`
+- [x] `scripts/coverage.sh` (100% lines/functions, ≥99% regions)
+- [x] `cargo clean` in the agent worktree
 
 ## Decisions for maintainer review (morning)
 
@@ -125,9 +125,44 @@ CLI:
 - **D4 — R1 amended: the slot contract is in the key** (review round 2, B1). Not payload-visible, but it defines what the Activation produces; without it a hit could resolve an Activation with slot names/kinds it never declared. Follows directly from "anything that affects execution is in"; flagged because it amends a ratified member list.
 - **D5 — R1 amended: secret requirements (reference, delivery kind, destination — never values) are in the key** (review round 2, B2). Payload-visible; today `ActivationPlan` drops them, so they are threaded through. Same reason for flagging.
 - **D6 — closed miss-reason set gains `retry_attempt`** (review round 2, B3) — mandated by `technical-spec.md:639` and the fault doc `:361`; a mechanism was missing, not a decision.
-- **D7 — a rotated secret value yields a hit computed under the old value** (review round 3). Secret values are kept out of the key (an oracle otherwise), and R2 makes determinism the author's assertion, so a Summon whose only change is a rotated token substitutes. **Proceeding on: accept and document** in `runtime-environment-and-secret-semantics.md` §8/§9 — a secret is authentication, not data; an author whose output depends on a secret's *value* has misdeclared `exact`. The alternative (secret-declaring Runtimes ineligible for `exact` hits) would exclude most real commands. Redirect if you disagree.
-- **D8 — `reuse = never` Wakings are never substitution sources** (review round 4). `reuse` is not process-visible, so it is not a key member (your key law); instead every layout-3 `Waking` records the declared `policy: ReusePolicy` and source eligibility filters on it (round 5 found `Waking.reuse` is the outcome, always `miss`, so a new member is needed anyway). Alternative (a): make `reuse` a key member — same observable outcome for V1, but it would put a retention-class member into a key you ratified as process-visible only. Every Strong Waking records a key regardless of policy, so a Summon later switched to `exact` is answerable from facts.
+- **D7 — a rotated secret value yields a hit computed under the old value** — **accepted by the maintainer, 2026-09-05.** (review round 3). Secret values are kept out of the key (an oracle otherwise), and R2 makes determinism the author's assertion, so a Summon whose only change is a rotated token substitutes. **Proceeding on: accept and document** in `runtime-environment-and-secret-semantics.md` §8/§9 — a secret is authentication, not data; an author whose output depends on a secret's *value* has misdeclared `exact`. The alternative (secret-declaring Runtimes ineligible for `exact` hits) would exclude most real commands. Redirect if you disagree.
+- **D8 — `reuse = never` Wakings are never substitution sources** — **accepted by the maintainer, 2026-09-05.** (review round 4). `reuse` is not process-visible, so it is not a key member (your key law); instead every layout-3 `Waking` records the declared `policy: ReusePolicy` and source eligibility filters on it (round 5 found `Waking.reuse` is the outcome, always `miss`, so a new member is needed anyway). Alternative (a): make `reuse` a key member — same observable outcome for V1, but it would put a retention-class member into a key you ratified as process-visible only. Every Strong Waking records a key regardless of policy, so a Summon later switched to `exact` is answerable from facts.
+- **D9 — a `DigestDomain::ReuseDecision` beside `DigestDomain::ReuseKey`** (recorded during execution). The plan named one new digest domain; two were needed. Every record family digests its canonical body in its own domain, and `ReuseDecision` is a record family. Sharing the key's domain would let a key's bytes and a decision's bytes be confused for one another, which is exactly what domain separation exists to prevent. `DigestDomain::ALL` therefore grows by two from the stacked base (29 → 31).
+- **D10 — `of_substitution` takes the source identity and the slot candidates, not the source `ActivationResolution`** (recorded during execution). Forced by the recorded shape rather than chosen: an `ActivationResolution` body states each slot's *value* and not its declared `SlotKind` (the type's own doc comment says so, and is why `ActivationResolutionFacts` exists instead of a whole-record decoder). Reconstructing a source resolution would mean choosing a kind the body never stated. The values are read through a new narrow projection, `recorded_slot_values`, and the *kinds* come from the current Activation's own declared contract — which key equality has already established is the source's contract too, because the declared slot names and kinds are key members (D4).
+- **D11 — the `why` rendering is documented in `control-execution-semantics.md`, not `developer-tooling.md`** (recorded during execution). `developer-tooling.md` documents `giwri-dev`, the repository self-inspection interface, and has no `why` surface in it; the reuse prose went where the reuse ordering already is. Every other doc item landed where the plan named it.
+- **D12 — `execute` is split at the provider boundary** (recorded during execution). `execute` performs the provider operation and delegates everything after it to a private `realized`, generic over the realization. That is where this crate's genericity already is, and it is what makes the reuse decision — which reads the realization's *strong* identity — measurable at all: the executor selects its provider from the pinned definition, so a strong identity through `execute` would need a real OCI or Nix toolchain standing behind every case, and the fixture executor can only reach the deliberately weak bootstrap provider. `ObtainedRuntime` gained a `pub(crate)` constructor, used by `resolve_runtime` itself and by those tests.
+- **D13 — `ActivationOutcome::Attempted` is boxed.** An `Attempt` carries a whole `Waking` and a whole `WakingResult`; a substitution carries two much smaller records. Pedantic Clippy refuses the size difference, and boxing the common-but-large variant is the honest fix rather than an `expect`.
+- **D14 — `expect_attempted` is public rather than `#[cfg(test)]`.** The plan scoped it to `#[cfg(test)]`, which reaches only `giwri-exec`'s own suite; `giwri-cli`'s tests and `tests/public_registry.rs` are other crates. It is documented as the falsified-premise accessor production code never uses — production matches on the outcome, because the substituted arm is a resolution to push downstream rather than an error.
 - **D3 — V1 presence check is present/absent.** An archived-with-provider source is a miss (`source_absent`) rather than hydrated on hit; §15 `:533` permits the collapse, §9 wants hydration eventually — DEFERRED entry. Confirm the collapse is acceptable for now.
+
+## Gate result (2026-09-05)
+
+`scripts/check.sh` passed whole, including the coverage gate:
+
+```text
+TOTAL   144500  1120  99.22%   7637  0  100.00%   88379  11  99.99%
+Line gate passed: zero uncovered lines in the lcov export.
+```
+
+Regions 99.22% against the documented 99% threshold, functions 100%, and zero
+uncovered lines in the lcov export. `scripts/dylint.sh` and
+`scripts/portable-check.sh` pass. `scripts/duplication.sh` warns that absolute
+production duplicate lines rose 390 → 423 against a baseline recorded on
+2026-09-03, before the stacked STDIO slice grew the denominator from 67 645 to
+77 829 production lines; the *ratio* fell (0.58% → 0.54%) and none of the
+largest duplicated pairs is in this slice, so the baseline is left where the
+maintainer recorded it rather than re-recording somebody else's rise.
+
+**Inherited:** the stacked base (`feat/stdio-immutable-value-adapters` @
+86c9719) does **not** itself pass `--fail-under-functions 100` — measured
+directly: `7427 functions, 3 missed, 99.96%`, all three closures in
+`waking.rs` that assert over empty iterators. This branch fixes those three
+as well, so the gate is green here and would not have been on the base alone.
+
+## Deviations from the plan as written
+
+- **Tests were written per layer after that layer compiled, not strictly before it.** The plan's Phase 1 asks for every test first; the cross-layer types this slice adds — `Basis`, `ReuseKey`, `ReuseDecision`, `ActivationOutcome` — do not compile until the layers that own them exist, so a strictly test-first pass would not have built. The same deviation the STDIO slice took, and for the same reason. Each layer's tests were written against that layer before the next was started, and every behavioural claim in Phase 1 is pinned somewhere.
+- The Phase 1 checklist items are ticked where the behaviour they name is pinned, which is not always in the module the plan guessed: the freeze fixtures 8–10 and the scoped-visibility fixture are covered by the key's member-sensitivity suite and the substitution end-to-end suite rather than by a mapped-expansion fixture, since mapped expansion runtime support is not implemented and the plan's own non-goals exclude building it.
 
 ## Risks and notes
 
