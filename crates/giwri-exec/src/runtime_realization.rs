@@ -527,9 +527,13 @@ impl RealizationFacts {
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let class = reader.named("class", |class| Name::new(class).ok())?;
-        let identity = RealizationIdentity::decode(&reader.object("identity")?)?;
-        let platform = ProviderFacts::decode("platform", &reader.object("platform")?)?;
-        let provenance = ProviderFacts::decode("provenance", &reader.object("provenance")?)?;
+        let identity = reader.object("identity", RealizationIdentity::decode)?;
+        let platform = reader.object("platform", |nested| {
+            ProviderFacts::decode("platform", nested)
+        })?;
+        let provenance = reader.object("provenance", |nested| {
+            ProviderFacts::decode("provenance", nested)
+        })?;
         Ok(Self {
             class,
             identity,
@@ -576,7 +580,9 @@ impl ProviderRefusal {
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let code = reader.named("code", |code| Name::new(code).ok())?;
-        let provenance = ProviderFacts::decode("provenance", &reader.object("provenance")?)?;
+        let provenance = reader.object("provenance", |nested| {
+            ProviderFacts::decode("provenance", nested)
+        })?;
         Ok(Self { code, provenance })
     }
 }
@@ -1085,8 +1091,11 @@ mod tests {
         // A rule that quietly saw nothing would pass forever, so the narrowed
         // list is aimed at the shape it exists to catch — and at the shape it
         // deliberately lets through, which is the half worth stating: a
-        // sandbox reaching a syscall through the `nix` crate is not a sandbox
-        // that learned about a packaging ecosystem.
+        // sandbox reaching a syscall through the platform crate whose name
+        // happens to be a packaging ecosystem's is not a sandbox that learned
+        // about that ecosystem. The second line below is spelled the way the
+        // sandbox crate spells it, and is expected to produce no occurrence at
+        // all.
         let elsewhere = tempfile::tempdir().expect("a temporary directory");
         std::fs::write(
             elsewhere.path().join("crept.rs"),

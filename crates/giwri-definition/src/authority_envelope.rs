@@ -35,57 +35,105 @@
 
 use crate::canonical_json::CanonicalJson;
 use giwri_core::{
-    Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, PrincipalKind,
-    PrincipalRef, SelectionSource,
+    ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
+    ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
+    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, SelectionSource,
+    WakingId,
 };
 use std::fmt;
+use std::str::FromStr;
 
-/// The canonical spelling of every [`ClockQuality`].
-pub const CLOCK_QUALITIES: [(ClockQuality, &str); 3] = [
-    (ClockQuality::Synchronized, "synchronized"),
-    (ClockQuality::Unsynchronized, "unsynchronized"),
-    (ClockQuality::Unknown, "unknown"),
-];
-
-/// The canonical spelling of every [`PrincipalKind`].
-pub const PRINCIPAL_KINDS: [(PrincipalKind, &str); 4] = [
-    (PrincipalKind::Human, "human"),
-    (PrincipalKind::Agent, "agent"),
-    (PrincipalKind::Service, "service"),
-    (PrincipalKind::Unknown, "unknown"),
-];
-
-/// The canonical spelling of every [`SelectionSource`].
-pub const SELECTION_SOURCES: [(SelectionSource, &str); 4] = [
-    (SelectionSource::InvocationOverride, "invocation_override"),
-    (SelectionSource::SessionContext, "session_context"),
-    (SelectionSource::ConfiguredDefault, "configured_default"),
-    (SelectionSource::Unknown, "unknown"),
-];
-
-/// The canonical spelling of every [`Assurance`].
-pub const ASSURANCES: [(Assurance, &str); 2] = [
-    (Assurance::Asserted, "asserted"),
-    (Assurance::Authenticated, "authenticated"),
-];
-
-/// The canonical spelling of every [`Interface`].
-pub const INTERFACES: [(Interface, &str); 3] = [
-    (Interface::Cli, "cli"),
-    (Interface::Api, "api"),
-    (Interface::Other, "other"),
-];
-
-/// The spelling `value` encodes as, from a table that lists every variant.
+/// One closed vocabulary, declared once and used in both directions.
 ///
-/// A table missing a variant would return the empty string rather than panic,
-/// which is why each table above is a fixed-size array whose length the compiler
-/// checks against the enumeration it spells.
-fn keyword<T: Copy + PartialEq>(table: &[(T, &'static str)], value: T) -> &'static str {
-    table
-        .iter()
-        .find(|(candidate, _)| *candidate == value)
-        .map_or("", |(_, name)| *name)
+/// # Why a macro
+///
+/// Each vocabulary here is needed twice and in opposite shapes. The encoder
+/// wants a `match` on the value, because an exhaustive match is what makes the
+/// compiler refuse a build where a variant has been added and left without a
+/// spelling. The decoder wants a *table*, because turning a recorded keyword
+/// back into a value means enumerating the vocabulary, which a match on the
+/// value cannot do.
+///
+/// Written out separately those two are one vocabulary spelled twice. The match
+/// was compiler-checked and the table was not: Rust does not infer an
+/// enumeration's variant count from an array length, so a fourth variant added
+/// beside a three-entry table compiled cleanly, encoded its new keyword, and was
+/// then refused by the decoder that had never heard of it. A round trip that
+/// fails only for the newest variant is exactly the drift a compiler-checked
+/// vocabulary is supposed to prevent, and the comment that used to stand here
+/// claimed it was prevented.
+///
+/// So the variants are listed once, here, and both directions are generated
+/// from that one list. The match remains exhaustive, so adding a variant to the
+/// core enumeration still stops the build — and the arm the author must then
+/// add is the same arm that puts the variant in the table. There is no longer a
+/// second place to forget.
+macro_rules! vocabulary {
+    (
+        $(#[$table_doc:meta])*
+        $table:ident, $keyword:ident, $vocabulary:ty,
+        $($variant:path => $spelling:literal),+ $(,)?
+    ) => {
+        $(#[$table_doc])*
+        ///
+        /// Generated beside its encoder from one list of variants, so the two
+        /// cannot disagree about which variants exist or what each is called.
+        pub const $table: [($vocabulary, &str); [$($spelling),+].len()] =
+            [$(($variant, $spelling)),+];
+
+        /// The canonical spelling of one value of this vocabulary.
+        ///
+        /// Exhaustive, so a variant added to the core enumeration stops the
+        /// build here rather than quietly encoding as the empty string — and
+        /// the arm that fixes it is the same arm that extends the table above.
+        #[must_use]
+        pub const fn $keyword(value: $vocabulary) -> &'static str {
+            match value {
+                $($variant => $spelling),+
+            }
+        }
+    };
+}
+
+vocabulary! {
+    /// The canonical spelling of every [`PrincipalKind`].
+    PRINCIPAL_KINDS, principal_kind_keyword, PrincipalKind,
+    PrincipalKind::Human => "human",
+    PrincipalKind::Agent => "agent",
+    PrincipalKind::Service => "service",
+    PrincipalKind::Unknown => "unknown",
+}
+
+vocabulary! {
+    /// The canonical spelling of every [`ClockQuality`].
+    CLOCK_QUALITIES, clock_quality_keyword, ClockQuality,
+    ClockQuality::Synchronized => "synchronized",
+    ClockQuality::Unsynchronized => "unsynchronized",
+    ClockQuality::Unknown => "unknown",
+}
+
+vocabulary! {
+    /// The canonical spelling of every [`SelectionSource`].
+    SELECTION_SOURCES, selection_source_keyword, SelectionSource,
+    SelectionSource::InvocationOverride => "invocation_override",
+    SelectionSource::SessionContext => "session_context",
+    SelectionSource::ConfiguredDefault => "configured_default",
+    SelectionSource::Unknown => "unknown",
+}
+
+vocabulary! {
+    /// The canonical spelling of every [`Assurance`].
+    ASSURANCES, assurance_keyword, Assurance,
+    Assurance::Asserted => "asserted",
+    Assurance::Authenticated => "authenticated",
+}
+
+vocabulary! {
+    /// The canonical spelling of every [`Interface`].
+    INTERFACES, interface_keyword, Interface,
+    Interface::Cli => "cli",
+    Interface::Api => "api",
+    Interface::Other => "other",
 }
 
 /// Error returned when an authority envelope has no canonical spelling.
@@ -126,7 +174,7 @@ impl std::error::Error for AuthorityEnvelopeError {}
 pub fn principal_ref_value(principal: &PrincipalRef) -> CanonicalJson {
     let mut members = vec![(
         "kind".to_owned(),
-        CanonicalJson::string(keyword(&PRINCIPAL_KINDS, principal.kind())),
+        CanonicalJson::string(principal_kind_keyword(principal.kind())),
     )];
     if let Some(stable_id) = principal.stable_id() {
         members.push((
@@ -155,7 +203,7 @@ pub fn authority_envelope(
     let timestamp = CanonicalJson::object_of_distinct_members(vec![
         (
             "clock".to_owned(),
-            CanonicalJson::string(keyword(&CLOCK_QUALITIES, authority.timestamp().clock())),
+            CanonicalJson::string(clock_quality_keyword(authority.timestamp().clock())),
         ),
         ("utc_ms".to_owned(), reading),
     ]);
@@ -164,7 +212,7 @@ pub fn authority_envelope(
     let principal = CanonicalJson::object_of_distinct_members(vec![
         (
             "assurance".to_owned(),
-            CanonicalJson::string(keyword(&ASSURANCES, used.assurance())),
+            CanonicalJson::string(assurance_keyword(used.assurance())),
         ),
         (
             "principal".to_owned(),
@@ -172,7 +220,7 @@ pub fn authority_envelope(
         ),
         (
             "selection_source".to_owned(),
-            CanonicalJson::string(keyword(&SELECTION_SOURCES, used.selection_source())),
+            CanonicalJson::string(selection_source_keyword(used.selection_source())),
         ),
     ]);
 
@@ -181,7 +229,7 @@ pub fn authority_envelope(
             ("cause".to_owned(), CanonicalJson::string("direct")),
             (
                 "interface".to_owned(),
-                CanonicalJson::string(keyword(&INTERFACES, *interface)),
+                CanonicalJson::string(interface_keyword(*interface)),
             ),
         ]),
         InvocationCause::Workflow {
@@ -201,6 +249,20 @@ pub fn authority_envelope(
             (
                 "waking".to_owned(),
                 CanonicalJson::string(waking.to_string()),
+            ),
+        ]),
+        InvocationCause::Boundary {
+            continuation,
+            activation,
+        } => CanonicalJson::object_of_distinct_members(vec![
+            (
+                "activation".to_owned(),
+                CanonicalJson::string(activation.to_string()),
+            ),
+            ("cause".to_owned(), CanonicalJson::string("boundary")),
+            (
+                "continuation".to_owned(),
+                CanonicalJson::string(continuation.to_string()),
             ),
         ]),
     };
@@ -225,12 +287,231 @@ pub fn authority_envelope(
     Ok(CanonicalJson::object_of_distinct_members(members))
 }
 
+/// One record body's members, as the envelope reader needs to ask for them.
+///
+/// The envelope is written by exactly one encoder above and must be read back
+/// by exactly one reader, but the two crates that read it hold their bodies in
+/// different shapes: `giwri-history` claims members out of a scanned body and
+/// refuses any it did not claim, while `giwri-exec` reads named members out of
+/// a parsed [`CanonicalJson`] value. This trait is the narrow surface those two
+/// shapes have in common, so the *interpretation* of the envelope — which
+/// members exist, which vocabulary each spells, which are optional, and what a
+/// cause keyword implies — lives here beside [`authority_envelope`] and is
+/// never written twice.
+pub trait EnvelopeReader: Sized {
+    /// What this reader reports when a member is missing, is the wrong shape,
+    /// or says something the envelope does not admit.
+    type Error;
+
+    /// The object this member is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is absent or is not an object.
+    fn nested_object(&mut self, name: &str) -> Result<Self, Self::Error>;
+
+    /// The string this member is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is absent or is not a string.
+    fn required_text(&mut self, name: &str) -> Result<String, Self::Error>;
+
+    /// The string this member is, when the body states it at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is present and is not a string.
+    fn optional_text(&mut self, name: &str) -> Result<Option<String>, Self::Error>;
+
+    /// The whole number this member is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is absent or is not a whole
+    /// number.
+    fn whole_number(&mut self, name: &str) -> Result<i64, Self::Error>;
+
+    /// Closes this object, however the implementing reader accounts for
+    /// members nothing claimed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] for a reader whose discipline refuses an
+    /// unclaimed member.
+    fn close(self) -> Result<(), Self::Error>;
+
+    /// The refusal this reader reports for a member whose value the envelope
+    /// vocabulary does not admit.
+    fn malformed(&self, name: &str, detail: String) -> Self::Error;
+}
+
+/// The value `text` names in `table`, or this reader's refusal.
+fn spelled<R: EnvelopeReader, T: Copy>(
+    reader: &R,
+    name: &str,
+    table: &[(T, &'static str)],
+    text: &str,
+) -> Result<T, R::Error> {
+    table
+        .iter()
+        .find(|(_, spelling)| *spelling == text)
+        .map(|(value, _)| *value)
+        .ok_or_else(|| reader.malformed(name, format!("'{text}' names no known keyword")))
+}
+
+/// The identity `text` renders, or this reader's refusal.
+fn identity<R: EnvelopeReader, T>(reader: &R, name: &str, text: &str) -> Result<T, R::Error>
+where
+    T: FromStr,
+    T::Err: fmt::Display,
+{
+    text.parse()
+        .map_err(|error: T::Err| reader.malformed(name, error.to_string()))
+}
+
+/// The principal reference one `principal`-shaped member states.
+///
+/// # Errors
+///
+/// Returns the reader's refusal when the member is absent, malformed, or
+/// contains an unknown principal kind or invalid stable identity.
+pub fn read_principal_reference<R: EnvelopeReader>(
+    reader: &mut R,
+    name: &str,
+) -> Result<PrincipalRef, R::Error> {
+    let mut actor = reader.nested_object(name)?;
+    let kind_text = actor.required_text("kind")?;
+    let kind = spelled(&actor, "kind", &PRINCIPAL_KINDS, &kind_text)?;
+    let stable_id = match actor.optional_text("stable_id")? {
+        None => None,
+        Some(text) => Some(
+            PrincipalId::new(&text)
+                .map_err(|error| actor.malformed("stable_id", error.to_string()))?,
+        ),
+    };
+    let label = actor.optional_text("label")?;
+    actor.close()?;
+    Ok(PrincipalRef::new(kind, stable_id, label))
+}
+
+/// The provenance envelope [`authority_envelope`] wrote, read back.
+///
+/// This is the sole inverse of that encoder. Every vocabulary it consults is
+/// one of the tables above — the same tables the writer spelled from — so a
+/// reader can never admit a keyword the writer cannot produce, and a cause the
+/// writer gained is a cause this reader gains with it.
+///
+/// # Errors
+///
+/// Returns the reader's own refusal for a member that is absent, is the wrong
+/// shape, spells a keyword no table lists, renders an identity that will not
+/// parse, or carries annotation text no [`OperationMessage`] admits.
+pub fn read_authority_envelope<R: EnvelopeReader>(
+    reader: &mut R,
+    name: &str,
+) -> Result<AuthorityContext, R::Error> {
+    let mut authority = reader.nested_object(name)?;
+
+    let mut timestamp = authority.nested_object("timestamp")?;
+    let utc_ms = timestamp.whole_number("utc_ms")?;
+    let clock_text = timestamp.required_text("clock")?;
+    let clock = spelled(&timestamp, "clock", &CLOCK_QUALITIES, &clock_text)?;
+    timestamp.close()?;
+
+    let mut principal = authority.nested_object("principal")?;
+    let actor = read_principal_reference(&mut principal, "principal")?;
+    let selection_text = principal.required_text("selection_source")?;
+    let selection_source = spelled(
+        &principal,
+        "selection_source",
+        &SELECTION_SOURCES,
+        &selection_text,
+    )?;
+    let assurance_text = principal.required_text("assurance")?;
+    let assurance = spelled(&principal, "assurance", &ASSURANCES, &assurance_text)?;
+    principal.close()?;
+
+    let mut invocation = authority.nested_object("invocation")?;
+    let cause_text = invocation.required_text("cause")?;
+    let cause = match cause_text.as_str() {
+        "direct" => {
+            let interface_text = invocation.required_text("interface")?;
+            InvocationCause::Direct {
+                interface: spelled(&invocation, "interface", &INTERFACES, &interface_text)?,
+            }
+        }
+        "workflow" => {
+            let graph_text = invocation.required_text("graph_instance")?;
+            let activation_text = invocation.required_text("activation")?;
+            let waking_text = invocation.required_text("waking")?;
+            InvocationCause::Workflow {
+                graph_instance: identity::<R, GraphInstanceId>(
+                    &invocation,
+                    "graph_instance",
+                    &graph_text,
+                )?,
+                activation: identity::<R, ActivationId>(
+                    &invocation,
+                    "activation",
+                    &activation_text,
+                )?,
+                waking: identity::<R, WakingId>(&invocation, "waking", &waking_text)?,
+            }
+        }
+        "boundary" => {
+            let continuation_text = invocation.required_text("continuation")?;
+            let activation_text = invocation.required_text("activation")?;
+            InvocationCause::Boundary {
+                continuation: identity::<R, ExecutionContinuationId>(
+                    &invocation,
+                    "continuation",
+                    &continuation_text,
+                )?,
+                activation: identity::<R, ActivationId>(
+                    &invocation,
+                    "activation",
+                    &activation_text,
+                )?,
+            }
+        }
+        other => {
+            return Err(invocation.malformed("cause", format!("'{other}' names no known cause")));
+        }
+    };
+    invocation.close()?;
+
+    let executor = match authority.optional_text("executor")? {
+        None => None,
+        Some(text) => Some(identity::<R, ExecutorInstanceId>(
+            &authority, "executor", &text,
+        )?),
+    };
+    let message = match authority.optional_text("message")? {
+        None => None,
+        Some(text) => Some(
+            OperationMessage::new(text)
+                .map_err(|error| authority.malformed("message", error.to_string()))?,
+        ),
+    };
+    authority.close()?;
+
+    Ok(AuthorityContext::new(
+        ObservationTimestamp::new(utc_ms, clock),
+        PrincipalUse::new(actor, selection_source, assurance),
+        cause,
+    )
+    .with_executor(executor)
+    .with_message(message))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use giwri_core::{
-        ActivationId, ExecutorInstanceId, GraphInstanceId, ObservationTimestamp, OperationMessage,
-        PrincipalCandidates, PrincipalId, PrincipalUse, WakingId,
+        ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
+        ObservationTimestamp, OperationMessage, PrincipalCandidates, PrincipalId, PrincipalUse,
+        WakingId,
     };
 
     fn narrow() -> AuthorityContext {
@@ -289,6 +570,39 @@ mod tests {
         );
     }
 
+    /// A boundary Activation's cause is pinned to exactly these bytes: the
+    /// Activation and the run's continuation, no Waking, and no
+    /// `graph_instance` the engine never mints.
+    #[test]
+    fn the_boundary_cause_is_pinned_to_the_identities_the_engine_mints() {
+        let continuation = ExecutionContinuationId::generate();
+        let activation = ActivationId::generate();
+        let rendered = encoded(&AuthorityContext::new(
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Boundary {
+                continuation,
+                activation,
+            },
+        ));
+        assert_eq!(
+            rendered,
+            format!(
+                concat!(
+                    r#"{{"invocation":{{"activation":"{activation}","cause":"boundary","#,
+                    r#""continuation":"{continuation}"}},"#,
+                    r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
+                    r#""selection_source":"unknown"}},"#,
+                    r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}}"#,
+                ),
+                activation = activation,
+                continuation = continuation,
+            )
+        );
+        assert!(!rendered.contains("waking"), "{rendered}");
+        assert!(!rendered.contains("graph_instance"), "{rendered}");
+    }
+
     /// An absent optional dimension has no member at all, because absence is
     /// not an empty value.
     #[test]
@@ -311,30 +625,32 @@ mod tests {
         assert!(rendered.contains(&rich.executor().expect("present").to_string()));
     }
 
-    /// Every closed vocabulary this envelope spells is listed by its table, so
-    /// no variant can encode as the empty string.
+    /// Every variant is spelled by the running program, not only by the
+    /// compiler.
+    ///
+    /// The tables are derived from these functions, so the agreement itself is
+    /// settled at compile time and this asserts nothing a build could get
+    /// wrong. What it does do is *call* each spelling at run time: a table
+    /// evaluated during constant folding leaves the arms it folded unexecuted,
+    /// and an arm no test ever runs is an arm nothing would notice going wrong
+    /// if it later stopped being const.
     #[test]
-    fn every_vocabulary_variant_has_a_spelling() {
+    fn every_vocabulary_variant_is_spelled_by_the_running_program() {
         for (value, name) in CLOCK_QUALITIES {
-            assert_eq!(keyword(&CLOCK_QUALITIES, value), name);
+            assert_eq!(clock_quality_keyword(value), name);
         }
         for (value, name) in PRINCIPAL_KINDS {
-            assert_eq!(keyword(&PRINCIPAL_KINDS, value), name);
+            assert_eq!(principal_kind_keyword(value), name);
         }
         for (value, name) in SELECTION_SOURCES {
-            assert_eq!(keyword(&SELECTION_SOURCES, value), name);
+            assert_eq!(selection_source_keyword(value), name);
         }
         for (value, name) in ASSURANCES {
-            assert_eq!(keyword(&ASSURANCES, value), name);
+            assert_eq!(assurance_keyword(value), name);
         }
         for (value, name) in INTERFACES {
-            assert_eq!(keyword(&INTERFACES, value), name);
+            assert_eq!(interface_keyword(value), name);
         }
-        assert_eq!(
-            keyword::<Assurance>(&[], Assurance::Asserted),
-            "",
-            "only a table missing its variant can miss, which none of these is"
-        );
     }
 
     #[test]

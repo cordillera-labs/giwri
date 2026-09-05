@@ -23,12 +23,13 @@
 //! error, it is the ordinary state of a project that has not run yet.
 
 use crate::cli_error::GiwriError;
-use crate::content_substrate::open_content_substrate;
+use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp};
 use giwri_exec::{
-    IdleThreshold, ReclamationDisposition, ReclamationEntry, ReclamationError, ReclamationReport,
-    plan_reclamation, provider_cache_root, stage_reclamation,
+    EnginePrivateLocation, IdleThreshold, ProjectAnchor, ReclamationDisposition, ReclamationEntry,
+    ReclamationError, ReclamationReport, plan_reclamation, provider_cache_root_anchored,
+    stage_reclamation,
 };
 use giwri_store::{DurabilityObservation, DurableRecordRegistry, REGISTRY_HELD_ELSEWHERE};
 use serde::{Deserialize, Serialize};
@@ -86,9 +87,46 @@ pub struct ReclaimPayload {
 ///
 /// Returns [`GiwriError`] for a refused threshold, a registry another
 /// invocation holds, or recorded history this build could not read.
+///
+/// # The pathname form, and why it is a test seam
+///
+/// The command surface no longer calls this. A project is resolved *and held*
+/// once, at dispatch, and the anchor is what every stage receives — so a second
+/// entry point taking a pathname would be a second resolution of the name the
+/// anchor exists to settle. What it is still good for is a test that starts
+/// from a fixture directory rather than from a parsed command line: it opens
+/// the anchor the same way dispatch does and delegates, so the behaviour under
+/// test is the behaviour that ships.
+#[cfg(test)]
 pub fn run(
     json: bool,
     project_root: &Path,
+    form: Form,
+    idle_days: u32,
+) -> Result<String, GiwriError> {
+    run_anchored(
+        json,
+        &crate::project_resolution::anchor_project(project_root)?,
+        form,
+        idle_days,
+    )
+}
+
+/// The same reclamation, against a project the caller already holds.
+///
+/// This is the one verb in the family that *deletes*, which is why the anchor
+/// matters most here. The marker check, the substrate open, the cache
+/// discovery, the staging renames and the removals were five resolutions of one
+/// pathname, and a rename in any interval between them pointed the last of
+/// them — the destructive one — at whatever directory had come to stand at the
+/// name. Every one of those now resolves through the held descriptor instead.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn run_anchored(
+    json: bool,
+    anchored: &ProjectAnchor,
     form: Form,
     idle_days: u32,
 ) -> Result<String, GiwriError> {
@@ -99,8 +137,10 @@ pub fn run(
         ))
     })?;
 
-    let report = if engine_state(project_root).is_dir() {
-        release(project_root, form, threshold)?
+    // Asked of the held root: whether *this* project has engine state, not
+    // whether something at that name does.
+    let report = if engine_state(&anchored.descriptor_path()).is_dir() {
+        release(anchored, form, threshold)?
     } else {
         empty(form, threshold)
     };
@@ -129,11 +169,11 @@ fn empty(form: Form, threshold: IdleThreshold) -> ReclamationReport {
         giwri_store::MemoryObjectStore::new(),
     ));
     let registry = giwri_store::MemoryRecordRegistry::new();
-    let nowhere = Path::new("");
+    let nowhere = EnginePrivateLocation::named("");
     let now = ObservationTimestamp::observe(ClockQuality::Unknown);
     match form {
-        Form::Plan => plan_reclamation(&content, &registry, nowhere, threshold, now),
-        Form::Apply => stage_reclamation(&content, &registry, nowhere, threshold, now)
+        Form::Plan => plan_reclamation(&content, &registry, &nowhere, threshold, now),
+        Form::Apply => stage_reclamation(&content, &registry, &nowhere, threshold, now)
             .map(giwri_exec::StagedReclamation::remove),
     }
     .expect("an empty in-memory history always reads")
@@ -142,18 +182,20 @@ fn empty(form: Form, threshold: IdleThreshold) -> ReclamationReport {
 /// Opens the project's exclusive registry handle, computes, and — for `apply`
 /// — releases with the handle already dropped.
 fn release(
-    project_root: &Path,
+    anchored: &ProjectAnchor,
     form: Form,
     threshold: IdleThreshold,
 ) -> Result<ReclamationReport, GiwriError> {
+    let project_root = anchored.path();
     let observation = DurabilityObservation::unobserved();
-    let (content, index) = open_content_substrate(project_root, &observation).map_err(busy_or)?;
+    let (content, index) =
+        open_content_substrate_anchored(anchored, &observation).map_err(busy_or)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
         index.as_ref(),
     );
-    let cache = provider_cache_root(project_root);
+    let cache = provider_cache_root_anchored(anchored);
     let now = ObservationTimestamp::observe(ClockQuality::Unknown);
 
     match form {
@@ -197,10 +239,21 @@ fn busy_or(error: GiwriError) -> GiwriError {
     }
 }
 
+/// The library's reclamation refusal, as this surface reports it.
+///
+/// The two refusals keep their own codes. One says the project's recorded
+/// history could not be read; the other says the exclusive hold over the cache
+/// could not be taken. Both leave the cache untouched, and an operator acting
+/// on either looks somewhere different, so collapsing them into one code would
+/// cost the only thing the code is for.
 fn unreadable(project_root: &Path, error: &ReclamationError) -> GiwriError {
+    let kind = match error {
+        ReclamationError::Unreadable(_) => ExecErrorKind::ReclaimHistoryUnreadable,
+        ReclamationError::Unsynchronized(_) => ExecErrorKind::ReclaimUnsynchronized,
+    };
     GiwriError::from(ExecError::new(
         project_root.display().to_string(),
-        ExecErrorKind::ReclaimHistoryUnreadable(error.to_string()),
+        kind(error.to_string()),
     ))
 }
 
@@ -300,7 +353,9 @@ fn render(payload: &ReclaimPayload) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_substrate::open_content_substrate;
     use crate::error_code::code;
+    use giwri_exec::provider_cache_root;
     use std::fs;
 
     /// A project root that is initialized and nothing more.
@@ -340,7 +395,9 @@ mod tests {
     #[test]
     fn an_unexplained_entry_is_reported_and_left_where_it_was() {
         let root = project();
-        let held = provider_cache_root(root.path()).join("nix-held-roots");
+        let held = provider_cache_root(root.path())
+            .join("nix-held-roots")
+            .path();
         fs::create_dir_all(&held).expect("a writable cache");
         fs::write(held.join("stray"), b"not a root").expect("a writable cache");
 
@@ -445,6 +502,20 @@ mod tests {
         );
         assert_eq!(code(&error), "reclaim_history_unreadable");
         assert!(error.to_string().contains("nothing may be released"));
+    }
+
+    /// A hold that could not be taken is its own refusal, and not the
+    /// unreadable-history one.
+    #[test]
+    fn a_refused_hold_is_its_own_refusal() {
+        let error = unreadable(
+            Path::new("/project"),
+            &ReclamationError::Unsynchronized(std::io::Error::other(
+                "the lock name is a directory",
+            )),
+        );
+        assert_eq!(code(&error), "reclaim_unsynchronized");
+        assert!(error.to_string().contains("nothing was staged"));
     }
 
     /// The human report names what went, what stayed, and why — and carries

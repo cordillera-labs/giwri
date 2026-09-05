@@ -51,6 +51,7 @@
 //! means, and nothing here or in the kernel specimen claims otherwise.
 
 use crate::activation::ActivationPlan;
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::exec_records::Waking;
 use crate::execution_view::ExecutionView;
 use crate::hermetic_provider::OciRuntimeProvider;
@@ -349,7 +350,7 @@ fn image_config_user_cannot_choose_the_payload_identity() {
     let root = workspace();
     let registry = FixtureRegistry::start();
     let secrets = Vault::holding_everything();
-    let provider = OciRuntimeProvider::plainly_under(cache.path().to_path_buf());
+    let provider = OciRuntimeProvider::plainly_under(EnginePrivateLocation::named(cache.path()));
 
     let composed = |repository: &str, user: Option<&str>| {
         let source = published_source_declaring(&registry, repository, user);
@@ -407,7 +408,7 @@ fn each_runtimes_sandbox_spec_carries_only_its_own_secrets_and_network_authority
     let registry = FixtureRegistry::start();
     let source = published_source(&registry);
     let graph = graph(&source);
-    let provider = OciRuntimeProvider::plainly_under(cache.path().to_path_buf());
+    let provider = OciRuntimeProvider::plainly_under(EnginePrivateLocation::named(cache.path()));
     let content = ContentStore::new(
         LocalObjectStore::create(&root.path().join("content")).expect("a writable engine root"),
     );
@@ -531,7 +532,7 @@ fn registry_credentials_configured_for_resolution_never_reach_any_surface() {
     let source = published_source(&registry);
     let graph = graph(&source);
     let provider = OciRuntimeProvider::plainly_under_authenticated(
-        cache.path().to_path_buf(),
+        EnginePrivateLocation::named(cache.path()),
         USERNAME,
         PASSWORD,
     );

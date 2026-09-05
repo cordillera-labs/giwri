@@ -35,6 +35,23 @@ pub enum ExecErrorKind {
     /// A `collection` slot was routed into a downstream input. This slice
     /// resolves `file`/`tree` dataflow only.
     UnsupportedCollectionInput { producer: String, slot: String },
+    /// A consumer was activated for a value its producer never produced.
+    ///
+    /// Static validation proves a `from` names a declared Summon and a declared
+    /// slot; it does not — and cannot — prove that the producer *resolved*. A
+    /// routing policy may activate a successor for any disposition its producer
+    /// reaches, `execution_failed` included, so a graph is free to route a
+    /// failed producer into a consumer that wants its value. The value is not
+    /// there, and that is a truthful runtime outcome of this Activation rather
+    /// than a contradiction in the definition.
+    UnavailableSourceValue {
+        /// The producer whose value was wanted.
+        producer: String,
+        /// The slot of it that was wanted.
+        slot: String,
+        /// What the producer did instead of producing it.
+        instead: String,
+    },
     /// The `GraphInstance`'s admission Capture could not be completed and
     /// recorded, so graph execution never began. This is an instance-admission
     /// failure, not a failed Activation and not a Waking outcome.
@@ -44,6 +61,12 @@ pub enum ExecErrorKind {
     InputResolution(String),
     /// The declared inputs of one Activation contradict each other.
     InputConflicted(String),
+    /// A boundary Activation's terminal disposition could not be recorded.
+    ///
+    /// Distinct from the disposition itself: a Capture that could not observe
+    /// its source and a Publish that refused a collision both *reached* a
+    /// disposition, and this is the record path for that disposition failing.
+    BoundaryTerminal(String),
     /// The private execution view could not be staged.
     ExecutionStaging(String),
     /// The bootstrap Runtime an unsandboxed attempt would run under (R3)
@@ -65,12 +88,32 @@ pub enum ExecErrorKind {
     /// symlink, not root-owned, or writable by an unprivileged user — so it is
     /// refused as a tamper indicator rather than trusted to isolate a payload.
     SandboxHelperUnauthenticated(String),
+    /// The selected sandbox helper is not one the host will confine, and its
+    /// origin — an override, or a development build — makes that an ordinary
+    /// fact about where it came from rather than a tamper indicator: no
+    /// `AppArmor` profile attaches to either path, so neither can carry the
+    /// kernel boundary. Refused rather than warned about, because running a
+    /// payload through it would record `SandboxKind::LinuxNamespaces` for an
+    /// attempt that had no such boundary; the operator's remedy is to install
+    /// the packaged helper, or to select the unsandboxed realization on
+    /// purpose so the evidence says what actually happened.
+    SandboxHelperUnconfined {
+        origin: String,
+        path: String,
+        diagnosis: String,
+    },
+    /// An explicit Capture selection would observe content the project's own
+    /// Capture grant does not authorize.
+    CaptureRefinement(String),
     /// The mutable project root could not be observed truthfully.
     CaptureObservation(String),
     /// A Capture observation could not be canonicalized.
     CaptureEncoding(String),
     /// A Capture observation could not become durable or authoritative.
     CaptureStorage(String),
+    /// The project root pathname stopped naming the directory the Capture
+    /// anchored itself to, so its stages did not describe one project.
+    CaptureDisplacedRoot(String),
     /// The immutable tree named for Publish could not be fully produced.
     PublishSource(String),
     /// The Publish destination could not be inspected.
@@ -79,14 +122,37 @@ pub enum ExecErrorKind {
     PublishEncoding(String),
     /// A Publish attempt could not become durable or authoritative.
     PublishStorage(String),
+    /// A Publish changed the destination and then could not record the attempt
+    /// that describes the change.
+    ///
+    /// Distinct from [`Self::PublishStorage`] on purpose. Safe Publish never
+    /// rolls back, so this is not "the operation failed" — it is "the operation
+    /// happened and history does not know". An operator reading the two the same
+    /// way would go looking for an untouched destination and find files there.
+    PublishUnrecorded(String),
+    /// `publish` was given a flag combination no publication mode admits — a
+    /// `--base` where the mode has nothing to reconcile against, or a merge
+    /// with no base to reconcile from.
+    PublishModeUsage(String),
     /// `publish` was asked to apply preserved content of a kind it does not
     /// publish. Safe Publish consumes one immutable file or tree; the refusal
     /// lands before any destination mutation and names the kind that was
     /// actually resolved.
     UnpublishableContentKind(String),
-    /// The `<content-ref>` argument to `publish` is neither a bare 64-hex
-    /// content id nor a canonical digest.
-    MalformedContentRef(String),
+    /// A `publish` operand — the positional `<content-ref>` or the `--base`
+    /// flag — is neither a bare 64-hex content id nor a canonical digest.
+    ///
+    /// Both operands are parsed by the same closure, and a message that always
+    /// named `<content-ref>` was the closure's own shape leaking into the
+    /// answer: a reader who typed a bad `--base` would be told the wrong
+    /// argument was at fault. `operand` is the flag name as the operator wrote
+    /// it, so the message names what they actually got wrong.
+    MalformedContentRef {
+        /// `"<content-ref>"` or `"--base"`.
+        operand: &'static str,
+        /// What the parser said.
+        message: String,
+    },
     /// `why waking`/`why activation`/`why input-conflict`: the given value is
     /// not a durable observation identity at all.
     MalformedObservationId {
@@ -131,6 +197,14 @@ pub enum ExecErrorKind {
         /// The frontier row its recorded facts put it on instead.
         state: &'static str,
     },
+    /// The Activation asked about crossed no filesystem boundary — no Capture
+    /// observation and no Publish attempt names it.
+    ActivationNotBoundary {
+        /// The Activation that was asked about.
+        activation: String,
+        /// The frontier row its recorded facts put it on instead.
+        state: &'static str,
+    },
     /// Recorded history could not be read back, so no question about it can be
     /// answered truthfully.
     UnreadableRecordedHistory(String),
@@ -145,6 +219,15 @@ pub enum ExecErrorKind {
     /// `reclaim runtime-cache`: the recorded history explaining the cache
     /// could not be read, so nothing may be released.
     ReclaimHistoryUnreadable(String),
+    /// `reclaim runtime-cache`: the exclusive hold that keeps a reclamation
+    /// from overlapping a provider write could not be taken, so nothing was
+    /// assessed and nothing was staged.
+    ///
+    /// Its own code rather than the unreadable-history one, because the two
+    /// send an operator to different places: a history that will not read is a
+    /// question about the project's records, and a hold that will not be taken
+    /// is a question about the lock entry in the cache directory.
+    ReclaimUnsynchronized(String),
 }
 
 impl fmt::Display for ExecErrorKind {
@@ -181,6 +264,15 @@ impl fmt::Display for ExecErrorKind {
                 "'{producer}.{slot}' is a collection slot, which this slice does not route into \
                  a downstream input"
             ),
+            Self::UnavailableSourceValue {
+                producer,
+                slot,
+                instead,
+            } => write!(
+                f,
+                "'{producer}.{slot}' has no value to route: '{producer}' {instead} rather than \
+                 producing one"
+            ),
             Self::GraphInstanceAdmission(message) => write!(
                 f,
                 "the GraphInstance's admission Capture did not complete, so no entry ran: \
@@ -190,6 +282,10 @@ impl fmt::Display for ExecErrorKind {
             Self::InputConflicted(message) => {
                 write!(f, "the declared inputs contradict: {message}")
             }
+            Self::BoundaryTerminal(message) => write!(
+                f,
+                "the boundary Activation's terminal disposition could not be recorded: {message}"
+            ),
             Self::EventStream(message) => write!(
                 f,
                 "the --events stream could not be written: {message}; the emitted lines are \
@@ -207,6 +303,18 @@ impl fmt::Display for ExecErrorKind {
                  packaged helper must be a root-owned, non-symlink file no unprivileged user can \
                  replace, or a payload could run outside the kernel boundary"
             ),
+            Self::SandboxHelperUnconfined {
+                origin,
+                path,
+                diagnosis,
+            } => write!(
+                f,
+                "the {origin} sandbox helper at {path} is not one this host will confine: \
+                 {diagnosis}; a helper the host will not confine cannot establish the kernel \
+                 boundary a sandboxed Waking claims, so install the packaged helper under its \
+                 profile, or select the weak, unsandboxed bootstrap Runtime realization \
+                 deliberately and let the Waking record that it ran without one"
+            ),
             // Every one of these wraps a foreign crate's own, already
             // located `Display` rendering (the executor, sandbox, Capture,
             // and Publish infrastructure failures this module composes),
@@ -216,26 +324,31 @@ impl fmt::Display for ExecErrorKind {
             | Self::ExecutionRuntimeUnavailable(message)
             | Self::ExecutionAuthorization(message)
             | Self::ExecutionUnobserved(message)
+            | Self::CaptureRefinement(message)
             | Self::CaptureObservation(message)
             | Self::CaptureEncoding(message)
             | Self::CaptureStorage(message)
+            | Self::CaptureDisplacedRoot(message)
             | Self::PublishSource(message)
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
             | Self::PublishStorage(message)
+            | Self::PublishUnrecorded(message)
+            | Self::PublishModeUsage(message)
             // Both reclamation refusals below are the library's own already
             // -explanatory prose, so they render the same way for the same
             // reason: this module adds nothing beyond `ExecError`'s location.
             | Self::IdleThresholdRefused(message)
-            | Self::ReclaimHistoryUnreadable(message) => write!(f, "{message}"),
+            | Self::ReclaimHistoryUnreadable(message)
+            | Self::ReclaimUnsynchronized(message) => write!(f, "{message}"),
             Self::UnpublishableContentKind(message) => {
                 write!(
                     f,
                     "safe Publish applies one immutable file or tree: {message}"
                 )
             }
-            Self::MalformedContentRef(message) => {
-                write!(f, "'<content-ref>' does not name a value: {message}")
+            Self::MalformedContentRef { operand, message } => {
+                write!(f, "'{operand}' does not name a value: {message}")
             }
             Self::MalformedObservationId { expected, value } => write!(
                 f,
@@ -275,6 +388,11 @@ impl fmt::Display for ExecErrorKind {
             Self::ActivationNotConflicted { activation, state } => write!(
                 f,
                 "no input-conflict fact terminalized Activation '{activation}'; its recorded \
+                 facts leave it '{state}'"
+            ),
+            Self::ActivationNotBoundary { activation, state } => write!(
+                f,
+                "no boundary crossing was recorded for Activation '{activation}'; its recorded \
                  facts leave it '{state}'"
             ),
             Self::UnreadableRecordedHistory(message) => {
@@ -346,6 +464,10 @@ mod tests {
     }
 
     #[test]
+    // One entry per variant, and the table is the point: a rendering that
+    // changed silently is what this catches, so it grows with the vocabulary
+    // rather than being split into halves nobody reads together.
+    #[allow(clippy::too_many_lines)]
     fn every_exec_error_kind_has_a_stable_message() {
         let cases: Vec<(ExecErrorKind, &str)> = vec![
             (
@@ -394,6 +516,10 @@ mod tests {
                 ExecErrorKind::InputConflicted("bad".to_owned()),
                 "the declared inputs contradict: bad",
             ),
+            (
+                ExecErrorKind::BoundaryTerminal("bad".to_owned()),
+                "the boundary Activation's terminal disposition could not be recorded: bad",
+            ),
             (ExecErrorKind::ExecutionStaging("bad".to_owned()), "bad"),
             (
                 ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
@@ -422,6 +548,19 @@ mod tests {
                  replace, or a payload could run outside the kernel boundary",
             ),
             (
+                ExecErrorKind::SandboxHelperUnconfined {
+                    origin: "development".to_owned(),
+                    path: "/build/giwri-sandbox-helper".to_owned(),
+                    diagnosis: "owned by uid 1000, not root".to_owned(),
+                },
+                "the development sandbox helper at /build/giwri-sandbox-helper is not one this \
+                 host will confine: owned by uid 1000, not root; a helper the host will not \
+                 confine cannot establish the kernel boundary a sandboxed Waking claims, so \
+                 install the packaged helper under its profile, or select the weak, unsandboxed \
+                 bootstrap Runtime realization deliberately and let the Waking record that it \
+                 ran without one",
+            ),
+            (
                 ExecErrorKind::Storage("bad".to_owned()),
                 "could not open the engine substrate: bad",
             ),
@@ -443,13 +582,26 @@ mod tests {
     #[test]
     fn every_boundary_crossing_exec_error_kind_has_a_stable_message() {
         let cases: Vec<(ExecErrorKind, &str)> = vec![
+            (ExecErrorKind::CaptureRefinement("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureObservation("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureStorage("bad".to_owned()), "bad"),
+            (ExecErrorKind::CaptureDisplacedRoot("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishSource("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishDestination("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishStorage("bad".to_owned()), "bad"),
+            (ExecErrorKind::PublishUnrecorded("bad".to_owned()), "bad"),
+            (ExecErrorKind::PublishModeUsage("bad".to_owned()), "bad"),
+            (
+                ExecErrorKind::UnavailableSourceValue {
+                    producer: "build".to_owned(),
+                    slot: "artifacts".to_owned(),
+                    instead: "did not resolve".to_owned(),
+                },
+                "'build.artifacts' has no value to route: 'build' did not resolve rather than \
+                 producing one",
+            ),
             (
                 ExecErrorKind::UnpublishableContentKind(
                     "'aa' resolved to record content".to_owned(),
@@ -457,8 +609,18 @@ mod tests {
                 "safe Publish applies one immutable file or tree: 'aa' resolved to record content",
             ),
             (
-                ExecErrorKind::MalformedContentRef("bad".to_owned()),
+                ExecErrorKind::MalformedContentRef {
+                    operand: "<content-ref>",
+                    message: "bad".to_owned(),
+                },
                 "'<content-ref>' does not name a value: bad",
+            ),
+            (
+                ExecErrorKind::MalformedContentRef {
+                    operand: "--base",
+                    message: "bad".to_owned(),
+                },
+                "'--base' does not name a value: bad",
             ),
         ];
         for (kind, message) in cases {
@@ -522,6 +684,14 @@ mod tests {
                  leave it 'resolved'",
             ),
             (
+                ExecErrorKind::ActivationNotBoundary {
+                    activation: "018f".to_owned(),
+                    state: "resolved",
+                },
+                "no boundary crossing was recorded for Activation '018f'; its recorded facts \
+                 leave it 'resolved'",
+            ),
+            (
                 ExecErrorKind::UnreadableRecordedHistory("bad".to_owned()),
                 "recorded history could not be read: bad",
             ),
@@ -571,12 +741,20 @@ mod tests {
             ExecErrorKind::GraphInstanceAdmission("bad".to_owned()),
             ExecErrorKind::InputResolution("bad".to_owned()),
             ExecErrorKind::InputConflicted("bad".to_owned()),
+            ExecErrorKind::BoundaryTerminal("bad".to_owned()),
             ExecErrorKind::ExecutionStaging("bad".to_owned()),
             ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
             ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
             ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
             ExecErrorKind::EventStream("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
+            ExecErrorKind::SandboxHelperUnauthenticated("world-writable".to_owned()),
+            ExecErrorKind::SandboxHelperUnconfined {
+                origin: "override".to_owned(),
+                path: "/tmp/helper".to_owned(),
+                diagnosis: "not root-owned".to_owned(),
+            },
+            ExecErrorKind::CaptureRefinement("bad".to_owned()),
             ExecErrorKind::CaptureObservation("bad".to_owned()),
             ExecErrorKind::CaptureEncoding("bad".to_owned()),
             ExecErrorKind::CaptureStorage("bad".to_owned()),
@@ -584,8 +762,13 @@ mod tests {
             ExecErrorKind::PublishDestination("bad".to_owned()),
             ExecErrorKind::PublishEncoding("bad".to_owned()),
             ExecErrorKind::PublishStorage("bad".to_owned()),
+            ExecErrorKind::PublishUnrecorded("bad".to_owned()),
+            ExecErrorKind::PublishModeUsage("bad".to_owned()),
             ExecErrorKind::UnpublishableContentKind("bad".to_owned()),
-            ExecErrorKind::MalformedContentRef("bad".to_owned()),
+            ExecErrorKind::MalformedContentRef {
+                operand: "<content-ref>",
+                message: "bad".to_owned(),
+            },
             ExecErrorKind::MalformedObservationId {
                 expected: "Waking",
                 value: "nope".to_owned(),
@@ -604,6 +787,10 @@ mod tests {
                 found: "Waking",
             },
             ExecErrorKind::ActivationNotConflicted {
+                activation: "018f".to_owned(),
+                state: "resolved",
+            },
+            ExecErrorKind::ActivationNotBoundary {
                 activation: "018f".to_owned(),
                 state: "resolved",
             },

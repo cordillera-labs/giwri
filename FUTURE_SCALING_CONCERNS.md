@@ -196,6 +196,23 @@ The invariant that must survive either: **the scan's completeness depends on the
 
 Two further invariants, whatever the accounting: eligibility is computed permissively toward holding and strictly toward releasing (any readable evidence holds; only cleanly decoded evidence ages), and the destructive half of a release happens outside the project-wide lock, so a large removal never blocks the project.
 
+## Waking Admission Index: Remembered for the Executor's Life → Forgotten at the Terminal Fact
+
+**Current approach:**
+`WakingAdmissions` in `crates/giwri-exec/src/exec_records.rs` is a `Mutex<HashMap<WakingId, RecordId>>` with two operations. `remember` is called once per successful `record_waking`, and `record_for` is consulted by `authorize_attempt` before it falls back to a full `registry.enumerate(Some(RecordKind::Waking))` scan. Nothing removes an entry. The map's owner is the `Executor`, constructed once and held for the whole of its life, so the index grows with every Waking that executor has ever admitted rather than with the attempts still outstanding.
+
+**Why this was chosen:**
+The index is a best-effort cache of a question the registry can always answer: a miss falls back to the scan, so nothing depends on an entry being present and nothing depends on one being absent. Its stated lifetime is the executor's, and today an executor *is* one CLI invocation — it admits the Wakings of one command and exits with them. A structure bounded by a process that lives for one command is bounded by the command, and eviction logic in front of that would be machinery guarding nothing, with its own chance of forgetting an entry that was still the hit that mattered.
+
+**Trigger conditions:**
+- An executor process that outlives one CLI invocation: a daemon, a long-lived worker in the multi-executor topology this document's execution-topology entry describes, or a server-side engine holding one `Executor` across many commands. That is the whole of the trigger — the growth is in Wakings admitted per process, so a process that admits many is the only shape that observes it.
+- Measured rather than assumed once such a process exists: the entry count against the number of attempts with no terminal fact recorded. The two are the same number today and diverge only under a long-lived executor.
+
+**Migration path:**
+A `forget(&self, attempt: WakingId)` beside `remember`, called from `record_terminal` once `authorize_attempt` has succeeded. That is the moment the entry becomes permanently unusable: the terminal-group checks refuse a second terminal fact for one attempt, so a hit on that key after this point could only serve a record the executor is already refusing to write. The map is then bounded by concurrently outstanding, unterminaled attempts.
+
+The invariant that must survive it: **a miss is always safe and always answered by the registry.** The scan fallback in `authorize_attempt` is what makes eviction a memory decision rather than a correctness one, and it must stay — an index that became authoritative could not be evicted from at all, and an executor could no longer authorize an attempt some other process admitted.
+
 ---
 
 ## General rule for future entries

@@ -87,6 +87,12 @@ report="${work}/jscpd-report.json"
 # to a stale snapshot of a tree that has since changed.
 rm -f "${report}"
 
+# jscpd is invoked with the relative path "crates" from repo_root (this
+# script's cwd, above), so the file names inside its report are relative to
+# repo_root, not to SOURCE_ROOT ("${repo_root}/crates") below. REPORT_ROOT
+# tells the judge that, so a reported "crates/giwri-exec/src/foo.rs" resolves
+# to the same source-tree entry as SOURCE_ROOT's own "giwri-exec/src/foo.rs"
+# rather than missing the lookup and silently counting as production.
 scan=("${jscpd}" "crates" --min-lines "${min_lines}" --min-tokens "${min_tokens}" \
     --mode mild --format rust --reporters json --output "${work}" --silent)
 for pattern in "${ignore[@]}"; do
@@ -105,6 +111,7 @@ REPORT="${report}" \
 BASELINE="${repo_root}/scripts/duplication-baseline.json" \
 CEILING="${ceiling}" \
 SOURCE_ROOT="${repo_root}/crates" \
+REPORT_ROOT="${repo_root}" \
 IGNORE="$(printf '%s\n' ${ignore[@]+"${ignore[@]}"})" \
     python3 "${repo_root}/scripts/duplication-judge.py" "$@" \
     > "${work}/verdict.out" 2> "${work}/verdict.err" || status=$?

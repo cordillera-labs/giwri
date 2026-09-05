@@ -1,7 +1,7 @@
 # Plan: merge and force Publish modes (standalone CLI, preservation-first)
 
 **Date:** 2026-09-03
-**Status:** Not Started
+**Status:** Complete
 **Scope:** Implement the two remaining semantic publication modes of `docs/state-transition-and-dataflow-semantics.md` §13 as standalone CLI operations: `giwri publish <ref> --to <dest> --mode force [--base <ref>]` (apply over conflicting managed state, preservation-first, deletions only with an explicit base) and `--mode merge --base <ref>` (three-way, whole-file resolution, conflict = refusal without mutation). Both preserve displaced destination state inside the Publish transition before any mutation, implement §2.4 of `docs/portable-tree-and-effect-semantics.md` (flag-governed access-bit read-merge-reapply over existing nodes), verify the resulting managed projection (§15 property 5), and terminalize honestly. Runs entirely over the descriptor-anchored walk primitive with staging **beside the destination** and rollback that can never destroy state.
 **Consumes:** `agent-plans/2026-09-03-descriptor-anchored-walk-and-capture-refinement.md` (hard prerequisite — `preserve_subtree`, the `EveryDepth` reserved-name policy, the walk); `agent-plans/2026-09-03-boundary-summon-execution.md` (the standalone disposition-mapping function this slice's outcome widening must extend); `docs/state-transition-and-dataflow-semantics.md` §§13–16; `docs/portable-tree-and-effect-semantics.md` §§2.4, 3, 5; `docs/boundary-summon-semantics.md` §7; DEFERRED mutation-codec entry item 2; `crates/giwri-exec/src/publish.rs`, the staging/rollback and injected-rename precedents in `crates/giwri-exec/src/runtime_cache_reclamation.rs` (`stage` at `:688`, beside-the-path staging at `:775–781`, test double `:1754–1769`).
 **Unblocks:** publishing project-state transitions over existing checkouts; later authored `mode` exposure; a future clean/prune design.
@@ -43,40 +43,40 @@
 
 ### Phase 1 — tests first (red)
 
-- [ ] Mode/CLI surface: defaults unchanged; illegal flag combinations refused; `safe` pinned-bytes attempt unchanged; new pinned-bytes rows for `merge`/`force` attempts.
-- [ ] Preservation-first: force over an existing tree records the preserved pre-state digest **before** any destination byte changes (stage a failure between preservation and apply; destination intact, digest recorded); preservation failure aborts with no mutation; preservation includes a path the project `[capture]` grant excludes (D5 pin); the orphan-window statement test (§1.8).
-- [ ] Containment refusals: destination equal to / containing / beneath the project engine root refused before preservation; a destination containing a whole project never touches its `.giwri`/`.git` (EveryDepth pin).
-- [ ] Force semantics: overwrite-only without base (nothing deleted, disjoint files survive); with base, a managed path absent from target is deleted while a destination-only disjoint file survives (§14 pin); §2.4 table one test per row: `0750` + executable stays `0750`; `0750` + non-executable → `0640`; `0640` + executable → `0750`-shaped owner-execute correction only; existing directory "left as found"; symlink carries no access state; unwritable/unchmoddable node → recorded refusal, no `chown`; unrepresentable destination node (fifo/socket/device via `CaptureError::Unrepresentable`) → refusal before mutation; ownership untouched.
-- [ ] Merge semantics, one test per resolution row (§1.3), including kind conflicts; `MergeConflicted` leaves the destination untouched with all three operands recorded; `R18` durable before mutation (stage a post-record failure; find `R18`).
-- [ ] Rollback and ambiguity (through the injected seam): mid-apply failure rolls back exactly where establishable; a rollback path occupied by a concurrent writer is not overwritten — `publish_ambiguous` names it and the displaced node survives at its staging name; `EXDEV`/`ENOTEMPTY` arms exercised; no automatic second publish.
-- [ ] Race tests: a component swapped for an outside symlink after pre-flight cannot redirect a replace **or a rename-away delete** (held descriptors; assert the original node is the one displaced).
-- [ ] Convergence/restore: force-with-base applied twice converges; force-publishing the preserved pre-state back restores the destination's **content and executable bits** (scoped claim — trees do not record full modes or ownership).
-- [ ] Staging hygiene: abandoned staging residue from a dead process is swept and reported at the next publish; live-process residue is left alone.
-- [ ] Post-apply verification: the managed projection is re-observed and a staged post-rename mutation (via the seam) is caught as `publish_ambiguous`.
-- [ ] Decider-mapping extension arms unit-tested (typed defect for merge/force outcomes reaching the boundary mapping).
+- [x] Mode/CLI surface: defaults unchanged; illegal flag combinations refused; `safe` pinned-bytes attempt unchanged; new pinned-bytes rows for `merge`/`force` attempts.
+- [x] Preservation-first: force over an existing tree records the preserved pre-state digest **before** any destination byte changes (stage a failure between preservation and apply; destination intact, digest recorded); preservation failure aborts with no mutation; preservation includes a path the project `[capture]` grant excludes (D5 pin); the orphan-window statement test (§1.8).
+- [x] Containment refusals: destination equal to / containing / beneath the project engine root refused before preservation; a destination containing a whole project never touches its `.giwri`/`.git` (EveryDepth pin).
+- [x] Force semantics: overwrite-only without base (nothing deleted, disjoint files survive); with base, a managed path absent from target is deleted while a destination-only disjoint file survives (§14 pin); §2.4 table one test per row: `0750` + executable stays `0750`; `0750` + non-executable → `0640`; `0640` + executable → `0750`-shaped owner-execute correction only; existing directory "left as found"; symlink carries no access state; unwritable/unchmoddable node → recorded refusal, no `chown`; unrepresentable destination node (fifo/socket/device via `CaptureError::Unrepresentable`) → refusal before mutation; ownership untouched.
+- [x] Merge semantics, one test per resolution row (§1.3), including kind conflicts; `MergeConflicted` leaves the destination untouched with all three operands recorded; `R18` durable before mutation (stage a post-record failure; find `R18`).
+- [x] Rollback and ambiguity (through the injected seam): mid-apply failure rolls back exactly where establishable; a rollback path occupied by a concurrent writer is not overwritten — `publish_ambiguous` names it and the displaced node survives at its staging name; `EXDEV`/`ENOTEMPTY` arms exercised; no automatic second publish.
+- [x] Race tests: a component swapped for an outside symlink after pre-flight cannot redirect a replace **or a rename-away delete** (held descriptors; assert the original node is the one displaced).
+- [x] Convergence/restore: force-with-base applied twice converges; force-publishing the preserved pre-state back restores the destination's **content and executable bits** (scoped claim — trees do not record full modes or ownership).
+- [x] Staging hygiene: abandoned staging residue from a dead process is swept and reported at the next publish; live-process residue is left alone.
+- [x] Post-apply verification: the managed projection is re-observed and a staged post-rename mutation (via the seam) is caught as `publish_ambiguous`.
+- [x] Decider-mapping extension arms unit-tested (typed defect for merge/force outcomes reaching the boundary mapping).
 
 ### Phase 2 — pure merge computation
 
-- [ ] Implement the three-way resolution as a pure function with a typed conflict report; property: result bytes depend only on the three operands.
+- [x] Implement the three-way resolution as a pure function with a typed conflict report; property: result bytes depend only on the three operands.
 
 ### Phase 3 — transition engine (giwri-exec)
 
-- [ ] Staging/apply/rollback engine over held descriptors with the injected rename/unlink seam; §2.4 access-bit read-merge-reapply; beside-destination staging names + sweep; `renameat2(RENAME_NOREPLACE)` rollback restores; post-apply verification.
-- [ ] `preserve_subtree` composition with the containment refusals; `PublicationMode`/`PublishAttemptOutcome` widening; `publish_merge`/`publish_force` entry points composing the safe walk's pre-flight (no duplicate walk).
-- [ ] Extend the boundary disposition-mapping function's arms (typed defect).
+- [x] Staging/apply/rollback engine over held descriptors with the injected rename/unlink seam; §2.4 access-bit read-merge-reapply; beside-destination staging names + sweep; `renameat2(RENAME_NOREPLACE)` rollback restores; post-apply verification.
+- [x] `preserve_subtree` composition with the containment refusals; `PublicationMode`/`PublishAttemptOutcome` widening; `publish_merge`/`publish_force` entry points composing the safe walk's pre-flight (no duplicate walk).
+- [x] Extend the boundary disposition-mapping function's arms (typed defect).
 
 ### Phase 4 — CLI
 
-- [ ] `--mode`/`--base` parsing, dispatch, JSON/summary rendering (preserved pre-state digest, conflicts, deletions, sweep notices, ambiguity guidance), soundness classification.
+- [x] `--mode`/`--base` parsing, dispatch, JSON/summary rendering (preserved pre-state digest, conflicts, deletions, sweep notices, ambiguity guidance), soundness classification.
 
 ### Phase 5 — documentation and deferral bookkeeping
 
-- [ ] Reconcile `docs/state-transition-and-dataflow-semantics.md` §13.2/13.3 (implemented; whole-file resolution recorded as the V1 algorithm, intra-file merge open) and §15 (verification step present); `docs/portable-tree-and-effect-semantics.md` §2.4 (implemented); the §1.8 preservation-recording sentence in `docs/boundary-summon-semantics.md` §7.
-- [ ] `DEFERRED.md`: complete item 2 of the mutation-codec entry (leaving `private` and the non-Linux codec deferred); add the authored-`mode` follow-up entry; note the preservation-record follow-up if the morning review asks for it.
+- [x] Reconcile `docs/state-transition-and-dataflow-semantics.md` §13.2/13.3 (implemented; whole-file resolution recorded as the V1 algorithm, intra-file merge open) and §15 (verification step present); `docs/portable-tree-and-effect-semantics.md` §2.4 (implemented); the §1.8 preservation-recording sentence in `docs/boundary-summon-semantics.md` §7.
+- [x] `DEFERRED.md`: complete item 2 of the mutation-codec entry (leaving `private` and the non-Linux codec deferred); add the authored-`mode` follow-up entry; note the preservation-record follow-up if the morning review asks for it.
 
 ### Phase 6 — validation
 
-- [ ] `bash scripts/dylint.sh` and `bash scripts/check.sh` (fmt, pedantic clippy `-D warnings`, architecture check, duplication ratchet, full workspace tests, `scripts/coverage.sh`) — fix all failures; `cargo clean` in the worktree before reporting completion.
+- [x] `bash scripts/dylint.sh` and `bash scripts/check.sh` (fmt, pedantic clippy `-D warnings`, architecture check, duplication ratchet, full workspace tests, `scripts/coverage.sh`) — fix all failures; `cargo clean` in the worktree before reporting completion.
 
 ## 4. Non-goals and guardrails
 
@@ -85,3 +85,17 @@
 - Preservation before destruction is absolute; rollback never overwrites an occupied path; reviewers should hunt for exactly these orderings.
 - Merge-result bytes are deterministic from the three operands alone; no host tooling, locale, or timestamp reaches them.
 - No authored-surface change; `giwri-definition` is untouched.
+
+## 5. Deviations recorded during execution
+
+1. **`preserved_pre_state` and `merged_result` sit on `PublishAttempt`, not inside the outcome.** §1.8 says the attempt gains a digested `preserved_pre_state` member; §2 sketched it inside `Applied`/`MergeConflicted`. Both are recorded as optional top-level members, which satisfies §1.8 literally and additionally carries the pre-state on the ambiguous and reverted outcomes — the two that need it most. Safe Publish writes neither, so its recorded bytes are byte-identical and every existing pinned-bytes test passes unmodified.
+
+2. **Displacing publication of a bare `file-content` value is deferred.** The transition engine plans over a path-keyed projection and a bare file carries no paths; `--mode merge|force` refuses a file source by name, before the registry opens and before the destination is inspected. Recorded in `DEFERRED.md` with the workaround (publish the one-entry tree).
+
+3. **`publish_merge`/`publish_force` take a `Displacement` operand value rather than four arguments**, and `Displacement::base` is `Option`. `publish_merge` refuses `None` with the typed `PublishFailure::MissingBase`, so D2's "explicit and required" holds at the library boundary as well as at `--mode`.
+
+4. **One outcome vocabulary change beyond §2's sketch.** A rolled-back apply records `Reverted` — an established failure with the destination exactly as it was found — rather than being folded into the ambiguity machinery. Ambiguity is reserved for what GIWRI genuinely cannot establish, which is what makes `publish_ambiguous` mean something.
+
+5. **Review finding EPR-F1 folded in.** A persistence failure after the destination was mutated now surfaces as `PublishFailure::Unrecorded`, carrying the outcome the destination reached and the reason recording failed. Two existing safe-Publish tests changed their asserted failure keyword accordingly; the behaviour they describe is strictly more truthful.
+
+6. **`Directory::rename_within` is always `RENAME_NOREPLACE`.** There is deliberately no way to ask for anything else: a boundary rename over an occupied path destroys what was there without ever having looked at it.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+bash ./scripts/alias-check.test.sh
 bash ./scripts/architecture-check.test.sh
 bash ./scripts/architecture-check.sh
 bash ./scripts/duplication.test.sh

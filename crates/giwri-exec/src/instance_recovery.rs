@@ -106,6 +106,7 @@
 //! > continuations.**
 
 use crate::ambiguous::{AmbiguousWaking, ReplayDecision};
+use crate::capture::CaptureRecord;
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::record_encoding::RecordDecodeError;
@@ -217,6 +218,18 @@ pub enum FrontierState {
         /// The terminal disposition it reached.
         disposition: Disposition,
     },
+    /// An engine-side boundary Activation completed its filesystem crossing
+    /// and is resolved for downstream semantic dataflow.
+    ///
+    /// A boundary Capture has no Waking and mints no `ActivationResolution`:
+    /// the durably recorded observation *is* the operation, so the observation
+    /// is what says the Activation resolved. This row is cause-neutral — it
+    /// names the observation rather than a basis attempt — which is what keeps
+    /// [`FrontierState::Resolved`]'s non-optional `basis` untouched.
+    BoundaryResolved {
+        /// The recorded observation that completed it.
+        observation: RecordId,
+    },
 }
 
 impl FrontierState {
@@ -230,6 +243,7 @@ impl FrontierState {
             Self::AttemptObserved { .. } => "attempt_observed",
             Self::Resolved { .. } => "resolved",
             Self::TerminalWithoutValue { .. } => "terminal_without_value",
+            Self::BoundaryResolved { .. } => "boundary_resolved",
         }
     }
 
@@ -241,6 +255,7 @@ impl FrontierState {
             Self::InputConflicted { .. }
                 | Self::Resolved { .. }
                 | Self::TerminalWithoutValue { .. }
+                | Self::BoundaryResolved { .. }
         )
     }
 
@@ -265,7 +280,8 @@ impl FrontierState {
             Self::Ambiguous(decision) => decision.replays(),
             Self::InputConflicted { .. }
             | Self::Resolved { .. }
-            | Self::TerminalWithoutValue { .. } => false,
+            | Self::TerminalWithoutValue { .. }
+            | Self::BoundaryResolved { .. } => false,
         }
     }
 }
@@ -293,6 +309,9 @@ impl fmt::Display for FrontierState {
                 "terminal as '{}' without a semantic result value",
                 disposition.key()
             ),
+            Self::BoundaryResolved { observation } => {
+                write!(f, "resolved by the boundary observation {observation}")
+            }
         }
     }
 }
@@ -514,6 +533,11 @@ struct Recorded {
     resolutions: Vec<ActivationResolutionFacts>,
     dispositions: Vec<TerminalDisposition>,
     conflicts: Vec<InputConflictFacts>,
+    /// Every recorded Capture observation, of which only the boundary-caused
+    /// ones name an Activation. A standalone or admission Capture is an
+    /// ordinary observation of the same family and belongs to no Activation at
+    /// all, which is exactly what its cause says.
+    captures: Vec<CaptureRecord>,
 }
 
 /// Reads one record family and decodes every body through the decoder that
@@ -667,10 +691,15 @@ fn frontier(
 
     let recorded = Recorded {
         wakings: identified(history, RecordKind::Waking, Waking::decode, Waking::id)?,
+        // Validated rather than projected. Every other family here decodes
+        // whole because its decoder is the whole of it; `WakingResultFacts` is
+        // a projection by design, and recovery is the one caller that may not
+        // accept a body it has only partly read. See
+        // [`WakingResultFacts::validated`].
         results: identified(
             history,
             RecordKind::WakingResult,
-            WakingResultFacts::decode,
+            WakingResultFacts::validated,
             WakingResultFacts::id,
         )?,
         resolutions: identified(
@@ -690,6 +719,12 @@ fn frontier(
             RecordKind::InputConflict,
             InputConflictFacts::decode,
             InputConflictFacts::id,
+        )?,
+        captures: identified(
+            history,
+            RecordKind::Capture,
+            CaptureRecord::decode,
+            CaptureRecord::id,
         )?,
     };
 
@@ -719,6 +754,7 @@ fn frontier(
             .iter()
             .map(InputConflictFacts::activation),
     );
+    activations.extend(recorded.captures.iter().filter_map(boundary_activation));
 
     let mut frontiers = Vec::with_capacity(activations.len());
     for activation in activations {
@@ -783,6 +819,21 @@ pub fn unreported_wakings<'a>(
         .collect()
 }
 
+/// The Activation one Capture observation was caused by, when a boundary
+/// Activation caused it at all.
+///
+/// The cause is where the association lives — no second record family names
+/// it — so this is the whole of "which Activation does this observation
+/// belong to". A `direct` cause is a standalone or admission Capture and
+/// belongs to none.
+fn boundary_activation(record: &CaptureRecord) -> Option<ActivationId> {
+    match record.authority().invocation() {
+        giwri_core::InvocationCause::Boundary { activation, .. } => Some(*activation),
+        giwri_core::InvocationCause::Direct { .. }
+        | giwri_core::InvocationCause::Workflow { .. } => None,
+    }
+}
+
 /// The row of the inferred-state table one Activation's recorded facts are on.
 ///
 /// The order of the questions is the semantics. Input conflict is asked first
@@ -826,6 +877,21 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
     {
         return Ok(FrontierState::Resolved {
             basis: resolution.basis(),
+        });
+    }
+    // A boundary Capture's own observation is its resolution fact: the
+    // operation *is* the durable recording, so an Activation with one has
+    // completed and must not be re-executed. It is asked before the terminal
+    // dispositions because a resolved boundary Capture records no disposition
+    // at all — reaching that question would answer "not terminal" about an
+    // Activation that is.
+    if let Some(observation) = recorded
+        .captures
+        .iter()
+        .find(|record| boundary_activation(record) == Some(activation))
+    {
+        return Ok(FrontierState::BoundaryResolved {
+            observation: observation.id(),
         });
     }
     if let Some(disposition) = recorded
@@ -884,7 +950,9 @@ mod tests {
     use super::*;
     use crate::activation::{ActivationPlan, AttemptCoordinates};
     use crate::dataflow_fixture as fixture;
-    use crate::exec_records::{CleanupOutcome, EvidenceRetention, WakingResult, record_terminal};
+    use crate::exec_records::{
+        CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult, record_terminal,
+    };
     use crate::input_conflict::record_input_conflict;
     use crate::materialization_cache::{CopyMechanism, MaterializationCache};
     use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
@@ -1165,6 +1233,149 @@ mod tests {
                 .to_string()
                 .contains("no physical attempt is authorized yet")
         );
+    }
+
+    /// A boundary Capture Activation that completed is resolved, and resume
+    /// must not observe the mutable project a second time on its behalf.
+    ///
+    /// There is no `ActivationResolution` to read: the durably recorded
+    /// observation *is* the operation, so the observation is the resolution
+    /// fact. It is found through the record's own cause, which is where the
+    /// association lives — no second record family names it.
+    #[test]
+    fn a_completed_boundary_capture_is_resolved_by_its_own_observation() {
+        let project = Project::new();
+        let activation = ActivationId::generate();
+        let root = project.scratch.path().join("observed");
+        let observation = project.with(|open| {
+            std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
+            std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
+            let config = giwri_definition::ProjectConfig::parse(
+                "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+            )
+            .expect("the fixture configuration parses");
+            crate::capture::capture(
+                &root,
+                &config,
+                giwri_core::AuthorityContext::new(
+                    ObservationTimestamp::new(1, ClockQuality::Unknown),
+                    giwri_core::PrincipalCandidates::none().select(),
+                    giwri_core::InvocationCause::Boundary {
+                        continuation: ExecutionContinuationId::generate(),
+                        activation,
+                    },
+                )
+                .with_executor(Some(ExecutorInstanceId::generate())),
+                open.content(),
+                open.registry(),
+            )
+            .expect("the observation is recorded")
+            .record()
+            .id()
+        });
+
+        let frontier = project.frontier();
+        let state = frontier.of(activation);
+        assert_eq!(
+            state,
+            &FrontierState::BoundaryResolved { observation },
+            "the recorded observation is the Activation's resolution fact"
+        );
+        assert_eq!(state.keyword(), "boundary_resolved");
+        assert!(state.is_terminal());
+        assert!(
+            !state.authorizes_attempt(),
+            "a boundary Activation has no physical attempt to authorize"
+        );
+        assert_eq!(state.ambiguity(), None);
+        assert!(state.to_string().contains("boundary observation"));
+        assert_eq!(
+            frontier.unresolved().count(),
+            0,
+            "and it is not work a resume would re-observe"
+        );
+
+        // An Activation with no observation of its own is not resolved by
+        // somebody else's, and is still work.
+        assert_eq!(
+            frontier.of(ActivationId::generate()),
+            &FrontierState::NoAttemptAuthorized
+        );
+    }
+
+    /// An ordinary Capture — standalone, or the instance-admission one — is an
+    /// observation of the same family that belongs to no Activation at all, so
+    /// it puts no row on the frontier.
+    #[test]
+    fn a_capture_with_no_boundary_cause_belongs_to_no_activation() {
+        let project = Project::new();
+        let root = project.scratch.path().join("observed");
+        project.with(|open| {
+            std::fs::create_dir_all(&root).expect("the fixture directory");
+            std::fs::write(root.join("note.txt"), b"note\n").expect("written");
+            let config = giwri_definition::ProjectConfig::parse(
+                "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+            )
+            .expect("the fixture configuration parses");
+            crate::capture::capture(
+                &root,
+                &config,
+                giwri_core::AuthorityContext::new(
+                    ObservationTimestamp::new(1, ClockQuality::Unknown),
+                    giwri_core::PrincipalCandidates::none().select(),
+                    giwri_core::InvocationCause::Direct {
+                        interface: giwri_core::Interface::Cli,
+                    },
+                ),
+                open.content(),
+                open.registry(),
+            )
+            .expect("the observation is recorded");
+        });
+
+        assert_eq!(
+            project.frontier().activations(),
+            &[],
+            "a direct Capture names no Activation, so it puts no row on the frontier"
+        );
+    }
+
+    /// A boundary Activation that did not resolve is terminal without a
+    /// semantic result value — the same row an ordinary Waking-free terminal
+    /// reaches, because that is exactly what it is. `publish_ambiguous`
+    /// included: the destination may have moved, and nothing may reopen the
+    /// Activation to try again.
+    #[test]
+    fn every_unresolved_boundary_terminal_round_trips_without_a_waking() {
+        for disposition in [Disposition::ExecutionFailed, Disposition::PublishAmbiguous] {
+            let project = Project::new();
+            let activation = ActivationId::generate();
+            project.with(|open| {
+                let terminal = TerminalDisposition::new(
+                    RecordId::generate(RecordKind::TerminalDisposition),
+                    activation,
+                    disposition,
+                );
+                crate::boundary_failure::record_boundary_terminal(
+                    open.content(),
+                    open.registry(),
+                    None,
+                    &terminal,
+                )
+                .expect("the disposition finalizes");
+            });
+
+            let frontier = project.frontier();
+            let state = frontier.of(activation);
+            assert_eq!(state, &FrontierState::TerminalWithoutValue { disposition });
+            assert!(state.is_terminal());
+            assert!(
+                !state.authorizes_attempt(),
+                "no Waking stood behind it, so there is no attempt to repeat"
+            );
+            assert!(state.to_string().contains(disposition.key()));
+            assert_eq!(frontier.unresolved().count(), 0);
+        }
     }
 
     /// Row two. A conflict fact and its `input_conflicted` disposition make the
@@ -1791,8 +2002,14 @@ mod tests {
         // the attempt: the hole where a forged terminal became durable and was
         // only caught on the next recovery is closed at the write.
         project.with(|open| {
-            let refused = record_terminal(open.content(), open.registry(), &result, None)
-                .expect_err("an unauthorized terminal is refused before it is recorded");
+            let refused = record_terminal(
+                open.content(),
+                open.registry(),
+                &WakingAdmissions::new(),
+                &result,
+                None,
+            )
+            .expect_err("an unauthorized terminal is refused before it is recorded");
             assert!(
                 refused
                     .to_string()
@@ -1845,6 +2062,12 @@ mod tests {
             RecordKind::ActivationResolution,
             RecordKind::TerminalDisposition,
             RecordKind::InputConflict,
+            // A Capture observation is read back like every other family, and
+            // one whose body will not decode is refused the same way: a
+            // boundary Activation's resolution fact lives in that body, so a
+            // recovery that read past it would be resuming from a history it
+            // could not read.
+            RecordKind::Capture,
         ] {
             let project = Project::new();
             let id = RecordId::generate(kind);
@@ -1867,6 +2090,69 @@ mod tests {
             assert_eq!(failure.clone(), failure);
             assert!(format!("{failure:?}").contains("Undecodable"));
         }
+    }
+
+    /// A `WakingResult` body that *projects* is not thereby a body this build
+    /// can read.
+    ///
+    /// The frontier reads results through a projection — four members out of a
+    /// family that writes many more — and a projection is by construction
+    /// indifferent to what it does not look at. Storage verification says the
+    /// bytes are the bytes the admission named and nothing whatever about
+    /// whether they are a record this build understands. So a body carrying a
+    /// member this family never wrote decodes perfectly through the projection
+    /// and would go on to decide whether resumed work may execute.
+    ///
+    /// The fixture is exactly that body: a real, complete `WakingResult` with
+    /// one foreign member inserted ahead of every member it does write, so the
+    /// canonical ordering is untouched and the only thing wrong with it is the
+    /// thing recovery has to notice.
+    #[test]
+    fn a_waking_result_that_only_projects_is_refused_rather_than_recovered() {
+        let project = Project::new();
+        let waking = WakingId::generate();
+        let activation = ActivationId::generate();
+        let result = WakingResult::new(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            activation,
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            crate::secret_resolution::SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(1),
+        );
+        let canonical = result.to_canonical_bytes();
+        let text = String::from_utf8(canonical).expect("a canonical body is text");
+        let foreign = text.replacen('{', "{\"aaa_foreign\":1,", 1);
+
+        // Not vacuous: the projection this recovery used to run on reads the
+        // body without complaint, so what the refusal below proves is the
+        // validation and not an accidentally malformed fixture.
+        assert!(
+            WakingResultFacts::decode(foreign.as_bytes()).is_ok(),
+            "the fixture must be a body the projection accepts, or it proves nothing"
+        );
+
+        project.with(|open| {
+            let body = open
+                .content()
+                .preserve(WakingResult::DOMAIN, foreign.as_bytes())
+                .expect("preserves");
+            open.record(&[(result.id(), body)]).expect("finalizes");
+        });
+
+        let failure = project
+            .recovered(&Promised::nothing())
+            .expect_err("a body this build cannot read whole is refused");
+        assert!(
+            matches!(&failure, RecoveryFailure::Undecodable { record, .. } if *record == result.id()),
+            "a partly-read terminal fact was recovered rather than refused: {failure}"
+        );
     }
 
     /// The storage failure arm is a failure to read, not a history: the error

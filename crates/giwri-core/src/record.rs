@@ -89,11 +89,15 @@ pub enum RecordKind {
     Promotion,
     Interment,
     Resurrection,
+    /// The durable detail of one boundary Capture/Publish crossing that did
+    /// not resolve. Additive beside the `TerminalDisposition` that governs the
+    /// frontier: annotation, never control.
+    BoundaryFailure,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -118,6 +122,7 @@ impl RecordKind {
         Self::Promotion,
         Self::Interment,
         Self::Resurrection,
+        Self::BoundaryFailure,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -148,6 +153,7 @@ impl RecordKind {
             Self::Promotion => "promotion",
             Self::Interment => "interment",
             Self::Resurrection => "resurrection",
+            Self::BoundaryFailure => "boundary_failure",
         }
     }
 }
@@ -306,6 +312,7 @@ mod tests {
             (RecordKind::Promotion, "promotion"),
             (RecordKind::Interment, "interment"),
             (RecordKind::Resurrection, "resurrection"),
+            (RecordKind::BoundaryFailure, "boundary_failure"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());

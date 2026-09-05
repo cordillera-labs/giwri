@@ -11,9 +11,9 @@
 //! `--json`/`--events` envelope's `warnings` array, exactly as
 //! [`crate::capture_warning_report`] does for a useless Capture narrowing.
 
-use crate::error_code::{SANDBOX_HELPER_SHADOWED_CODE, SANDBOX_HELPER_UNCONFINED_CODE};
+use crate::error_code::SANDBOX_HELPER_SHADOWED_CODE;
 use giwri_protocol::MachineWarning;
-use giwri_sandbox::{HELPER_PATH_VARIABLE, HelperOrigin, ShadowedHelper};
+use giwri_sandbox::{HELPER_PATH_VARIABLE, ShadowedHelper};
 
 /// The machine warning for one shadowed development helper.
 #[must_use]
@@ -27,26 +27,6 @@ pub fn shadowed_helper_warning(shadow: &ShadowedHelper) -> MachineWarning {
              refresh the packaged helper to pick up your changes",
             shadow.packaged().display(),
             shadow.development().display()
-        ),
-    )
-}
-
-/// The machine warning for a selected helper the host will not confine.
-///
-/// An override or a development build is the operator's explicit choice, so it
-/// is used rather than refused — but it carries no kernel-enforced isolation
-/// guarantee the way the packaged helper does, and that is stated where a
-/// machine consumer can see it. A packaged helper that fails the same check is
-/// a tamper indicator and is refused elsewhere rather than warned about.
-#[must_use]
-pub fn unconfined_helper_warning(origin: HelperOrigin, path: &str, reason: &str) -> MachineWarning {
-    MachineWarning::new(
-        SANDBOX_HELPER_UNCONFINED_CODE,
-        path.to_owned(),
-        format!(
-            "the {origin} sandbox helper at {path} is not one this host will confine ({reason}); \
-             it is used as an explicit choice, but the payload's isolation is not kernel-enforced \
-             the way a packaged, root-owned helper's is"
         ),
     )
 }

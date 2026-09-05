@@ -46,11 +46,6 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
 /// resolved.
 pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
 
-/// The stable machine code for the warning raised when the selected sandbox
-/// helper is one the host will not confine — an override or a development
-/// build — and is used anyway as the operator's explicit insecure choice.
-pub const SANDBOX_HELPER_UNCONFINED_CODE: &str = "sandbox_helper_unconfined";
-
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
         DefinitionErrorKind::Syntax(_) => "syntax",
@@ -122,6 +117,7 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
             "collection_slot_is_not_a_collection"
         }
         GraphErrorKind::TemplateIsNotASummon(_) => "template_is_not_a_summon",
+        GraphErrorKind::TemplateIsABoundarySummon(_) => "template_is_a_boundary_summon",
         GraphErrorKind::UndeclaredExpansion(_) => "undeclared_expansion",
         GraphErrorKind::UndeclaredMemberSlot { .. } => "undeclared_member_slot",
         GraphErrorKind::UndeclaredSuccessor(_) => "undeclared_successor",
@@ -194,9 +190,11 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
+        ExecErrorKind::UnavailableSourceValue { .. } => "unavailable_source_value",
         ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
+        ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
         ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
         ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
@@ -204,15 +202,20 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::EventStream(_) => "event_stream_unwritable",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
+        ExecErrorKind::SandboxHelperUnconfined { .. } => "sandbox_helper_unconfined",
+        ExecErrorKind::CaptureRefinement(_) => "capture_refinement_refused",
         ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
         ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
+        ExecErrorKind::CaptureDisplacedRoot(_) => "capture_displaced_root",
         ExecErrorKind::PublishSource(_) => "publish_source_failed",
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
+        ExecErrorKind::PublishUnrecorded(_) => "publish_unrecorded_effect",
+        ExecErrorKind::PublishModeUsage(_) => "publish_mode_usage",
         ExecErrorKind::UnpublishableContentKind(_) => "unpublishable_content_kind",
-        ExecErrorKind::MalformedContentRef(_) => "malformed_content_ref",
+        ExecErrorKind::MalformedContentRef { .. } => "malformed_content_ref",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
         ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
         ExecErrorKind::UnknownWaking(_) => "unknown_waking",
@@ -221,11 +224,13 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
+        ExecErrorKind::ActivationNotBoundary { .. } => "activation_not_boundary",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
         ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
         ExecErrorKind::IdleThresholdRefused(_) => "reclaim_idle_threshold_refused",
         ExecErrorKind::RegistryBusy(_) => "reclaim_registry_busy",
         ExecErrorKind::ReclaimHistoryUnreadable(_) => "reclaim_history_unreadable",
+        ExecErrorKind::ReclaimUnsynchronized(_) => "reclaim_unsynchronized",
     }
 }
 
@@ -604,6 +609,10 @@ mod tests {
                 "template_is_not_a_summon",
             ),
             (
+                GraphErrorKind::TemplateIsABoundarySummon(name("a")),
+                "template_is_a_boundary_summon",
+            ),
+            (
                 GraphErrorKind::UndeclaredExpansion(name("a")),
                 "undeclared_expansion",
             ),
@@ -973,6 +982,14 @@ mod tests {
                 "unsupported_collection_input",
             ),
             (
+                ExecErrorKind::UnavailableSourceValue {
+                    producer: String::new(),
+                    slot: String::new(),
+                    instead: String::new(),
+                },
+                "unavailable_source_value",
+            ),
+            (
                 ExecErrorKind::GraphInstanceAdmission(String::new()),
                 "graph_instance_admission",
             ),
@@ -983,6 +1000,10 @@ mod tests {
             (
                 ExecErrorKind::InputConflicted(String::new()),
                 "input_conflicted",
+            ),
+            (
+                ExecErrorKind::BoundaryTerminal(String::new()),
+                "boundary_terminal_unrecorded",
             ),
         ];
         for (kind, expected) in cases {
@@ -1025,6 +1046,18 @@ mod tests {
                 "sandbox_helper_unauthenticated",
             ),
             (
+                ExecErrorKind::SandboxHelperUnconfined {
+                    origin: String::new(),
+                    path: String::new(),
+                    diagnosis: String::new(),
+                },
+                "sandbox_helper_unconfined",
+            ),
+            (
+                ExecErrorKind::CaptureRefinement(String::new()),
+                "capture_refinement_refused",
+            ),
+            (
                 ExecErrorKind::CaptureObservation(String::new()),
                 "capture_observation_failed",
             ),
@@ -1053,11 +1086,22 @@ mod tests {
                 "publish_storage_failed",
             ),
             (
+                ExecErrorKind::PublishUnrecorded(String::new()),
+                "publish_unrecorded_effect",
+            ),
+            (
+                ExecErrorKind::PublishModeUsage(String::new()),
+                "publish_mode_usage",
+            ),
+            (
                 ExecErrorKind::UnpublishableContentKind(String::new()),
                 "unpublishable_content_kind",
             ),
             (
-                ExecErrorKind::MalformedContentRef(String::new()),
+                ExecErrorKind::MalformedContentRef {
+                    operand: "<content-ref>",
+                    message: String::new(),
+                },
                 "malformed_content_ref",
             ),
             (
@@ -1123,6 +1167,13 @@ mod tests {
                     state: "resolved",
                 },
                 "activation_not_conflicted",
+            ),
+            (
+                ExecErrorKind::ActivationNotBoundary {
+                    activation: String::new(),
+                    state: "resolved",
+                },
+                "activation_not_boundary",
             ),
             (
                 ExecErrorKind::UnreadableRecordedHistory(String::new()),
