@@ -13,6 +13,7 @@
 //! elaboration.
 
 use crate::authored_duration::AuthoredDuration;
+use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
@@ -107,6 +108,64 @@ impl Keyword for AmbiguousRetry {
             "unsafe" => Some(Self::Unsafe),
             _ => None,
         }
+    }
+}
+
+/// Whether the engine retains a command Waking's unclaimed standard output and
+/// standard error as failure evidence.
+///
+/// This governs *diagnostic* capture only: a stream a slot claims is a semantic
+/// output and is never touched by this policy. See
+/// `docs/state-transition-and-dataflow-semantics.md` §3.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DiagnosticCapture {
+    /// A bounded head-and-tail fragment of each unclaimed stream is drained and
+    /// kept when the Waking fails, and dropped when it resolves.
+    Retain,
+    /// Neither unclaimed stream is drained at all. The payload writes to
+    /// `/dev/null`, so there is nothing to keep and nothing to leak.
+    Discard,
+}
+
+impl DiagnosticCapture {
+    /// Both policies, in the order the vocabulary is stated.
+    pub const ALL: [Self; 2] = [Self::Retain, Self::Discard];
+
+    /// The authored `diagnostic_capture` keyword this policy is written as, and
+    /// the spelling every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Retain => "retain",
+            Self::Discard => "discard",
+        }
+    }
+
+    /// The policy a recorded keyword names, or `None` when it names none.
+    ///
+    /// A Waking records the effective policy it ran under, and every reader of
+    /// that record — `why`, and the terminal boundary deciding what to keep —
+    /// reads it back rather than re-deriving it from a definition whose meaning
+    /// may since have changed.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
+}
+
+impl Keyword for DiagnosticCapture {
+    const EXPECTED: &'static str = "\"retain\", \"discard\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|capture| capture.keyword() == value)
+    }
+}
+
+impl fmt::Display for DiagnosticCapture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
     }
 }
 
@@ -205,7 +264,7 @@ impl fmt::Display for Capability {
 /// no Runtime-definition identity can hold one.
 ///
 /// `source` is the Runtime's optional declared provider source (Milestone 2.2
-/// O1, `giwri_schema = "0.3.0"`): a tagged table naming which provider
+/// O1, `giwri_schema = "0.3.1"`): a tagged table naming which provider
 /// realizes this Runtime's userspace and that provider's own reference. A
 /// Runtime with no `source` keeps meaning today's bootstrap/host realization,
 /// unchanged. See [`RuntimeSource`].
@@ -567,7 +626,12 @@ impl SlotKind {
 }
 
 impl Keyword for SlotKind {
-    const EXPECTED: &'static str = "\"file\", \"tree\", \"collection\"";
+    // The hint is part of the accepted-spelling text because `stream` is the
+    // mistake this vocabulary actually attracts: a stream slot is declared by
+    // its *adapter*, beside `path`, and its `kind` still says what the captured
+    // bytes are. An author who wrote `kind = "stream"` needs to be told where
+    // the word belongs, not merely that it is not one of three.
+    const EXPECTED: &'static str = "\"file\", \"tree\", \"collection\" (a stream is an adapter beside 'path', not a slot kind)";
 
     fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.keyword() == value)
@@ -580,28 +644,167 @@ impl fmt::Display for SlotKind {
     }
 }
 
+/// Which of the payload's one-way byte streams a stream slot adapts.
+///
+/// One direction only. `docs/state-transition-and-dataflow-semantics.md` §3.1
+/// admits no inter-Waking channel, so there is no third member and no
+/// duplex form: a stream here is bytes the payload wrote, observed once, after
+/// it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StreamName {
+    Stdout,
+    Stderr,
+}
+
+impl StreamName {
+    /// Both streams, in the order the vocabulary states them.
+    pub const ALL: [Self; 2] = [Self::Stdout, Self::Stderr];
+
+    /// The authored `stream` keyword this names, and the spelling every
+    /// canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+
+    /// The stream a recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
+}
+
+impl Keyword for StreamName {
+    const EXPECTED: &'static str = "\"stdout\", \"stderr\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|stream| stream.keyword() == value)
+    }
+}
+
+impl fmt::Display for StreamName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
+/// The stream adapter of one declared slot: which stream, and the finite
+/// ceiling its capture is enforced under.
+///
+/// `limit` is a member of the *slot contract* rather than of the execution
+/// envelope, which is why it is authored here and not beside `timeout`: it says
+/// how much of a payload's output is admissible as this named value, and a
+/// capture that exceeded it produced no value at all. It is optional exactly as
+/// `timeout` is, and an omitted one selects the executor's stated default
+/// rather than "no ceiling" — see `docs/waking-resource-ceiling-semantics.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamSlot {
+    pub stream: StreamName,
+    pub limit: Option<ByteLimit>,
+}
+
+/// How a declared slot's value is obtained from the finished Waking.
+///
+/// Exactly one adapter per slot. The two are not variations of one spelling:
+/// a `path` slot reads a node of the terminal execution view, and a `stream`
+/// slot reads bytes that were never in the view at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Adapter {
+    /// The node of the terminal execution view the value is read from.
+    Path(ViewPath),
+    /// The payload's own one-way output stream the value is assembled from.
+    Stream(StreamSlot),
+}
+
 /// A named semantic output of a Summon's result contract.
 ///
-/// `path` and `kind` describe how the shell result is observed; they are not
-/// the identity of the slot value. `kind` is where the file-or-directory truth
-/// about the named node lives, which is why nothing about it is read out of
-/// the spelling of `path`.
+/// The adapter and `kind` describe how the shell result is observed; they are
+/// not the identity of the slot value. `kind` is where the file-or-directory
+/// truth about the named node lives, which is why nothing about it is read out
+/// of the spelling of a `path` — and why a `stream` slot still declares one, to
+/// say whether the captured bytes are a file value or a collection.
+///
+/// The adapter is absent for exactly one construct: a Capture Summon's single
+/// engine-produced slot, which has no authored adapter of either sort.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummonSlot {
-    pub path: Option<ViewPath>,
+    pub adapter: Option<Adapter>,
     pub kind: SlotKind,
 }
 
 impl SummonSlot {
+    /// The view node this slot reads, or `None` when it adapts a stream or is
+    /// the engine-produced Capture slot.
+    #[must_use]
+    pub const fn path(&self) -> Option<&ViewPath> {
+        match &self.adapter {
+            Some(Adapter::Path(path)) => Some(path),
+            Some(Adapter::Stream(_)) | None => None,
+        }
+    }
+
+    /// The stream this slot claims, or `None` when it reads a view node or is
+    /// the engine-produced Capture slot.
+    #[must_use]
+    pub const fn stream(&self) -> Option<&StreamSlot> {
+        match &self.adapter {
+            Some(Adapter::Stream(stream)) => Some(stream),
+            Some(Adapter::Path(_)) | None => None,
+        }
+    }
+
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let path = match reader.optional("path") {
-            Some(path) => Some(path.view_path()?),
-            None => None,
+        let path = reader.optional("path");
+        let stream = reader.optional("stream");
+        let limit = reader.optional("limit");
+        // Both adapters claimed before either is read, so declaring two is one
+        // refusal naming the pair rather than whichever happened to parse
+        // first.
+        let adapter = match (path, stream) {
+            (Some(_), Some(_)) => {
+                return Err(value.error(DefinitionErrorKind::ConflictingSlotAdapter));
+            }
+            (Some(path), None) => {
+                if let Some(limit) = limit {
+                    return Err(limit.error(DefinitionErrorKind::LimitWithoutStreamAdapter));
+                }
+                Some(Adapter::Path(path.view_path()?))
+            }
+            (None, Some(stream)) => {
+                let limit = match limit {
+                    Some(entry) => Some(ByteLimit::parse(entry.string()?).map_err(|source| {
+                        entry.error(DefinitionErrorKind::InvalidByteLimit(source))
+                    })?),
+                    None => None,
+                };
+                Some(Adapter::Stream(StreamSlot {
+                    stream: stream.keyword()?,
+                    limit,
+                }))
+            }
+            (None, None) => {
+                if let Some(limit) = limit {
+                    return Err(limit.error(DefinitionErrorKind::LimitWithoutStreamAdapter));
+                }
+                None
+            }
         };
         let kind = reader.required("kind")?.keyword()?;
+        // A stream is a sequence of bytes. `file` says those bytes are the
+        // value and `collection` says they are one JSON array; there is no
+        // sequence of bytes that is a directory, and a `tree` here would be a
+        // slot contract nothing could ever satisfy.
+        if matches!(adapter, Some(Adapter::Stream(_))) && kind == SlotKind::Tree {
+            return Err(value.error(DefinitionErrorKind::StreamSlotKind));
+        }
         reader.finish()?;
-        Ok(Self { path, kind })
+        Ok(Self { adapter, kind })
     }
 }
 
@@ -680,6 +883,23 @@ impl InputEntry {
             access,
         })
     }
+}
+
+/// Reads one `stdin` declaration.
+///
+/// The table admits exactly `from`. `evidence-from` is claimed and refused
+/// rather than left to the unknown-key rejection, because it is not a typo: it
+/// is the one other source class the input vocabulary offers, and an author
+/// reaching for it here needs to be told that retained failure evidence has no
+/// stdin form rather than that `evidence-from` is not a key.
+fn parse_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
+    let mut reader = value.table()?;
+    if let Some(entry) = reader.optional("evidence-from") {
+        return Err(entry.error(DefinitionErrorKind::StdinEvidenceSource));
+    }
+    let from = reader.required("from")?.slot_ref()?;
+    reader.finish()?;
+    Ok(from)
 }
 
 /// The closed terminal disposition vocabulary policy switches on.
@@ -871,6 +1091,24 @@ pub struct Summon {
     /// at parse time: an executor must never be the layer that decides what
     /// `"15m"` means.
     pub timeout: Option<AuthoredDuration>,
+    /// The one declared immutable file value this Waking's payload reads on its
+    /// standard input, or `None` for a payload whose standard input is empty.
+    ///
+    /// This is deliberately *not* an [`InputEntry`]. Every input binding states
+    /// a `target` and an `access` and contributes a projection at that target
+    /// in the execution view; a stdin declaration has neither and contributes
+    /// none — the bytes reach the payload as an ephemeral descriptor and are
+    /// never a node of the view. What it shares with an input is the derived
+    /// dataflow edge: the producer is scheduled first, `--why` explains the
+    /// dependency, and the "an ordinary `from` is routable only on `resolved`"
+    /// static rule applies unchanged.
+    pub stdin: Option<SlotRef>,
+    /// `None` selects the derived default rather than declaring it, exactly as
+    /// `ambiguous_retry` does, and for the same reason: the effective value is
+    /// derived from the resolved Runtime's declared secret authority, and a
+    /// record that collapsed an omission into the derived answer could no
+    /// longer say that an author chose it.
+    pub diagnostic_capture: Option<DiagnosticCapture>,
     pub inputs: Vec<InputEntry>,
     pub bindings: Vec<Binding>,
     pub slots: BTreeMap<Name, SummonSlot>,
@@ -935,6 +1173,14 @@ impl Summon {
             ),
             None => None,
         };
+        let stdin = match reader.optional("stdin") {
+            Some(entry) => Some(parse_stdin(&entry)?),
+            None => None,
+        };
+        let diagnostic_capture = match reader.optional("diagnostic_capture") {
+            Some(entry) => Some(entry.keyword()?),
+            None => None,
+        };
         // Claimed and refused rather than left to the unknown-key rejection,
         // because the interesting authoring mistake is not a typo: it is
         // declaring authority in a second place. Capabilities live exclusively
@@ -979,11 +1225,28 @@ impl Summon {
 
         match &boundary {
             None => {
+                let mut claimed: BTreeSet<StreamName> = BTreeSet::new();
                 for (name, slot) in &slots {
-                    if slot.path.is_none() {
-                        return Err(
-                            value.error(DefinitionErrorKind::MissingCommandSlotPath(name.clone()))
-                        );
+                    match &slot.adapter {
+                        None => {
+                            return Err(value
+                                .error(DefinitionErrorKind::MissingCommandSlotPath(name.clone())));
+                        }
+                        Some(Adapter::Path(_)) => {}
+                        Some(Adapter::Stream(stream)) => {
+                            // One stream, one slot. Two slots over one stream
+                            // would be two named values assembled from one
+                            // sequence of bytes, and nothing on this surface
+                            // says how those bytes divide. An author who wants
+                            // both streams in one value writes `2>&1` in the
+                            // command, which is the shell's own answer and is
+                            // visible in the recorded argv.
+                            if !claimed.insert(stream.stream) {
+                                return Err(value.error(DefinitionErrorKind::DuplicateStreamSlot(
+                                    stream.stream,
+                                )));
+                            }
+                        }
                     }
                 }
             }
@@ -992,6 +1255,8 @@ impl Summon {
                     || ambiguous_retry.is_some()
                     || runtime.is_some()
                     || timeout.is_some()
+                    || stdin.is_some()
+                    || diagnostic_capture.is_some()
                     || !inputs.is_empty()
                     || !bindings.is_empty()
                 {
@@ -1001,7 +1266,16 @@ impl Summon {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotCardinality));
                 }
                 let slot = slots.values().next().expect("one Capture slot");
-                if slot.path.is_some() {
+                // A Capture's value is engine-produced from project state, so
+                // neither adapter can apply. They are refused apart rather than
+                // together: "a Capture slot has no view path" and "a Capture
+                // has no payload whose streams could be captured" are two
+                // different mistakes, and one message for both would explain
+                // neither.
+                if slot.stream().is_some() {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotStream));
+                }
+                if slot.path().is_some() {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
                 }
                 if slot.kind == SlotKind::Collection {
@@ -1013,6 +1287,8 @@ impl Summon {
                     || ambiguous_retry.is_some()
                     || runtime.is_some()
                     || timeout.is_some()
+                    || stdin.is_some()
+                    || diagnostic_capture.is_some()
                     || !inputs.is_empty()
                     || !bindings.is_empty()
                 {
@@ -1032,6 +1308,8 @@ impl Summon {
             ambiguous_retry,
             runtime,
             timeout,
+            stdin,
+            diagnostic_capture,
             inputs,
             bindings,
             slots,
@@ -1076,6 +1354,41 @@ impl Summon {
             Some(declared) => declared,
             None if self.has_external_effect_authority(runtime) => AmbiguousRetry::Unsafe,
             None => AmbiguousRetry::Safe,
+        }
+    }
+
+    /// The [`DiagnosticCapture`] policy this Summon actually has under
+    /// `runtime`, with `ritual` supplying the Ritual-wide setting.
+    ///
+    /// This is the one place the effective policy is derived, and the order of
+    /// the arms *is* the precedence law:
+    ///
+    /// 1. an explicit Summon declaration, in either direction;
+    /// 2. otherwise `discard`, whenever the resolved Runtime declares any
+    ///    secret requirement;
+    /// 3. otherwise the Ritual-wide `diagnostic_capture`;
+    /// 4. otherwise `retain`.
+    ///
+    /// The secret-derived refusal sits *above* the Ritual value on purpose. A
+    /// Ritual-wide `retain` is a storage-budget statement made once for a whole
+    /// graph, and letting it silently re-enable durable capture of a
+    /// credential-bearing Runtime's stderr would make a broad convenience into
+    /// a narrow leak. Re-enabling it stays possible and stays a *per-command*
+    /// decision, which is exactly what an explicit Summon `retain` is.
+    ///
+    /// It sits *below* an explicit Summon declaration for the reason every
+    /// derived default does: the author who wrote the key knows something the
+    /// derivation does not.
+    #[must_use]
+    pub fn effective_diagnostic_capture(
+        &self,
+        ritual: Option<DiagnosticCapture>,
+        runtime: &RuntimeDefinition,
+    ) -> DiagnosticCapture {
+        match self.diagnostic_capture {
+            Some(declared) => declared,
+            None if !runtime.secrets.is_empty() => DiagnosticCapture::Discard,
+            None => ritual.unwrap_or(DiagnosticCapture::Retain),
         }
     }
 }
@@ -1186,6 +1499,15 @@ pub struct Ritual {
     /// The Runtime every Summon that selects none resolves to. `None` requires
     /// every Summon to select one by name.
     pub default_runtime: Option<Name>,
+    /// The Ritual-wide diagnostic-capture setting every Summon that declares
+    /// none and selects a secret-free Runtime resolves to. `None` selects the
+    /// settled `retain` default.
+    ///
+    /// This level exists — and `ambiguous_retry`'s does not — because the
+    /// question it answers is a whole-graph one: "how much of this workflow's
+    /// output am I willing to keep?" is a storage-budget statement, not a
+    /// per-command safety statement.
+    pub diagnostic_capture: Option<DiagnosticCapture>,
     /// The named reusable execution environments this Ritual declares.
     pub runtimes: BTreeMap<Name, RuntimeDefinition>,
     pub summons: BTreeMap<Name, Summon>,
@@ -1205,6 +1527,11 @@ impl Ritual {
 
         let default_runtime = match reader.optional("default-runtime") {
             Some(entry) => Some(entry.name()?),
+            None => None,
+        };
+
+        let diagnostic_capture = match reader.optional("diagnostic_capture") {
+            Some(entry) => Some(entry.keyword()?),
             None => None,
         };
 
@@ -1229,6 +1556,7 @@ impl Ritual {
             name,
             entries,
             default_runtime,
+            diagnostic_capture,
             runtimes,
             summons,
             expansions,

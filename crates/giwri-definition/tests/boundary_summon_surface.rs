@@ -5,7 +5,7 @@ use giwri_definition::{
 fn document(summon_body: &str) -> String {
     format!(
         concat!(
-            "giwri_schema = \"0.3.0\"\n",
+            "giwri_schema = \"0.3.1\"\n",
             "[ritual]\n",
             "name = \"boundary-surface\"\n",
             "entries = [\"only\"]\n",
@@ -233,10 +233,10 @@ fn retired_effect_binding_and_old_schema_are_ordinarily_refused() {
         DefinitionErrorKind::UnknownValue { .. }
     ));
 
-    let old = document("command = [\"true\"]").replace("0.3.0", "0.2.3");
+    let old = document("command = [\"true\"]").replace("0.3.1", "0.2.3");
     assert_eq!(
         RitualDocument::parse(&old)
-            .expect_err("0.3.0 build refuses the retired authored surface")
+            .expect_err("0.3.1 build refuses the retired authored surface")
             .kind(),
         &DefinitionErrorKind::UnsupportedSchemaVersion("0.2.3".to_owned())
     );

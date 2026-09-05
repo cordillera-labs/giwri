@@ -270,7 +270,7 @@ mod tests {
     /// derived by the one place that derives it rather than chosen here.
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.3.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.3.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)

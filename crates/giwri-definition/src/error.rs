@@ -46,8 +46,22 @@ pub enum DefinitionErrorKind {
     CommandFieldOnBoundarySummon,
     CaptureSlotCardinality,
     CaptureSlotPath,
+    /// A Capture Summon's engine-produced slot declared a stream adapter.
+    CaptureSlotStream,
     CaptureSlotKind,
     PublishHasSlots,
+    /// One slot declared both adapters.
+    ConflictingSlotAdapter,
+    /// A `limit` was declared on a slot that adapts no stream.
+    LimitWithoutStreamAdapter,
+    /// Two slots of one Summon claim the same payload stream.
+    DuplicateStreamSlot(crate::ritual::StreamName),
+    /// A stream slot declared `kind = "tree"`.
+    StreamSlotKind,
+    /// A stream slot's `limit` is not an authored byte count.
+    InvalidByteLimit(crate::byte_limit::ByteLimitError),
+    /// A `stdin` declaration named retained failure evidence as its source.
+    StdinEvidenceSource,
     /// A Summon's `timeout` is not an authored duration.
     InvalidTimeout(crate::authored_duration::AuthoredDurationError),
     /// Capabilities were declared on a Summon rather than on the named Runtime
@@ -164,13 +178,33 @@ impl fmt::Display for DefinitionErrorKind {
                 "'command', 'capture', and 'publish' are mutually exclusive Summon kinds",
             ),
             Self::CommandFieldOnBoundarySummon => f.write_str(
-                "Capture and Publish are engine-side boundary Summons and cannot declare command-only runtime, retry, timeout, input, or binding fields",
+                "Capture and Publish are engine-side boundary Summons and cannot declare command-only runtime, retry, timeout, stdin, diagnostic-capture, input, or binding fields",
             ),
             Self::CaptureSlotCardinality => f.write_str(
                 "a Capture Summon declares exactly one immutable file or tree slot",
             ),
             Self::CaptureSlotPath => f.write_str(
                 "a Capture Summon slot is engine-produced and therefore has no authored view path",
+            ),
+            Self::CaptureSlotStream => f.write_str(
+                "a Capture Summon has no payload, so it has no output stream a slot could adapt; its one slot is engine-produced from project state",
+            ),
+            Self::ConflictingSlotAdapter => f.write_str(
+                "a slot is observed through exactly one adapter: 'path' reads a node of the terminal execution view, and 'stream' assembles bytes that were never in the view at all",
+            ),
+            Self::LimitWithoutStreamAdapter => f.write_str(
+                "'limit' is the ceiling a stream capture is enforced under and belongs to a slot that declares 'stream'",
+            ),
+            Self::DuplicateStreamSlot(stream) => write!(
+                f,
+                "two slots claim '{stream}', and nothing on this surface says how one sequence of bytes divides between two named values; a command that wants both streams in one value writes '2>&1'"
+            ),
+            Self::StreamSlotKind => f.write_str(
+                "a stream slot's bytes are 'file' or 'collection'; a byte stream has no directory structure to be observed as a tree",
+            ),
+            Self::InvalidByteLimit(error) => write!(f, "{error}"),
+            Self::StdinEvidenceSource => f.write_str(
+                "'stdin' materializes one declared immutable value and reads it from 'from'; retained failure evidence has no standard-input form",
             ),
             Self::CaptureSlotKind => f.write_str(
                 "a Capture Summon slot must be 'file' or 'tree', never 'collection'",
@@ -322,7 +356,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.3.0'",
+                "unsupported schema version '0.0.2'; this build accepts '0.3.1'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -395,7 +429,8 @@ mod tests {
                 DefinitionErrorKind::CommandFieldOnBoundarySummon,
                 concat!(
                     "Capture and Publish are engine-side boundary Summons and cannot ",
-                    "declare command-only runtime, retry, timeout, input, or binding fields"
+                    "declare command-only runtime, retry, timeout, stdin, diagnostic-capture, ",
+                    "input, or binding fields"
                 ),
             ),
             (
@@ -410,8 +445,56 @@ mod tests {
                 ),
             ),
             (
+                DefinitionErrorKind::CaptureSlotStream,
+                concat!(
+                    "a Capture Summon has no payload, so it has no output stream a slot ",
+                    "could adapt; its one slot is engine-produced from project state"
+                ),
+            ),
+            (
                 DefinitionErrorKind::CaptureSlotKind,
                 "a Capture Summon slot must be 'file' or 'tree', never 'collection'",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSlotAdapter,
+                concat!(
+                    "a slot is observed through exactly one adapter: 'path' reads a node of ",
+                    "the terminal execution view, and 'stream' assembles bytes that were ",
+                    "never in the view at all"
+                ),
+            ),
+            (
+                DefinitionErrorKind::LimitWithoutStreamAdapter,
+                concat!(
+                    "'limit' is the ceiling a stream capture is enforced under and belongs ",
+                    "to a slot that declares 'stream'"
+                ),
+            ),
+            (
+                DefinitionErrorKind::DuplicateStreamSlot(crate::ritual::StreamName::Stderr),
+                concat!(
+                    "two slots claim 'stderr', and nothing on this surface says how one ",
+                    "sequence of bytes divides between two named values; a command that ",
+                    "wants both streams in one value writes '2>&1'"
+                ),
+            ),
+            (
+                DefinitionErrorKind::StreamSlotKind,
+                concat!(
+                    "a stream slot's bytes are 'file' or 'collection'; a byte stream has no ",
+                    "directory structure to be observed as a tree"
+                ),
+            ),
+            (
+                DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::ZeroCount),
+                "byte limit must be positive; a ceiling of no bytes is not a ceiling",
+            ),
+            (
+                DefinitionErrorKind::StdinEvidenceSource,
+                concat!(
+                    "'stdin' materializes one declared immutable value and reads it from ",
+                    "'from'; retained failure evidence has no standard-input form"
+                ),
             ),
             (
                 DefinitionErrorKind::PublishHasSlots,

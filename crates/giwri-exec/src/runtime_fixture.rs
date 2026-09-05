@@ -38,7 +38,7 @@ use std::sync::OnceLock;
 fn shared_graph() -> &'static ValidatedRitual {
     static GRAPH: OnceLock<ValidatedRitual> = OnceLock::new();
     GRAPH.get_or_init(|| {
-        let document = "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let document = "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n";
         let ritual = RitualDocument::parse(document)

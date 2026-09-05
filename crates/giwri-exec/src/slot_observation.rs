@@ -306,8 +306,7 @@ pub fn observe_slots<P: PhysicalObjectStore>(
     let mut observed = Vec::with_capacity(slots.len());
     for (name, slot) in slots {
         let host = view.host_path(
-            slot.path
-                .as_ref()
+            slot.path()
                 .expect("command Summon slots always have a path"),
         );
         observed.push(observe_one(store, name, slot, &host)?);
@@ -481,7 +480,7 @@ mod tests {
                 (
                     name(slot),
                     SummonSlot {
-                        path: Some(view_path(path)),
+                        adapter: Some(giwri_definition::Adapter::Path(view_path(path))),
                         kind: *kind,
                     },
                 )

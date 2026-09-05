@@ -116,7 +116,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|(slot_name, slot)| SlotPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
-                    path: slot.path.as_ref().map(|path| path.as_node().to_owned()),
+                    path: slot.path().map(|path| path.as_node().to_owned()),
                 })
                 .collect();
             SummonPayload {
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn the_entry_and_template_markers_render_on_the_rows_that_carry_them() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
             "[ritual.summon.provider]\ncommand = [\"true\"]\n",
             "slots.items = { path = \"/list.json\", kind = \"collection\" }\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_renders_with_no_wiring_section_and_no_optional_digests() {
         let text = concat!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let payload = inspect_payload(&loaded(text));

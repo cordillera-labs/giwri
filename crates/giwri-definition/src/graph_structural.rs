@@ -393,6 +393,28 @@ fn resolve_input_references(ritual: &Ritual) -> Result<(), GraphError> {
                 )
             })?;
         }
+        if let Some(stdin) = &summon.stdin {
+            let location = format!("ritual.summon.{consumer}.stdin.from");
+            // The same resolution every `input.from` takes. A stdin
+            // declaration is not an input binding — it states no target and no
+            // access — but its *source* is an ordinary resolved value, and
+            // giving it a reference vocabulary of its own would be a second
+            // way to name the same thing.
+            let source = InputSource::Resolution(stdin.clone());
+            resolve_input(ritual, &source)
+                .map_err(|kind| GraphError::new(location.clone(), kind))?;
+            if let Some(kind) = declared_slot_kind(ritual, stdin)
+                && kind != SlotKind::File
+            {
+                return Err(GraphError::new(
+                    location,
+                    GraphErrorKind::StdinSourceKind {
+                        reference: stdin.clone(),
+                        kind,
+                    },
+                ));
+            }
+        }
         if let Some(BoundarySummon::Publish(publish)) = summon.boundary() {
             let location = format!("ritual.summon.{consumer}.publish.from");
             // The same resolution every `input.from` takes, including the
@@ -713,6 +735,15 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
     for (consumer, summon) in &ritual.summons {
         for producer in &summon.after {
             ordered.insert((producer.clone(), consumer.clone()));
+        }
+        // A stdin declaration derives an edge and contributes no binding: the
+        // bytes reach the payload as a descriptor rather than as a projection
+        // at a target, so there is nothing for a conflict or overlap walk to
+        // see. What the edge carries is the ordering and the explanation.
+        if let Some(stdin) = &summon.stdin
+            && !stdin.producer.is_reserved_producer()
+        {
+            ordered.insert((stdin.producer.clone(), consumer.clone()));
         }
         if let Some(BoundarySummon::Publish(publish)) = summon.boundary()
             && !publish.from.producer.is_reserved_producer()
@@ -1200,7 +1231,7 @@ mod tests {
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         ValidatedRitual::validate(document(&text))
     }
@@ -1211,6 +1242,98 @@ mod tests {
 
     fn kind(body: &str) -> GraphErrorKind {
         error(body).kind().clone()
+    }
+
+    /// A stdin declaration derives the producer→consumer edge and contributes
+    /// no binding at all: the bytes reach the payload as a descriptor rather
+    /// than as a projection at a target, so there is nothing for a conflict or
+    /// overlap walk to see. Its source resolves through exactly the path an
+    /// ordinary `from` does.
+    #[test]
+    fn a_stdin_declaration_derives_an_edge_and_no_projection() {
+        let graph = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
+            "[ritual.summon.b]\n",
+            "command = [\"true\"]\n",
+            "stdin = { from = \"a.out\" }\n",
+            "binding = [{ kind = \"read\", path = \"/in\" }]\n"
+        ))
+        .expect("a stdin source is ordinary resolved dataflow");
+
+        assert_eq!(
+            graph.edges(),
+            [DerivedEdge {
+                producer: name("a"),
+                consumer: name("b"),
+                bindings: Vec::new(),
+            }],
+            "one edge, carrying ordering and no value binding"
+        );
+        assert!(graph.edges()[0].is_order_only());
+
+        // The consumer declares no input entry at all, so the duplicate-entry
+        // and scope-composition walks have nothing of the stdin value to see —
+        // which is the point: a value with no target cannot overlap one.
+        assert!(graph.ritual().summons[&name("b")].inputs.is_empty());
+    }
+
+    /// A stdin source resolves against the declared producers exactly as an
+    /// `input.from` does, and is located at the key the author wrote.
+    #[test]
+    fn a_stdin_source_must_name_one_declared_file_slot() {
+        let with_stdin = |reference: &str, producer: &str| {
+            format!(
+                concat!(
+                    "entries = [\"a\"]\n",
+                    "[ritual.summon.a]\n",
+                    "command = [\"true\"]\n",
+                    "{}",
+                    "[ritual.summon.b]\n",
+                    "command = [\"true\"]\n",
+                    "stdin = {{ from = \"{}\" }}\n"
+                ),
+                producer, reference
+            )
+        };
+        let file = "slots.out = { path = \"/a-out\", kind = \"file\" }\n";
+
+        assert!(validate(&with_stdin("a.out", file)).is_ok());
+
+        let undeclared = error(&with_stdin("a.missing", file));
+        assert_eq!(undeclared.location(), "ritual.summon.b.stdin.from");
+        assert_eq!(
+            undeclared.kind(),
+            &GraphErrorKind::UndeclaredSlot(SlotRef::parse("a.missing").unwrap())
+        );
+        assert_eq!(
+            kind(&with_stdin("nowhere.out", file)),
+            GraphErrorKind::UndeclaredProducer(name("nowhere"))
+        );
+
+        for (declared, refused) in [
+            (
+                "slots.out = { path = \"/a-out/\", kind = \"tree\" }\n",
+                SlotKind::Tree,
+            ),
+            (
+                "slots.out = { path = \"/a-out\", kind = \"collection\" }\n",
+                SlotKind::Collection,
+            ),
+        ] {
+            let rejected = error(&with_stdin("a.out", declared));
+            assert_eq!(rejected.location(), "ritual.summon.b.stdin.from");
+            assert_eq!(
+                rejected.kind(),
+                &GraphErrorKind::StdinSourceKind {
+                    reference: SlotRef::parse("a.out").unwrap(),
+                    kind: refused,
+                },
+                "standard input materializes one immutable file value and nothing else"
+            );
+        }
     }
 
     /// Appends a construct to the valid two-Summon fixture, so scope and
@@ -1337,7 +1460,10 @@ mod tests {
                 ("observe-external", "vigil", false),
                 ("report", "observe-external", true),
                 ("report", "publish-report", true),
-                ("report", "vigil", false),
+                // `vigil` reads `report.report` on its standard input, which
+                // derives the edge and contributes no binding: the bytes are a
+                // descriptor rather than a projection at a target.
+                ("report", "vigil", true),
                 ("scenario-results", "report", false),
                 ("unit-tests", "audit-log", true),
                 ("unit-tests", "diagnose", false),

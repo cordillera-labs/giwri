@@ -53,6 +53,8 @@ A logical target may be Interred while its bytes remain required for future audi
 
 A retention obligation is therefore not the same thing as liveness.
 
+**[Classed 2026-09-05]** The one-way STDIO boundary adds two kinds of payload bytes, and both are classed here as **failure evidence**, alongside the harvested writable state a failed Waking already retains. The first is `WakingResult.stdio` content: the head and tail fragments of an unclaimed stream kept when a Waking failed, and the partial bytes of a slot-claimed stream kept under the same evidence-retention policy. The second is the `StdioFragment` family, the diagnostic record of a Waking whose outcome could not be observed. Neither is a semantic value, neither participates in dataflow, and neither is referenced by an `ActivationResolution` — which is exactly why they belong in the same retention class as other failure evidence rather than in the class that holds a graph's results. A stream a slot claimed and that *resolved* is not in this class at all: it is an ordinary semantic value with the ordinary obligations of one. No reclamation mechanism exists for any evidence class today, and this classification adds none; it states which class these bytes join when one does.
+
 Conceptually a durable retention claim may express requirements such as:
 
 ```text

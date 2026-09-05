@@ -44,6 +44,20 @@ pub enum GraphErrorKind {
     EvidenceProducerIsNotAWaking(Name),
     /// Publish accepts one immutable file or tree value, never a collection.
     CollectionCannotBePublished(SlotRef),
+    /// A `stdin` source names a slot whose declared kind is not one file value.
+    ///
+    /// A stdin declaration materializes exactly one immutable file value as an
+    /// ephemeral descriptor. A tree has no single byte sequence to be, and a
+    /// collection delivered as its canonical bytes would make the surface's one
+    /// structured value type indistinguishable from a file that happens to hold
+    /// JSON — a widening `docs/state-transition-and-dataflow-semantics.md` §3.1
+    /// deliberately does not take.
+    StdinSourceKind {
+        /// The source that was named.
+        reference: SlotRef,
+        /// The kind that source declares.
+        kind: SlotKind,
+    },
     /// Only a Publish boundary Activation can reach `publish_ambiguous`, so
     /// routing that class from anything else is wiring nothing can traverse.
     PublishAmbiguousOnNonPublishSummon,
@@ -163,6 +177,10 @@ impl fmt::Display for GraphErrorKind {
             Self::EvidenceProducerIsNotAWaking(producer) => write!(
                 f,
                 "boundary Summon '{producer}' creates no Waking and therefore supplies no Waking evidence"
+            ),
+            Self::StdinSourceKind { reference, kind } => write!(
+                f,
+                "stdin source '{reference}' is a {kind}; standard input materializes one immutable file value"
             ),
             Self::CollectionCannotBePublished(reference) => write!(
                 f,
@@ -357,6 +375,34 @@ mod tests {
         for (kind, message) in cases {
             assert_eq!(&kind.to_string(), message);
         }
+    }
+
+    /// The refusal the one-way STDIO boundary adds: a stdin source that is
+    /// not one immutable file value.
+    #[test]
+    fn a_stdin_source_of_the_wrong_kind_has_a_stable_message() {
+        assert_messages(&[
+            (
+                GraphErrorKind::StdinSourceKind {
+                    reference: SlotRef::parse("build.artifacts").unwrap(),
+                    kind: SlotKind::Tree,
+                },
+                concat!(
+                    "stdin source 'build.artifacts' is a tree; standard input ",
+                    "materializes one immutable file value"
+                ),
+            ),
+            (
+                GraphErrorKind::StdinSourceKind {
+                    reference: SlotRef::parse("list.items").unwrap(),
+                    kind: SlotKind::Collection,
+                },
+                concat!(
+                    "stdin source 'list.items' is a collection; standard input ",
+                    "materializes one immutable file value"
+                ),
+            ),
+        ]);
     }
 
     /// The two refusals boundary Summons add: a Waking-evidence edge asked of

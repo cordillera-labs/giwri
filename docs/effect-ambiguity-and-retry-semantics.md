@@ -241,6 +241,8 @@ An effectful Waking is recorded and then observation is lost before any `WakingR
 
 Requirement: recovery does not synthesize `execution_failed`, `timeout`, or another terminal result merely to make ordinary retry policy applicable. The Waking remains ambiguous and `ambiguous_retry` governs replay permission.
 
+**[Stated 2026-09-05]** An ambiguous Waking may leave a `StdioFragment` behind, and that record changes nothing here. It exists when the engine was alive to write it — the payload ended and its outcome could not be observed — and it holds whatever the bounded readers had. It is **diagnostic only**: it does not establish that the command completed, does not populate an output slot, does not prove or disprove an external effect, does not resolve the ambiguity, and does not alter the effective `ambiguous_retry` decision. A history with the fragment and a history without it authorize exactly the same replay, and recovery does not read it. Its size, its final line, and its apparent completeness are all equally unable to promote a Waking to a known outcome, which is AR-INV-08 applied to bytes rather than to authority. A Waking lost to the engine's own death leaves no fragment at all, and that absence is likewise not evidence of anything.
+
 ---
 
 # Normative invariants
@@ -253,3 +255,4 @@ Requirement: recovery does not synthesize `execution_failed`, `timeout`, or anot
 - **AR-INV-06:** Explicit `ambiguous_retry` overrides the derived default.
 - **AR-INV-07:** `safe` authorizes replay after uncertainty; it does not provide or imply exactly-once external effects.
 - **AR-INV-08:** `unsafe` records inability to infer replay safety; it does not assert that an external effect definitely occurred.
+- **AR-INV-09:** A `StdioFragment` recorded beside an ambiguous Waking is diagnostic annotation. It never resolves ambiguity, never contributes to replay permission, and is never read by recovery; its absence is equally uninformative.

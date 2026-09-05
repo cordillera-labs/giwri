@@ -425,6 +425,8 @@ Cremation / ObjectScopedRelease
 
 The exact type names and whether the released-claim set is explicit or derivable from frontier + policy remain implementation decisions.
 
+**[Classed 2026-09-05]** Retained STDIO bytes are ordinary payload content for every purpose here. `WakingResult.stdio` head/tail content and `StdioFragment` content are classed with failure evidence (see [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md) §1.2), so a release decision reaches them through whatever rule governs that class and never through a rule of their own. Two consequences follow and are worth stating rather than leaving to be rediscovered. First, the *record* survives its content: a Cremation that releases a fragment's bytes leaves the `StdioFragment` itself as history that a Waking's outcome was unobserved and that a fragment once existed, exactly as §10 keeps historical metadata for every other released payload. Second, releasing those bytes can never change a terminal disposition or a replay decision, because nothing reads them to make one — they are annotation, and annotation is the one payload class whose release is guaranteed not to alter what the graph would do next.
+
 The persisted shape must support deterministic replay of the question:
 
 > Which preservation obligations did this Cremation have authority to release, and which obligations survived convergence?

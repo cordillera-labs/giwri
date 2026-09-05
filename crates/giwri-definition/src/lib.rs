@@ -19,6 +19,7 @@
 
 mod authored_duration;
 mod authority_envelope;
+mod byte_limit;
 mod canonical_json;
 mod capture_refinement;
 mod document;
@@ -48,6 +49,7 @@ pub use authority_envelope::{
     clock_quality_keyword, interface_keyword, principal_kind_keyword, principal_ref_value,
     read_authority_envelope, read_principal_reference, selection_source_keyword,
 };
+pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
 pub use capture_refinement::{RefinementError, validate_refinement};
 pub use document::{
@@ -74,10 +76,10 @@ pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
 };
 pub use ritual::{
-    AccessMode, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability, CapabilityClass,
-    CaptureSummon, Disposition, Expansion, Gather, GatherSlot, InputEntry, InputSource,
-    ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual, RuntimeDefinition, SlotKind,
-    Summon, SummonSlot,
+    AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
+    CapabilityClass, CaptureSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot,
+    InputEntry, InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual,
+    RuntimeDefinition, SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
 };
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use runtime_source::{

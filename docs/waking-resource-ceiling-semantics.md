@@ -111,6 +111,8 @@ The effective value, not merely the authored spelling, is what later history mus
 
 The exact location and syntax of the execution resource policy remain an implementation-surface decision. Whatever surface is chosen must participate in the normalized/pinned effective execution configuration for the graph instance, and resume on another executor must not silently substitute that executor's local defaults for the already-resolved policy.
 
+**[Stated 2026-09-05]** Until that surface exists, layer 2 is a build constant, and this document says so rather than leaving §4 apparently met. The wall-clock default has always been one — `DEFAULT_CEILING`, in the executor — and the STDIO slice adds a second, `DEFAULT_CAPTURE_LIMIT`, beside it. Both carry exactly the same exposure: a history explained by a *later* binary would read that binary's constant if the effective value were not recorded. It is recorded, on every Waking's envelope, which is what layer 3 exists for and what makes the constant an acceptable interim answer rather than a silent one. What is not yet met is that a *pinned policy* rather than a build supplies the default; that stays open, and the two constants are the whole of the debt.
+
 A host may refuse work it cannot safely admit. It may not rewrite the resource ceilings and then record the attempt as if the authored/pinned contract had been honored.
 
 ---
@@ -138,6 +140,8 @@ A revenant Activation resolves its current execution contract in the ordinary wa
 
 Exact substitution/reuse likewise evaluates compatibility against the effective execution contract. A prior result obtained under a materially different resource ceilings must not be treated as automatically equivalent merely because command and input bytes match.
 
+**[Stated 2026-09-05]** The one-way STDIO boundary settles which of its facts that constraint reaches, before any substitution exists to get it wrong. **Inside** the reuse contract: the stdin value the payload read, and each stream slot with its effective ceiling. Those are process-visible — a payload told different bytes on its standard input is a different execution, and a payload whose output was cut at a different ceiling produced a different value or failed to produce one. They therefore appear on the Waking's `EnvelopeSummary`, which is the process-visible execution contract and the future exact-reuse key. **Outside** it: `diagnostic_capture` and `EvidenceRetention`. Both are retention decisions rather than execution ones, and they are orthogonal to substitution for a structural reason rather than a convenient one — only *resolved* results substitute, and a resolved Waking's diagnostic fragments are dropped. What retention actually narrows is whether an `evidence-from` edge can be satisfied later, which is a dataflow question about a failed producer, not an identity question about a successful one. Consequently the envelope records only whether each stream was **captured** by a slot and under what ceiling, never which retention policy was in force; that fact lives on the Waking's result, beside the evidence it governs.
+
 Effective resource-ceiling values also participate in the effective Waking fault locus: changing a ceiling may expose or hide failures, timing behavior, allocation strategies, process topology, or other observable execution behavior.
 
 ---
@@ -151,6 +155,10 @@ A Waking may therefore retain the effective resource ceilings it was authorized 
 Live counters, kernel accounting files, process statistics, or periodic samples are not resumable workflow state. They may be observed for telemetry and later analysis, but GIWRI resumes from durable graph facts rather than from a resource-usage stream.
 
 GIWRI also must not infer a resource-limit cause from application prose. A command writing "out of memory" to stderr is evidence from the command, not proof that GIWRI's configured ceiling caused the failure. Where an enforcement mechanism cannot distinguish "limit hit" from another failure mode, GIWRI records only the weaker fact it can establish.
+
+**[Stated 2026-09-05] A breach outranks whatever the wait saw.** When the engine ends a Waking because its capture ceiling was exceeded, the recorded outcome is the *breach*, not whatever exit status or signal the process group produced on its way down. The group was ended for the breach, so the exit is GIWRI's own doing, and reporting it as the payload's exit code or as a signal would attribute the engine's decision to the command. This is the rule the in-repo provider transport already applies to its own bounded reader, applied here for the same reason.
+
+One consequence is mechanical and is stated so nobody has to rediscover it: the reader **keeps its read end open until the process group has ended**. A reader that closed early would leave the payload writing into an endpoint with no reader, and the payload would take `SIGPIPE` — turning "GIWRI stopped reading" into a recorded `Signalled(13)` that looks like the command's own fault. Holding the descriptor until the group is gone is what makes the breach the only fact that gets recorded.
 
 ---
 
@@ -195,7 +203,7 @@ The initial candidate semantic dimensions are therefore:
 Two bounded-work holes must be closed before the first complete implementation can claim that one Waking's filesystem/capture consumption is finite:
 
 - **maximum single-file size is not a filesystem-footprint ceiling.** `RLIMIT_FSIZE` can bound one file while a payload creates arbitrarily many files below that limit. R0 must establish a truthful whole-Waking bound for writable execution storage — including declared writable scopes, scratch, and `/tmp` as applicable — and must account for both byte growth and file/entry proliferation, or refuse to claim those resources are bounded.
-- **engine-owned STDIO capture is resource consumption caused by the Waking.** Any enabled stdout/stderr capture therefore has a finite effective byte ceiling within `EffectiveResourceCeilings`. A semantic capture cannot be truncated into success; exceeding its ceiling terminalizes as `execution_failed/stdio_capture_limit_exceeded`. Diagnostic-only capture may retain an explicitly truncated fragment without changing the underlying terminal disposition.
+- **engine-owned STDIO capture is resource consumption caused by the Waking.** ~~Any enabled stdout/stderr capture therefore has a finite effective byte ceiling.~~ **[Closed 2026-09-05.]** Every stdout/stderr capture now has a finite effective byte ceiling, and the ceiling is enforced rather than observed: the engine creates the endpoint, holds the read end, and drains it with a bounded reader that reads at most `limit + 1` bytes, so a semantic capture cannot be truncated into success and a payload cannot outrun the bound. Exceeding it terminalizes as `execution_failed/stdio_capture_limit_exceeded`. Diagnostic capture keeps a bounded head-and-tail fragment stating that it is incomplete, without changing the underlying terminal disposition. The admitted overshoot is stated rather than hidden: the reader stops after `limit + 1` bytes, and the payload may additionally have written up to one pipe buffer (64 KiB by default on Linux) that the engine reads and discards while ending the group. Nothing beyond that is admitted, and nothing beyond `limit` is ever retained. The aggregate writable-storage hole above remains open; this bullet does not close it.
 
 These dimensions need not be enforced by `setrlimit`. `EffectiveResourceCeilings` is the semantic contract; kernel limits, bounded filesystems/quotas, capture-store limits, and other mechanisms are implementation adapters whose actual scope must be measured.
 
@@ -215,6 +223,8 @@ For every effective resource-ceiling dimension, an execution backend must either
 
 There is no silent best-effort mode for a ceiling that participates in the effective execution contract.
 
+**[Implemented 2026-09-05]** STDIO capture is the first ceiling to exercise that refusal in code. The transport a capture is enforced through — the engine-created endpoint, its read end, and the ephemeral file a stdin value is materialized into — is established **before** the payload is launched. If any of it cannot be established, the Waking never spawns anything and terminalizes with the registered detail code `capture_unenforceable`, which asserts exactly that no payload process ran. It is deliberately not `spawn_failed`, which asserts a spawn was attempted, for the same reason `secret_unresolved` is not: preserving "the payload never launched" is the whole point of the code.
+
 ---
 
 ## 10. Persistence and explanation
@@ -222,6 +232,8 @@ There is no silent best-effort mode for a ceiling that participates in the effec
 `EffectiveResourceCeilings` is the resource-ceiling sub-component of the Waking's effective execution envelope and retained execution provenance.
 
 History must be able to answer what ceilings were explicitly authored; what defaults came from pinned execution resource policy; what effective finite resource ceilings the Waking actually ran under; which executor/backend enforced it; whether a terminal resource-limit fact was established; and what usage observations, if any, were retained.
+
+**[Implemented 2026-09-05]** The Waking's `EnvelopeSummary` accordingly gains one member per stream. Each states whether that stream was **captured** — claimed by a semantic slot — and, when it was, the effective byte ceiling it was enforced under; a stream no slot claimed is recorded as **uncaptured**. Those two facts and no others: the envelope is the process-visible execution contract, and which retention policy governed an unclaimed stream is not something the process could observe. The retention disposition, the completeness of each capture, and the content identities of whatever was kept live on the Waking's result beside the evidence they describe, where a reader looking for evidence will already be.
 
 The exact record fields may evolve with the implementation plan, but later `why`/analysis must not need to read a current build's private default constants to explain a historical Waking.
 
@@ -244,7 +256,7 @@ The first complete `EffectiveResourceCeilings` implementation must prove at mini
 9. sandboxed and explicitly weak/unsandboxed paths are truthful about enforcement;
 10. `why` can explain authored/default/effective values from retained facts;
 11. no execution-machine concurrency/admission semantics are introduced by this work, and no per-Waking field acquires machine-capacity meaning;
-12. enabled STDIO capture has finite effective byte ceilings, with semantic overflow failing rather than truncating into a semantic value;
+12. ~~enabled STDIO capture has finite effective byte ceilings, with semantic overflow failing rather than truncating into a semantic value;~~ **[Discharged 2026-09-05.]** Every capture has a finite effective ceiling; the ceiling is enforced by a bounded reader rather than measured afterwards; a semantic overflow terminalizes `execution_failed/stdio_capture_limit_exceeded` and produces no value; a transport that cannot be established refuses before launch with `capture_unenforceable`; and each effective ceiling is recorded on the Waking's envelope so no later binary's constants are needed to explain it;
 13. writable filesystem growth is bounded at whole-Waking scope rather than being misrepresented by a per-file `RLIMIT_FSIZE` alone;
 14. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
 

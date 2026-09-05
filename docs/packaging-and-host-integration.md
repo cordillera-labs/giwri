@@ -221,7 +221,7 @@ silently downgraded — a version-skewed helper is refused by exactly the same l
 that refuses a host without user namespaces.
 
 Milestone 2 made this operationally visible twice, and the protocol now stands at
-version 4. Version 1 handed the request to stage 1 as `argv[1]`, which
+version 5. Version 1 handed the request to stage 1 as `argv[1]`, which
 `/proc/<pid>/cmdline` publishes host-wide; once a request could carry ephemeral
 secret delivery, that became a credential published to every process on the
 machine, so version 2 writes the whole request to standard input instead
@@ -256,6 +256,27 @@ fingerprint alone cannot tell them apart within one crate version, so the
 protocol version does. The payload profile transition still applies at the
 execution boundary: the helper's construction grant is not inherited by the
 payload.
+
+The one-way STDIO boundary then moved it to version 5, and again the reason is a
+change in what the helper is asked to do rather than in how it is asked. A request
+may now route a payload stream to an engine-created FIFO rather than to a host file
+or to `/dev/null`, and it may name an ephemeral file the payload is to receive on
+its standard input — where version 4 always gave the payload a null standard input,
+because stage 2's own standard input is the protocol request. Both are opened by
+the helper before the pivot, at the same place and for the same reason the file
+routing already was: the path is resolved outside the sandbox, and the payload
+inherits a descriptor onto something it can no longer name. A version-4 helper
+handed a version-5 request would refuse it at the `protocol-decode` step — the
+field vocabulary is closed — but the version bump states the disagreement rather
+than leaving it to a decoder, because a helper that silently gave a payload a null
+standard input where a value was declared would produce a Waking that ran with the
+wrong inputs and recorded that it had the right ones.
+
+The AppArmor profile needs no change for any of this. Its file rule already admits
+the whole filesystem for the helper's own construction work, and a FIFO the engine
+created is an ordinary path the helper opens for writing like any other; the
+profile does not distinguish node kinds, and there is no new region of the
+filesystem involved — the engine's own workspace was already reachable.
 
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before either change speaks an older version than

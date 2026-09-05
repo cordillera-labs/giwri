@@ -1041,7 +1041,7 @@ mod tests {
 
     fn config(capture: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n{capture}"
+            "giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n{capture}"
         ))
         .expect("the fixture configuration parses")
     }
@@ -1920,7 +1920,7 @@ mod tests {
         let held = project();
         fs::write(
             held.path().join("giwri.toml"),
-            b"giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+            b"giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n",
         )
         .expect("the fixture envelope");
         let anchored = ProjectAnchor::open(held.path()).expect("the root opens");

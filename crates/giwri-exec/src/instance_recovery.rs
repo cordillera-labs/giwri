@@ -1065,7 +1065,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.3.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.3.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -1251,7 +1251,7 @@ mod tests {
             std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
             std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
             let config = giwri_definition::ProjectConfig::parse(
-                "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
@@ -1314,7 +1314,7 @@ mod tests {
             std::fs::create_dir_all(&root).expect("the fixture directory");
             std::fs::write(root.join("note.txt"), b"note\n").expect("written");
             let config = giwri_definition::ProjectConfig::parse(
-                "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(

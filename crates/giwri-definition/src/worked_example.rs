@@ -10,7 +10,7 @@
 
 /// The worked example of the `docs/authored-surface-schema.md` "Worked
 /// example" section, byte for byte.
-pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.3.0"
+pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.3.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -88,16 +88,14 @@ slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
 [ritual.summon.audit-log]
 command = ["scripts/send-audit.sh"]
 runtime = "networked"
+diagnostic_capture = "discard"
 
 [ritual.summon.list-scenarios]
 command = ["scripts/list-scenarios.sh"]
 input = [
   { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
 ]
-binding = [
-  { kind = "create", path = "/manifest.json" },
-]
-slots.scenarios = { path = "/manifest.json", kind = "collection" }
+slots.scenarios = { stream = "stdout", limit = "8MiB", kind = "collection" }
 
 [ritual.summon.run-scenario]
 command = ["scripts/run-scenario.sh", "/scenario.json"]
@@ -136,8 +134,8 @@ after = ["report"]
 
 [ritual.summon.vigil]
 command = ["scripts/verify-report.sh"]
+stdin = { from = "report.report" }
 input = [
-  { from = "report.report",             target = "/inputs/report.html", access = "read" },
   { from = "observe-external.observations", target = "/inputs/external/", access = "read" },
 ]
 

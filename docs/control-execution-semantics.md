@@ -135,6 +135,14 @@ For a **known failed** Waking, declared captures may instead be preserved as ret
 
 A Waking with no authoritative `WakingResult` remains ambiguous regardless of what partial stdout or stderr happens to have survived. Such partial capture may be kept as diagnostic evidence for failure logs and later analysis, but it cannot establish that the command completed, populate successful output slots, prove or disprove an external effect, or alter the effective `ambiguous_retry` decision.
 
+**[Implemented 2026-09-05]** Three facts about that partial capture are now settled rather than left to an implementation's discretion.
+
+**The drain is part of the attempt.** The engine creates each stream's endpoint before the payload launches and drains it with a bounded reader that lives beside the Waking's own supervisor, so the ceiling is enforced while the payload runs rather than measured after it stops. A stream that cannot be established is a refusal *before* launch — `capture_unenforceable` — rather than an attempt whose ceiling is unenforced.
+
+**A Waking that loses observation while the engine is alive records a diagnostic fragment.** When the payload has ended but the engine cannot observe its outcome — a view it cannot walk, a value it cannot preserve — the attempt is `Unobserved` and no terminal fact is recorded, exactly as before. What is now additionally recorded, from the same error paths that produce that outcome, is a **`StdioFragment`**: whatever bytes the readers had, under an identity of its own that *references* the Waking. It never carries the Waking's own identity — two bodies under one identity is the same-identity/different-body integrity failure the persistence freeze forbids — and it is written outside the terminal-fate atomicity group, because there is no terminal fate to be atomic with. It is annotation and never control: recovery does not read it, no state transition consults it, and a history missing it resumes identically to one that has it. The precedent is `BoundaryFailure`, and the shape is deliberately the same.
+
+**A Waking lost to engine death records nothing**, which is the ordinary case: the readers died with the engine, and there is nothing to write with. `why` says so from the capture modes the Waking itself recorded, rather than leaving a reader unable to tell "nothing survived" from "nothing was ever captured".
+
 Recovery never attempts to continue the old process from captured I/O or other ephemeral process state. If policy permits another physical attempt, it is a new Waking of the same Activation and receives the Activation's exact immutable resolved input set from the beginning.
 
 The normative graph-dataflow boundary, including the explicit non-goals of live inter-Waking pipes and mid-Waking process resume, is defined in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
