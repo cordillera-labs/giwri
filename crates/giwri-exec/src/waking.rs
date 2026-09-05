@@ -715,11 +715,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// a declared value.
     fn stdin_bytes(&self, plan: &ActivationPlan) -> io::Result<Option<Vec<u8>>> {
         plan.stdin_value()
-            .map(|value| {
-                self.content
-                    .load(&value)
-                    .map_err(|error| io::Error::other(error.to_string()))
-            })
+            .map(|value| self.content.load(&value).map_err(unestablishable))
             .transpose()
     }
 
@@ -729,7 +725,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             Some(parent) => EphemeralCaptureDirectory::create_within(&boundary, parent),
             None => EphemeralCaptureDirectory::create(&boundary),
         };
-        created.map_err(|error| io::Error::other(error.to_string()))
+        created.map_err(unestablishable)
     }
 
     /// The sandboxed realization: §8.0's private facility, written by the
@@ -1386,6 +1382,18 @@ impl ObservedStream {
     fn breached(&self) -> bool {
         self.capture.as_ref().is_some_and(StreamCapture::breached)
     }
+}
+
+/// One reason the capture transport could not be established, as the engine's
+/// own words.
+///
+/// A named function rather than a closure at each call site, and not because
+/// it is shared: a closure inside a method of the sandbox-generic [`Executor`]
+/// is instantiated once per sandbox implementation, and only the instantiation
+/// whose tests provoke the failure is ever measured. One function is one thing
+/// to exercise, whatever the executor was built over.
+fn unestablishable(error: impl fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
 }
 
 /// The bytes a capture holds, read back from its spill when it has one.
