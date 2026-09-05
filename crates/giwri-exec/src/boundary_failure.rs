@@ -49,7 +49,7 @@ use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::input_conflict::{TerminalDisposition, record_disposition};
+use crate::input_conflict::{Evidence, TerminalDisposition, record_disposition};
 use crate::input_resolution::InputResolutionError;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, path_array, paths, record_identity,
@@ -463,11 +463,11 @@ where
         Some(failure) => {
             states_itself_truthfully(failure)?;
             pairs_truthfully(failure, disposition)?;
-            Some((
-                failure.id(),
-                BoundaryFailure::DOMAIN,
-                failure.to_canonical_bytes()?,
-            ))
+            Some(Evidence {
+                id: failure.id(),
+                domain: BoundaryFailure::DOMAIN,
+                bytes: failure.to_canonical_bytes()?,
+            })
         }
     };
     Ok(record_disposition(
