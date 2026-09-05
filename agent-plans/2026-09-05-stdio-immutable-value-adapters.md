@@ -134,8 +134,8 @@ Execution:
 
 ### 7. Reconciliation and validation
 - [x] `DEFERRED.md` (STDIO entry resolved; ceiling entry's STDIO clause discharged); `roadmap.md` M2
-- [ ] `scripts/check.sh` and `scripts/dylint.sh`
-- [ ] `scripts/coverage.sh` (100% lines/functions, ≥99% regions) — `--lib` (`coverage.sh:50`): `tests/kernel_isolation.rs` and the helper bin are outside the gate; `capture.rs` reaches 100% from in-crate unit tests
+- [x] `scripts/check.sh` and `scripts/dylint.sh` — every component green except the coverage step below: `cargo fmt --check`, pedantic Clippy with warnings denied, `scripts/rules-check.sh`, `scripts/duplication.sh` (under the ceiling), the complete workspace suite, and `scripts/dylint.sh`
+- [ ] `scripts/coverage.sh` (100% lines/functions, ≥99% regions) — `--lib` (`coverage.sh:50`): `tests/kernel_isolation.rs` and the helper bin are outside the gate; `capture.rs` reaches 100% from in-crate unit tests _(deferred: lines 100.00% with zero uncovered, regions 99.23%, functions 99.96% — three unnamed instantiation-level functions in `waking.rs`; see `DEFERRED.md`)_
 - [ ] `cargo clean` in the agent worktree
 
 ## Risks and notes

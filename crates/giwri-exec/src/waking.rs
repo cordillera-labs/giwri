@@ -1041,48 +1041,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         ) {
             Ok(attempt) => Ok(attempt),
             Err(cause) => {
-                self.diagnose(waking, &drained);
+                diagnose(self.content, self.registry, waking, &drained);
                 Err(cause)
             }
         }
-    }
-
-    /// Records a diagnostic fragment for a Waking whose outcome the engine
-    /// could not observe.
-    ///
-    /// Its own failure is *logged and not escalated*, which is the whole of why
-    /// it is separated from the terminal path: a Waking that could not be
-    /// diagnosed is not thereby a Waking that reached a different outcome, and
-    /// escalating here would convert a storage fault into a second, invented
-    /// story about the attempt. The named case is `ObservationFailure::Record`,
-    /// where the store has *just* refused the terminal group — the fragment is
-    /// attempted anyway, because a store that refuses one write may accept
-    /// another, and losing the diagnosis on the assumption it will not is
-    /// giving up a fact for free.
-    #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
-    fn diagnose(&self, waking: &Waking, drained: &[(StreamName, ObservedStream)]) {
-        // Nothing was drained, so there is nothing to say. A Waking that never
-        // launched is here too, and a fragment for one would be a record of
-        // silence rather than of a payload.
-        if drained
-            .iter()
-            .all(|(_, observed)| observed.capture.is_none())
-        {
-            return;
-        }
-        let Ok(stdio) = self.preserve_streams(drained, true) else {
-            return;
-        };
-        let fragment = StdioFragment::new(
-            RecordId::generate(RecordKind::StdioFragment),
-            waking.waking(),
-            &stdio,
-        );
-        drop(record_stdio_fragment(
-            self.content,
-            self.registry,
-            &fragment,
-        ));
     }
 
     /// Everything from the observed streams to the recorded terminal group.
@@ -1128,7 +1090,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // there is anything to keep evidence *for*. Harvested writable state
         // asks only the first, because a resolved attempt's `create` scope is
         // ordinary retained state rather than a diagnosis.
-        let stdio = self.preserve_streams(
+        let stdio = preserve_streams(
+            self.content,
             drained,
             retains && classification.disposition() != Disposition::Resolved,
         )?;
@@ -1215,111 +1178,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         Ok(observed)
     }
 
-    /// Turns what each reader observed into the durable per-stream facts,
-    /// keeping a fragment only when this attempt's evidence retention says to.
-    ///
-    /// The mode and its ceiling come from the *capture* rather than from the
-    /// plan, because the capture is what actually happened: a fragment written
-    /// after the engine stopped watching has no plan to consult, and one read
-    /// against a plan a later build interpreted differently would state a
-    /// contract the reader never ran under.
-    fn preserve_streams(
-        &self,
-        observed: &[(StreamName, ObservedStream)],
-        retains: bool,
-    ) -> Result<StdioFacts, ObservationFailure> {
-        // Both streams start as the undrained fact and are overwritten by
-        // whatever their reader observed. Total over the two rather than
-        // assembled from whatever the loop happened to insert: every command
-        // Waking has exactly two streams, and a reader of the record should
-        // never have to decide what an absent entry meant.
-        let mut facts = BTreeMap::from([
-            (StreamName::Stdout, StreamFact::undrained()),
-            (StreamName::Stderr, StreamFact::undrained()),
-        ]);
-        for (stream, observed) in observed {
-            let Some(capture) = observed.capture.as_ref() else {
-                continue;
-            };
-            let (retention, limit) = match capture.mode() {
-                CaptureMode::Semantic { limit } => (CaptureRetention::Semantic, limit),
-                // The window's own sum, so a reader can tell a fragment that
-                // filled it from one that merely ended.
-                CaptureMode::Diagnostic => (
-                    CaptureRetention::Diagnostic,
-                    (giwri_sandbox::DIAGNOSTIC_HEAD_BYTES + giwri_sandbox::DIAGNOSTIC_TAIL_BYTES)
-                        as u64,
-                ),
-                CaptureMode::Discard => (CaptureRetention::Discard, 0),
-            };
-            let (head, tail, retained) = match (retention, observed.candidate.as_ref()) {
-                // A semantic capture that satisfied its slot is a value, and
-                // the candidate already holds its identity: the fact points at
-                // the same content rather than preserving it a second time.
-                (CaptureRetention::Semantic, Some(candidate)) => (
-                    candidate.candidate().map(SlotCandidate::value),
-                    None,
-                    capture.retained(),
-                ),
-                // A semantic capture that produced no value — breached, or
-                // refused by its adapter — leaves whatever it held as *failure
-                // evidence and nothing else*, under this attempt's ordinary
-                // evidence retention.
-                (CaptureRetention::Semantic, None) if retains && capture.retained() > 0 => (
-                    Some(self.kept(&resident(capture.head())?)?),
-                    None,
-                    capture.retained(),
-                ),
-                (CaptureRetention::Diagnostic, _) if retains && capture.retained() > 0 => {
-                    let tail = if capture.tail().is_empty() {
-                        None
-                    } else {
-                        Some(self.kept(capture.tail())?)
-                    };
-                    (
-                        Some(self.kept(&resident(capture.head())?)?),
-                        tail,
-                        capture.retained(),
-                    )
-                }
-                // Nothing kept, so nothing retained. A resolved Waking's
-                // diagnostic fragment, a discarded stream, an attempt whose
-                // retention keeps nothing, and a stream that said nothing at
-                // all all land here — and `retained_bytes` is what this record
-                // holds rather than what the reader saw, so it is zero for
-                // every one of them. Recording the empty file value for the
-                // silent case would additionally hand a reader asking "what did
-                // it say?" a digest whose answer is "nothing".
-                _ => (None, None, 0),
-            };
-            facts.insert(
-                *stream,
-                StreamFact::new(
-                    retention,
-                    capture.complete(),
-                    capture.truncated(),
-                    retained,
-                    limit,
-                    head,
-                    tail,
-                ),
-            );
-        }
-        Ok(StdioFacts::new(
-            facts[&StreamName::Stdout].clone(),
-            facts[&StreamName::Stderr].clone(),
-        ))
-    }
-
-    /// Preserves one fragment of retained stream evidence.
-    fn kept(&self, bytes: &[u8]) -> Result<giwri_core::ContentDigest, ObservationFailure> {
-        Ok(self
-            .content
-            .preserve(DigestDomain::FileContent, bytes)
-            .map_err(SlotObservationError::Storage)?
-            .digest())
-    }
-
     /// The Activation's semantic fate, when this attempt determines it.
     fn fate(
         plan: &ActivationPlan,
@@ -1382,6 +1240,155 @@ impl ObservedStream {
     fn breached(&self) -> bool {
         self.capture.as_ref().is_some_and(StreamCapture::breached)
     }
+}
+
+/// Records a diagnostic fragment for a Waking whose outcome the engine
+/// could not observe.
+///
+/// Its own failure is *logged and not escalated*, which is the whole of why
+/// it is separated from the terminal path: a Waking that could not be
+/// diagnosed is not thereby a Waking that reached a different outcome, and
+/// escalating here would convert a storage fault into a second, invented
+/// story about the attempt. The named case is `ObservationFailure::Record`,
+/// where the store has *just* refused the terminal group — the fragment is
+/// attempted anyway, because a store that refuses one write may accept
+/// another, and losing the diagnosis on the assumption it will not is
+/// giving up a fact for free.
+#[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+fn diagnose<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    waking: &Waking,
+    drained: &[(StreamName, ObservedStream)],
+) where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    // Nothing was drained, so there is nothing to say. A Waking that never
+    // launched is here too, and a fragment for one would be a record of
+    // silence rather than of a payload.
+    if drained
+        .iter()
+        .all(|(_, observed)| observed.capture.is_none())
+    {
+        return;
+    }
+    let Ok(stdio) = preserve_streams(content, drained, true) else {
+        return;
+    };
+    let fragment = StdioFragment::new(
+        RecordId::generate(RecordKind::StdioFragment),
+        waking.waking(),
+        &stdio,
+    );
+    drop(record_stdio_fragment(content, registry, &fragment));
+}
+
+/// Turns what each reader observed into the durable per-stream facts,
+/// keeping a fragment only when this attempt's evidence retention says to.
+///
+/// The mode and its ceiling come from the *capture* rather than from the
+/// plan, because the capture is what actually happened: a fragment written
+/// after the engine stopped watching has no plan to consult, and one read
+/// against a plan a later build interpreted differently would state a
+/// contract the reader never ran under.
+fn preserve_streams<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    observed: &[(StreamName, ObservedStream)],
+    retains: bool,
+) -> Result<StdioFacts, ObservationFailure> {
+    // Both streams start as the undrained fact and are overwritten by
+    // whatever their reader observed. Total over the two rather than
+    // assembled from whatever the loop happened to insert: every command
+    // Waking has exactly two streams, and a reader of the record should
+    // never have to decide what an absent entry meant.
+    let mut facts = BTreeMap::from([
+        (StreamName::Stdout, StreamFact::undrained()),
+        (StreamName::Stderr, StreamFact::undrained()),
+    ]);
+    for (stream, observed) in observed {
+        let Some(capture) = observed.capture.as_ref() else {
+            continue;
+        };
+        let (retention, limit) = match capture.mode() {
+            CaptureMode::Semantic { limit } => (CaptureRetention::Semantic, limit),
+            // The window's own sum, so a reader can tell a fragment that
+            // filled it from one that merely ended.
+            CaptureMode::Diagnostic => (
+                CaptureRetention::Diagnostic,
+                (giwri_sandbox::DIAGNOSTIC_HEAD_BYTES + giwri_sandbox::DIAGNOSTIC_TAIL_BYTES)
+                    as u64,
+            ),
+            CaptureMode::Discard => (CaptureRetention::Discard, 0),
+        };
+        let (head, tail, retained) = match (retention, observed.candidate.as_ref()) {
+            // A semantic capture that satisfied its slot is a value, and
+            // the candidate already holds its identity: the fact points at
+            // the same content rather than preserving it a second time.
+            (CaptureRetention::Semantic, Some(candidate)) => (
+                candidate.candidate().map(SlotCandidate::value),
+                None,
+                capture.retained(),
+            ),
+            // A semantic capture that produced no value — breached, or
+            // refused by its adapter — leaves whatever it held as *failure
+            // evidence and nothing else*, under this attempt's ordinary
+            // evidence retention.
+            (CaptureRetention::Semantic, None) if retains && capture.retained() > 0 => (
+                Some(kept(content, &resident(capture.head())?)?),
+                None,
+                capture.retained(),
+            ),
+            (CaptureRetention::Diagnostic, _) if retains && capture.retained() > 0 => {
+                let tail = if capture.tail().is_empty() {
+                    None
+                } else {
+                    Some(kept(content, capture.tail())?)
+                };
+                (
+                    Some(kept(content, &resident(capture.head())?)?),
+                    tail,
+                    capture.retained(),
+                )
+            }
+            // Nothing kept, so nothing retained. A resolved Waking's
+            // diagnostic fragment, a discarded stream, an attempt whose
+            // retention keeps nothing, and a stream that said nothing at
+            // all all land here — and `retained_bytes` is what this record
+            // holds rather than what the reader saw, so it is zero for
+            // every one of them. Recording the empty file value for the
+            // silent case would additionally hand a reader asking "what did
+            // it say?" a digest whose answer is "nothing".
+            _ => (None, None, 0),
+        };
+        facts.insert(
+            *stream,
+            StreamFact::new(
+                retention,
+                capture.complete(),
+                capture.truncated(),
+                retained,
+                limit,
+                head,
+                tail,
+            ),
+        );
+    }
+    Ok(StdioFacts::new(
+        facts[&StreamName::Stdout].clone(),
+        facts[&StreamName::Stderr].clone(),
+    ))
+}
+
+/// Preserves one fragment of retained stream evidence.
+fn kept<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    bytes: &[u8],
+) -> Result<giwri_core::ContentDigest, ObservationFailure> {
+    Ok(content
+        .preserve(DigestDomain::FileContent, bytes)
+        .map_err(SlotObservationError::Storage)?
+        .digest())
 }
 
 /// One reason the capture transport could not be established, as the engine's
@@ -5256,8 +5263,11 @@ mod tests {
             ObservationTimestamp::observe(ClockQuality::Synchronized),
         );
 
-        executor.diagnose(&waking, &[]);
-        executor.diagnose(
+        drop(executor);
+        diagnose(&engine.store, &registry, &waking, &[]);
+        diagnose(
+            &engine.store,
+            &registry,
             &waking,
             &[(StreamName::Stdout, ObservedStream::undrained())],
         );
