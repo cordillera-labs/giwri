@@ -562,7 +562,7 @@ A Publish boundary Summon has no value slots: it is a dataflow sink. It may stil
 
 ## 13. Publication modes
 
-The architecture defines safe/create-only, merge, and force as semantic publication modes. The initial `0.3.0` **boundary-Summon authored surface exposes only safe/create-only Publish and therefore has no `mode` key**. Merge/force remain standalone/future semantics and may join the Ritual surface additively once implemented rather than being accepted as knowingly unexecutable authoring.
+The architecture defines safe/create-only, merge, and force as semantic publication modes. All three are implemented. The `0.3.0` **boundary-Summon authored surface exposes only safe/create-only Publish and therefore has no `mode` key**: merge and force are standalone operations (`giwri publish <ref> --to <path> --mode {merge|force} [--base <ref>]`) and may join the Ritual surface additively rather than being accepted as knowingly unexecutable authoring.
 
 ### 13.1 Safe/create-only Publish
 
@@ -606,6 +606,21 @@ three-way merge(R0, R17, RW)
 
 The exact file-level merge implementation is not frozen. It may delegate to mature tooling where appropriate. What is frozen is that merge computation happens against preserved immutable operands, the merged result becomes immutable GIWRI state **before** external mutation, and the graph author is not responsible for wiring a Capture predecessor to make this safe.
 
+The V1 algorithm is **whole-file three-way resolution**, and the base `R0` is **explicit and required** — never inferred, because a merge run against a guessed common ancestor is a merge nobody authorized. Per path, over the three operands and nothing else:
+
+| target vs destination | target vs base | destination vs base | result |
+| --- | --- | --- | --- |
+| equal | — | — | nothing to do |
+| differ | equal | — | the destination's own change stands |
+| differ | differ | equal | the target's change lands |
+| differ | differ | differ | **conflict** |
+
+A kind disagreement (a file where a directory is needed, a symlink where a file is) falls out of the same comparison. A resolution that would place a leaf where another resolved path needs a parent directory is not a state a filesystem can hold, and conflicts at the path underneath.
+
+Intra-file merging is **open**: V1 does not reconcile inside a file, so a file both sides changed to different content is a conflict rather than a hunk-wise reconciliation. A conflict mutates nothing — the destination is exactly as it was found, and all three operands are preserved.
+
+The merged result `R18` is preserved before the first destination byte moves, so it exists whatever becomes of the mutation that follows (§16).
+
 ### 13.3 Force Publish
 
 Force Publish explicitly bypasses reconciliation and applies the selected immutable state over conflicting managed destination state.
@@ -629,9 +644,11 @@ internal Capture/preserve RW / record Capture
 apply R17 to managed destination state
 ```
 
-A user may later Publish `RW` again if the forced choice was wrong.
+A user may later Publish `RW` again if the forced choice was wrong. The `PublishAttempt` names `RW` in its `preserved_pre_state` member, so the state that undoes a forced choice is recorded rather than reconstructed.
 
-Future merge/force Publish remains engine-side and therefore does not itself reopen Waking filesystem authority or Waking supplementary-group/credential provenance.
+Force's deletion authority is `--base` and nothing else (§14). Without one, force replaces conflicting managed paths and deletes **nothing**: there is no recorded statement that any path was managed and is now gone, so inferring a deletion would be inventing one. With one, the managed transition set is the base's paths together with the target's.
+
+Merge/force Publish remains engine-side and therefore does not itself reopen Waking filesystem authority or Waking supplementary-group/credential provenance.
 
 ---
 
@@ -669,7 +686,7 @@ For a Publish mode that can overwrite or delete existing state, the semantic pro
 2. destination pre-state is captured/preserved **inside the Publish transition**;
 3. any novel displaced bytes become recoverable immutable content before GIWRI destroys the live reference to them;
 4. replacement is prepared/applied;
-5. resulting managed projection is verified where practical;
+5. resulting managed projection is verified where practical — the implementation re-observes every managed path through the descriptors the apply held and compares kind, executable bit, and content against what was intended, so a node something else changed between the rename and the verification is caught rather than reported as published;
 6. Publish outcome/progress is recorded as provenance.
 
 Safe/create-only Publish is intentionally outside steps 2–3 because it never overwrites or deletes existing state: collision is refusal before the colliding state is mutated, so there is no displaced pre-state to preserve.
@@ -830,7 +847,7 @@ Before the first durable state-transition schema is frozen, executable fixtures 
 29. a crash at every preservation/application boundary cannot make GIWRI-displaced bytes unrecoverable;
 30. Publish failure/ambiguity does not invalidate or mutate the immutable source/merge result;
 31. project-root and reserved-path containment for Capture/Publish is race-resistant against mutable symlink/path aliases, including refusal of `.giwri`, `.git`, and engine-private state;
-32. future merge/force Publish does not create Waking filesystem authority or Waking credential provenance;
+32. merge/force Publish does not create Waking filesystem authority or Waking credential provenance;
 33. physical storage/materialization backend changes do not alter resolved input/dataflow identity or input-coherence decisions.
 
 ---
@@ -841,12 +858,13 @@ This freeze does not determine:
 
 - exact standalone CLI syntax for selecting a historical tree/Activation/Waking/output slot or invoking Capture/Publish directly;
 - exact persisted physical record names/encodings for `ResolvedInputSet`, input-conflict facts, Capture, or Publish attempts beyond the semantic obligations already frozen;
-- whether Capture/Publish boundary Summons may be expansion templates; that decision must compose explicitly with the frozen GatherPopulation disposition encoding before implementation permits it;
 - exact three-way merge algorithm or whether a particular project delegates source merge to Git;
 - exact user-facing conflict-resolution UI;
-- exact platform mechanism used for preservation-first replacement and race-resistant project-root containment;
+- exact platform mechanism used for preservation-first replacement; the Capture/Publish descriptor walk and project-root containment are settled;
 - content-defined chunking, delta packing, remote storage, or physical representation;
 - future clean/prune semantics for destination-only files;
 - the future authored spelling of merge/force mode once those modes are implemented.
+
+Whether Capture/Publish boundary Summons may be expansion templates is no longer open either: [`boundary-summon-expansion-template-decision.md`](boundary-summon-expansion-template-decision.md) prohibits it for `0.3.0`, graph validation enforces the prohibition, and the frozen GatherPopulation disposition encoding is therefore unchanged.
 
 The Ritual-facing Capture/Publish semantics themselves — admission Capture, explicit Capture refinement, safe-only initial Publish, no Publish value slots, control routing, `publish_ambiguous`, and internal preservation Capture for destructive modes — are no longer open; they are frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md).

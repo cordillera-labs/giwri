@@ -200,7 +200,7 @@ At the scope-algebra level, an equal-scope `read` plus `edit` pair reduces to on
 
 Path spelling is layered, like every other authored-versus-elaborated difference: the **normalized** document record digests the path exactly as authored, because that record is the authored document's identity, while the **elaborated** graph states the node with any trailing slash dropped. Two documents differing only in a trailing slash therefore have different normalized identities and byte-identical elaborated graphs.
 
-### Boundary Summons (accepted for `0.3.0`, implementation pending)
+### Boundary Summons (`0.3.0`)
 
 Boundary Summons execute in the engine with no Waking and are distinguished from command Summons by exactly one of the mutually exclusive keys `capture` or `publish`.
 
@@ -217,7 +217,7 @@ policy.publish_ambiguous = ["notify"]
 - **Capture Summon** — a fresh later observation of mutable project state. `source` is project-root-relative and the effective observation must refine the project `[capture]` grant. The same path-scope include/exclude vocabulary may narrow it further; globs are not introduced. It declares exactly one file/tree slot, may be an entry or a later node, and has no Runtime, filesystem bindings, timeout, `ambiguous_retry`, or reuse substitution.
 - **Publish Summon** — applies one upstream immutable file/tree value to a project-root-relative destination through the engine. The initial `0.3.0` surface is safe/create-only and therefore has **no authored `mode` key**. It has no slots/value outputs, but may route ordinary control successors. An established pre-mutation collision is `execution_failed`; uncertain partial mutation is `publish_ambiguous` and may route diagnosis/notification/review but may not automatically route another Publish as recovery.
 - `.giwri`, `.git`, CAS/registry state, and other engine-reserved paths are invalid Capture/Publish sources or destinations. Execution-time containment must be race-resistant against mutable aliases/symlinks.
-- Future merge/force Publish is additive. Destructive modes perform their own preservation Capture internally before mutation rather than requiring an authored Capture predecessor.
+- Merge/force Publish are implemented as standalone CLI operations (`giwri publish --mode`), not as authored Summons; an authored `mode` key would be additive. Destructive modes perform their own preservation Capture internally before mutation rather than requiring an authored Capture predecessor.
 
 The `0.3.0` parser accepts both boundary keys, normalizes them, and elaborates them, and every GraphInstance is admitted through one real project Capture. What has **not** landed is the engine-side execution of a boundary Activation: a Capture or Publish Summon reached during `awaken` has no engine behaviour to run yet, and `giwri capture` / `giwri publish` remain the working direct operations. See `DEFERRED.md`.
 
@@ -395,7 +395,7 @@ slots.population = { kind = "collection" }
 - Gather has no Summon-style acceptance or output-branching policy. A downstream ordinary Summon consumes the projected population and may perform arbitrary acceptance, selection, scoring, reconciliation, failure classification, or branching logic through the normal Summon result/output-policy machinery.
 - GIWRI may ship predefined reusable Summons or authoring sugar for common population decisions—require all resolved, require any resolved, use successful results while separately routing failures, require a resolved fraction/count—but these are composition conveniences over ordinary Gather outputs, not privileged Gather modes. Arbitrary rules such as “select top-k if at least 80% resolved” remain standard authored Summon logic.
 
-Whether boundary Capture/Publish Summons may serve as expansion templates is **not settled by the 0.3.0 acceptance**. That decision is a schema gate because `publish_ambiguous` is not present in the frozen GatherPopulation schema-1 disposition encoding. Implementation must either prohibit boundary Summons as expansion templates and leave that encoding unchanged, or evolve the population schema explicitly before allowing them.
+Boundary Capture/Publish Summons **may not serve as expansion templates** in `giwri_schema = "0.3.0"`. That decision was a schema gate, because `publish_ambiguous` is not present in the frozen GatherPopulation schema-1 disposition encoding, and the two available answers were prohibiting boundary templates or evolving the population schema. [`boundary-summon-expansion-template-decision.md`](boundary-summon-expansion-template-decision.md) records the prohibition as the chosen arm, and graph validation enforces it: an expansion whose template names a Capture or Publish Summon is a located validation error at `ritual.expansion.<name>.template`. The frozen schema-1 encoding is therefore unchanged.
 
 > **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 

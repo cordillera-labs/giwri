@@ -25,6 +25,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/control-execution-semantics.md` — control flow, Waking lifecycle, sandbox contract, retry
 - `docs/state-transition-and-dataflow-semantics.md` — dataflow, bindings, state transitions
 - `docs/boundary-summon-semantics.md` — GraphInstance admission Capture, explicit Capture/Publish Summons, project Capture authority, `publish_ambiguous`, preservation-first Publish
+- `docs/boundary-summon-expansion-template-decision.md` — why boundary Capture/Publish Summons may not be expansion templates, and the frozen GatherPopulation schema-1 consequence
 - `docs/execution-identity-and-environment.md` — run identity, environment cohorts, UUIDv7 law
 - `docs/effect-authority-semantics.md` — Waking external-effect authority; effects are not filesystem bindings; Capture/Publish own persistent filesystem crossings
 - `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety and ambiguous Waking policy

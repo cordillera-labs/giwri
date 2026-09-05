@@ -7,7 +7,7 @@ Empirical Agentic Graph Engineering is likely large enough to justify a paper di
 
 The core thesis is not merely that agentic workflows can be represented as graphs. It is that **the graph itself should be treated as an experimentally tractable engineering object**: retries, evaluators, recovery paths, fan-out, recurrence, evidence handoffs, resource limits, and topology are engineering claims that can be observed, perturbed, ablated, compared, and revised using retained execution evidence.
 
-The stronger discipline-level claim is that recent work already performs many such experiments independently—topology ablations, decomposition sweeps, fault injection, component replacement, evaluator interventions, retry/recovery studies, and architecture evolution—but usually as bespoke research machinery. EAGE names and organizes the common practice: a shared object of study, structural vocabulary, experimental methods, evidence model, and reusable tooling.
+The stronger discipline-level claim is that recent work already performs many such experiments independently—topology ablations, decomposition sweeps, fault injection, component replacement, evaluator interventions, retry/recovery studies, graph reconstruction, boundedness analysis, and architecture evolution—but usually as bespoke research machinery. EAGE names and organizes the common practice: a shared object of study, structural vocabulary, experimental methods, evidence model, and reusable tooling.
 
 GIWRI is valuable to this argument because it makes that practice concrete. It demonstrates that heterogeneous workflow structures and heterogeneous interventions can share one semantically generic execution/evidence substrate rather than requiring a purpose-built harness for each study.
 
@@ -26,15 +26,36 @@ EAGE and GIWRI should remain conceptually distinct.
 - **EAGE** is the engineering/research practice: treat agentic computation graphs as systems whose structure can be measured and experimentally challenged.
 - **GIWRI** is one concrete execution and evidence substrate designed to make that practice practical.
 
-The EAGE argument should not depend on every reader adopting GIWRI.
-
-Conversely, GIWRI should not bake EAGE-specific analytical roles into its execution ontology.
+The EAGE argument should not depend on every reader adopting GIWRI. Conversely, GIWRI should not bake EAGE-specific analytical roles into its execution ontology.
 
 GIWRI remains semantically generic: agents, evaluators, scorers, optimizers, renderers, compilers, and other workflow meanings belong to the workflow definition and analysis layer, not to the kernel.
 
 The clean relationship is:
 
 > **EAGE motivates why graph execution evidence matters. GIWRI demonstrates one architecture that preserves enough evidence and control to study graphs empirically.**
+
+### 1.1 The structured-graph substrate is now an explicit prior-work claim
+
+The April 2026 position/design paper **From Agent Loops to Structured Graphs: A Scheduler-Theoretic Framework for LLM Agent Execution** is important because it independently argues for much of the substrate-level direction that makes GIWRI useful: explicit graph execution instead of opaque loop control, immutable plan versions, separation of planning/execution/recovery, bounded escalation, inspectable scheduling, and an attributable experimental framework.
+
+This should narrow GIWRI novelty claims rather than weaken the project. The paper explicitly presents a theoretical framework, design analysis, formal specification, and experimental protocol **without a production implementation or empirical results**. It is therefore unusually clean evidence for the statement:
+
+> **A GIWRI-like substrate should exist; GIWRI's job is to actually build one, make its semantics durable enough for empirical work, and demonstrate the engineering practice on real executions.**
+
+The distinction to preserve is:
+
+```text
+Structured-graph position/design work
+    -> argues that explicit, immutable, bounded, inspectable graph execution is desirable
+
+GIWRI
+    -> implements a semantically generic durable execution/evidence substrate with those concerns made operational
+
+EAGE
+    -> asks how engineers empirically test whether the resulting graph structure, control policy, recovery behavior, and revisions are justified
+```
+
+This is a favorable positioning result. We should not claim novelty for the idea that agent loops should become explicit graphs, that recovery should be bounded, or that execution plans should be attributable. We can instead show that the surrounding literature is converging on the need for exactly the kind of substrate GIWRI is intended to provide.
 
 ---
 
@@ -53,55 +74,55 @@ This is not an argument that software engineering was previously "not engineerin
 
 > **As agentic software incorporates increasingly stochastic and context-dependent components, empirical characterization becomes part of routine system design rather than an activity confined to model research.**
 
-The long-term goal of EAGE is therefore not to make every engineer run enormous experimental campaigns forever. A maturing discipline should accumulate enough compatible evidence that some properties of components, motifs, recovery structures, and operating regimes become reusable engineering knowledge. Over time, engineers should be able to reserve fresh experiments for genuinely uncertain assembly behavior rather than repeatedly rediscovering already well-characterized effects.
+The long-term goal of EAGE is not to make every engineer run enormous experimental campaigns forever. A maturing discipline should accumulate enough compatible evidence that some properties of components, motifs, recovery structures, and operating regimes become reusable engineering knowledge. Fresh experiments should increasingly be reserved for genuinely uncertain assembly behavior.
 
 This gives retained evidence two scales of value:
 
 - **within-artifact longitudinal evidence:** successive graph revisions and interventions inform the next design of the same system;
 - **cross-artifact characterization:** compatible observations across workflows may eventually support reusable empirical envelopes for recurring components and graph motifs.
 
-EAGE should remain conservative about when such evidence transfers. Agent behavior is highly conditional on workload, model, prompt, context, tools, and upstream evidence. The aim is cumulative characterization with visible conditions and uncertainty, not context-free universal ratings.
+EAGE should remain conservative about transfer. Agent behavior is highly conditional on workload, model, prompt, context, tools, and upstream evidence. The aim is cumulative characterization with visible conditions and uncertainty, not context-free universal ratings.
 
 ---
 
 ## 3. EAGE's object, vocabulary, methods, and practice
 
-The paper should present EAGE as a coherent discipline with four linked layers.
-
 ### 3.1 Object: agentic computation graphs
 
-The object of engineering is the agentic computation graph, including:
+The object of engineering includes:
 
 - authored graph structure;
+- statically recovered dependency structure when the graph originates in ordinary agent code;
 - declared runtime expansion sites;
 - realized traversal and activation/attempt history;
 - artifacts and state passed between activations;
-- control outcomes, retries, recurrence, and recovery;
+- control outcomes, retries, recurrence, recovery, and termination;
 - resource/cost observations;
 - exact graph-definition revisions and longitudinal descendants.
 
-### 3.2 Vocabulary: composable graph motifs
+The distinction between these representations matters. Recent work such as **AgentFlow** shows that a framework-independent dependency graph can be statically reconstructed from heterogeneous agent programs. EAGE should therefore distinguish at least:
 
-The paper should introduce a deliberately non-exhaustive taxonomy of **agentic computation graph motifs**. These are recurring structural patterns, not mutually exclusive workflow classes and not GIWRI kernel node types.
+```text
+authored agent program / graph
+        -> statically recovered dependency graph
+        -> runtime-realized execution graph / trace
+```
 
-Initial motif candidates include:
+GIWRI normally begins with an explicit authored execution representation, but EAGE as a discipline need not require that all source systems do.
 
-- **pipeline** — staged transformation;
-- **fan-out / gather** — repeated or specialized parallel work followed by collection;
-- **hierarchical decomposition** — one stage partitions work into subordinate worksets;
-- **diversification / selection** — alternative candidates are generated and one or more are selected;
-- **verification** — one or more checks challenge an upstream claim or artifact;
-- **conditional routing / recovery** — observed state selects a downstream or recovery path;
-- **corrective recurrence / refinement** — evaluation routes an artifact through bounded semantic revision;
-- **longitudinal evolution** — execution/evaluation evidence produces explicit descendant workflow or project states.
+### 3.2 Vocabulary: composable graph motifs and control mechanisms
 
-Real workflows compose motifs. A code-review workflow may contain decomposition, mapped fan-out, verification, conditional redispatch, retry, and effects simultaneously. An evolving research workflow may contain generation, evaluation, selection, recurrence, and longitudinal advancement.
+The paper should use the dedicated taxonomy ledger in `eage-taxonomy-and-literature-matrix.md` rather than force all recurring behavior into one flat list of workflow "types."
 
-The motif taxonomy should be derived and checked against real systems in the literature rather than presented as a universal ontology. Its contribution is practical vocabulary for describing recurring structures that can be measured and intervened upon.
+Structural motifs include pipeline, fan-out/gather, hierarchical decomposition, diversification/selection, verification, corrective recurrence/refinement, redundant replication, merge/synthesis, and shared-artifact coordination.
 
-A second, orthogonal semantic vocabulary may describe **why multiplicity/control exists**—for example decomposition, diversification, verification, refinement, routing, recovery, aggregation, or adaptation. Identical graph shapes can serve different purposes and therefore imply different statistical assumptions. These meanings belong to EAGE/workflow analysis, not GIWRI execution semantics.
+Separate control/realization mechanisms include conditional routing, recovery routing, retry, mapped expansion, supervisor steering, runtime adaptive routing, runtime topology adaptation, budget termination, and feedback-path boundedness.
 
-### 3.3 Methods: graph interventions
+Separate longitudinal mechanisms include descendant generation, evaluation/qualification, promotion/gating, historical evidence reuse, experience distillation, component-level credit attribution, and architecture evolution.
+
+The taxonomy is deliberately composable and non-exhaustive. Identical graph shapes can serve different semantic purposes and imply different statistical assumptions.
+
+### 3.3 Methods: interventions and analyses
 
 EAGE's toolbox includes methods already appearing independently in the literature, such as:
 
@@ -115,13 +136,18 @@ EAGE's toolbox includes methods already appearing independently in the literatur
 - recurrence-budget modification;
 - fan-out/resource sweeps;
 - fixed-evidence replay where valid;
-- longitudinal descendant comparison.
+- promotion/gating interventions;
+- longitudinal descendant comparison;
+- graph/static-dependency reconstruction;
+- feedback-path boundedness analysis;
+- traversal reconstruction and failure-onset localization;
+- failure attribution;
+- component-level longitudinal credit attribution;
+- architectural proxy/metric validation.
 
-The paper should not claim invention of each intervention. The contribution is recognizing them as reusable methods applied to a common engineering object under a common evidence discipline.
+The paper should not claim invention of each intervention or analysis. The contribution is recognizing them as reusable methods applied to a common engineering object under a common evidence discipline.
 
 ### 3.4 Practice: evidence-preserving experimental engineering
-
-The recurring methodological loop is:
 
 ```text
 identify graph structure
@@ -145,8 +171,6 @@ GIWRI operationalizes this practice without needing to know whether a node is an
 
 ## 4. Why the paper should follow architecture freeze rather than precede it
 
-A premature EAGE paper would risk building its claims around unstable implementation semantics.
-
 Several EAGE measurements depend directly on durable architectural distinctions:
 
 - Activation versus Waking;
@@ -160,11 +184,9 @@ Several EAGE measurements depend directly on durable architectural distinctions:
 - recommendation/score evidence versus Promotion/selection;
 - execution history versus physical payload residency.
 
-If those distinctions move after experiments begin, longitudinal comparisons and reported metrics become harder to interpret.
+If those distinctions move after experiments begin, longitudinal comparisons and reported metrics become harder to interpret. The architecture-freeze work is therefore part of making later empirical results scientifically coherent.
 
-The architecture-freeze work is therefore not merely implementation hygiene. It is part of making the later empirical results scientifically coherent.
-
-The publication sequence should be:
+The publication sequence remains:
 
 ```text
 architecture reconciliation
@@ -180,28 +202,15 @@ preliminary empirical studies
 EAGE paper
 ```
 
-This does not require every planned GIWRI feature to ship before research begins. It requires the identities and evidence boundaries used in the studies to be stable enough that the observations mean the same thing throughout the experiment.
-
 ---
 
 ## 5. Evaluation strategy: a 3 x N demonstration
-
-The evaluation should demonstrate two different forms of generality.
 
 ### 5.1 Horizontal axis: method diversity on one engineering artifact
 
 Choose one moderately rich reference workflow and apply multiple intervention families to the **same evolving artifact**. The point is not that any individual intervention is novel. The point is that methods currently appearing as separate research studies become a reusable engineering toolbox.
 
-Candidate interventions include:
-
-- edge/node ablation;
-- decomposition/repartitioning;
-- evaluator replacement or relocation;
-- controlled fault injection;
-- retry/recovery changes;
-- fan-out/resource changes;
-- component replacement;
-- information-flow changes where representable under initial GIWRI semantics.
+Candidate interventions include edge/node ablation, decomposition/repartitioning, evaluator replacement or relocation, controlled fault injection, retry/recovery changes, fan-out/resource changes, component replacement, information-flow changes, and where useful promotion/gating or budget-termination changes.
 
 An intervention succeeds as a demonstration if it produces an interpretable measurable effect—or a defensible null result—on quality, reliability, cost, latency, traversal, recovery, variance, or another predeclared observable. It does **not** need to produce a novel state-of-the-art optimization result.
 
@@ -209,33 +218,11 @@ Null and negative results are desirable because EAGE is an empirical engineering
 
 ### 5.2 Vertical axis: workflow diversity
 
-Use at least three structurally different workflows composed from different motif mixtures. A plausible initial set is:
+Use at least three structurally different workflows composed from different motif mixtures:
 
 1. **Engineering/review workflow** — hierarchical decomposition + mapped fan-out + verification + conditional recovery;
 2. **Generative/problem-solving workflow** — diversification + selection + bounded corrective refinement;
 3. **Longitudinal/self-modifying workflow** — evaluation + explicit descendant generation + retained historical evidence + advancement/selection.
-
-The first workflow can receive the deepest intervention campaign. The other two primarily establish representational and methodological breadth, with smaller intervention demonstrations where useful.
-
-This yields the intended 3 x N structure:
-
-```text
-                         INTERVENTION METHODS
-                 ablate  fault  repartition  retry  replace  ...
-                    |      |        |          |       |
-Workflow A  ------------------------------------------------
-                 deep multi-method experimental campaign
-
-Workflow B  ----------------o-------------------o------------
-                 smaller demonstrations
-
-Workflow C  --------o---------------------o------------------
-                 smaller demonstrations
-
-        ^
-        |
-  WORKFLOW / MOTIF DIVERSITY
-```
 
 The central empirical question is:
 
@@ -245,35 +232,22 @@ The central empirical question is:
 
 ## 6. Minimum evidentiary bar for a strong EAGE paper
 
-The first paper should not attempt to prove a universal theory of agentic graph design.
+A credible first paper should establish that meaningful graph-level engineering questions can be operationalized and measured reproducibly.
 
-A credible initial contribution would establish that meaningful graph-level engineering questions can be operationalized and measured reproducibly.
+Candidate experiments include retry-value curves, recurrence diminishing returns, fan-out quality/cost frontiers, evaluator-placement interventions, recovery-path fault campaigns, decomposition/repartitioning, prior-failure-evidence treatments, boundedness/termination checks, and one architectural-proxy validation where a structural metric is compared against actual execution cost or outcome.
 
-Candidate experiments include retry-value curves, recurrence diminishing returns, fan-out quality/cost frontiers, evaluator-placement interventions, recovery-path fault campaigns, decomposition/repartitioning, and prior-failure-evidence treatments.
-
-The findings need not be universal and need not all be novel. The publication contribution is the coherent practice and substrate. Individual results should be selected primarily because they exercise distinct intervention methods, motifs, and evidence requirements while producing interpretable measurements.
+The findings need not be universal and need not all be novel. The publication contribution is the coherent practice and substrate.
 
 ---
 
 ## 7. Reference workloads
 
-The paper should include several workloads rather than rely on one anecdotal agent loop.
+Candidate families remain:
 
-The exact suite can evolve, but the first credible set should span different graph motifs and degrees of nondeterminism.
-
-Candidate families include:
-
-1. **Engineering/review specimen**  
-   Exercises decomposition, mapped fan-out, validation/verification, partial failures, retry, conditional redispatch, artifact preservation, and effects. A Corpbook-like workflow is a strong candidate because its real implementation has already pressured GIWRI semantics.
-
-2. **Agent generation -> evaluator -> bounded revision specimen**  
-   Exercises stochastic execution, recurrence, evaluator placement, prior-failure evidence, and selection.
-
-3. **Longitudinal/self-modifying specimen**  
-   Exercises explicit graph/project descendants, evaluation evidence, prompt/config/workflow modification as ordinary project artifacts, and advancement policy. A Praxist/OptiMAS-like structure is a useful representability target without importing their domain-specific semantics into GIWRI.
-
-4. **Deterministic incremental baseline**  
-   Establishes clean reuse, invalidation, and causal explanation baselines even if it is not one of the three headline agentic specimens.
+1. **Engineering/review specimen** — decomposition, mapped fan-out, validation/verification, partial failures, retry, conditional redispatch, artifact preservation, and effects. A Corpbook-like workflow remains a strong candidate.
+2. **Agent generation -> evaluator -> bounded revision specimen** — stochastic execution, recurrence, evaluator placement, prior-failure evidence, and selection.
+3. **Longitudinal/self-modifying specimen** — explicit graph/project descendants, evaluation evidence, prompt/config/workflow modification as ordinary project artifacts, advancement policy, and potentially component-level credit attribution. Praxist/OptiMAS/MASkills-like structures are useful representability targets without importing domain-specific semantics into GIWRI.
+4. **Deterministic incremental baseline** — clean reuse, invalidation, and causal explanation baselines.
 
 Whenever possible, use workloads where outcome evaluation is independently measurable rather than entirely subjective.
 
@@ -281,22 +255,21 @@ Whenever possible, use workloads where outcome evaluation is independently measu
 
 ## 8. Preliminary-results milestone
 
-Before drafting the paper as a result paper rather than a position paper, GIWRI should be able to produce a small but defensible empirical corpus.
+Before drafting the paper as a result paper rather than a position paper, GIWRI should produce a defensible empirical corpus with:
 
-A reasonable minimum milestone is:
-
-- at least three structurally distinct workflow specimens spanning multiple graph motifs;
-- one reference workflow receiving several distinct intervention families;
+- at least three structurally distinct workflow specimens;
+- one primary workflow receiving several distinct intervention families;
 - one deterministic reference workflow with validated incremental/reuse behavior;
 - one stochastic fan-out workflow with partial interruption/resume;
 - one bounded agent/evaluator recurrence workflow;
 - one typed retry/failure workflow;
-- one fault campaign that exercises a normally rare recovery path;
-- repeated cohorts large enough to estimate at least basic uncertainty rather than relying on single-run anecdotes;
+- one fault campaign exercising a normally rare recovery path;
+- repeated cohorts large enough to estimate basic uncertainty;
 - machine-readable evidence from which reported metrics can be recomputed;
-- retained exact workflow-definition revisions and treatment configuration for every cohort;
-- at least one graph ablation where removing or moving structure produces a measurable difference;
-- at least one negative or null result where a seemingly useful structure does **not** justify itself empirically.
+- retained exact workflow-definition revisions and treatment configuration;
+- at least one graph ablation producing a measurable difference;
+- at least one useful negative/null intervention;
+- at least one demonstration that distinguishes authored/recovered structure from realized traversal or otherwise validates the representation/evidence model.
 
 Roadmap alignment is explicit:
 
@@ -310,90 +283,74 @@ This is a sequencing claim about tooling, not a claim that milestone completion 
 
 ## 9. Statistical and experimental posture
 
-The paper should avoid overstating causal claims from observational traces alone.
-
-Use the strongest available design for each question:
-
-- randomized or keyed treatment assignment where practical;
-- matched workload cohorts;
-- explicit control and treatment graph revisions;
-- fixed model/tool/runtime versions where needed;
-- repeated stochastic runs with dependence assumptions made explicit;
-- uncertainty intervals rather than only point estimates;
-- preregistered or at least predeclared primary metrics for substantial experiments;
-- explicit separation between exploratory analysis and confirmatory comparison;
-- retained treatment provenance sufficient to reproduce cohort construction.
+Use the strongest available design for each question: randomized/keyed treatment assignment where practical, matched workload cohorts, explicit control/treatment graph revisions, fixed model/tool/runtime versions where needed, repeated stochastic runs with dependence assumptions explicit, uncertainty intervals, predeclared metrics for substantial experiments, and retained treatment provenance.
 
 A crucial methodological rule is:
 
 > **Multiplicity is not independence.**
 
-Parallel agents, repeated candidates, retries, evaluators, and repeated runs may share models, prompts, contexts, tools, upstream evidence, or workload characteristics and therefore exhibit correlated failures or outcomes. EAGE should retain joint execution evidence and avoid estimating graph reliability by naïvely multiplying component success probabilities.
+Parallel agents, repeated candidates, retries, evaluators, and repeated runs may share models, prompts, contexts, tools, upstream evidence, or workload characteristics and therefore exhibit correlated failures or outcomes.
 
-The paper should make clear when a conclusion is:
+The paper should make clear when a conclusion is directly observed, estimated statistically, simulated/counterfactual, causal under an intervention design, or merely correlated in historical traces.
 
-- directly observed;
-- estimated statistically;
-- simulated/counterfactual;
-- causal under an intervention design;
-- merely correlated in historical traces.
-
-A core EAGE principle should be:
+A core principle remains:
 
 > **Preserve observations; make the assumptions behind interpretations visible.**
+
+Recent trajectory-monitoring work strengthens this point: failed runs can contain valid prefixes before the first unrecovered critical error, so a terminal failure label should not erase temporal structure inside the trace.
 
 ---
 
 ## 10. Likely paper contribution structure
 
-A strong first paper could make contributions in five layers.
-
 ### Contribution A — EAGE framing
 
 Define **Empirical Agentic Graph Engineering** as the practice of treating structural choices in agentic computation graphs as engineering hypotheses subject to observation, controlled intervention, and longitudinal revision.
 
-### Contribution B — graph-motif vocabulary
+### Contribution B — graph vocabulary
 
-Provide a practical, composable vocabulary for recurring computation-graph structures observed across agentic systems. The taxonomy is deliberately non-exhaustive and is offered as engineering language rather than a claim of universal ontology.
+Provide a practical, composable vocabulary separating structural motifs, control/realization mechanisms, and longitudinal mechanisms.
 
 ### Contribution C — operational evidence model
 
-Describe the minimal distinctions needed to study graphs coherently: semantic activation versus physical attempt; retry versus recurrence; fresh stochastic execution versus exact substitution; authored graph versus runtime expansion versus realized execution; structured result versus execution failure; immutable observations versus derived metrics; and recommendation versus selection authority.
+Describe the minimal distinctions needed to study graphs coherently: semantic activation versus physical attempt; retry versus recurrence; fresh stochastic execution versus exact substitution; authored/recovered graph versus runtime expansion versus realized execution; structured result versus execution failure; immutable observations versus derived metrics; and recommendation versus selection authority.
 
 ### Contribution D — reusable experimental toolbox
 
-Show that methods currently scattered across bespoke studies—ablation, controlled faults, repartitioning, component replacement, evaluator interventions, resource/fan-out sweeps, and longitudinal comparison—can be applied through one common experimental practice.
+Show that methods currently scattered across bespoke studies—ablation, controlled faults, repartitioning, component replacement, evaluator interventions, resource/fan-out sweeps, boundedness analysis, trace reconstruction, and longitudinal comparison—can be applied through one common experimental practice.
 
 ### Contribution E — GIWRI and empirical demonstration
 
-Present GIWRI as a reference implementation of the substrate and use the 3 x N evaluation to demonstrate method diversity and workflow/motif diversity. The findings need not be universal or individually novel; they must be measurable, reproducible, and attributable to explicit interventions.
+Present GIWRI as a **working reference implementation** of the substrate and use the 3 x N evaluation to demonstrate method diversity and workflow/motif diversity. This implementation-and-evidence contribution is especially important because closely adjacent structured-graph work currently remains at the design/position level.
 
 ---
 
 ## 11. Related-work framing
 
-The related-work section should not argue that nobody has previously performed graph-level agent experiments. The emerging literature increasingly demonstrates the opposite.
+The related-work section should not argue that nobody has previously performed graph-level agent experiments or argued for explicit graph execution. The emerging literature increasingly demonstrates the opposite.
 
 The stronger framing is:
 
 > **Researchers are already performing EAGE-like experiments, but largely as bespoke studies implemented independently rather than as instances of a common experimental engineering discipline.**
 
-Recent work on topology interventions, decomposition sweeps, communication structure, fault injection, evaluator/selection changes, workflow-region replacement, historical-execution-guided optimization, and architecture evolution can therefore serve as evidence that the methods recur across research groups and applications.
+Recent work now occupies several neighboring layers:
 
-The background should map prior papers onto two dimensions:
+- **explicit graph substrate / scheduler design:** *From Agent Loops to Structured Graphs* argues for explicit immutable plans, bounded recovery, inspectable scheduling, and attributable experiments, but is explicitly a position/design proposal without a production implementation or empirical results;
+- **static graph recovery:** *AgentFlow* reconstructs framework-independent dependency graphs from ordinary agent programs;
+- **boundedness and loop safety:** *When Agents Do Not Stop* finds real unbounded feedback-path failures and introduces graph-based static boundedness analysis;
+- **topology and information-flow intervention:** E2-Explainer, Interaction Tax, Traffic Modelling, GRAFT, K-GAT, RGA-Designer, Codebook Agent;
+- **fault injection and observability:** AgentChaos, AGENTCHAOSBENCH, llmmas-otel;
+- **trace/traversal and failure analysis:** Graphectory, Automata from Agent Traces, LEDGER, Adaptive Influence Graphs, Parsing the Stream, observable-trajectory monitoring;
+- **longitudinal harness/system evolution:** Praxist, OptiMAS, FlowScout, FlowEvo, StarHarness, HarnessEvolve, SafeEvolve, MASkills;
+- **evaluation and stopping policy:** candidate-selection studies, ACES, EarlyEval.
 
-1. **graph motifs / workflow structures studied**, and
-2. **experimental interventions or measurements performed**.
+The background should map prior papers onto both graph structures studied and experimental/analytical methods performed. This makes visible that apparently separate research contributions repeatedly reconstruct subsets of the same machinery: workflow representation, execution identity, repeated trials, trajectory capture, artifact preservation, intervention machinery, variant identity, outcome collection, and historical comparison.
 
-This should make visible that apparently separate research contributions repeatedly reconstruct subsets of the same machinery: workflow representation, execution identity, repeated trials, trajectory capture, artifact preservation, intervention machinery, variant identity, outcome collection, and historical comparison.
-
-The novelty claim is not ownership of those individual techniques. It is their synthesis into a coherent discipline and reusable substrate.
-
-Relevant neighboring mature disciplines remain important, including process mining, workflow nets and stochastic Petri nets, reliability engineering, design of experiments, causal inference, queueing networks, discrete-event simulation, fault-tree/event-tree analysis, system identification, and scientific-workflow provenance. EAGE should distinguish its framing from established methods and borrow terminology where appropriate rather than renaming mature concepts unnecessarily.
+The novelty claim is not ownership of those individual techniques or of explicit graph execution. It is their synthesis into a coherent empirical engineering discipline and the demonstration that much of the toolbox can run on one semantically generic, implemented substrate.
 
 A defensible contribution statement is:
 
-> **Several mature disciplines and recent agent-system studies already contain pieces of the required methodology; EAGE identifies their common relevance to agentic computation graphs, supplies a compositional structural vocabulary and experimental practice, and operationalizes them in a graph engine designed for nondeterministic agent workflows.**
+> **Several mature disciplines and recent agent-system studies already contain pieces of the required methodology, and recent scheduler-theoretic work explicitly argues for a structured graph substrate. EAGE identifies their common relevance to agentic computation graphs; GIWRI implements a generic substrate on which those engineering questions can be asked repeatedly rather than rebuilt as one-off research infrastructure.**
 
 ---
 
@@ -403,8 +360,11 @@ Avoid claims that:
 
 - there is one optimal agentic graph topology;
 - GIWRI is required for EAGE;
-- EAGE invented ablation, fault injection, design of experiments, or other established methods;
+- explicit graph execution itself is novel to GIWRI;
+- immutable plan versions or bounded recovery are novel GIWRI concepts;
+- EAGE invented ablation, fault injection, design of experiments, static graph analysis, or other established methods;
 - the proposed motif vocabulary is exhaustive or uniquely correct;
+- graph metrics or architectural proxies automatically measure what their names suggest;
 - graph metrics alone prove causal responsibility;
 - simulator predictions are equivalent to observed runs;
 - higher traversal coverage is automatically better;
@@ -414,42 +374,40 @@ Avoid claims that:
 - component or motif behavior transfers across contexts without qualification;
 - architecture choices can be optimized without considering workload, model, tool, and resource context.
 
-The first paper should establish a discipline and demonstrate leverage, not prematurely close the research space.
-
 ---
 
 ## 13. Draft paper outline
 
-This outline is provisional and should evolve around actual evidence rather than forcing experiments into a prewritten narrative.
-
 ### 1. Introduction
 
 - Agentic software increasingly exposes system behavior that cannot be inferred reliably from implementation structure alone.
-- Recent papers independently perform graph-level interventions and characterization using bespoke machinery.
-- Mature engineering depends on both artifact-specific testing and accumulated reusable characterization.
-- Define EAGE.
-- State contributions: framing, motif vocabulary, evidence model/methods, GIWRI, and multi-workflow/multi-intervention evaluation.
+- Agents make construction cheap faster than they make engineering knowledge cheap.
+- Recent papers independently perform ordinary graph-level engineering questions as bespoke research studies.
+- Explicit structured-graph execution is itself now an articulated design direction, but the experimental apparatus has not yet become infrastructure.
+- Define EAGE and state contributions.
 
 ### 2. Background and motivating prior work
 
 - Agentic workflows as computation graphs.
-- Examples of one-off topology, decomposition, fault, evaluator, retry/recovery, and workflow-evolution studies.
+- Agent loops versus explicit structured-graph execution; scheduler-theoretic position work.
+- Static recovery of dependency graphs from agent programs.
+- Examples of one-off topology, decomposition, fault, evaluator, boundedness, retry/recovery, trace, and workflow-evolution studies.
 - Cross-domain methodological antecedents.
 - Gap: fragmented experimental infrastructure and terminology rather than absence of experiments.
 
-### 3. Agentic computation graph motifs
+### 3. Agentic computation graph taxonomy
 
-- Define motif versus workflow class.
-- Present the initial motif taxonomy with small graph diagrams.
-- Show composition of motifs in representative real workflows.
-- Separate structural shape from semantic purpose of multiplicity/control.
+- Structural motifs.
+- Control/realization mechanisms.
+- Longitudinal mechanisms.
+- Static/recovered versus authored versus realized graph representations.
+- Separate structural shape from semantic purpose.
 
 ### 4. Empirical Agentic Graph Engineering
 
 - Object of study.
-- Intervention families.
+- Intervention and analysis families.
 - Controls/treatments and graph revision identity.
-- Authored structure versus realized execution.
 - Longitudinal evidence.
 - Statistical dependence and uncertainty.
 - Preserve observations; recompute interpretations.
@@ -463,12 +421,13 @@ This outline is provisional and should evolve around actual evidence rather than
 - immutable artifacts/state and effects.
 - retry versus recurrence.
 - provenance/evidence retention.
+- Explicitly contrast implemented GIWRI capabilities with structured-graph design proposals without claiming the latter did not anticipate them.
 - Explicitly state what GIWRI does not semantically know.
 
 ### 6. Experimental design
 
-- Introduce the 3 x N matrix.
-- Three workflow specimens and their motif compositions.
+- 3 x N matrix.
+- Three workflow specimens and motif compositions.
 - Deep intervention campaign on the primary specimen.
 - Smaller cross-workflow interventions.
 - Outcome metrics, cohorts, controls, treatment assignment, and uncertainty.
@@ -478,7 +437,7 @@ This outline is provisional and should evolve around actual evidence rather than
 - Intervention effects on the primary workflow.
 - Cross-workflow representability and intervention results.
 - At least one null/negative intervention.
-- Cost/reliability/quality/traversal tradeoffs rather than optimization-only reporting.
+- Cost/reliability/quality/traversal tradeoffs.
 - Demonstrate recomputation from retained evidence.
 
 ### 8. Discussion
@@ -491,7 +450,7 @@ This outline is provisional and should evolve around actual evidence rather than
 
 ### 9. Related work
 
-- Organize by motifs and experimental methods where possible rather than chronology alone.
+- Organize by graph representation/substrate, motifs, and experimental methods rather than chronology alone.
 - Distinguish EAGE synthesis/tooling contribution from individual prior techniques.
 
 ### 10. Conclusion
@@ -520,7 +479,7 @@ Build the analysis path from authoritative GIWRI evidence to versioned cohorts, 
 
 ### Step 4 — formalize the motif/intervention taxonomy against the literature corpus
 
-In parallel with implementation and pilots, code existing and newly surfaced agentic systems by recurring structural motifs and experimental intervention families. Revise the vocabulary when real systems expose missing distinctions rather than forcing examples into the initial taxonomy.
+In parallel with implementation and pilots, code existing and newly surfaced agentic systems by recurring structural motifs and experimental intervention families. Maintain `eage-taxonomy-and-literature-matrix.md` as the canonical coding ledger, and add newly surfaced categories only when they distinguish recurring engineering questions rather than forcing examples into the initial taxonomy. The September 2026 additions requiring explicit coding include static dependency recovery, feedback-path boundedness analysis, component-level longitudinal credit attribution, failure-onset localization, and architectural proxy/metric validation.
 
 ### Step 5 — land Milestone 7 fault campaigns and select publication-grade interventions
 
@@ -547,8 +506,9 @@ Milestone 7 is the intended tooling cutoff for the first result paper. Subsequen
 5. At least one intervention uses controlled fault injection or another explicit treatment rather than observational comparison alone.
 6. At least one graph intervention produces a useful null/negative result.
 7. Reported timing, traversal, failure, retry, recurrence, cost/resource, and selection measurements can be recomputed from retained raw evidence.
-8. The literature review has mapped recurring motifs and intervention methods and narrowed novelty claims accordingly.
+8. The literature review has mapped recurring motifs, graph-representation layers, and intervention/analysis methods and narrowed novelty claims accordingly.
 9. The paper can describe GIWRI as an **actual operational tool**, not merely a planned architecture.
+10. The GIWRI section can demonstrate concrete implemented behavior beyond what adjacent structured-graph position/design papers propose conceptually.
 
 The strategic principle is straightforward:
 

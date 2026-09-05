@@ -69,6 +69,15 @@ pub enum GraphErrorKind {
     CollectionSlotIsNotACollection { reference: SlotRef, kind: SlotKind },
     /// An expansion template must be a declared Summon.
     TemplateIsNotASummon(Name),
+    /// An expansion template must be a command Summon.
+    ///
+    /// A mapped expansion populates its members from a frozen
+    /// `GatherPopulation` schema-1 encoding, and a boundary Summon has nothing
+    /// that encoding describes: no Waking, no member attempt, and — for
+    /// Publish — no slot to gather. `docs/authored-surface-schema.md` offered
+    /// either prohibiting this or evolving that frozen encoding; the
+    /// prohibition is the arm GIWRI took, so the encoding stays where it was.
+    TemplateIsABoundarySummon(Name),
     /// A gather must name a declared expansion site.
     UndeclaredExpansion(Name),
     /// A gather's member slot must be declared on its expansion's template.
@@ -193,6 +202,11 @@ impl fmt::Display for GraphErrorKind {
             Self::CollectionSlotIsNotACollection { reference, kind } => write!(
                 f,
                 "expansion collection '{reference}' is a {kind} slot, not a collection"
+            ),
+            Self::TemplateIsABoundarySummon(template) => write!(
+                f,
+                "expansion template '{template}' is a boundary Summon, and only a command Summon \
+                 can be expanded"
             ),
             Self::TemplateIsNotASummon(template) => {
                 write!(
@@ -446,6 +460,11 @@ mod tests {
             (
                 GraphErrorKind::TemplateIsNotASummon(name("runs")),
                 "expansion template 'runs' is not a declared Summon",
+            ),
+            (
+                GraphErrorKind::TemplateIsABoundarySummon(name("snapshot")),
+                "expansion template 'snapshot' is a boundary Summon, and only a command Summon \
+                 can be expanded",
             ),
             (
                 GraphErrorKind::UndeclaredExpansion(name("runs")),

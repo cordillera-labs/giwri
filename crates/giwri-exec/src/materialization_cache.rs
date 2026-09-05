@@ -38,6 +38,7 @@
 //! Both mechanisms finish by setting the destination's mode explicitly, so the
 //! placed file's observable state never depends on which one ran.
 
+use crate::capture::ProjectAnchor;
 use giwri_core::{ContentDigest, EnginePrivateRoot};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreError, physical_identity};
 use std::fmt;
@@ -199,6 +200,21 @@ impl MaterializationCache {
     #[must_use]
     pub fn under(project_root: &Path) -> Self {
         Self::with_mechanism(project_root, CopyMechanism::Cloning)
+    }
+
+    /// A cache beneath the engine-private root of the project this invocation
+    /// is *holding*, rather than of the pathname it was spelled with.
+    ///
+    /// The cache derives locations from a root and then creates, reads and
+    /// removes beneath them, all after the caller has already established which
+    /// project it is operating on. Deriving them from the operator's spelling
+    /// would let a component renamed in the interval put an assembled view, or
+    /// a removal, beneath a directory that had stopped being this project.
+    /// Deriving them from the anchor's descriptor pathname cannot: there is no
+    /// directory entry in it to rename. See [`ProjectAnchor::descriptor_path`].
+    #[must_use]
+    pub fn under_anchored(anchored: &ProjectAnchor) -> Self {
+        Self::under(&anchored.descriptor_path())
     }
 
     /// A cache beneath `project_root`'s engine-private root that transfers

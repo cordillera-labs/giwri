@@ -20,6 +20,7 @@
 mod authored_duration;
 mod authority_envelope;
 mod canonical_json;
+mod capture_refinement;
 mod document;
 mod document_identity;
 mod document_normalization;
@@ -42,10 +43,13 @@ mod worked_example;
 
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use authority_envelope::{
-    ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS,
-    SELECTION_SOURCES, authority_envelope, principal_ref_value,
+    ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, EnvelopeReader, INTERFACES,
+    PRINCIPAL_KINDS, SELECTION_SOURCES, assurance_keyword, authority_envelope,
+    clock_quality_keyword, interface_keyword, principal_kind_keyword, principal_ref_value,
+    read_authority_envelope, read_principal_reference, selection_source_keyword,
 };
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
+pub use capture_refinement::{RefinementError, validate_refinement};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
 };

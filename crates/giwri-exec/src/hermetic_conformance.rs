@@ -16,6 +16,7 @@
 //! the convention `crates/giwri-sandbox/tests/kernel_isolation.rs` already
 //! establishes for measurements a gate cannot make for itself.
 
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::hermetic_blob_cache::sha256_of;
 use crate::hermetic_provider::tests::{authority, sourced_graph};
 use crate::hermetic_provider::{OciRuntimeProvider, SelectedRealization, select_provider};
@@ -75,7 +76,7 @@ fn layered_deletion() -> Vec<Vec<u8>> {
 
 /// A provider caching beneath a fresh directory, speaking plain HTTP.
 fn provider(cache: &Path) -> OciRuntimeProvider {
-    OciRuntimeProvider::plainly_under(cache.to_path_buf())
+    OciRuntimeProvider::plainly_under(EnginePrivateLocation::named(cache))
 }
 
 /// Realizes `source` through one provider, as a Waking would.
@@ -847,7 +848,7 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
     // Routing hands back an https-speaking provider, which cannot reach the
     // plain-HTTP fixture — so this asserts the routing and the refusal, and
     // the realization itself is asserted through the plain-HTTP provider.
-    let routed = select_provider(definition, cache.path());
+    let routed = select_provider(definition, &EnginePrivateLocation::named(cache.path()));
     assert_eq!(routed.provider(), &name("oci"));
     assert!(routed.realize(&authority(&routed, &graph)).is_err());
 
@@ -872,7 +873,8 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
     // simply performs its own authoritative operation.
     let elsewhere = workspace();
     assert!(
-        !select_provider(definition, elsewhere.path()).available(&realization),
+        !select_provider(definition, &EnginePrivateLocation::named(elsewhere.path()))
+            .available(&realization),
         "a fresh executor's cache holds no tree, so the next Waking needs a \
          new authoritative operation"
     );
@@ -884,7 +886,7 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
         crate::hermetic_provider::tests::bootstrap_graph()
             .runtime(&name("only"))
             .expect("declared Summon"),
-        cache.path(),
+        &EnginePrivateLocation::named(cache.path()),
     );
     assert!(!bootstrap.available(&realization));
 }
@@ -1168,7 +1170,7 @@ fn a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_the
     let released = crate::runtime_cache_reclamation::stage_reclamation(
         &content,
         &records,
-        cache.path(),
+        &EnginePrivateLocation::named(cache.path()),
         threshold,
         long_after,
     )

@@ -5,17 +5,14 @@
 //! against the same shared engine substrate `giwri ritual` commands use.
 
 use crate::capture_warning_report::capture_warnings;
-use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use crate::content_substrate::open_content_substrate;
-use crate::exec_error::{ExecError, ExecErrorKind};
+use crate::cli_error::GiwriError;
+use crate::content_substrate::open_content_substrate_anchored;
 use crate::provenance::invocation_authority;
 use giwri_core::{ContentDigest, ContentRef};
-use giwri_definition::ProjectConfig;
-use giwri_exec::{CaptureFailure, capture};
+use giwri_exec::{ProjectAnchor, capture_at};
 use giwri_protocol::MachineWarning;
 use giwri_store::{DurabilityObservation, DurableRecordRegistry};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// The `--json` payload of a successful `capture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,15 +41,14 @@ fn summary_line(tree: ContentDigest, payload: &CapturePayload) -> String {
     )
 }
 
-fn failure(root: &Path, error: CaptureFailure) -> GiwriError {
-    let location = root.display().to_string();
-    let kind = match error {
-        CaptureFailure::Observation(error) => ExecErrorKind::CaptureObservation(error.to_string()),
-        CaptureFailure::Encoding(error) => ExecErrorKind::CaptureEncoding(error.to_string()),
-        CaptureFailure::Storage(error) => ExecErrorKind::CaptureStorage(error.to_string()),
-    };
-    GiwriError::from(ExecError::new(location, kind))
-}
+/// States that the anchored root's pathname still names it, as this command's
+/// own located refusal, through the one spelling of each every project-anchored
+/// command shares: a check whose two ends refused differently would be two
+/// answers to one question, and two commands that refused differently for the
+/// same reason would be two contracts.
+use crate::project_resolution::{
+    capture_failure as failure, read_anchored_project, still_anchored,
+};
 
 /// Runs `giwri capture` against `project_root` and returns the rendered
 /// report.
@@ -68,31 +64,74 @@ fn failure(root: &Path, error: CaptureFailure) -> GiwriError {
 ///
 /// Returns [`GiwriError`] when `giwri.toml` cannot be read or parsed, or when
 /// the Capture itself fails.
+///
+/// # The pathname form, and why it is a test seam
+///
+/// The command surface no longer calls this. A project is resolved *and held*
+/// once, at dispatch, and the anchor is what every stage receives — so a second
+/// entry point taking a pathname would be a second resolution of the name the
+/// anchor exists to settle. What it is still good for is a test that starts
+/// from a fixture directory rather than from a parsed command line: it opens
+/// the anchor the same way dispatch does and delegates, so the behaviour under
+/// test is the behaviour that ships.
+#[cfg(test)]
 pub fn run(
     json: bool,
-    project_root: &Path,
+    project_root: &std::path::Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<String, GiwriError> {
-    let config_path = project_root.join("giwri.toml");
-    let text = std::fs::read_to_string(&config_path).map_err(|source| {
-        GiwriError::from(CliError::new(
-            config_path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        ))
-    })?;
-    let config = ProjectConfig::parse(&text)?;
+    // The root is opened once, first, and everything below is bound to that one
+    // descriptor. A Capture has three stages that would otherwise each resolve
+    // the same pathname for themselves — reading the configuration that says
+    // what may be observed, opening the substrate the observation is written
+    // to, and walking the bytes — and a component of the path renamed or
+    // replaced between any two of them makes them describe different
+    // directories. That is not an abstract hazard: it is a Capture whose
+    // recorded boundary and provenance belong to one project and whose content
+    // belongs to another, written into a third project's store.
+    run_anchored(
+        json,
+        &crate::project_resolution::anchor_project(project_root)?,
+        warnings,
+    )
+}
+
+/// The Capture itself, against a root the caller already holds.
+///
+/// This is what the command dispatch calls. The anchor comes from the project
+/// resolution rather than from here, so the marker that authorized the
+/// invocation, the configuration that bounds it, the substrate it writes to and
+/// the bytes it walks are one directory established once — not four
+/// resolutions of one name.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn run_anchored(
+    json: bool,
+    anchored: &ProjectAnchor,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<String, GiwriError> {
+    let project_root = anchored.path();
+    let config = read_anchored_project(anchored)?;
     warnings.extend(capture_warnings(&config));
 
+    // The substrate is opened *through* the anchor rather than beside it. The
+    // pathname confirmation stays as well, because it answers a question the
+    // descriptor does not: whether the name this Capture is about to record as
+    // its root still means the directory it observed.
+    still_anchored(anchored)?;
     let observation = DurabilityObservation::unobserved();
-    let (content, index) = open_content_substrate(project_root, &observation)?;
+    let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
+    still_anchored(anchored)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
         index.as_ref(),
     );
 
-    let outcome = capture(
-        project_root,
+    let outcome = capture_at(
+        anchored,
         &config,
         invocation_authority(),
         content.as_ref(),
@@ -112,8 +151,10 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giwri_exec::CaptureFailure;
     use giwri_store::LocalObjectStore;
     use std::fs;
+    use std::path::Path;
     use std::path::PathBuf;
     use tempfile::TempDir;
 
@@ -128,10 +169,21 @@ mod tests {
         directory
     }
 
-    /// Every one of the three ways [`giwri_exec::capture`] can fail maps to
-    /// its own stable machine code, located at the project root.
+    /// Every one of the ways a Capture can fail maps to its own stable machine
+    /// code, located at the project root — the refinement refusal an explicit
+    /// Capture selection can reach included, so the mapping is total for the
+    /// boundary-execution caller as well as for `giwri capture`.
     #[test]
     fn every_capture_failure_kind_maps_to_a_stable_exec_error_kind() {
+        let refinement =
+            CaptureFailure::Refinement(giwri_definition::RefinementError::SourceOutsideGrant {
+                source: giwri_definition::CapturePattern::new("elsewhere").unwrap(),
+            });
+        assert_eq!(
+            crate::error_code::code(&failure(Path::new("/root"), refinement)),
+            "capture_refinement_refused"
+        );
+
         let observation = CaptureFailure::Observation(giwri_exec::CaptureError::Unreadable {
             path: PathBuf::from("/nonexistent"),
             source: std::io::Error::other("denied"),
@@ -156,6 +208,67 @@ mod tests {
         assert_eq!(
             crate::error_code::code(&failure(Path::new("/root"), storage)),
             "capture_storage_failed"
+        );
+
+        let displaced = CaptureFailure::Displaced {
+            root: PathBuf::from("/root"),
+        };
+        assert_eq!(
+            crate::error_code::code(&failure(Path::new("/root"), displaced)),
+            "capture_displaced_root"
+        );
+    }
+
+    /// A root the pathname stops naming is this command's own located refusal,
+    /// stated identically on either side of the substrate opening.
+    ///
+    /// It is the seam the anchor exists to close: the substrate opens its own
+    /// files under a pathname, so between the configuration this command read
+    /// through the held root and the bytes the walk will read through it, that
+    /// pathname can come to name somewhere else entirely.
+    #[test]
+    fn a_root_that_stops_naming_itself_is_refused_where_the_pathname_is_used() {
+        let held = project();
+        let anchored = giwri_exec::ProjectAnchor::open(held.path()).unwrap();
+        assert!(still_anchored(&anchored).is_ok());
+
+        let elsewhere = project();
+        fs::remove_dir_all(held.path()).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), held.path()).unwrap();
+
+        let refused = still_anchored(&anchored).expect_err("the name moved");
+        assert_eq!(crate::error_code::code(&refused), "capture_displaced_root");
+        assert_eq!(refused.location(), held.path().display().to_string());
+
+        fs::remove_file(held.path()).unwrap();
+    }
+
+    /// Every stage that establishes the anchored root reports its own refusal.
+    ///
+    /// The root is opened before anything else, and the project's own statement
+    /// of what may be observed is read through it — so a root that is not there
+    /// and an envelope that is not text are both refusals of this operation
+    /// rather than of something further in.
+    #[test]
+    fn a_root_that_cannot_be_anchored_or_read_through_is_refused_where_it_is_established() {
+        let project = project();
+
+        let absent = run(false, &project.path().join("no-such-root"), &mut Vec::new())
+            .expect_err("there is no such project root");
+        assert_eq!(crate::error_code::code(&absent), "unreadable_file");
+        assert_eq!(
+            absent.location(),
+            project.path().join("no-such-root").display().to_string(),
+            "the refusal names the root, which is what could not be anchored"
+        );
+
+        fs::write(project.path().join("giwri.toml"), b"name = \"\xff\"\n").unwrap();
+        let unreadable = run(false, project.path(), &mut Vec::new())
+            .expect_err("an envelope that is not text states nothing");
+        assert_eq!(crate::error_code::code(&unreadable), "unreadable_file");
+        assert_eq!(
+            unreadable.location(),
+            project.path().join("giwri.toml").display().to_string()
         );
     }
 

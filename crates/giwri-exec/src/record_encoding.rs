@@ -34,9 +34,16 @@
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
-use giwri_core::{ClockQuality, ObservationTimestamp};
-use giwri_definition::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
+use giwri_core::{
+    ClockQuality, ContentDigest, DigestDomain, ObservationTimestamp, RecordId, RecordKind,
+};
+use giwri_definition::{
+    CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader,
+};
+use std::cell::RefCell;
 use std::fmt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 
 /// One named member of a canonical record body.
 pub(crate) fn member(name: &str, value: CanonicalJson) -> (String, CanonicalJson) {
@@ -89,6 +96,14 @@ pub enum RecordDecodeError {
         /// What it said.
         value: String,
     },
+    /// The body states a member the family that owns it never asked for.
+    ///
+    /// A decoder that discards what it does not recognize will read a record
+    /// written by a later build as though the members it cannot see are not
+    /// there, and answer confidently about a state it only partly understands.
+    /// Recovery has to refuse instead, naming the member, so the record is
+    /// read by a build that knows what it means or not at all.
+    UnclaimedMember(String),
 }
 
 impl fmt::Display for RecordDecodeError {
@@ -108,6 +123,10 @@ impl fmt::Display for RecordDecodeError {
             Self::UnreadableValue { member, value } => {
                 write!(f, "'{member}' does not name anything: {value}")
             }
+            Self::UnclaimedMember(member) => write!(
+                f,
+                "the record body states '{member}', which this build does not read"
+            ),
         }
     }
 }
@@ -120,54 +139,127 @@ impl From<CanonicalJsonError> for RecordDecodeError {
     }
 }
 
-/// One canonical object's members, read by name.
+/// One canonical object's members, read by name, with a ledger of which of
+/// them anything actually asked for.
 ///
 /// Deliberately borrowed rather than owned: a body is decoded once, from bytes
 /// that outlive the decode, and copying every nested object out of the parsed
 /// value would be copying the record to read it.
+///
+/// # Why the ledger
+///
+/// A reader that answers only the questions it is asked cannot tell a record it
+/// fully understands from one whose author wrote members this build has never
+/// heard of. Both decode; the second decodes into a value that quietly omits
+/// part of what the record says, and every answer downstream is then given with
+/// a confidence the decode did not earn. So each reader marks the members it
+/// hands out and, when the object it reads is finished with, refuses if
+/// anything is left over — naming it, because *which* unknown member was found
+/// is the whole of what an operator needs to know.
+///
+/// Nothing has to remember to do this. Every reader is handed to a closure by
+/// [`Self::of_record`], [`Self::of_record_schema`], [`Self::object`], or
+/// [`Self::item`], each of which checks the ledger as the closure returns, so
+/// there is no way to obtain a reader that is not checked. The one exception is
+/// [`EnvelopeReader::nested_object`], whose shape the trait fixes; that path
+/// checks in [`EnvelopeReader::close`], which its every caller already calls.
 pub(crate) struct BodyReader<'body> {
     members: &'body [(String, CanonicalJson)],
+    /// One flag per member, in the members' own order.
+    claimed: RefCell<Vec<bool>>,
 }
 
 impl<'body> BodyReader<'body> {
-    /// Opens a top-level record body, refusing an unrecognized layout schema.
-    pub(crate) fn of_record(body: &'body CanonicalJson) -> Result<Self, RecordDecodeError> {
-        Self::of_record_schema(body, CANONICAL_RECORD_SCHEMA)
+    /// Reads a top-level record body, refusing an unrecognized layout schema.
+    ///
+    /// The reader lives only for `read`, and every member it states must have
+    /// been asked for by the time `read` returns.
+    pub(crate) fn of_record<T>(
+        body: &'body CanonicalJson,
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        Self::of_record_schema(body, CANONICAL_RECORD_SCHEMA, read)
     }
 
-    /// Opens a record body for the layout schema its owning family defines.
-    pub(crate) fn of_record_schema(
+    /// Reads a record body for the layout schema its owning family defines.
+    pub(crate) fn of_record_schema<T>(
         body: &'body CanonicalJson,
         expected_schema: i32,
-    ) -> Result<Self, RecordDecodeError> {
-        let reader = Self {
-            members: body.members().ok_or(RecordDecodeError::NotARecordBody)?,
-        };
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
         let schema = reader.integral("schema")?;
-        if schema == i64::from(expected_schema) {
-            Ok(reader)
-        } else {
-            Err(RecordDecodeError::UnsupportedSchema(schema))
+        if schema != i64::from(expected_schema) {
+            return Err(RecordDecodeError::UnsupportedSchema(schema));
+        }
+        let value = read(&mut reader)?;
+        reader.close()?;
+        Ok(value)
+    }
+
+    /// Reads a *projection* of a record body: a deliberate subset of members,
+    /// with no unclaimed-member refusal.
+    ///
+    /// The closed-body law lives on each family's **full** decoder — the one
+    /// implementation that states every member the family admits and refuses
+    /// one it does not (`close`). A Facts/Evidence projection reads an
+    /// already-admitted body for the few members its caller routes on, and the
+    /// members it deliberately leaves unread are the full decoder's to police,
+    /// not evidence that "this build does not read" them. A projection still
+    /// checks the layout schema and still refuses a missing or misshapen
+    /// member it *does* ask for.
+    pub(crate) fn of_record_projection<T>(
+        body: &'body CanonicalJson,
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
+        let schema = reader.integral("schema")?;
+        if schema != i64::from(CANONICAL_RECORD_SCHEMA) {
+            return Err(RecordDecodeError::UnsupportedSchema(schema));
+        }
+        read(&mut reader)
+    }
+
+    fn new(members: &'body [(String, CanonicalJson)]) -> Self {
+        Self {
+            claimed: RefCell::new(vec![false; members.len()]),
+            members,
         }
     }
 
     /// Opens a nested object member's own members.
     fn of_object(member: &str, value: &'body CanonicalJson) -> Result<Self, RecordDecodeError> {
-        Ok(Self {
-            members: value
-                .members()
-                .ok_or_else(|| RecordDecodeError::UnexpectedShape {
-                    member: member.to_owned(),
-                    expected: "an object",
-                })?,
-        })
+        Ok(Self::new(value.members().ok_or_else(|| {
+            RecordDecodeError::UnexpectedShape {
+                member: member.to_owned(),
+                expected: "an object",
+            }
+        })?))
+    }
+
+    /// Refuses when this object states a member nothing asked for.
+    ///
+    /// The first unclaimed member in canonical order is named, so a body with
+    /// several is reported the same deterministic way twice running.
+    fn close(self) -> Result<(), RecordDecodeError> {
+        let claimed = self.claimed.borrow();
+        for (index, (name, _)) in self.members.iter().enumerate() {
+            if !claimed[index] {
+                return Err(RecordDecodeError::UnclaimedMember(name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds `member`, marking it asked for.
+    fn claim(&self, member: &str) -> Option<&'body CanonicalJson> {
+        let index = self.members.iter().position(|(name, _)| name == member)?;
+        self.claimed.borrow_mut()[index] = true;
+        Some(&self.members[index].1)
     }
 
     fn required(&self, member: &str) -> Result<&'body CanonicalJson, RecordDecodeError> {
-        self.members
-            .iter()
-            .find(|(name, _)| name == member)
-            .map(|(_, value)| value)
+        self.claim(member)
             .ok_or_else(|| RecordDecodeError::MissingMember(member.to_owned()))
     }
 
@@ -186,10 +278,7 @@ impl<'body> BodyReader<'body> {
     /// nothing at the disputed node writes no `held` member, and reading one
     /// back must not spell that absence as a value.
     pub(crate) fn optional_member(&self, member: &str) -> Option<&'body CanonicalJson> {
-        self.members
-            .iter()
-            .find(|(name, _)| name == member)
-            .map(|(_, value)| value)
+        self.claim(member)
     }
 
     fn shape(member: &str, expected: &'static str) -> RecordDecodeError {
@@ -197,6 +286,16 @@ impl<'body> BodyReader<'body> {
             member: member.to_owned(),
             expected,
         }
+    }
+
+    /// The same refusal, for a caller that read a member's shape correctly and
+    /// then found its *value* outside the domain the encoder writes.
+    ///
+    /// One spelling of "this member is not what this build can have written",
+    /// so a validator narrowing a numeric domain says it the same way the
+    /// readers above do rather than inventing a second vocabulary for it.
+    pub(crate) fn wrong_shape(member: &str, expected: &'static str) -> RecordDecodeError {
+        Self::shape(member, expected)
     }
 
     /// The string this member is.
@@ -211,9 +310,9 @@ impl<'body> BodyReader<'body> {
         &self,
         member: &str,
     ) -> Result<Option<&'body str>, RecordDecodeError> {
-        match self.members.iter().find(|(name, _)| name == member) {
+        match self.claim(member) {
             None => Ok(None),
-            Some((_, value)) => value
+            Some(value) => value
                 .text()
                 .ok_or_else(|| Self::shape(member, "a string"))
                 .map(Some),
@@ -247,12 +346,22 @@ impl<'body> BodyReader<'body> {
     /// keyed by declared slot name, so its reader must enumerate rather than
     /// ask for names it cannot know.
     pub(crate) fn entries(&self) -> &'body [(String, CanonicalJson)] {
+        // Enumerating an object *is* asking for all of it: a reader whose names
+        // are data has no unknown member to be surprised by.
+        self.claimed.borrow_mut().fill(true);
         self.members
     }
 
-    /// The members of the object this member is.
-    pub(crate) fn object(&self, member: &str) -> Result<Self, RecordDecodeError> {
-        Self::of_object(member, self.required(member)?)
+    /// Reads the object this member is, refusing anything left over in it.
+    pub(crate) fn object<T>(
+        &self,
+        member: &str,
+        read: impl FnOnce(&Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let nested = Self::of_object(member, self.required(member)?)?;
+        let value = read(&nested)?;
+        nested.close()?;
+        Ok(value)
     }
 
     /// The items of the array this member is.
@@ -262,8 +371,20 @@ impl<'body> BodyReader<'body> {
             .ok_or_else(|| Self::shape(member, "an array"))
     }
 
-    /// One item of an array, read as an object.
-    pub(crate) fn item(
+    /// Reads one item of an array as an object, refusing anything left over.
+    pub(crate) fn item<T>(
+        member: &str,
+        value: &'body CanonicalJson,
+        read: impl FnOnce(&Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let nested = Self::of_object(member, value)?;
+        let item = read(&nested)?;
+        nested.close()?;
+        Ok(item)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_item(
         member: &str,
         value: &'body CanonicalJson,
     ) -> Result<Self, RecordDecodeError> {
@@ -286,11 +407,281 @@ impl<'body> BodyReader<'body> {
             value: value.to_owned(),
         })
     }
+
+    /// The content identity this member is, in the one domain the record's
+    /// shape admits here.
+    ///
+    /// # Why the domain is part of the read
+    ///
+    /// A [`ContentDigest`] parses from any registered [`DigestDomain`], so a
+    /// member read with [`Self::named`] and `parse` accepts a file-content
+    /// identity where the record means a tree, or a tree where it means a
+    /// runtime definition. The value is well-formed and it is the wrong kind of
+    /// thing, which is precisely the shape a decoder is supposed to catch: the
+    /// record is then re-encoded unchanged and the mistake surfaces much later,
+    /// at whichever consumer looks the identity up in the wrong store or
+    /// interprets it as something it is not.
+    ///
+    /// The domain is carried in the identity itself, so checking it costs one
+    /// comparison and is the only place it can be done once for every member
+    /// that needs it — which is why this lives here rather than being spelled
+    /// out again beside each decoder.
+    pub(crate) fn digest(
+        &self,
+        member: &str,
+        domain: DigestDomain,
+    ) -> Result<ContentDigest, RecordDecodeError> {
+        self.named(member, |digest| {
+            digest
+                .parse::<ContentDigest>()
+                .ok()
+                .filter(|parsed| parsed.domain() == domain)
+        })
+    }
+}
+
+/// This reader, as the one canonical authority-envelope reader sees it.
+///
+/// The envelope's members and vocabularies belong to `giwri-definition`, beside
+/// the encoder that writes them; what belongs here is only how this crate's
+/// parsed-value reader answers for them. The alternative would be a second
+/// reading of one envelope inside this crate, which is exactly what the
+/// one-canonical-implementation rule forbids for a digested provenance shape.
+impl EnvelopeReader for BodyReader<'_> {
+    type Error = RecordDecodeError;
+
+    fn nested_object(&mut self, name: &str) -> Result<Self, RecordDecodeError> {
+        Self::of_object(name, self.required(name)?)
+    }
+
+    fn required_text(&mut self, name: &str) -> Result<String, RecordDecodeError> {
+        self.text(name).map(str::to_owned)
+    }
+
+    fn optional_text(&mut self, name: &str) -> Result<Option<String>, RecordDecodeError> {
+        Ok(Self::optional_text(self, name)?.map(str::to_owned))
+    }
+
+    fn whole_number(&mut self, name: &str) -> Result<i64, RecordDecodeError> {
+        self.integral(name)
+    }
+
+    /// The envelope's own reader is closed by the trait's caller rather than by
+    /// a funnel, and closing it means the same thing it means everywhere else:
+    /// an envelope member this build does not read is refused, not discarded.
+    fn close(self) -> Result<(), RecordDecodeError> {
+        Self::close(self)
+    }
+
+    fn malformed(&self, name: &str, detail: String) -> RecordDecodeError {
+        RecordDecodeError::UnreadableValue {
+            member: name.to_owned(),
+            value: detail,
+        }
+    }
+}
+
+/// One record body's own identity, refused when it names another family.
+///
+/// Every record family writes its `id`, and every one of them parses it back —
+/// but a [`RecordId`] carries its family in the identity itself, so parsing it
+/// without asking which family it belongs to reads a body of one family as
+/// though it were another. That is not a hypothetical: the registry is
+/// content-opaque by contract and admits whatever identity a caller hands it
+/// beside whatever bytes, so the decoder is where a body and the name it was
+/// admitted under are held to being the same family at all.
+///
+/// It is one function rather than the same three lines in a dozen decoders
+/// because that is what the repository's own DRY law asks of a fundamental
+/// identity check: one canonical implementation every caller composes, so a
+/// family cannot quietly acquire a weaker check than its siblings.
+pub(crate) fn record_identity(
+    reader: &BodyReader<'_>,
+    family: RecordKind,
+) -> Result<RecordId, RecordDecodeError> {
+    reader.named("id", |id| {
+        id.parse().ok().filter(|id: &RecordId| id.kind() == family)
+    })
 }
 
 /// The one place bytes become a record body value.
 pub(crate) fn parsed(bytes: &[u8]) -> Result<CanonicalJson, RecordDecodeError> {
     Ok(CanonicalJson::parse(bytes)?)
+}
+
+/// The one character a recorded path spelling gives up to escaping.
+///
+/// Chosen because it is vanishingly rare in real path names and because the
+/// escape it introduces is the one every reader already knows how to read.
+const ESCAPE: char = '%';
+
+/// The digits an escaped byte is spelled with, upper-case so that one byte has
+/// one spelling rather than two.
+const HEX: [u8; 16] = *b"0123456789ABCDEF";
+
+/// A list of filesystem paths, as a canonical array of strings.
+///
+/// More than one family states paths it touched — what a Publish attempt
+/// created, and what a boundary failure established before it stopped — and
+/// they must spell them identically: two encodings of one list would be two
+/// answers to "which paths", differing on the first non-UTF-8 name either of
+/// them met.
+///
+/// # Why the bytes and not the display form
+///
+/// A Unix path is a byte string, and the paths these families carry are read
+/// out of live destination state rather than authored: a displaced name, a
+/// residue name, a collision name. Nothing narrows them to valid UTF-8, so a
+/// display form — which replaces every invalid sequence with U+FFFD — is not a
+/// representation of the path but a picture of one. Two different names collapse
+/// onto one picture, and no reader can get either name back. These records exist
+/// to be durable evidence of exactly which external paths a crossing touched, so
+/// what they state has to be reversible.
+///
+/// # One spelling per path
+///
+/// The canonical-JSON law is that one value has one encoding, so it is not
+/// enough for the spelling to be reversible; it must also be the *only* valid
+/// spelling of that path. The rule is therefore total and byte-exact: a byte
+/// that is part of a valid UTF-8 sequence is written as itself, except
+/// [`ESCAPE`], which is always written as its own escape; every other byte is
+/// written as [`ESCAPE`] followed by two upper-case hexadecimal digits. An
+/// ordinary path is therefore still recorded as itself and stays readable, and a
+/// name with raw bytes in it is recorded exactly and gets them back.
+///
+/// [`path_array`] closes the law from the other side: it re-spells whatever it
+/// decoded and refuses a body whose text is not the spelling this function would
+/// have produced, so `%41` is not a second way of writing `A`.
+pub(crate) fn paths(paths: &[PathBuf]) -> CanonicalJson {
+    CanonicalJson::array(paths.iter().map(|path| path_value(path)))
+}
+
+/// One filesystem path, as the single canonical string [`paths`] would spell it
+/// inside its array.
+///
+/// A record member naming *one* path — a collision's path, a refusal's path, a
+/// destination's root — is the same question as a member naming several, asked
+/// once. Spelling it here rather than beside each family is what keeps the
+/// answer one answer: a second `to_string_lossy` beside a single-path member
+/// would be a second, lossy encoding of the very same durable evidence, and it
+/// would disagree with the array form on the first non-UTF-8 name either met.
+pub(crate) fn path_value(path: &Path) -> CanonicalJson {
+    CanonicalJson::string(spell(path))
+}
+
+/// One path's canonical recorded spelling.
+fn spell(path: &Path) -> String {
+    let mut spelled = String::new();
+    for chunk in path.as_os_str().as_bytes().utf8_chunks() {
+        for character in chunk.valid().chars() {
+            if character == ESCAPE {
+                spelled.push_str("%25");
+            } else {
+                spelled.push(character);
+            }
+        }
+        for byte in chunk.invalid() {
+            spelled.push(ESCAPE);
+            spelled.push(char::from(HEX[usize::from(byte >> 4)]));
+            spelled.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    spelled
+}
+
+/// The path one canonical spelling names, or `None` when the text is not the
+/// canonical spelling of any path.
+fn spelled(text: &str) -> Option<PathBuf> {
+    let bytes = text.as_bytes();
+    let mut raw = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(byte) = bytes.get(index).copied() {
+        if byte == ESCAPE as u8 {
+            let digits = text.get(index + 1..index + 3)?;
+            raw.push(u8::from_str_radix(digits, 16).ok()?);
+            index += 3;
+        } else {
+            raw.push(byte);
+            index += 1;
+        }
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(raw));
+    // The one-spelling law, enforced rather than assumed: a lower-case escape,
+    // an escape of a byte that needed none, or a truncated one all decode to
+    // *some* path, and admitting them would make a recorded path's encoding a
+    // choice rather than a fact. The encoder is the authority on what that
+    // fact is, so it is asked.
+    (spell(&path) == text).then_some(path)
+}
+
+/// The list of filesystem paths one member states, inverting [`paths`].
+pub(crate) fn path_array(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<Vec<PathBuf>, RecordDecodeError> {
+    reader
+        .array(member)?
+        .iter()
+        .map(|entry| {
+            let text = entry.text().ok_or(RecordDecodeError::UnexpectedShape {
+                member: member.to_owned(),
+                expected: "an array of strings",
+            })?;
+            read_spelling(member, text)
+        })
+        .collect()
+}
+
+/// The list of plain strings one member states.
+///
+/// [`path_array`]'s sibling for the members whose entries are text and stay
+/// text: a Capture's include and exclude patterns are authored spellings the
+/// boundary matches on, not paths this crate resolves, so nothing about them
+/// goes through the escaping the path members carry.
+///
+/// # Errors
+///
+/// Returns [`RecordDecodeError`] when the member is absent, is not an array, or
+/// holds anything that is not a string.
+pub(crate) fn string_array(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<Vec<String>, RecordDecodeError> {
+    reader
+        .array(member)?
+        .iter()
+        .map(|entry| {
+            entry
+                .text()
+                .map(str::to_owned)
+                .ok_or(RecordDecodeError::UnexpectedShape {
+                    member: member.to_owned(),
+                    expected: "an array of strings",
+                })
+        })
+        .collect()
+}
+
+/// The single filesystem path one member states, inverting [`path_value`].
+///
+/// # Errors
+///
+/// Returns [`RecordDecodeError`] when the member is absent, is not a string, or
+/// is not the canonical spelling of any path.
+pub(crate) fn path_member(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<PathBuf, RecordDecodeError> {
+    read_spelling(member, reader.text(member)?)
+}
+
+/// The one place a recorded spelling becomes a path, however many of them the
+/// member carries.
+fn read_spelling(member: &'static str, text: &str) -> Result<PathBuf, RecordDecodeError> {
+    spelled(text).ok_or_else(|| RecordDecodeError::UnreadableValue {
+        member: member.to_owned(),
+        value: text.to_owned(),
+    })
 }
 
 /// A wall-clock observation as the timing model states it.
@@ -386,20 +777,101 @@ mod tests {
         );
 
         let advanced = parsed(&advanced).expect("the frame writes canonical JSON");
-        assert!(BodyReader::of_record_schema(&advanced, 2).is_ok());
+        let alpha = |reader: &mut BodyReader<'_>| reader.text("alpha").map(str::to_owned);
+        assert!(BodyReader::of_record_schema(&advanced, 2, alpha).is_ok());
         assert_eq!(
-            BodyReader::of_record(&advanced).err(),
+            BodyReader::of_record(&advanced, alpha).err(),
             Some(RecordDecodeError::UnsupportedSchema(2)),
             "layout 2 is not the shared layout, and is not read as one"
         );
 
         let shared = parsed(&body(members())).expect("the frame writes canonical JSON");
-        assert!(BodyReader::of_record(&shared).is_ok());
+        assert!(BodyReader::of_record(&shared, alpha).is_ok());
         assert_eq!(
-            BodyReader::of_record_schema(&shared, 2).err(),
+            BodyReader::of_record_schema(&shared, 2, alpha).err(),
             Some(RecordDecodeError::UnsupportedSchema(1)),
             "a superseded layout is refused rather than migrated"
         );
+    }
+
+    /// A recorded path is the bytes the filesystem gave, not a picture of
+    /// them: the two names a display form would collapse onto one U+FFFD
+    /// spelling come back distinct and byte-exact.
+    #[test]
+    fn a_recorded_path_round_trips_the_raw_bytes_a_display_form_would_collapse() {
+        // Two distinct names differing only in an invalid byte. Both render as
+        // the same U+FFFD picture, which is exactly what makes a display form
+        // unusable as evidence.
+        let first = PathBuf::from(std::ffi::OsString::from_vec(b"out/\xffname".to_vec()));
+        let second = PathBuf::from(std::ffi::OsString::from_vec(b"out/\xfename".to_vec()));
+        assert_eq!(
+            first.to_string_lossy(),
+            second.to_string_lossy(),
+            "the display forms are the same picture of two different names"
+        );
+
+        // A plain name, one carrying the escape character itself, and a name
+        // that is valid UTF-8 but not ASCII: all three stay readable.
+        let ordinary = PathBuf::from("out/report.txt");
+        let escaped = PathBuf::from("out/100%/done");
+        let wide = PathBuf::from("out/reporté");
+        let written = vec![
+            first.clone(),
+            second.clone(),
+            ordinary.clone(),
+            escaped.clone(),
+            wide.clone(),
+        ];
+
+        let encoded = body(vec![member("established", paths(&written))]);
+        let rendered = String::from_utf8(encoded.clone()).expect("canonical bytes are UTF-8");
+        assert!(
+            rendered.contains(r#""out/%FFname","out/%FEname""#),
+            "each raw byte is one upper-case escape and the two names stay distinct: {rendered}"
+        );
+        assert!(
+            rendered.contains("out/report.txt") && rendered.contains(r"out/100%25/done"),
+            "an ordinary name is recorded as itself and only the escape is escaped: {rendered}"
+        );
+
+        let parsed_body = parsed(&encoded).expect("the frame writes canonical JSON");
+        let read = BodyReader::of_record(&parsed_body, |reader| path_array(reader, "established"))
+            .expect("the paths read back");
+        assert_eq!(read, written, "every name comes back exactly as it went in");
+    }
+
+    /// One path has exactly one recorded spelling. A body offering a second
+    /// spelling of a path is refused rather than accepted as a synonym, because
+    /// two encodings of one value are two answers to what the record states.
+    #[test]
+    fn a_non_canonical_path_spelling_is_refused_rather_than_read_as_a_synonym() {
+        for offered in [
+            r#""%41""#,    // an escape of a byte that needed none
+            r#""%ff""#,    // lower-case hexadecimal
+            r#""out/%""#,  // an escape with nothing behind it
+            r#""%C3%A9""#, // an escape of bytes that spell a character
+        ] {
+            let encoded = format!(r#"{{"established":[{offered}],"schema":1}}"#).into_bytes();
+            let parsed_body = parsed(&encoded).expect("the fixture is canonical JSON");
+            let refused =
+                BodyReader::of_record(&parsed_body, |reader| path_array(reader, "established"))
+                    .expect_err("a second spelling of a path is not a path");
+            assert!(
+                matches!(&refused, RecordDecodeError::UnreadableValue { member, .. }
+                    if member == "established"),
+                "{offered}: {refused:?}"
+            );
+        }
+
+        // A member that is not an array of strings at all is still the shape
+        // refusal it always was.
+        let encoded = br#"{"established":[7],"schema":1}"#.to_vec();
+        let parsed_body = parsed(&encoded).expect("the fixture is canonical JSON");
+        assert!(matches!(
+            BodyReader::of_record(&parsed_body, |reader| path_array(reader, "established"))
+                .expect_err("a number is not a path"),
+            RecordDecodeError::UnexpectedShape { .. }
+        ));
     }
 
     /// A recorded timestamp carries the clock's self-reported quality beside
@@ -461,34 +933,39 @@ mod tests {
             ),
         ]);
         let parsed = parsed(&encoded).expect("the frame writes canonical JSON");
-        let reader = BodyReader::of_record(&parsed).expect("a record body");
-
-        assert_eq!(reader.text("name"), Ok("build"));
-        assert_eq!(reader.optional_text("name"), Ok(Some("build")));
-        assert_eq!(
-            reader.optional_text("absent"),
-            Ok(None),
-            "an absent member is absent rather than an error: that is how a first \
+        BodyReader::of_record(&parsed, |reader| {
+            assert_eq!(reader.text("name"), Ok("build"));
+            assert_eq!(reader.optional_text("name"), Ok(Some("build".to_owned())));
+            assert_eq!(
+                reader.optional_text("absent"),
+                Ok(None),
+                "an absent member is absent rather than an error: that is how a first \
              attempt says it follows nothing"
-        );
-        assert_eq!(reader.integral("count"), Ok(7));
-        assert_eq!(reader.count("count"), Ok(7));
-        assert_eq!(
-            reader.named("name", |value| (value == "build").then_some(())),
-            Ok(())
-        );
-        assert_eq!(
-            reader.object("nested").expect("an object").text("inner"),
-            Ok("held")
-        );
-        let items = reader.array("list").expect("an array");
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            BodyReader::item("list", &items[0])
-                .expect("an object item")
-                .text("kind"),
-            Ok("create")
-        );
+            );
+            assert_eq!(reader.integral("count"), Ok(7));
+            assert_eq!(reader.count("count"), Ok(7));
+            assert_eq!(
+                reader.named("name", |value| (value == "build").then_some(())),
+                Ok(())
+            );
+            assert_eq!(
+                reader
+                    .object("nested", |nested| nested.text("inner").map(str::to_owned))
+                    .as_deref(),
+                Ok("held")
+            );
+            let items = reader.array("list").expect("an array");
+            assert_eq!(items.len(), 1);
+            assert_eq!(
+                BodyReader::item("list", &items[0], |item| item
+                    .text("kind")
+                    .map(str::to_owned))
+                .as_deref(),
+                Ok("create")
+            );
+            Ok::<(), RecordDecodeError>(())
+        })
+        .expect("every member was asked for");
     }
 
     /// Every way a body can fail to be readable is reported as the member it
@@ -501,16 +978,23 @@ mod tests {
         assert!(malformed.to_string().contains("not canonical JSON"));
 
         let array = parsed(b"[]").expect("an array is canonical JSON");
+        let nothing = |_: &mut BodyReader<'_>| Ok(());
         assert_eq!(
-            BodyReader::of_record(&array).err(),
+            BodyReader::of_record(&array, nothing).err(),
             Some(RecordDecodeError::NotARecordBody)
         );
 
         let wrong_schema = parsed(br#"{"schema":99}"#).expect("canonical JSON");
         assert_eq!(
-            BodyReader::of_record(&wrong_schema).err(),
+            BodyReader::of_record(&wrong_schema, nothing).err(),
             Some(RecordDecodeError::UnsupportedSchema(99)),
             "a layout this build does not implement is refused, never guessed at"
+        );
+        let sound = parsed(br#"{"schema":1}"#).expect("canonical JSON");
+        assert_eq!(
+            BodyReader::of_record(&sound, nothing),
+            Ok(()),
+            "and the reader a sound body hands over is the one that runs"
         );
 
         let encoded = body(vec![
@@ -519,7 +1003,7 @@ mod tests {
             member("shape", CanonicalJson::boolean(true)),
         ]);
         let parsed = parsed(&encoded).expect("canonical JSON");
-        let reader = BodyReader::of_record(&parsed).expect("a record body");
+        let reader = BodyReader::of_object("body", &parsed).expect("a record body");
 
         assert_eq!(
             reader.text("missing"),
@@ -540,14 +1024,21 @@ mod tests {
                 expected: "a boolean",
             })
         );
+        let checked = |_: &BodyReader<'_>| Ok(());
         assert_eq!(
-            reader.object("shape").err(),
+            reader.object("shape", checked).err(),
             Some(shape("an object")),
             "a nested object member that is not an object"
         );
         assert_eq!(reader.array("shape"), Err(shape("an array")));
+        let frame = CanonicalJson::object_of_distinct_members(Vec::new());
         assert_eq!(
-            BodyReader::item("shape", &CanonicalJson::null()).err(),
+            BodyReader::item("frame", &frame, checked),
+            Ok(()),
+            "while the item reader an object hands over is the one that runs"
+        );
+        assert_eq!(
+            BodyReader::item("shape", &CanonicalJson::null(), checked).err(),
             Some(shape("an object")),
             "an array item that is not an object"
         );
@@ -578,6 +1069,7 @@ mod tests {
                 member: "id".to_owned(),
                 value: "nope".to_owned(),
             },
+            RecordDecodeError::UnclaimedMember("later".to_owned()),
         ] {
             assert!(!error.to_string().is_empty());
             assert!(!format!("{error:?}").is_empty());

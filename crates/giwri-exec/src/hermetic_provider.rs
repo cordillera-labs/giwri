@@ -70,14 +70,15 @@
 //! credential file — `~/.docker/config.json`, by way of `docker_credential` —
 //! is forbidden, and no such dependency exists in this workspace.
 
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
 use crate::hermetic_blob_cache::BlobCache;
 use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
 use crate::hermetic_store_resolution::{
-    NIX_STORE_DIRECTORY, RealizedEnvironment, SOURCELESS as NIX_SOURCELESS,
-    realize as realize_environment,
+    NIX_CONFIGURATION_DIRECTORY, NIX_STORE_DIRECTORY, RealizedEnvironment,
+    SOURCELESS as NIX_SOURCELESS, realize as realize_environment,
 };
 use crate::hermetic_store_tooling::{HostNix, NixTooling};
 use crate::runtime_realization::{
@@ -236,7 +237,7 @@ pub(crate) struct OciRuntimeProvider {
 impl OciRuntimeProvider {
     /// The provider caching beneath `cache_root` and speaking to registries
     /// over TLS, anonymously.
-    pub(crate) fn under(cache_root: PathBuf) -> Self {
+    pub(crate) fn under(cache_root: EnginePrivateLocation) -> Self {
         Self::speaking(cache_root, ClientProtocol::Https, RegistryAuth::Anonymous)
     }
 
@@ -249,7 +250,7 @@ impl OciRuntimeProvider {
     /// The provider caching beneath `cache_root` and speaking plain HTTP,
     /// which is how the tests reach the hermetic loopback registry.
     #[cfg(test)]
-    pub(crate) fn plainly_under(cache_root: PathBuf) -> Self {
+    pub(crate) fn plainly_under(cache_root: EnginePrivateLocation) -> Self {
         Self::speaking(cache_root, ClientProtocol::Http, RegistryAuth::Anonymous)
     }
 
@@ -259,7 +260,7 @@ impl OciRuntimeProvider {
     /// fixture rather than a mock of this adapter's own call shape.
     #[cfg(test)]
     pub(crate) fn plainly_under_authenticated(
-        cache_root: PathBuf,
+        cache_root: EnginePrivateLocation,
         username: impl Into<String>,
         password: impl Into<String>,
     ) -> Self {
@@ -270,7 +271,11 @@ impl OciRuntimeProvider {
         )
     }
 
-    fn speaking(cache_root: PathBuf, protocol: ClientProtocol, credentials: RegistryAuth) -> Self {
+    fn speaking(
+        cache_root: EnginePrivateLocation,
+        protocol: ClientProtocol,
+        credentials: RegistryAuth,
+    ) -> Self {
         // A materialized realization becomes a sandbox projection source, and
         // every path crossing the sandbox boundary must be absolute. The
         // operator is allowed to name the project root relatively —
@@ -278,7 +283,10 @@ impl OciRuntimeProvider {
         // resolved here, where the location enters the provider, rather than
         // surviving into a boundary refusal whose frozen detail code cannot
         // explain it.
-        let cache_root = std::path::absolute(&cache_root).unwrap_or(cache_root);
+        // Only the claimed root is made absolute. The engine-composed remainder
+        // is already a sequence of ordinary names by construction, and joining
+        // it back on here would collapse the split the anchoring depends on.
+        let cache_root = cache_root.rooted_absolutely();
         Self {
             provider: canonical("oci"),
             cache: BlobCache::open(cache_root),
@@ -446,6 +454,18 @@ impl NixRealization {
                 // How the tooling was located, so a result says which Nix
                 // answered without carrying a host-local path into history.
                 ("realization-tool-origin", realized.origin.to_owned()),
+                // What the build boundary rested on, stated rather than
+                // assumed. GIWRI forces the setting on the command line, which
+                // settles it wherever the client is the builder; where a daemon
+                // is, the client cannot settle it at all, so the installation's
+                // own configuration was read and found not to disable it. A
+                // result that could claim neither never became a result — see
+                // `crate::hermetic_store_resolution`'s attestation.
+                (
+                    "realization-build-isolation",
+                    "forced by this engine; system configuration attested not to disable it"
+                        .to_owned(),
+                ),
             ]),
             output: realized.output,
             closure: realized.closure,
@@ -550,17 +570,23 @@ pub(crate) struct NixRuntimeProvider {
     /// Engine-private storage for this adapter's held roots. Never the
     /// author's checkout, which is what `--no-link` was originally chosen to
     /// keep clean, and never inside the store.
-    roots: PathBuf,
+    roots: EnginePrivateLocation,
+    /// Where this host states the configuration a build daemon obeys. A stated
+    /// constant for an ordinary installation, and injectable so the isolation
+    /// attestation is measured on a scripted directory rather than on whatever
+    /// the machine running the tests happens to carry.
+    configuration: PathBuf,
 }
 
 impl NixRuntimeProvider {
     /// The provider composing the Nix this host has installed, holding its
     /// roots beneath the engine-private provider storage at `provider_root`.
-    pub(crate) fn under(provider_root: &Path) -> Self {
+    pub(crate) fn under(provider_root: &EnginePrivateLocation) -> Self {
         Self::composing(
             Box::new(HostNix::of_this_process()),
             PathBuf::from(NIX_STORE_DIRECTORY),
             provider_root.join(HELD_ROOTS),
+            PathBuf::from(NIX_CONFIGURATION_DIRECTORY),
         )
     }
 
@@ -571,12 +597,18 @@ impl NixRuntimeProvider {
     /// vector is still the one `crate::hermetic_store_resolution` builds, so a
     /// test substituting the transport still measures GIWRI's own command
     /// surface rather than a mock's opinion of it.
-    pub(crate) fn composing(tooling: Box<dyn NixTooling>, store: PathBuf, roots: PathBuf) -> Self {
+    pub(crate) fn composing(
+        tooling: Box<dyn NixTooling>,
+        store: PathBuf,
+        roots: EnginePrivateLocation,
+        configuration: PathBuf,
+    ) -> Self {
         Self {
             provider: canonical("nix"),
             tooling,
             store,
             roots,
+            configuration,
         }
     }
 }
@@ -618,6 +650,7 @@ impl RuntimeProvider for NixRuntimeProvider {
             self.tooling.as_ref(),
             &self.store,
             &self.roots,
+            &self.configuration,
             &authority.resolution().to_string(),
             source.installable(),
         )
@@ -831,12 +864,12 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
 /// ecosystem's name, and it touches only the tag `RuntimeSource` carries.
 pub(crate) fn select_provider(
     definition: &RuntimeDefinition,
-    cache_root: &std::path::Path,
+    cache_root: &EnginePrivateLocation,
 ) -> SelectedProvider {
     match &definition.source {
         None => SelectedProvider::Bootstrap(BootstrapProvider::new()),
         Some(RuntimeSource::Oci(_)) => {
-            SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.to_path_buf()))
+            SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.clone()))
         }
         Some(RuntimeSource::Nix(_)) => SelectedProvider::Nix(NixRuntimeProvider::under(cache_root)),
     }
@@ -932,7 +965,7 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition, root.path());
+        let provider = select_provider(definition, &EnginePrivateLocation::named(root.path()));
         assert!(matches!(provider, SelectedProvider::Bootstrap(_)));
         assert_eq!(provider.provider(), &fixture_name("bootstrap"));
 
@@ -960,7 +993,7 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition, root.path());
+        let provider = select_provider(definition, &EnginePrivateLocation::named(root.path()));
         assert!(matches!(provider, SelectedProvider::Oci(_)));
         assert_eq!(provider.provider(), &fixture_name("oci"));
         assert!(format!("{provider:?}").contains("OciRuntimeProvider"));
@@ -982,7 +1015,7 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition, root.path());
+        let provider = select_provider(definition, &EnginePrivateLocation::named(root.path()));
         assert!(matches!(provider, SelectedProvider::Nix(_)));
         assert_eq!(
             provider.provider(),
@@ -999,7 +1032,7 @@ pub(crate) mod tests {
     fn the_nix_adapter_refuses_a_runtime_that_declares_no_nix_source() {
         let graph = sourced_graph("example.test/base:v1");
         let root = tempfile::tempdir().expect("a temporary engine root");
-        let provider = NixRuntimeProvider::under(root.path());
+        let provider = NixRuntimeProvider::under(&EnginePrivateLocation::named(root.path()));
 
         let refusal = provider
             .realize(&authority(&provider, &graph))
@@ -1024,7 +1057,7 @@ pub(crate) mod tests {
         let bootstrap = select_provider(
             host.runtime(&fixture_name("only"))
                 .expect("declared Summon"),
-            root.path(),
+            &EnginePrivateLocation::named(root.path()),
         );
         let realization = bootstrap
             .realize(&authority(&bootstrap, &host))
@@ -1035,7 +1068,7 @@ pub(crate) mod tests {
             declared
                 .runtime(&fixture_name("only"))
                 .expect("declared Summon"),
-            root.path(),
+            &EnginePrivateLocation::named(root.path()),
         );
         assert!(!nix.available(&realization));
     }
@@ -1046,7 +1079,7 @@ pub(crate) mod tests {
     fn the_oci_adapter_refuses_a_runtime_that_declares_no_source() {
         let root = temporary_root();
         let graph = bootstrap_graph();
-        let provider = OciRuntimeProvider::under(root.path().to_path_buf());
+        let provider = OciRuntimeProvider::under(EnginePrivateLocation::named(root.path()));
 
         let refusal = provider
             .realize(&authority(&provider, &graph))
@@ -1070,7 +1103,7 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let bootstrap = select_provider(definition, root.path());
+        let bootstrap = select_provider(definition, &EnginePrivateLocation::named(root.path()));
         let realization = bootstrap
             .realize(&authority(&bootstrap, &graph))
             .expect("bootstrap never refuses");
@@ -1080,7 +1113,7 @@ pub(crate) mod tests {
             sourced
                 .runtime(&fixture_name("only"))
                 .expect("declared Summon"),
-            root.path(),
+            &EnginePrivateLocation::named(root.path()),
         );
         assert!(!oci.available(&realization));
     }
@@ -1094,7 +1127,7 @@ pub(crate) mod tests {
     /// relative spelling.
     #[test]
     fn a_relatively_named_cache_root_becomes_absolute_before_it_can_be_projected() {
-        let provider = OciRuntimeProvider::under(PathBuf::from(".giwri/runtime"));
+        let provider = OciRuntimeProvider::under(EnginePrivateLocation::named(".giwri/runtime"));
         assert!(
             provider
                 .cache

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="${GIWRI_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 violations=()
 
@@ -63,6 +64,31 @@ done < <(
     | grep -i "${legacy_vcs_verb}" \
     || true
 )
+
+# The platform crate is declared twice in the workspace manifest on purpose:
+# `giwri-exec` is the generic executor and its vocabulary rule keeps its
+# sources clear of every provider ecosystem's physical model, which the
+# platform crate's name collides with, so that one crate names it `posix`.
+# Cargo cannot inherit a workspace dependency under a different key, so the
+# second name has to be a second declaration — and two declarations of one
+# package can drift apart in version, or resolve from a different source
+# entirely, without anything noticing. Features cannot: Cargo unions them
+# across the two edges because it is one package. The invariant enforced here
+# is therefore exactly the one Cargo does not: both declarations name the same
+# package, at the same version, from crates.io.
+#
+# scripts/alias-check.py owns the actual parsing, with a real TOML reader
+# (stdlib `tomllib`) rather than a line-oriented scan: a scanner anchored to
+# specific formatting cannot tell a `[workspace.dependencies]` declaration
+# from a same-named key in an unrelated table, or a brace inside a comment or
+# string from one that closes a table.
+manifest="${repo_root}/Cargo.toml"
+if [[ -f "${manifest}" ]]; then
+    while IFS= read -r violation; do
+        [[ -z "${violation}" ]] && continue
+        violations+=("${violation}")
+    done < <(python3 "${script_dir}/alias-check.py" "${manifest}" || true)
+fi
 
 if (( ${#violations[@]} > 0 )); then
     printf 'GIWRI repository rules check failed:\n' >&2
