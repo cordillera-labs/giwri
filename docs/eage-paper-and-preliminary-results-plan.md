@@ -271,6 +271,14 @@ Before drafting the paper as a result paper rather than a position paper, GIWRI 
 - at least one useful negative/null intervention;
 - at least one demonstration that distinguishes authored/recovered structure from realized traversal or otherwise validates the representation/evidence model.
 
+Roadmap alignment is explicit:
+
+- **Milestone 5** supplies the bounded conditional/recurrent control needed by the paper's reference workflows.
+- **Milestone 6** is the research-capable longitudinal boundary: pilot cohorts, treatment comparisons, basic uncertainty, and recomputable experimental reports can begin there.
+- **Milestone 7** is the intended publication-readiness tooling boundary because it adds the controlled fault campaigns already present in this minimum evidentiary bar.
+
+This is a sequencing claim about tooling, not a claim that milestone completion automatically produces publishable results. The paper still waits on the actual evidence corpus.
+
 ---
 
 ## 9. Statistical and experimental posture
@@ -455,43 +463,41 @@ Avoid claims that:
 
 ## 14. Near-term execution plan
 
-### Step 1 — complete current architecture blockers
+The research sequence should prioritize evidence generation over infrastructure breadth.
 
-Resolve persistence/schema questions that directly affect experimental identity, especially mapped collection/gather occurrence semantics and remaining durable record identities.
+### Step 1 — finish the V1 execution substrate through Milestone 4
 
-### Step 2 — implement the minimal local evidence substrate
+Close the remaining execution-contract/reuse work, implement declared mapped expansion/Gather, and keep the exact execution/evidence identities used by experiments stable enough that later cohorts retain one interpretation.
 
-Build enough of GIWRI to execute reference graphs and retain exact machine-readable observations.
+### Step 2 — land Milestone 5 research-capable control flow
 
-### Step 3 — formalize the taxonomy against the literature corpus
+Implement conditional routing/recovery and bounded revenance so the reference suite can represent evaluator-driven correction, recovery paths, and recurrence-budget interventions rather than restricting the paper to DAG-shaped specimens.
 
-Maintain `eage-taxonomy-and-literature-matrix.md` as the canonical coding ledger. Add newly surfaced categories only when they distinguish recurring engineering questions. The September 2026 additions requiring explicit coding include static dependency recovery, feedback-path boundedness analysis, component-level longitudinal credit attribution, failure-onset localization, and architectural proxy/metric validation.
+### Step 3 — land Milestone 6 longitudinal analysis and run pilot cohorts
 
-### Step 4 — implement three reference workflows as executable specimens
+Build the analysis path from authoritative GIWRI evidence to versioned cohorts, treatments, metrics, uncertainty estimates, and longitudinal comparisons. Implement the initial reference workflows and use small cohorts to validate instrumentation, dependence assumptions, treatment assignment, failure classification, and the practical 3 x N design.
 
-Select workflows spanning substantially different motif compositions, with one rich enough to support the deep multi-intervention campaign.
+### Step 4 — formalize the motif/intervention taxonomy against the literature corpus
 
-### Step 5 — run pilot cohorts
+In parallel with implementation and pilots, code existing and newly surfaced agentic systems by recurring structural motifs and experimental intervention families. Maintain `eage-taxonomy-and-literature-matrix.md` as the canonical coding ledger, and add newly surfaced categories only when they distinguish recurring engineering questions rather than forcing examples into the initial taxonomy. The September 2026 additions requiring explicit coding include static dependency recovery, feedback-path boundedness analysis, component-level longitudinal credit attribution, failure-onset localization, and architectural proxy/metric validation.
 
-Use small cohorts to validate metrics, treatment assignment, instrumentation, failure classification, and the practical 3 x N design before expensive experiments.
+### Step 5 — land Milestone 7 fault campaigns and select publication-grade interventions
 
-### Step 6 — select publication-grade intervention families
+Add reproducible controlled-fault campaigns, then choose a set of intervention families that exercise different structural mechanisms and evidence requirements. Ordinary graph edits such as ablation, evaluator movement, repartitioning, component replacement, retry changes, and recurrence-budget changes remain explicit versioned treatment revisions rather than requiring bespoke kernel primitives.
 
-Prefer interventions already grounded in prior literature and which exercise different structural mechanisms/evidence requirements. Novel intervention results are welcome but not required.
+### Step 6 — run confirmatory cohorts
 
-### Step 7 — run confirmatory cohorts
+Freeze definitions, treatment assignments, runtime/resource conditions, and primary metrics sufficiently to produce reproducible tables and plots. Include the required controlled fault campaign, multiple intervention families on the primary workflow, cross-workflow demonstrations, and at least one useful null/negative result.
 
-Freeze definitions/treatments sufficiently to produce reproducible tables and plots.
+### Step 7 — draft the EAGE paper around actual results
 
-### Step 8 — draft the EAGE paper around actual results
-
-Use the provisional outline above, but let the evidence corpus determine which experiments deserve prominence.
+Milestone 7 is the intended tooling cutoff for the first result paper. Subsequent storage/lifecycle/gate/daemon/self-hosting milestones are not publication prerequisites unless the experiments expose a concrete dependency on them.
 
 ---
 
 ## 15. Publication-readiness criterion
 
-Treat the EAGE paper as ready to move from planning into serious drafting when all of the following are true:
+**Roadmap Milestone 6 is the research-capable boundary; Milestone 7 is the intended publication-readiness tooling boundary.** Treat the EAGE paper as ready to move from planning into serious drafting when Milestone 7's relevant tooling is available **and** all of the following evidence conditions are true:
 
 1. GIWRI's relevant execution/evidence semantics are stable enough that reported identities will not be reinterpreted by an imminent architecture rewrite.
 2. Reference workflows execute under versioned definitions with retained immutable evidence.

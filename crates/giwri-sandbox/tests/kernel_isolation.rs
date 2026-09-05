@@ -435,7 +435,7 @@ fn payload_starts_as_the_fixed_non_root_identity_without_construction_capabiliti
         .running(
             "printf 'uid=%s gid=%s groups=%s secret=%s:%s ' \"$(id -u)\" \"$(id -g)\" \"$(id -G)\" \
              \"$(stat -c %u /run/giwri-secrets)\" \"$(stat -c %u /run/giwri-secrets/token)\"; \
-             sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\|CapBnd\\):/\\1=/p' /proc/self/status; \
+             sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\|CapBnd\\):[[:space:]]*/\\1=/p' /proc/self/status; \
              cat /run/giwri-secrets/token; echo written > /out/identity-output",
         )
         .delivering(SecretDelivery::none().into_facility(

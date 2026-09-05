@@ -85,6 +85,7 @@ mod inspect_command;
 mod project_resolution;
 mod provenance;
 mod publish_command;
+mod publish_transition;
 mod reclaim_command;
 mod ritual_command;
 mod sandbox_warning_report;

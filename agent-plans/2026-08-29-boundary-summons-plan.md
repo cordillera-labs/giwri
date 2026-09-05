@@ -1,7 +1,7 @@
 # Plan: boundary Summons — first-class Capture and Publish authoring at the mutable/immutable boundary
 
 **Date:** 2026-08-29
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Implement the accepted boundary-Summon architecture at `giwri_schema = "0.3.0"`: retire the path-shaped `effect` binding; preserve `project.capture` as the GraphInstance-admission Capture; add explicit Capture Summons that only refine the project Capture grant; add safe/create-only Publish Summons as engine-side dataflow sinks with control outcomes; and add the terminal `publish_ambiguous` disposition for uncertain partial publication. Boundary Summons never launch a payload or enter the Waking sandbox.
 **Consumes:** `docs/boundary-summon-semantics.md`, `docs/boundary-summon-expansion-template-decision.md`, `docs/effect-authority-semantics.md`, `docs/waking-host-filesystem-boundary.md`, `docs/state-transition-and-dataflow-semantics.md`, `docs/portable-tree-and-effect-semantics.md`, the existing `giwri-exec::capture` / `publish_safe` / `CaptureRecord` / `PublishAttempt` machinery, `docs/principal-and-invocation-provenance.md`, and the pre-1.0 compatibility policy.
 **Unblocks:** complete Ritual descriptions of mutable filesystem ingress/egress; a Vigil before publication; later causal Capture observations inside a graph; deletion of legacy `BindingKind::Effect`; and a first-class `publish_ambiguous` outcome without conflating Publish with Waking effects.
@@ -72,25 +72,25 @@ Every implementation slice is red-first. Do not begin B1 or later without explic
 ### B2 — GraphInstance admission and elaboration
 
 - [x] Write tests first proving GraphInstance admission Capture occurs exactly once before any entry Activation, is independent of first reference/scheduler order, pins `project.capture`, and prevents graph execution when admission Capture cannot be recorded.
-- [ ] Write graph tests for explicit Capture Summons as entry or later nodes, fresh Capture per Activation, project-grant refinement, Publish as a no-slot dataflow sink with permitted control successors, and prohibition on automatic Publish-to-Publish recovery from `publish_ambiguous`. _(deferred)_ The graph-level half has landed: entry-or-later placement, the absence of any authored way to reuse an earlier observation, the no-slot sink with routed control successors, `publish_ambiguous` routable only by a Publish, and no automatic Publish-to-Publish recovery. Proving a *fresh* observation per Activation and refinement of the project `[capture]` grant needs the executor B3 defers.
+- [x] Write graph tests for explicit Capture Summons as entry or later nodes, fresh Capture per Activation, project-grant refinement, Publish as a no-slot dataflow sink with permitted control successors, and prohibition on automatic Publish-to-Publish recovery from `publish_ambiguous`. The graph-level half landed on PR #52; the execution half landed with `agent-plans/2026-09-03-boundary-summon-execution.md`, which proves a fresh observation per Activation and a refused widening selection against the real decider.
 - [x] Remove `Origin::External`, generic effect scope/refinement participation, effect `ScopeGrant` conversion, and effect contribution to `ambiguous_retry`; derive Waking ambiguity only from Runtime effect-capable authority plus future typed interfaces.
 - [x] Run the slice gate.
 
 ### B3 — boundary execution and provenance
 
-- [ ] Write executor tests first: explicit Capture performs a fresh authorized observation and resolves one file/tree slot; safe Publish creates absent destinations, refuses collisions without mutation, records partial progress, and yields `publish_ambiguous` when complete external state cannot be established. _(deferred)_
-- [ ] Prove project-root and reserved-path containment against symlink/path races using a race-resistant descriptor-relative mechanism rather than check-then-use canonicalization. _(deferred)_
-- [ ] Thread existing Capture/Publish implementations through boundary Activations rather than reimplementing codecs; record Activation cause, principal/authority context, and executor identity; create no Waking. _(deferred)_
-- [ ] Run the slice gate. _(deferred)_
+- [x] Write executor tests first: explicit Capture performs a fresh authorized observation and resolves one file/tree slot; safe Publish creates absent destinations, refuses collisions without mutation, records partial progress, and yields `publish_ambiguous` when complete external state cannot be established. A `file` slot is refused as `execution_failed` rather than resolved — see `DEFERRED.md`.
+- [x] Prove project-root and reserved-path containment against symlink/path races using a race-resistant descriptor-relative mechanism rather than check-then-use canonicalization. Both crossings resolve through `crates/giwri-exec/src/anchored_walk.rs`, anchored at the project root, and a boundary Summon's project-relative `CapturePattern` cannot spell anything outside it.
+- [x] Thread existing Capture/Publish implementations through boundary Activations rather than reimplementing codecs; record Activation cause, principal/authority context, and executor identity; create no Waking.
+- [x] Run the slice gate.
 
 ### B4 — persistence, inspection, examples, final reconciliation
 
-- [ ] Widen the generic terminal-disposition persistence model with `publish_ambiguous` and give PublishAttempt/Activation resolution an exact durable association. _(deferred)_
+- [x] Widen the generic terminal-disposition persistence model with `publish_ambiguous` and give PublishAttempt/Activation resolution an exact durable association. The association rides the recorded `InvocationCause::Boundary`, so no record family gained a member and none was re-encoded.
 - [x] Before changing `GatherPopulation` canonical encoding, decide whether Capture/Publish Summons may be expansion templates. `0.3.0` freezes both boundary action kinds out of expansion templates, so schema-1 GatherPopulation remains unchanged; see `docs/boundary-summon-expansion-template-decision.md`.
-- [ ] Extend `why` and awaken summaries for admission Capture and boundary Activations, including established partial-Publish progress and `publish_ambiguous` operator guidance. _(deferred)_
-- [ ] Keep standalone `giwri capture` / `giwri publish` as direct operations sharing the same underlying implementation. _(deferred)_
+- [x] Extend `why` and awaken summaries for admission Capture and boundary Activations, including established partial-Publish progress and `publish_ambiguous` operator guidance. `giwri why boundary <activation>` explains one crossing from its own record.
+- [x] Keep standalone `giwri capture` / `giwri publish` as direct operations sharing the same underlying implementation. They call `giwri_exec::capture` and `giwri_exec::publish_safe*` exactly as a boundary Activation does; only the recorded cause and executor differ.
 - [x] Ship an example where instance `project.capture` feeds work, a later explicit Capture demonstrates causal re-observation, and selected immutable artifacts pass a Vigil before Publish.
-- [ ] Reconcile the docs against landed implementation, move the reserved `0.3.0` row into the published mapping table, mark the DEFERRED entry complete, and run the full repository gate. _(deferred)_ The `0.3.0` row is in the published mapping table and the worked example is regenerated; the remaining prose reconciliation and the DEFERRED closure wait on B3.
+- [x] Reconcile the docs against landed implementation, move the reserved `0.3.0` row into the published mapping table, mark the DEFERRED entry complete, and run the full repository gate.
 
 ## 4. Deferred adjacent work
 

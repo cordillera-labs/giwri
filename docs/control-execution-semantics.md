@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -27,6 +27,8 @@ Where practical, a graph instance and its activation/attempt history should reta
 - control-edge traversal and reason.
 
 > **Preserve observations; recompute interpretations.**
+
+The authoritative execution facts recorded here participate in GIWRI's causal partial order. Their causal relationships come from explicit dataflow, continuation, expansion, attempt/result, and control provenance—not timestamp, UUID, scheduler, insertion, or merge order. Compatible replicas converge those facts by identity-preserving union as specified in `causal-history-and-convergence-semantics.md`.
 
 Detailed provenance must not become indiscriminate environment capture. Secrets and credentials remain outside retained plaintext snapshots.
 
@@ -61,6 +63,18 @@ A retry cannot be satisfied by exact substitution because retry specifically mea
 A revenance creates a new Activation and undergoes ordinary input resolution and reuse planning.
 
 The realized provenance graph remains acyclic because each Activation and Waking has distinct historical identity even when control revisits one Summon.
+
+### Every Waking is bounded work
+
+No command Waking is authorized without fully resolved finite `EffectiveResourceCeilings`.
+
+`EffectiveResourceCeilings` is the resource-ceiling sub-component of the existing effective Waking execution envelope. It is part of the attempt contract, not the Runtime. Omitted authored ceilings resolve from pinned execution resource policy; they do not become unlimited or executor-local defaults. An executor that cannot enforce the required ceilings refuses before payload launch rather than silently weakening or clamping them.
+
+A retry is another physical attempt at the same Activation and therefore preserves the exact `EffectiveResourceCeilings`. Giving a retry a different ceiling is an execution-contract change, not ordinary retry behavior.
+
+Configured ceilings, observed resource use, and a proven resource-limit terminal fact are distinct observations. GIWRI records a typed resource-limit cause only where the enforcement backend can establish it; application output such as stderr is not proof of the cause.
+
+Per-Waking resource ceilings are independent from graph cardinality. Hard concurrent-execution limits belong to the **execution machine/host**, not to a workflow, Waking envelope, or Servitor identity. Their later design must be coordinated with Servitor scheduling policy so local and remotely managed execution both respect machine-owned admission. That design is intentionally deferred until the single-Waking ceiling model is complete. The full per-Waking semantics and generic-resource boundary are owned by [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md).
 
 ---
 
@@ -106,6 +120,24 @@ assemble declared immutable input projections
 ```
 
 A cache/reuse decision never chooses which inputs an Activation receives, and a Waking never exists merely to discover that the immutable inputs contradict each other.
+
+---
+
+## Process I/O is provisional until terminalization
+
+A command Waking may receive stdin from a declared immutable value and may capture stdout and stderr. These are process-boundary adapters around immutable graph values, not another source of authoritative execution state.
+
+While the Waking is live, captured STDIO bytes are provisional observations. They do not resolve an Activation, satisfy an output slot, determine retry safety, or become a resume cursor.
+
+For a **known successful** Waking, declared completed stdout/stderr captures may be preserved as immutable semantic values before the terminal facts that name them are recorded. Those values may then participate in the Waking result and eventual `ActivationResolution` through ordinary declared output slots.
+
+For a **known failed** Waking, declared captures may instead be preserved as retained immutable failure evidence according to terminal persistence policy. As with other retained Waking evidence, their existence does not automatically make them downstream semantic input.
+
+A Waking with no authoritative `WakingResult` remains ambiguous regardless of what partial stdout or stderr happens to have survived. Such partial capture may be kept as diagnostic evidence for failure logs and later analysis, but it cannot establish that the command completed, populate successful output slots, prove or disprove an external effect, or alter the effective `ambiguous_retry` decision.
+
+Recovery never attempts to continue the old process from captured I/O or other ephemeral process state. If policy permits another physical attempt, it is a new Waking of the same Activation and receives the Activation's exact immutable resolved input set from the beginning.
+
+The normative graph-dataflow boundary, including the explicit non-goals of live inter-Waking pipes and mid-Waking process resume, is defined in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
 
 ---
 
@@ -411,12 +443,27 @@ ordinary `WakingResult` — not the ambiguous state of a Waking with no result.
 
 The execution-level outcome is therefore `never_launched`, carrying which of the
 two it was; the sandbox's own refusal taxonomy is nested within it rather than
-becoming the general vocabulary. They reach two distinct registered detail codes,
-`spawn_failed` and `secret_unresolved`, because `spawn_failed` asserts a spawn was
-attempted and here it was not.
+becoming the general vocabulary. They reach two distinct registered detail codes, `spawn_failed` and `secret_unresolved`. `spawn_failed` is the existing frozen detail for sandbox/specification/spawn-side known non-launch; `secret_unresolved` remains distinct so a secret-provider failure is not falsely described as a sandbox or spawn failure.
 
 Both follow ordinary retry policy. `ambiguous_retry` governs a Waking with **no**
 authoritative `WakingResult`, and is not consulted for either of these.
+
+### Launch-phase taxonomy
+
+The execution boundary has four semantically distinct states. They are not interchangeable failure spellings.
+
+| State | Durable Waking? | `WakingResult`? | What GIWRI may conclude |
+| --- | --- | --- | --- |
+| **pre-Waking refusal / staging** | no | no | no payload attempt was authorized; other operation records such as `RuntimeResolutionResult` or an input-conflict fact may still exist |
+| **authorized, known never launched** | yes | yes, `never_launched` | this Waking's payload definitely did not start |
+| **authorized, outcome missing** | yes | no | the payload is **potentially executed**; absence of a start/exit observation proves nothing stronger |
+| **authorized, terminal result recorded** | yes | yes | the physical attempt has a known terminal fact; Activation resolution/terminality is still a separate semantic question |
+
+Pre-Waking work includes input resolution, reuse planning, Runtime realization, immutable-input retrieval/materialization, resolution of `EffectiveResourceCeilings`, and every capability/host check that can truthfully be completed before Waking authority. A refusal here does not mint a Waking merely to remember that no attempt was authorized.
+
+After Waking authority, realization steps that must occur under that authority may still fail before payload launch. Secret delivery is the existing example. Sandbox/resource setup that cannot truthfully be completed until the concrete authorized Waking is being realized follows the same **known never launched** rule when GIWRI observes the failure.
+
+Where support or machine admissibility can be decided before Waking authorization, it should be. A Waking is not a queue token or a machine-capacity reservation. The later Servitor scheduling / execution-machine admission design may introduce its own ephemeral or durable reservation mechanism if remote execution requires one, but it must not overload Waking identity to do so.
 
 The unavoidable crash window between durable Waking record and operating-system process creation is handled conservatively. Therefore:
 
@@ -531,7 +578,7 @@ Definition change during unfinished work requires explicit migration/fork into a
 
 GIWRI should not impose a small arbitrary semantic ceiling on fan-out merely because a graph contains many activations.
 
-Large graph cardinality is distinct from execution concurrency, which is controlled separately by compatible Servitors and declared resources/capabilities.
+Large graph cardinality is distinct from execution concurrency. Servitor scheduling determines which eligible work is proposed for execution; hard simultaneous-execution admission is a machine/host policy enforced where the payload will run. The detailed scheduler/admission design is deferred and is not workflow semantics.
 
 Expansion membership itself must be durable before mapped children become eligible, so interruption/resume does not change which children exist.
 
@@ -674,6 +721,20 @@ A Vigil:
 - may present prior artifacts/evidence;
 - resolves by selecting/supplying one of its declared outcomes;
 - is separate from notification delivery.
+
+A request for more authority, budget, clarification, review, or any other domain-specific judgment is **not** a special engine event. An ordinary Summon may emit a typed result value whose declared output policy routes to a Vigil. The Vigil consumes that request/evidence and selects one of the Ritual's declared continuations. It does not rewrite the requesting Waking, widen an already-authorized execution envelope, or invent a continuation that was not declared in the pinned graph.
+
+This is the generic composition:
+
+```text
+ordinary Summon
+    -> typed result / declared branch
+    -> Vigil
+    -> declared human-selected outcome
+    -> ordinary declared continuation
+```
+
+The engine remains semantically opaque to whether the workflow author calls that pattern escalation, approval, budget review, candidate selection, or something else.
 
 The Bell Tower may notify a person that a Vigil requires attention, but notification failure must not change authoritative gate state.
 

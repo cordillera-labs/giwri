@@ -195,7 +195,9 @@
 
 mod activation;
 mod ambiguous;
+mod anchored_walk;
 mod bootstrap_runtime;
+mod boundary_failure;
 mod capture;
 mod capture_walk;
 mod exec_records;
@@ -206,9 +208,11 @@ mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
 mod materialization_cache;
+mod name_acquisition;
 mod process_environment;
 mod projection;
 mod publish;
+mod publish_mutation;
 mod record_encoding;
 mod runtime_realization;
 mod runtime_resolution;
@@ -303,17 +307,34 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+// Only what this crate's own public contract carries: `NodeState` is the
+// vocabulary a recorded collision and a destination pre-state are stated in,
+// and `ReservedNamePolicy` is an argument of `preserve_subtree`. The rest of
+// the descriptor walk — the held anchor, its inspection result, and the two
+// creation outcomes — is mechanism no signature exposes, so it stays inside
+// the crate where it can be reshaped without breaking anybody.
+pub use anchored_walk::{EnginePrivateLocation, NodeState, ReservedNamePolicy};
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
-pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
-pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+pub use boundary_failure::{
+    BoundaryCrossing, BoundaryFailure, BoundaryFailureError, BoundaryPairError,
+    record_boundary_terminal,
+};
+pub use capture::{
+    CaptureFailure, CaptureOutcome, CaptureRecord, ProjectAnchor, SelectionEvidence,
+    SourceRootEvidence, capture, capture_at, capture_within, capture_within_at,
+};
+pub use capture_walk::{
+    Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_anchored,
+    preserve_root, preserve_subtree, preserve_subtree_at,
+};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
     EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
     HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot, TerminalGroupError,
-    Waking, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
-    record_terminal, record_waking,
+    Waking, WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
+    harvest_evidence, record_terminal, record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
@@ -340,10 +361,11 @@ pub use process_environment::{
     InvocationEnvironmentSelection, secret_path_variable,
 };
 pub use publish::{
-    Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
-    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
-    publish_safe_file,
+    Collision, DestinationEvidence, Displacement, PublicationMode, PublishAttempt,
+    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_force, publish_merge,
+    publish_safe, publish_safe_file, safe_publish_disposition,
 };
+pub use publish_mutation::MergeConflict;
 
 pub use record_encoding::RecordDecodeError;
 
@@ -367,14 +389,16 @@ pub use runtime_cache_reclamation::{
     OCI_PROVIDER, REMOVAL_REFUSED, RESTORE_REFUSED, ReclamationEntry, ReclamationError,
     ReclamationForm, ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation,
     TIMESTAMP_UNUSABLE, UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation, provider_cache_root,
-    stage_reclamation,
+    provider_cache_root_anchored, stage_reclamation,
 };
 
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
     relation_keyword,
 };
-pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use scheduler::{
+    ActivationDecider, Traversal, TraversalError, Visit, reachable_from, traverse,
+};
 pub use secret_placement::{
     EphemeralSecretDirectory, PlacementBoundary, PlacementError, PlacementRefusal,
     SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE, sandbox_facility_placement,
@@ -392,7 +416,8 @@ pub use slot_observation::{
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, PreLaunchFailure, TerminalClassification, TerminalEvidence, classify,
+    EvidenceShape, PreLaunchFailure, SecretUnavailable, TerminalClassification, TerminalEvidence,
+    classify,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,

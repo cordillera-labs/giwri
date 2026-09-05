@@ -60,19 +60,26 @@
 //! Chronicle's Quill moves by an explicit selection that is a separate record
 //! family, and this one has no opinion about it.
 
-use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_root};
-use crate::git_provenance::{GitProvenance, observe_git};
-use crate::record_encoding::{body, member};
+use crate::anchored_walk::{Directory, ReservedNamePolicy};
+use crate::capture_walk::{
+    CaptureBoundary, CaptureError, RefinedBoundary, preserve_root_at, preserve_subtree_at,
+};
+use crate::git_provenance::{GitProvenance, observe_git_at};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
+};
 use giwri_core::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
 };
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, CaptureWarning, ProjectConfig, authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
+    RefinementError, authority_envelope, read_authority_envelope, validate_refinement,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// Where the Captured content was observed, and under which authored boundary.
@@ -151,6 +158,22 @@ impl SourceRootEvidence {
         }
         CanonicalJson::object_of_distinct_members(members)
     }
+
+    /// The evidence one recorded `source` object states.
+    ///
+    /// Absence and an empty list stay different across the round trip, because
+    /// they are different boundaries: an omitted `include` is the whole-root
+    /// default, and an empty one authorizes nothing.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            root: PathBuf::from(reader.text("root")?),
+            include: match reader.optional_member("include") {
+                None => None,
+                Some(_) => Some(string_array(reader, "include")?),
+            },
+            exclude: string_array(reader, "exclude")?,
+        })
+    }
 }
 
 /// One durable observation that a mutable project root became immutable GIWRI
@@ -165,8 +188,84 @@ pub struct CaptureRecord {
     observation: CaptureObservationId,
     tree: ContentDigest,
     source: SourceRootEvidence,
+    selection: Option<SelectionEvidence>,
     git: Option<GitProvenance>,
     authority: AuthorityContext,
+}
+
+/// The effective authored selection used by an explicit boundary Capture.
+///
+/// This is absent, rather than an empty object, for a whole-project Capture:
+/// those established records retain their exact canonical bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionEvidence {
+    source: String,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+impl SelectionEvidence {
+    /// The authored source this Capture Summon named.
+    ///
+    /// Spelled as the author wrote it. The evidence exists to say what the
+    /// boundary was *asked for*, so a reader comparing a record against a
+    /// definition compares the same strings rather than a normalization of one
+    /// against the other.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// The authored `include` patterns, empty when the author wrote none — in
+    /// which case the boundary observed the source's own scope.
+    #[must_use]
+    pub fn include(&self) -> &[String] {
+        &self.include
+    }
+
+    /// The authored `exclude` patterns, empty when the author wrote none.
+    #[must_use]
+    pub fn exclude(&self) -> &[String] {
+        &self.exclude
+    }
+
+    fn from_summon(summon: &CaptureSummon) -> Self {
+        Self {
+            source: summon.source.to_authored(),
+            include: summon
+                .include
+                .iter()
+                .map(giwri_definition::CapturePattern::to_authored)
+                .collect(),
+            exclude: summon
+                .exclude
+                .iter()
+                .map(giwri_definition::CapturePattern::to_authored)
+                .collect(),
+        }
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            (
+                "exclude".to_owned(),
+                CanonicalJson::array(self.exclude.iter().map(CanonicalJson::string)),
+            ),
+            (
+                "include".to_owned(),
+                CanonicalJson::array(self.include.iter().map(CanonicalJson::string)),
+            ),
+            ("source".to_owned(), CanonicalJson::string(&self.source)),
+        ])
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            source: reader.text("source")?.to_owned(),
+            include: string_array(reader, "include")?,
+            exclude: string_array(reader, "exclude")?,
+        })
+    }
 }
 
 impl CaptureRecord {
@@ -186,6 +285,7 @@ impl CaptureRecord {
             observation,
             tree,
             source,
+            selection: None,
             git,
             authority,
         }
@@ -226,6 +326,12 @@ impl CaptureRecord {
         &self.source
     }
 
+    /// The boundary Summon's authored selection, for a subtree Capture.
+    #[must_use]
+    pub const fn selection(&self) -> Option<&SelectionEvidence> {
+        self.selection.as_ref()
+    }
+
     /// What Git said, if anything did.
     #[must_use]
     pub const fn git(&self) -> Option<&GitProvenance> {
@@ -254,7 +360,52 @@ impl CaptureRecord {
         if let Some(git) = &self.git {
             members.push(member("git", git.to_canonical_value()));
         }
+        if let Some(selection) = &self.selection {
+            members.push(member("selection", selection.to_canonical_value()));
+        }
         Ok(body(members))
+    }
+
+    /// The observation one recorded body states.
+    ///
+    /// Beside [`CaptureRecord::to_canonical_bytes`], which it inverts exactly:
+    /// the identity is read back out of `id` and the observation identity is
+    /// derived from it by the same one-identity-two-vocabularies rule
+    /// [`CaptureRecord::id`] writes it under. The authority envelope is read by
+    /// the one canonical reader that sits beside the encoder that wrote it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits — an `id` from
+    /// another record family included.
+    ///
+    /// # Panics
+    ///
+    /// Cannot panic: a [`RecordId`] that parsed is already a validated version
+    /// 7 UUID, which is exactly what [`CaptureObservationId::from_uuid`]
+    /// requires.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        BodyReader::of_record(&parsed_body, |reader| {
+            let id: RecordId = record_identity(reader, RecordKind::Capture)?;
+            let observation = CaptureObservationId::from_uuid(id.as_uuid())
+                .expect("a record identity is already a version 7 UUID");
+            Ok(Self {
+                observation,
+                tree: reader.digest("tree", DigestDomain::Tree)?,
+                source: reader.object("source", SourceRootEvidence::decode)?,
+                selection: match reader.optional_member("selection") {
+                    None => None,
+                    Some(_) => Some(reader.object("selection", SelectionEvidence::decode)?),
+                },
+                git: match reader.optional_member("git") {
+                    None => None,
+                    Some(_) => Some(reader.object("git", GitProvenance::decode)?),
+                },
+                authority: read_authority_envelope(reader, "authority")?,
+            })
+        })
     }
 }
 
@@ -300,20 +451,53 @@ impl CaptureOutcome {
 /// Why a Capture did not complete.
 #[derive(Debug)]
 pub enum CaptureFailure {
+    /// An explicit selection would observe content the project's own Capture
+    /// grant does not authorize. Refused before anything is observed at all.
+    Refinement(RefinementError),
     /// The mutable root could not be observed truthfully.
     Observation(CaptureError),
     /// The observation could not be canonicalized.
     Encoding(AuthorityEnvelopeError),
     /// The observation could not become durable or authoritative.
     Storage(StoreError),
+    /// The project root pathname stopped naming the directory this Capture
+    /// anchored itself to.
+    Displaced {
+        /// The pathname that no longer names the anchored root.
+        root: PathBuf,
+    },
 }
+
+/// The spelling a durable refusal uses where a host pathname would otherwise go.
+///
+/// A refusal reaches `BoundaryFailure.refusal`, which is durable and portable —
+/// the same artifact on every machine that reads the project's history — so a
+/// pathname composed on one operator's host is the one thing in it that means
+/// nothing to anyone else. Where the statement is *about* the project root
+/// there is no project-relative spelling to reduce to, because the root is the
+/// thing being spoken of, so it is named generically instead. The pathname
+/// itself stays on the variant for the operator-facing channel; what crosses
+/// into history is this token.
+///
+/// Spelled as one word rather than two: a refusal is read back by whatever
+/// splits a message on whitespace — a log filter, a grep, a report column — and
+/// a token that breaks into `<project` and `root>` under any of them stops
+/// being one thing to match on.
+pub(crate) const PROJECT_ROOT_TOKEN: &str = "<project_root>";
 
 impl fmt::Display for CaptureFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Refinement(error) => error.fmt(f),
             Self::Observation(error) => error.fmt(f),
             Self::Encoding(error) => error.fmt(f),
             Self::Storage(error) => error.fmt(f),
+            // `root` is deliberately not written: see [`PROJECT_ROOT_TOKEN`].
+            Self::Displaced { .. } => write!(
+                f,
+                "{PROJECT_ROOT_TOKEN} stopped naming the directory this Capture anchored \
+                 itself to, so nothing it observed can be stated as that project's state"
+            ),
         }
     }
 }
@@ -321,10 +505,18 @@ impl fmt::Display for CaptureFailure {
 impl std::error::Error for CaptureFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Refinement(error) => Some(error),
             Self::Observation(error) => Some(error),
             Self::Encoding(error) => Some(error),
             Self::Storage(error) => Some(error),
+            Self::Displaced { .. } => None,
         }
+    }
+}
+
+impl From<RefinementError> for CaptureFailure {
+    fn from(error: RefinementError) -> Self {
+        Self::Refinement(error)
     }
 }
 
@@ -373,19 +565,376 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    let anchored = ProjectAnchor::open(root).map_err(|source| {
+        CaptureFailure::Observation(CaptureError::Unreadable {
+            path: root.to_path_buf(),
+            source,
+        })
+    })?;
+    capture_at(&anchored, config, authority, content, registry)
+}
+
+/// One held project root, and the pathname it was opened by.
+///
+/// A Capture has several stages, and more than one of them can only be given a
+/// *pathname*: the engine substrate opens its own files beneath the root, and
+/// Git is an external program that takes a directory argument. A pathname is
+/// re-resolved at every one of those stages, and a component of it renamed or
+/// replaced in between makes each stage describe a different directory — so the
+/// configuration that says what may be observed, the substrate the observation
+/// is written to, and the bytes actually walked need not be one project at all.
+///
+/// A held descriptor cannot be redirected, so this is what the stages are bound
+/// to. Names beneath the root are read through it; the walk resolves through it;
+/// and where a pathname has to be handed out anyway, [`Self::confirm`] states
+/// that the path still names this directory on both sides of that stage. What
+/// remains is the instant *inside* such a stage, which nothing short of the
+/// external interface taking a descriptor could close — and which is stated here
+/// rather than left to be assumed away.
+#[derive(Debug)]
+pub struct ProjectAnchor {
+    held: Directory,
+    path: PathBuf,
+}
+
+impl ProjectAnchor {
+    /// Opens `path` and holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the root cannot be opened.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            held: Directory::open(path)?,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// The pathname this root was opened by, for the stages that can take
+    /// nothing else and for locating a refusal.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// A pathname that resolves *through* the held descriptor, for the stages
+    /// that can take nothing but a path.
+    ///
+    /// Several things an invocation must do beneath the project root are
+    /// external interfaces that accept a pathname and nothing else: the content
+    /// index and the object store compose their own layout beneath a root, the
+    /// materialization cache derives its locations from one, and the engine's
+    /// runtime cache is anchored beneath one. Handing those the pathname the
+    /// operator spelled reopens the very seam this type exists to close — every
+    /// one of them resolves it again, and a component renamed in between sends
+    /// engine-private state into a directory that stopped being this project.
+    ///
+    /// A `/proc/self/fd/<n>` name is the resolution those interfaces can be
+    /// given instead. It is a pathname in the only sense they need — it can be
+    /// joined, created beneath, and opened — and it resolves to the object this
+    /// anchor holds rather than to whatever the operator's spelling means now.
+    /// There is no directory entry in it for anything to rename, which is the
+    /// same property [`Directory::descriptor_path`] is handed to a child
+    /// process for.
+    ///
+    /// Two things follow, and both are the caller's to respect. The name is
+    /// only meaningful while this anchor is alive, so anything opened through
+    /// it must not outlive the anchor — the borrow says so, and every consumer
+    /// in this workspace holds the anchor for the whole invocation. And it is
+    /// not a name to *record*: [`Self::path`] is what an operator spelled and
+    /// what a durable record or a refusal should say, because a record naming a
+    /// file descriptor of a process that has since exited explains nothing.
+    #[must_use]
+    pub fn descriptor_path(&self) -> PathBuf {
+        self.held.descriptor_path()
+    }
+
+    /// Reads one file directly beneath the held root.
+    ///
+    /// This is how `giwri.toml` is read: the project's own statement of what
+    /// may be observed has to come from the project that is about to be
+    /// observed, and reading it by pathname would let the authority and the
+    /// content come from two different directories.
+    ///
+    /// `name` is one entry directly beneath the root and is checked to be one.
+    /// The held descriptor bounds every component it *resolves*, and a name is
+    /// not a component: `openat` given `../elsewhere/secret` resolves it from
+    /// the parent of the held directory, and given an absolute path ignores the
+    /// descriptor altogether. Both read a file this anchor was never opened
+    /// over, and the regular-file check that follows does not put it back
+    /// inside. Since this is public and the caller's string travels to the
+    /// syscall unchanged, the containment the anchor exists for is only real if
+    /// the name is proved to be a single ordinary component first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `InvalidInput` refusal for a name that is not exactly one
+    /// ordinary component — a traversal, a separator, `.` or `..`, an absolute
+    /// path, or nothing at all — and the operating system's refusal otherwise,
+    /// including a refusal to read a name that is a symbolic link or is not a
+    /// regular file.
+    pub fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+        let mut components = Path::new(name).components();
+        let (Some(std::path::Component::Normal(single)), None) =
+            (components.next(), components.next())
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a name read through a project anchor is one entry directly beneath the held \
+                 root, and this one is not",
+            ));
+        };
+        self.held.read_file(single).map(|(bytes, _)| bytes)
+    }
+
+    /// The held root itself, for the walk that resolves through it.
+    pub(crate) const fn held(&self) -> &Directory {
+        &self.held
+    }
+
+    /// States that the pathname still names the held root, or refuses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CaptureFailure::Displaced`] when it does not.
+    pub fn confirm(&self) -> Result<(), CaptureFailure> {
+        if self.held.still_names(&self.path) {
+            Ok(())
+        } else {
+            Err(CaptureFailure::Displaced {
+                root: self.path.clone(),
+            })
+        }
+    }
+}
+
+/// [`capture`] against a project root the caller already holds.
+///
+/// The caller that read `giwri.toml` and opened the engine substrate is the one
+/// that must prove those were the same project as the bytes this walks, so it
+/// keeps the anchor across all of it rather than handing over a pathname each
+/// stage resolves for itself.
+///
+/// # Errors
+///
+/// The failures [`capture`] returns, plus [`CaptureFailure::Displaced`] when the
+/// anchored root's pathname stops naming it around the Git observation — which
+/// is the one stage here that an external program can only be given a path.
+pub fn capture_at<P, R>(
+    anchored: &ProjectAnchor,
+    config: &ProjectConfig,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let root = anchored.path();
     // Git is asked before the walk, so the provenance describes the state the
     // walk is about to observe rather than one it has already finished reading.
     // It never decides what participates: `giwri.toml` alone does that.
-    let git = observe_git(root);
-    let tree = preserve_root(content, root, CaptureBoundary::new(&config.capture))?;
+    //
+    // Git is an external program and cannot be handed a descriptor by its
+    // interface — but it can be *run inside one*, and it is: the observation
+    // changes into the held root through the kernel's own name for that
+    // descriptor, so the pathname this anchor was opened by never reaches the
+    // subprocess and nothing it resolves can be renamed out from under it.
+    //
+    // The confirmations stay, and they are now defence in depth rather than the
+    // binding. What they still say is worth saying: that the pathname this
+    // Capture will *record* as the source root, and which the substrate was
+    // opened by, has not come to mean a different directory while the
+    // observation was being taken. Provenance and content are bound to each
+    // other by the descriptor; these bind the recorded name to both.
+    anchored.confirm()?;
+    let git = observe_git_at(anchored.held());
+    anchored.confirm()?;
 
-    let record = CaptureRecord::new(
-        CaptureObservationId::generate(),
+    // The reporting base is empty, not the project root: the paths this walk
+    // composes are only ever used to build refusals, and a refusal reaches
+    // `BoundaryFailure.refusal`, which is durable and portable. Seeding it with
+    // the host root put one operator's home directory into history every other
+    // machine reads. Project-relative is the same rule `location` already
+    // states for itself, and the observation itself runs through the held
+    // descriptor, so nothing resolves this path.
+    let tree = preserve_root_at(
+        content,
+        anchored.held(),
+        Path::new(""),
+        CaptureBoundary::new(&config.capture),
+    )?;
+    record_observation(
+        root,
+        config,
+        git,
         tree.digest(),
+        authority,
+        content,
+        registry,
+        None,
+    )
+}
+
+/// Captures the node `selection` names beneath the mutable project state at
+/// `root`, under the project grant refined by that selection, and records one
+/// ordinary observation of it.
+///
+/// The source names a node without saying which kind it is: a directory source
+/// observes its subtree, and a file source observes the single-entry tree
+/// holding exactly that file. §4.1 of the boundary semantics fixes both, and
+/// [`crate::preserve_subtree`] is where the distinction is drawn.
+///
+/// This is the engine-side half of an explicit Capture boundary Summon, and it
+/// is [`capture`] with a narrower boundary rather than a second Capture. The
+/// selection's `include`/`exclude` entries stay project-relative — nothing is
+/// re-based onto the subtree — and the effective boundary is the conjunction of
+/// the project's grant and the selection's own, so a selection can only ever
+/// observe less than the project already authorizes.
+///
+/// The recorded [`CaptureRecord`] retains the ordinary [`SourceRootEvidence`]
+/// and additionally states the boundary Summon's effective authored selection.
+/// A caller with no
+/// project configuration to speak for — merge and force Publish, preserving a
+/// destination's pre-state — wants
+/// [`crate::preserve_subtree`], which records nothing.
+///
+/// # Errors
+///
+/// Returns [`CaptureFailure::Refinement`] when the selection would widen past
+/// the project grant — refused before the filesystem is touched at all — and
+/// otherwise the same failures as [`capture`].
+pub fn capture_within<P, R>(
+    root: &Path,
+    config: &ProjectConfig,
+    selection: &CaptureSummon,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let anchored = ProjectAnchor::open(root).map_err(|source| {
+        CaptureFailure::Observation(CaptureError::Unreadable {
+            path: root.to_path_buf(),
+            source,
+        })
+    })?;
+    capture_within_at(&anchored, config, selection, authority, content, registry)
+}
+
+/// [`capture_within`] against a project root the caller already holds.
+///
+/// This is the shape an engine uses. A refined Capture arriving from a boundary
+/// Summon happens inside an execution that already opened the project root,
+/// read `giwri.toml` through it, and opened its substrate beneath it; handing
+/// this stage a pathname would make the one observation that names a project
+/// resolve that name a second time, and a rename in between would let the grant
+/// come from one directory and the content from another.
+///
+/// # Errors
+///
+/// The failures [`capture_within`] returns, plus [`CaptureFailure::Displaced`]
+/// when the anchored root's pathname stops naming it around the Git
+/// observation.
+pub fn capture_within_at<P, R>(
+    anchored: &ProjectAnchor,
+    config: &ProjectConfig,
+    selection: &CaptureSummon,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let root = anchored.path();
+    validate_refinement(
+        &config.capture,
+        &selection.source,
+        &selection.include,
+        &selection.exclude,
+    )?;
+
+    // An authored selection with no `include` means the whole named subtree,
+    // which is the source's own scope. That is not the definition layer's
+    // "explicitly empty" — a boundary Summon that captured nothing would be a
+    // Summon with nothing to say — so the source stands in for the entries the
+    // author did not need to write.
+    let selected = Capture {
+        include: Some(if selection.include.is_empty() {
+            vec![selection.source.clone()]
+        } else {
+            selection.include.clone()
+        }),
+        exclude: selection.exclude.clone(),
+    };
+
+    // The same bracket, and the same reason, as the whole-project Capture: the
+    // observation itself runs inside the held descriptor, and the confirmations
+    // state that the pathname about to be *recorded* as the source root still
+    // names the directory the subtree was read out of.
+    anchored.confirm()?;
+    let git = observe_git_at(anchored.held());
+    anchored.confirm()?;
+
+    // Empty for the reason the whole-project Capture states above: this path
+    // names entries in refusals and nothing else resolves it.
+    let tree = preserve_subtree_at(
+        content,
+        anchored.held(),
+        Path::new(""),
+        &selection.source,
+        RefinedBoundary::new(&config.capture, &selected),
+        ReservedNamePolicy::FirstSegment,
+    )?;
+    record_observation(
+        root,
+        config,
+        git,
+        tree.digest(),
+        authority,
+        content,
+        registry,
+        Some(SelectionEvidence::from_summon(selection)),
+    )
+}
+
+/// Records one observation of `tree`, whichever boundary produced it.
+///
+/// This is the whole of "Capture inherently composes preservation and
+/// recording", and it is one function so that a whole-project Capture and a
+/// subtree Capture cannot drift into two record shapes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observed boundary fact's independent inputs stay explicit, so whole-root and refined Capture callers share one recording path"
+)]
+fn record_observation<P, R>(
+    root: &Path,
+    config: &ProjectConfig,
+    git: Option<GitProvenance>,
+    tree: ContentDigest,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+    selection: Option<SelectionEvidence>,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut record = CaptureRecord::new(
+        CaptureObservationId::generate(),
+        tree,
         SourceRootEvidence::new(root, config),
         git,
         authority,
     );
+    record.selection = selection;
 
     // Preserve the body before the identity that names it can be admitted, and
     // let the registry's own token discipline enforce that the tree it names is
@@ -400,6 +949,63 @@ where
         warnings: config.capture.useless_narrowing(),
         finalized,
     })
+}
+
+#[cfg(test)]
+mod anchoring {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A name that is not one entry beneath the root is refused before it
+    /// reaches a syscall.
+    ///
+    /// The specimen puts a real, readable file outside the anchor and aims
+    /// every rejected spelling at it, so a refusal here is the validation and
+    /// not the absence of something to read.
+    #[test]
+    fn only_one_ordinary_component_is_read_through_an_anchor() {
+        let ground = TempDir::new().expect("a temporary ground");
+        let outside = ground.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("a directory beside the project");
+        std::fs::write(outside.join("secret"), b"not this project's\n").expect("a readable file");
+        let root = ground.path().join("project");
+        std::fs::create_dir_all(root.join("nested")).expect("the project root");
+        std::fs::write(root.join("giwri.toml"), b"[capture]\n").expect("the project's own file");
+        std::fs::write(root.join("nested/deep"), b"beneath\n").expect("a nested file");
+        let anchor = ProjectAnchor::open(&root).expect("the root opens");
+
+        assert_eq!(
+            anchor.read("giwri.toml").expect("the project's own file"),
+            b"[capture]\n"
+        );
+
+        for refused in [
+            "../outside/secret",
+            "nested/deep",
+            "nested/../giwri.toml",
+            ".",
+            "..",
+            "",
+            "/etc/hostname",
+        ] {
+            let error = anchor
+                .read(refused)
+                .expect_err("a name that is not one entry beneath the root");
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::InvalidInput,
+                "{refused} is refused as a name rather than by the filesystem"
+            );
+        }
+
+        assert_eq!(
+            anchor
+                .read(&format!("{}/secret", outside.display()))
+                .expect_err("an absolute path ignores the descriptor entirely")
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
 }
 
 #[cfg(test)]
@@ -512,6 +1118,114 @@ mod tests {
         );
     }
 
+    /// Every recorded observation shape survives the round trip through the
+    /// decoder that sits beside the encoder: an omitted `include` stays absent,
+    /// an empty one stays empty, Git annotation travels when there is any, and
+    /// the authority envelope is read by the one canonical reader.
+    #[test]
+    fn every_recorded_observation_shape_decodes_back_to_the_record_it_was() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let plain = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect("the Capture completes");
+        assert!(plain.record().source().include().is_none());
+
+        let narrowed = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/lib.rs\"]\n"),
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        assert_eq!(
+            narrowed.record().source().include(),
+            Some(&["src/".to_owned()][..])
+        );
+
+        // The one caused by a boundary Activation, with the executor that
+        // physically performed it.
+        let caused = capture(
+            root.path(),
+            &config(""),
+            AuthorityContext::new(
+                ObservationTimestamp::new(7, ClockQuality::Unsynchronized),
+                PrincipalCandidates::none().select(),
+                InvocationCause::Boundary {
+                    continuation: giwri_core::ExecutionContinuationId::generate(),
+                    activation: giwri_core::ActivationId::generate(),
+                },
+            )
+            .with_executor(Some(giwri_core::ExecutorInstanceId::generate())),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+
+        for record in [plain.record(), narrowed.record(), caused.record()] {
+            let bytes = record.to_canonical_bytes().expect("encodes");
+            assert_eq!(&CaptureRecord::decode(&bytes).expect("decodes"), record);
+        }
+
+        // Annotation travels when there is any: a repository with nothing
+        // recorded in it yet still answers about its ref, which is the
+        // narrowest shape `git` can take.
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "--quiet", "--initial-branch=main"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .expect("the fixture needs a working git program");
+        let annotated = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect("the Capture completes");
+        assert!(
+            annotated.record().git().is_some(),
+            "the fixture repository answers"
+        );
+        let bytes = annotated.record().to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            &CaptureRecord::decode(&bytes).expect("decodes"),
+            annotated.record()
+        );
+
+        // Every member is read strictly: an `id` from another family, an
+        // authored entry that is not a string, and a vocabulary the envelope
+        // does not admit are each refused rather than read generously.
+        let text = String::from_utf8(narrowed.record().to_canonical_bytes().expect("encodes"))
+            .expect("UTF-8");
+        for (from, to) in [
+            (
+                narrowed.record().id().to_string(),
+                format!("publish_attempt:{}", narrowed.record().id().as_uuid()),
+            ),
+            (r#"["src/"]"#.to_owned(), "[7]".to_owned()),
+            (
+                r#""clock":"synchronized""#.to_owned(),
+                r#""clock":"sundial""#.to_owned(),
+            ),
+            // A well-formed identity in the wrong domain. What a Capture
+            // preserves is a tree, and a file-content identity here parses
+            // perfectly and names something this record cannot mean — so it is
+            // refused at the decoder rather than at whichever consumer later
+            // looks it up as a tree and does not find one.
+            (
+                r#""tree":"tree:"#.to_owned(),
+                r#""tree":"file-content:"#.to_owned(),
+            ),
+        ] {
+            let corrupted = text.replace(&from, &to);
+            assert_ne!(corrupted, text, "the case rewrites something: {from}");
+            assert!(
+                CaptureRecord::decode(corrupted.as_bytes()).is_err(),
+                "'{to}' is not read generously"
+            );
+        }
+    }
+
     /// Invariant 5: identical content converges, distinct observations do not.
     #[test]
     fn two_captures_of_one_content_share_a_tree_and_stay_distinct_observations() {
@@ -564,6 +1278,366 @@ mod tests {
         assert_eq!(first.record().source(), second.record().source());
         assert_ne!(first.record().source(), other_root.record().source());
         assert!(verify(&store, &registry).is_clean());
+    }
+
+    fn pattern(value: &str) -> giwri_definition::CapturePattern {
+        giwri_definition::CapturePattern::new(value).expect("a portable scope")
+    }
+
+    /// A Capture refusal names the entry the way the definition spells it, not
+    /// the way this host happens to store it.
+    ///
+    /// `BoundaryFailure.refusal` is a durable, portable record — the same
+    /// artifact on every machine that runs the graph — and it is built from
+    /// this string. Its sibling `location` already states that rule for
+    /// itself: the authored spelling is what an operator can go and look at.
+    /// A refusal carrying `/home/someone/project` instead bakes one operator's
+    /// home directory and account name into history everyone else reads.
+    #[test]
+    fn a_capture_refusal_states_the_project_relative_spelling_and_not_the_host_path() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let listener =
+            std::os::unix::net::UnixListener::bind(root.path().join("socket")).expect("the socket");
+        drop(listener);
+
+        let refused = capture(root.path(), &config, authority(), &store, &registry)
+            .expect_err("a socket is not a representable entry");
+        let stated = refused.to_string();
+
+        assert!(
+            stated.contains("socket"),
+            "the refusal still names the entry: {stated}"
+        );
+        assert!(
+            !stated.contains(&root.path().display().to_string()),
+            "and never the host path it was composed from: {stated}"
+        );
+    }
+
+    /// The subtree seam records an ordinary Capture observation: the same record
+    /// family, the same source evidence, and a tree that is exactly the subtree
+    /// a whole-project Capture preserved under that node.
+    #[test]
+    fn capture_within_records_an_ordinary_observation_of_exactly_that_subtree() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let whole = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the whole-project Capture completes");
+        let under_src = *store
+            .load_tree(&whole.tree())
+            .expect("loads")
+            .lookup("src")
+            .expect("present")
+            .child();
+
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+
+        assert_eq!(
+            within.tree(),
+            under_src,
+            "an empty selection include means the whole named subtree"
+        );
+        assert_eq!(
+            within.record().source(),
+            whole.record().source(),
+            "the evidence is the project's own, in the ordinary shape"
+        );
+        assert_ne!(within.record().observation(), whole.record().observation());
+        assert!(
+            within.record().selection().is_some(),
+            "a subtree observation states its authored selection"
+        );
+        assert!(
+            whole.record().selection().is_none(),
+            "a whole-project observation states none, byte-identically to before"
+        );
+        assert_eq!(
+            registry.len(),
+            2,
+            "two distinct observations, one record family"
+        );
+        assert!(verify(&store, &registry).is_clean());
+
+        // And a narrower selection observes less, never more.
+        let narrowed = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: vec![pattern("src/lib.rs")],
+                exclude: vec![pattern("src/lib.rs")],
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+        assert!(
+            store
+                .load_tree(&narrowed.tree())
+                .expect("loads")
+                .entries()
+                .is_empty(),
+            "an exclude refines the include it sits on"
+        );
+    }
+
+    /// A repository-backed project round-trips its recorded Git provenance:
+    /// the nested head and dirty summaries decode through the same closed-body
+    /// readers every other member uses.
+    #[test]
+    fn a_git_backed_observation_round_trips_its_provenance() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let initialized = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .expect("git runs");
+        assert!(initialized.success(), "the fixture repository initializes");
+
+        let config = config("");
+        let outcome = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the observation completes");
+        assert!(
+            outcome.record().git().is_some(),
+            "the repository was observed"
+        );
+        let bytes = outcome.record().to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            &CaptureRecord::decode(&bytes).expect("decodes"),
+            outcome.record(),
+            "the provenance survives the round trip"
+        );
+    }
+
+    /// A selection member whose arrays hold anything but strings is refused
+    /// naming the member, not silently repaired.
+    #[test]
+    fn a_selection_with_a_non_string_entry_is_refused() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+        let spelled = String::from_utf8(
+            within
+                .record()
+                .to_canonical_bytes()
+                .expect("the record encodes"),
+        )
+        .expect("canonical text");
+        let corrupted = spelled.replace("\"include\":[]", "\"include\":[7]");
+        assert_ne!(corrupted, spelled, "the surgery found its member");
+        let refused = CaptureRecord::decode(corrupted.as_bytes())
+            .expect_err("a non-string include entry is refused");
+        assert!(
+            refused.to_string().contains("include"),
+            "the refusal names the member: {refused}"
+        );
+    }
+
+    /// A selection that would widen past the project's grant is refused before
+    /// the filesystem is touched: no observation, no record, no residue.
+    #[test]
+    fn a_widening_selection_is_refused_before_anything_is_observed() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let refused = capture_within(
+            root.path(),
+            &config("[capture]\ninclude = [\"src\"]\n"),
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("the source lies outside the grant");
+        assert_eq!(failure(&refused), "refinement");
+        assert!(refused.to_string().contains("README.md"));
+        assert!(std::error::Error::source(&refused).is_some());
+        assert!(format!("{refused:?}").contains("Refinement"));
+        assert!(registry.is_empty(), "nothing was recorded");
+        assert!(
+            !store
+                .contains(&giwri_core::ContentDigest::compute(
+                    giwri_core::DigestDomain::FileContent,
+                    b"readme\n",
+                ))
+                .expect("reads"),
+            "and nothing was preserved"
+        );
+    }
+
+    /// A selection the grant authorizes but the filesystem does not hold is an
+    /// observation refusal, not a silently empty tree.
+    #[test]
+    fn a_subtree_that_is_not_there_is_refused_rather_than_observed_as_empty() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let refused = capture_within(
+            root.path(),
+            &config(""),
+            &CaptureSummon {
+                source: pattern("absent"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("there is no such subtree");
+        assert_eq!(failure(&refused), "observation");
+        assert!(refused.to_string().contains("absent"));
+        assert!(registry.is_empty(), "nothing was recorded");
+    }
+
+    /// The preservation-only seam is preservation only: it hands back durable
+    /// content and reaches no registry at all, because source evidence shaped
+    /// like a project's would be a false statement about where the content came
+    /// from.
+    #[test]
+    fn preserve_subtree_preserves_without_recording_anything() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let selection = giwri_definition::Capture {
+            include: Some(vec![pattern("src")]),
+            exclude: Vec::new(),
+        };
+
+        let preserved = crate::preserve_subtree(
+            &store,
+            root.path(),
+            &pattern("src"),
+            crate::RefinedBoundary::new(&config.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect("the subtree preserves");
+
+        assert!(store.contains(&preserved.digest()).expect("reads"));
+        assert!(registry.is_empty(), "no observation was recorded");
+    }
+
+    /// A selection source that is a symlink — or crosses one — is refused
+    /// against live filesystem state rather than followed: the subtree is
+    /// reached by descending from the project root's own descriptor with the
+    /// no-follow walk, so an alias cannot turn path spelling into authority
+    /// over content outside the project.
+    #[test]
+    fn a_symlinked_source_is_refused_rather_than_followed_outside() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let outside = TempDir::new().expect("a directory outside the project");
+        fs::write(outside.path().join("secret"), b"not project state\n")
+            .expect("the outside fixture");
+        std::os::unix::fs::symlink(outside.path(), root.path().join("linked"))
+            .expect("the fixture link");
+
+        let refused = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("linked"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("a symlinked source is an execution refusal");
+        assert!(
+            refused
+                .to_string()
+                .contains("is a symlink and an explicit Capture source names a directory"),
+            "a link is refused by its own kind rather than as a bare errno: {refused}"
+        );
+        assert!(
+            refused.to_string().contains("linked"),
+            "the refusal names the alias: {refused}"
+        );
+        assert!(registry.is_empty(), "nothing was recorded");
+        assert!(
+            !refused.to_string().contains("secret"),
+            "and nothing outside the project was observed"
+        );
+    }
+
+    /// A `source` naming a regular file is the one-entry tree it selects.
+    ///
+    /// A `CapturePattern` is a path scope and says nothing about what stands
+    /// at the path, and refinement is lexical, so the source kind can only be
+    /// decided against live filesystem state — at the descriptor the walk goes
+    /// on to read through, so there is no window between deciding and acting.
+    /// §4 of the boundary semantics has the Summon produce a tree or a file
+    /// matching that kind, and a regular file has one, so it is observed
+    /// rather than refused.
+    #[test]
+    fn a_file_source_is_the_single_entry_tree_it_selects() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let preserved = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a file-valued source is observable");
+
+        assert!(store.contains(&preserved.tree()).expect("reads"));
+        assert!(!registry.is_empty(), "an admitted observation is recorded");
     }
 
     /// Invariant 4 under interruption: the observation is admitted only after
@@ -819,14 +1893,100 @@ mod tests {
         assert!(registry.is_empty(), "nothing was recorded");
     }
 
-    /// Which of the three ways a Capture can fail this is, as one comparable
-    /// value so a mismatch says what actually happened.
+    /// Which of the ways a Capture can fail this is, as one comparable value so
+    /// a mismatch says what actually happened.
     fn failure(error: &CaptureFailure) -> &'static str {
         match error {
+            CaptureFailure::Refinement(_) => "refinement",
             CaptureFailure::Observation(_) => "observation",
             CaptureFailure::Encoding(_) => "encoding",
             CaptureFailure::Storage(_) => "storage",
+            CaptureFailure::Displaced { .. } => "displaced",
         }
+    }
+
+    /// A Capture whose root pathname stops naming the directory it anchored
+    /// itself to is refused rather than recorded.
+    ///
+    /// The stages that can only be given a pathname — the substrate the caller
+    /// opens, and the Git question here — are the seam this closes. What is
+    /// simulated is their outcome: a root swapped out from under the operation,
+    /// so that the anchor and the name no longer agree. A Capture that
+    /// proceeded would state one project's boundary and provenance over
+    /// another's bytes.
+    #[test]
+    fn a_root_that_stops_naming_the_anchored_directory_is_refused() {
+        let (store, registry) = (store(), MemoryRecordRegistry::new());
+        let held = project();
+        fs::write(
+            held.path().join("giwri.toml"),
+            b"giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+        )
+        .expect("the fixture envelope");
+        let anchored = ProjectAnchor::open(held.path()).expect("the root opens");
+        assert!(anchored.confirm().is_ok(), "it names itself to begin with");
+        assert_eq!(
+            String::from_utf8(anchored.read("giwri.toml").expect("the envelope reads"))
+                .expect("UTF-8"),
+            fs::read_to_string(held.path().join("giwri.toml")).expect("the same file"),
+            "the configuration is read through the held root, not by name"
+        );
+
+        // The pathname now names a different directory: the anchor still holds
+        // the one it opened, and says so.
+        let elsewhere = project();
+        fs::remove_dir_all(held.path()).expect("the anchored root is removed");
+        std::os::unix::fs::symlink(elsewhere.path(), held.path()).expect("the fixture link");
+
+        // The pathname entry point opens its own anchor, and a root that is
+        // not there at all is the ordinary observation refusal rather than a
+        // disagreement between two answers.
+        for spelled in ["no-such-root", "also-no-such-root"] {
+            let missing = held.path().join(spelled);
+            let absent = capture(&missing, &config(""), authority(), &store, &registry)
+                .expect_err("there is no such root");
+            assert_eq!(failure(&absent), "observation");
+
+            // The refined entry point opens its own anchor the same way, so a
+            // root that is not there is the same ordinary refusal there too.
+            let refined = capture_within(
+                &missing,
+                &config(""),
+                &CaptureSummon {
+                    source: pattern("README.md"),
+                    include: Vec::new(),
+                    exclude: Vec::new(),
+                },
+                authority(),
+                &store,
+                &registry,
+            )
+            .expect_err("there is no such root");
+            assert_eq!(failure(&refined), "observation");
+        }
+
+        let refused = capture_at(&anchored, &config(""), authority(), &store, &registry)
+            .expect_err("the anchor and the name are two directories");
+        assert_eq!(failure(&refused), "displaced");
+        assert!(
+            refused.to_string().contains(PROJECT_ROOT_TOKEN),
+            "the refusal still says which thing was displaced: {refused}"
+        );
+        assert!(
+            !refused
+                .to_string()
+                .contains(&held.path().display().to_string()),
+            "and states it generically, because this reaches a durable, portable \
+             record: {refused}"
+        );
+        assert!(
+            std::error::Error::source(&refused).is_none(),
+            "there is no operating-system refusal underneath: nothing was refused, \
+             two answers disagreed"
+        );
+        assert!(registry.is_empty(), "nothing was recorded");
+
+        fs::remove_file(held.path()).expect("the fixture link is removed");
     }
 
     #[test]
@@ -836,5 +1996,115 @@ mod tests {
         assert_eq!(wrapped.to_string(), error.to_string());
         assert!(std::error::Error::source(&wrapped).is_some());
         assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+
+    /// The subtree seam takes a file-valued source too, and records the
+    /// ordinary observation of it: the tree the record names is the one entry
+    /// the source selects, so an author who wants one file back needs no
+    /// directory spelling for it.
+    #[test]
+    fn capture_within_records_a_file_valued_source_as_the_tree_it_selects() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the file-valued Capture completes");
+
+        let tree = store.load_tree(&within.tree()).expect("loads");
+        assert_eq!(
+            tree.entries().len(),
+            1,
+            "exactly the node that was asked for"
+        );
+        let entry = tree.lookup("README.md").expect("the source is that entry");
+        assert_eq!(store.load(entry.child()).expect("loads"), b"readme\n");
+        assert_eq!(registry.len(), 1, "one ordinary observation");
+        assert!(verify(&store, &registry).is_clean());
+
+        // The recorded selection is readable through the public API rather than
+        // only visible in the bytes: a caller can see whether a Capture was
+        // refined, and by what, without re-parsing the canonical body or
+        // reading a `Debug` rendering.
+        let evidence = within
+            .record()
+            .selection()
+            .expect("a refined Capture states its effective selection");
+        assert_eq!(evidence.source(), "README.md");
+        assert!(
+            evidence.include().is_empty(),
+            "the authored selection is recorded as it was written"
+        );
+        assert!(evidence.exclude().is_empty());
+    }
+
+    /// A refined Capture is anchored to the same held root as everything else
+    /// the run did, and refuses when the pathname stops naming it.
+    ///
+    /// This is the explicit boundary Capture's half of the whole-project rule.
+    /// An engine reaches it inside an execution that has already opened the
+    /// project root, read `giwri.toml` through it, and pinned the instance's
+    /// initial state against it — so if the root the record is about to *name*
+    /// has become a different directory, the observation and the authority that
+    /// permitted it are two projects and the record would say they were one.
+    ///
+    /// The content is bound by the descriptor, not by this check: the subtree is
+    /// walked through the anchor and Git is asked inside it, so the swap cannot
+    /// change what was read. What the confirmation adds is that the recorded
+    /// source root still means the directory that was read.
+    #[test]
+    fn a_refined_capture_whose_root_pathname_was_swapped_is_refused_rather_than_recorded() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let held = project();
+        let anchored = ProjectAnchor::open(held.path()).expect("the root opens");
+        let selection = CaptureSummon {
+            source: pattern("README.md"),
+            include: Vec::new(),
+            exclude: Vec::new(),
+        };
+
+        // Anchored and undisturbed, the refined Capture is ordinary.
+        capture_within_at(
+            &anchored,
+            &config(""),
+            &selection,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the anchored refined Capture completes");
+        assert_eq!(registry.len(), 1);
+
+        // The pathname now names a different directory.
+        let elsewhere = project();
+        fs::remove_dir_all(held.path()).expect("the anchored root is removed");
+        std::os::unix::fs::symlink(elsewhere.path(), held.path()).expect("the fixture link");
+
+        let refused = capture_within_at(
+            &anchored,
+            &config(""),
+            &selection,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("the anchor and the name are two directories");
+        assert_eq!(failure(&refused), "displaced");
+        assert_eq!(registry.len(), 1, "the refusal recorded nothing of its own");
+
+        fs::remove_file(held.path()).expect("the fixture link is removed");
     }
 }

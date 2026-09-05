@@ -156,6 +156,41 @@ the diagnosis actionable: `userns-denied` against
 loaded, while the same classification against a path in a build tree means no
 profile could ever have attached.
 
+### A helper the host will not confine is refused, never used
+
+Resolution says where the helper is; it does not say the host will confine what
+is there. Before any probe runs, the helper file is inspected — it must be a
+regular, non-symlink file owned by root and writable by no unprivileged user —
+and a file failing that inspection ends the invocation. It is never warned about
+and used: launching a payload through it would record a kernel-confined sandbox
+kind for an attempt that had no kernel boundary, and evidence that says the
+wrong thing is worse than a refusal. Which refusal depends on the layer the
+helper came from, because the two are acted on differently:
+
+| Layer | Refusal | What it means |
+| --- | --- | --- |
+| Packaged | `sandbox_helper_unauthenticated`, located at the helper | A tamper indicator. This path is supposed to be root-owned and unwritable; refresh or reinstall the package. |
+| `GIWRI_SANDBOX_HELPER` override, or the build layout | `sandbox_helper_unconfined`, located at `--unsandboxed` | Not tamper. No profile attaches to either path, so this is the ordinary state of a helper outside a package. |
+
+The inspection and the launch reach the file by name rather than through one
+held descriptor: the trust check is a `symlink_metadata` of the helper's path,
+and the launch is a `Command::new` of the same path, which the kernel resolves
+again at exec. So this is not the descriptor-anchored discipline §5.1 of the
+boundary semantics states for Capture and Publish, and it is not claimed to be.
+It is accepted for the one origin the inspection is a boundary for: the packaged
+helper lives in a root-owned directory, so a party who could exchange the file
+between the two lookups could equally replace it at rest, and the check would
+have been answering about the wrong file either way. The override and
+build-layout origins are never confinable, so nothing rests on the inspection
+for them.
+
+The second refusal names the origin, the path, and the inspection's diagnosis,
+and its locus is the remedy rather than a recommendation: install the packaged
+helper under its profile, or select the weak, unsandboxed bootstrap Runtime
+realization on purpose, so the Waking records that it ran without a boundary.
+This deliberately costs the from-source workflow an extra flag on any host that
+will not confine a build-tree helper.
+
 ### The packaged helper can shadow a fresher build
 
 Layer 2 is checked before layer 3 unconditionally, which is a trap for a

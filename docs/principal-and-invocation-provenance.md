@@ -150,13 +150,30 @@ DirectInvocation
 WorkflowInvocation
     graph_instance: GraphInstanceId
     activation: ActivationId
-    waking?: WakingId    # present for Waking-caused operations; absent for boundary Activation operations
+    waking: WakingId     # the Waking that caused a payload-mediated operation
+
+BoundaryInvocation
+    continuation: ExecutionContinuationId
+    activation: ActivationId
+                         # no Waking: an engine-side crossing creates none
 
 ServiceInvocation
     service/request context where represented
 ```
 
 Exact record shapes and interface vocabulary remain open.
+
+The two workflow causes are separate shapes rather than one shape with an
+optional `waking`, because they differ in more than that member. An engine-side
+boundary Activation has no Waking *by law* — absence there is a fact about the
+operation, not a gap in what was recorded — and it names the run by the
+`ExecutionContinuationId` the engine actually mints. `GraphInstanceId` is the
+graph-instance identity of the wider model; where an implementation has not
+minted one, a boundary cause names the continuation rather than inventing a
+graph-instance identity that nothing else in the run refers to. As implemented,
+the two causes encode as `"cause": "workflow"` and `"cause": "boundary"`, and
+the boundary cause is what `CaptureRecord` and `PublishAttempt` carry when an
+Activation performed the crossing.
 
 For workflow-caused actions, the immediate causal fact is the closest authoritative execution obligation that actually caused the operation. For payload-mediated activity that is a Waking; for an engine-side boundary Summon there is no Waking, so the boundary Activation is the immediate cause. GIWRI should retain that causal chain rather than flattening the event into a claim that the principal which originally started the graph personally performed every downstream action.
 

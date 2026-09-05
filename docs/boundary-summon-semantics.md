@@ -1,6 +1,6 @@
 # Boundary Summon semantics
 
-**Status:** normative architecture, 2026-08-29; implementation pending  
+**Status:** normative architecture, 2026-08-29; implemented 2026-09-03  
 **Scope:** GraphInstance admission Capture, explicit Capture Summons, Publish Summons, the project Capture authority envelope, Publish ambiguity, preservation-first publication, executor locality, and the relationship of these engine-side transitions to ordinary command Summons  
 **Non-goals:** Waking effect interfaces such as devices/sockets/IPC; direct host-filesystem access from a Waking; implementation of merge/force Publish; remote-executor boundary operations; changing Capture/Publish codecs or tree identity
 
@@ -29,7 +29,7 @@ In particular, this document deliberately resolves these previously open or supe
 - The preservation-first destination-prestate requirement in `state-transition-and-dataflow-semantics.md` applies to Publish modes that may overwrite/delete state. Safe/create-only Publish has no displaced pre-state and therefore performs no ceremonial preservation Capture.
 - `authored-surface-schema.md` remains correct that `giwri.toml` is the single authority for project Capture boundaries and that `project.capture` is instance-initial immutable state. This document makes the consequences explicit: project `[capture]` is the **maximum grant**, explicit Capture Summons only refine it, and the initial Capture occurs at GraphInstance admission rather than first reference.
 - The generic terminal-disposition vocabulary is widened by the accepted boundary architecture with `publish_ambiguous`, scoped to Publish boundary Activations. This does **not** silently modify the frozen `GatherPopulation` schema-1 encoding: whether boundary Summons may be expansion templates must be settled before that independent record family can carry the new disposition.
-- Future merge/force Publish remains engine-side. It does not reopen Waking filesystem authority or Waking supplementary-group/credential provenance merely because Publish gains destructive modes.
+- Merge/force Publish remains engine-side. It does not reopen Waking filesystem authority or Waking supplementary-group/credential provenance merely because Publish gains destructive modes.
 
 This precedence rule is intentionally narrow: it reconciles only the Capture/Publish boundary decisions above and does not reopen unrelated graph, persistence, tree-codec, or Waking semantics in the referenced documents.
 
@@ -119,10 +119,24 @@ A Capture Summon:
 - is distinguished from a command or Publish Summon by a mutually exclusive `capture` key;
 - executes in the engine, under the invoking host credentials, with no Runtime, sandbox, Waking, filesystem binding, timeout, `ambiguous_retry`, or reuse substitution;
 - performs a fresh Capture for every Activation because observing current mutable state is the operation's purpose;
-- produces exactly one immutable `tree` or `file` slot matching the captured source kind;
+- produces exactly one immutable `tree` slot, whatever kind the source names: a directory source produces the tree beneath it, and a file source produces the single-entry tree holding exactly that file (§4.1). A source that is neither — a symbolic link above all — is refused at execution by kind, before a byte of it is read;
 - records a real `CaptureRecord` caused by the boundary Activation;
 - may be an entry or may occur later in the graph after ordinary control dependencies;
 - resolves `resolved` when the Capture observation is durably recorded, or `execution_failed` when the source cannot be observed/imported under the declared authority.
+
+### 4.1 What a source names, and what it preserves
+
+A Capture source is a project-relative node, and that spelling encodes no kind: `results/` and `results/report.json` are equally ordinary sources. The engine resolves the source's own final component against the held descriptor of its parent rather than descending it, and preserves accordingly:
+
+```text
+directory source -> the subtree beneath it, under the effective boundary
+file source      -> the single-entry tree holding exactly that node
+anything else    -> refused by kind, before a byte of it is read
+```
+
+A file-valued source is observed by the same walk that would have observed it as an entry of its parent — same closed kind vocabulary, same owner-execute bit, same refusals — so the two agree on identity and only the tree that names it differs.
+
+Anything else is a refusal. A symbolic link, a socket, a fifo, and a device node have no `tree` or `file` value for the slot to match, and honouring an alias would be worse than an omission: it would let path spelling, rather than the project grant, decide which content leaves the project. That is the same live-state refusal §3 states for an alias discovered against the filesystem rather than against the authored text.
 
 Two separate Capture Activations may converge on the same content identity when the observed bytes are equal while retaining distinct Capture observation identities.
 
@@ -139,7 +153,7 @@ A Publish Summon applies one immutable value to a mutable project destination th
 publish = { from = "build.artifacts", destination = "dist/" }
 ```
 
-The `0.3.0` boundary-Summon surface initially exposes **safe/create-only Publish only**. There is no authored `mode` key while `safe` is the only executable mode. Future merge/force support may add an explicit mode field additively when those semantics are implemented rather than accepting Rituals that are known in advance to be unexecutable.
+The `0.3.0` boundary-Summon surface exposes **safe/create-only Publish only**. There is no authored `mode` key: merge and force are implemented as standalone CLI operations (`giwri publish --mode`), and an authored mode field may be added additively when the authoring, provenance, and disposition questions a destructive boundary Summon raises have their own answers. Until then a Ritual cannot express a mode the boundary would have to refuse.
 
 A Publish Summon:
 
@@ -154,6 +168,26 @@ A Publish Summon:
 Publish is therefore a **dataflow sink**, not a graph-theoretic leaf. A later node that needs the immutable value binds the original producer; it never reads "the files that were published" back as an implicit graph value.
 
 V1 Publish destinations are project-root-relative. `.giwri`, `.git`, CAS/registry state, and other engine-reserved paths are invalid destinations. Runtime containment checks must be race-resistant: validation of path spelling is not a substitute for an execution mechanism that prevents a mutable symlink/path race from escaping the authorized root.
+
+### 5.1 The descriptor-anchored walk, and what it settles
+
+Both boundary crossings resolve paths through one primitive: an **anchor**, which is a directory the engine holds open, and a descent that resolves exactly one component at a time against the descriptor it is holding. Nothing the walk has inspected is ever resolved again — the descriptor a descent produced is the descriptor the creation writes through, and a file's mode is applied to the descriptor the exclusive creation returned. That is the execution mechanism the paragraph above requires; path spelling remains the static half.
+
+Three consequences are settled rather than incidental:
+
+**The anchor for a standalone `giwri publish --to`.** An absolute destination is anchored at the filesystem root and a relative one at the process working directory — the two anchors the operating system itself uses, so the destination a person types means what it has always meant, and the recorded destination evidence stays byte-identical to what they wrote. There is no separate "resolve the deepest existing ancestor" step: that point is simply where the walk stops descending held descriptors and starts creating relative to the last one. For an engine-executed boundary Summon the anchor is the project root instead, with the same discipline below it.
+
+**A symbolic link anywhere along a Publish destination — an ancestor included — is a recorded collision refusal, not a path Publish resolves through.** This is deliberate rather than a limitation of the mechanism. Publish coexists with what is already at a destination; a link is something already there, and following one would let whatever a link points at decide where an effect lands. The refusal is recorded as an ordinary collision, so "GIWRI declined to publish through your symlink" is a historical fact rather than an error somebody has to reproduce.
+
+**Containment is what the walk guarantees; a single instant is not.** The anchored descent proves that every node a Capture observes is a node beneath the anchor the invocation opened — no link redirects it out, no rename relocates it, and the descriptor a step inspected is the descriptor the next step reads. That is a statement about *where* the observed bytes came from, and it is the whole of what the walk claims. It is not a statement that the observed tree is the project as it stood at one moment.
+
+A project mutated while a Capture is running yields a tree that is a valid **interleaving** of the states the project passed through, not a photograph of any one of them. A file rewritten after the walk has passed it is preserved as it was; one rewritten before the walk reaches it is preserved as it became; a directory gaining an entry mid-walk may contribute it or not according to where the walk had reached. Every one of those bytes really was in this project, and no arrangement of them need ever have existed all at once.
+
+This is deliberate and it is not a defect to be fixed by a lock. A Capture observes a mutable root that GIWRI does not own and that the operator is free to keep working in; the alternatives are freezing somebody's working tree for the duration or refusing observations that a concurrent editor touched, and neither is a bargain worth making for an operation whose whole purpose is to record what is there. What the operator gets instead is an honest identity: the recorded `TreeDigest` names exactly the bytes that were preserved, so a tree assembled from an interleaving is still a tree that reproduces, verifies, and can be reasoned about afterwards. It simply may not correspond to a moment.
+
+The same-user bound of §7.1 applies here for the same reason: an actor deliberately racing the walk is not what this addresses, and coherence is not a defence against one. What is addressed is the ordinary case — an editor saving, a build running, a sync daemon writing — and there the answer is that the result is a real subset of real states rather than a corrupted one.
+
+**The engine-reserved names are one vocabulary applied at a stated depth.** The names themselves are the authored Capture vocabulary and are not restated anywhere: a project-relative node whose first segment is reserved has no `CapturePattern` spelling at all, which is the same rejection that stops an author from listing one. What a walk chooses is only *where* that applies — at the first segment for a project-anchored walk, which is the whole-project Capture behavior and leaves a nested `sub/.git` as ordinary content; or at every depth for an operator-anchored walk whose anchor may sit above a project, where a nested engine-private directory is some other project's state rather than content. The engine-private-root classifier (`EnginePrivateRoot::classifies`, which knows only `.giwri`) is a strict subset of that vocabulary, not an equal of it; where the two meet, the wider capture vocabulary governs.
 
 ---
 
@@ -183,6 +217,8 @@ A Publish operation becomes `publish_ambiguous` when external mutation may have 
 - control policy may route diagnosis, Capture, notification, or human-review work;
 - a second Publish must not be triggered automatically from `publish_ambiguous` as a retry/recovery shortcut.
 
+A boundary crossing that does not resolve — a Capture that never observed, a Publish refused before it reached an outcome, and an ambiguous Publish alike — records a `BoundaryFailure` beside its terminal disposition, in one transaction. That record states which crossing it was, the authored source pattern or destination path it was aimed at, the typed refusal, and the destination paths it had established. It is annotation and never control: the terminal disposition remains the fact the frontier is reconstructed from, nothing reads this family to decide anything, and a history recorded without it resumes identically. What it exists for is the operator question after a restart — for an ambiguous Publish, the established paths above are exactly the progress facts control policy routes diagnosis on, and they survive the process that established them.
+
 This is separate from Waking `ambiguous_retry`. No Waking exists, and the uncertainty concerns the mutable destination relative to the Publish intent rather than whether an arbitrary payload process may have exercised external authority.
 
 Safe Publish consumes one immutable **file or tree**; neither the Summon surface of §5 nor the standalone operation is tree-only. Standalone invocation selects the source by `ContentRef` — a bare 64-hex content id or a full canonical digest — and dispatches on the resolved logical kind:
@@ -202,18 +238,18 @@ Collision refusal is unchanged for a file source: an occupied destination is est
 
 ---
 
-## 7. Future merge/force Publish owns its preservation Capture
+## 7. Merge/force Publish owns its preservation
 
 The existing preservation-first law remains unchanged:
 
 > **GIWRI must not irreversibly overwrite or delete mutable state under its control until the exact displaced state is recoverable through recorded immutable GIWRI content or equivalent preservation staging that will be recorded before becoming disposable.**
 
-For future destructive Publish modes, this is an invariant of **Publish itself**, not an authored graph precondition that users must remember to wire.
+For the destructive Publish modes, this is an invariant of **Publish itself**, not an authored graph precondition that users must remember to wire.
 
 Conceptually:
 
 ```text
-future merge Publish
+merge Publish
     source immutable value
         |
     internal Capture of current destination
@@ -224,7 +260,7 @@ future merge Publish
         |
     mutate destination
 
-future force Publish
+force Publish
     source immutable value
         |
     internal Capture of displaced destination state
@@ -234,11 +270,27 @@ future force Publish
     mutate destination
 ```
 
-The preservation Capture is a real durable Capture observation and is causally associated with the `PublishAttempt`, but it is not an authored Capture Summon and does not create a graph value edge unless a future explicit interface deliberately exposes one.
+The preserved pre-state is real durable immutable GIWRI content and is causally associated with the `PublishAttempt`, but it is not an authored Capture Summon and does not create a graph value edge unless a future explicit interface deliberately exposes one.
+
+The **full Capture-observation form** of that preservation — a `CaptureRecord` with source-root evidence beside it — is scoped to a future authored boundary mode operating inside project Capture authority. A standalone destination-anchored preservation records **no `CaptureRecord`**: source-root evidence structurally carries project-configuration facts, and an arbitrary destination on somebody's filesystem has none, so recording one would be a false statement about where the content came from. What is recorded instead is the preserved pre-state tree in the CAS and a digested `preserved_pre_state` member on the `PublishAttempt` that names it — which is exactly what §15 of [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) asks for: the displaced state recoverable through recorded immutable GIWRI content.
+
+The preservation is also **grant-independent**. The project's authored `[capture]` boundary governs what a Capture of the *project* takes; it has no authority to make a file at somebody else's destination unrecoverable. Preservation is the data-loss law, and the data-loss law is absolute.
 
 If preservation cannot be completed, destructive mutation must not begin.
 
 Safe Publish is different: because it never overwrites or deletes existing state, there is no displaced pre-state to preserve.
+
+### 7.1 Concurrent writers, and what the destination protocol closes
+
+A Publish destination is an ordinary directory on somebody's filesystem, and other processes may write to it while an attempt is running. The threat model is bounded and worth stating exactly.
+
+**Out of model: a same-user adversary.** A hostile process running as the invoking user can attach a debugger to the engine, read and write its memory, replace the binary it re-executes, and rewrite the destination after the attempt finishes. Nothing a filesystem protocol does inside the engine is a defence against that, and this document does not claim one.
+
+**In model: an uncoordinated concurrent writer.** Editors, build tools, sync daemons, and a second GIWRI invocation all write to shared directories without malice and without coordination. Against those, the obligation is the preservation-first law above: GIWRI must not delete, displace, or settle away a node it cannot prove is the one it is answerable for.
+
+Proving that a name still refers to the intended node and then acting on that name are two operations, and a replacement made between them is acted on instead — so no ownership check placed before a destructive step closes the gap, because the check and the step address the same *name*. The engine therefore takes the contested name under a private one first, in a single atomic kernel operation, and proves what it took under that private name: the object proved and the object acted on are the same object by construction. Proven, it is removed or staged under the private name. Not proven, it is put back exactly where it was found and the entry is reported retained.
+
+Where the host filesystem has no atomic exchange, the engine falls back to a plain no-replace move aside. The move is still atomic and still destroys nothing, but the restore can be refused by a name a concurrent writer has retaken in the meantime. That case degrades to preservation-first ambiguity: the entry is retained under an engine-private staging name, that path is named in the outcome, and the attempt reports `publish_ambiguous` rather than a clean result. A degraded protocol may report less certainty; it may never report more.
 
 ---
 
@@ -272,7 +324,16 @@ publish = { from = "build.artifacts", destination = "dist/" }
 
 The three keys `command`, `capture`, and `publish` are mutually exclusive. Boundary Summons reject command-only fields such as Runtime selection, filesystem bindings, timeout, `ambiguous_retry`, and reuse.
 
-The parser, normalizer, and elaboration of this surface have landed at `0.3.0`, together with the instance-admission Capture of §2. The engine-side *execution* of a boundary Activation has not: a Capture or Publish Summon reached during `awaken` has no behaviour to run yet, and the standalone `giwri capture` / `giwri publish` operations remain the implementation truth for the transitions themselves. The race-resistant containment §5 requires is part of that outstanding work. Both are tracked in `DEFERRED.md`.
+The parser, normalizer, and elaboration of this surface landed at `0.3.0`, together with the instance-admission Capture of §2. The engine-side *execution* of a boundary Activation has since landed beside them: the `awaken` decider forks on the boundary kind before any Runtime is consulted, an explicit Capture performs a fresh authorized observation inside the refined project grant and supplies its one tree slot, and a safe Publish applies one immutable value to a project-relative destination and terminalizes `resolved`, `execution_failed`, or `publish_ambiguous`. Both record their crossing under the boundary Activation as immediate cause, with the executor that performed it, and create no Waking. The race-resistant containment §5 requires is the descriptor-anchored walk of §5.1, which both crossings resolve through.
+
+Two consequences are worth stating explicitly, because they are what a boundary Activation has *instead* of a Waking's machinery:
+
+- A resolved Capture records no separate terminal disposition. The durably recorded observation is the operation, so the `CaptureRecord` caused by the Activation is its resolution fact, and restart derives the Activation's resolved state from that record's own cause. No `ActivationResolution` is minted — its basis names a Waking, and there is none.
+- Every other boundary disposition records an ordinary `TerminalDisposition` with no Waking behind it, through the same preserve-then-admit sequence an input conflict is recorded by.
+
+The standalone `giwri capture` / `giwri publish` operations are the same implementations reached from a direct invocation rather than a workflow one; the difference between them and a boundary Activation is the recorded cause and the executor, not the transition.
+
+The `file` half of §4's slot law is not executable at `0.3.0`: the `CaptureRecord` family names a tree, so a Capture Activation fills a `tree` slot whichever kind its `source` names. A regular-file `source` is therefore observed — as the single-entry tree that file selects — while a Summon declaring a `file` slot is refused before the filesystem is consulted at all, terminalizing `execution_failed` with a diagnosis naming the mismatch rather than recording a value of a kind the record cannot state. A `source` of neither kind — a symbolic link, which the descent never follows, or a socket, fifo, or device node — is refused by kind rather than dying on a bare `ENOTDIR`. See `DEFERRED.md`.
 
 ---
 
@@ -290,6 +351,6 @@ The architecture is satisfied when:
 - the initial boundary-Summon surface implements safe/create-only Publish without pre-state Capture;
 - collision refusal that made no external mutation is `execution_failed`;
 - uncertain partial external mutation is `publish_ambiguous` and is never automatically replayed as another Publish;
-- future merge/force Publish performs and records its own preservation Capture before destructive mutation rather than relying on an authored predecessor;
+- merge/force Publish performs and records its own preservation before destructive mutation rather than relying on an authored predecessor;
 - `.giwri` / `.git` and other reserved state cannot be Capture/Publish targets;
 - boundary operations are engine-side and do not create Waking host-filesystem authority or Waking credential provenance.

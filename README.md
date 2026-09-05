@@ -12,6 +12,8 @@ Its two highest-level product definitions are:
 >
 > **Build-system-style incrementality underneath an agent workflow control graph.**
 
+Its durable authority is modeled as an **immutable causal fact graph**: observations and immutable values have stable identity, explicit relationships define happens-before, compatible replica histories converge by identity-preserving union, and mutable-looking state is derived rather than made authoritative by recency or overwrite. See [`docs/causal-history-and-convergence-semantics.md`](docs/causal-history-and-convergence-semantics.md).
+
 GIWRI is designed both to **run experiments with agentic graphs** and to **run experiments on the graphs themselves**. It combines resumable incremental execution, retained provenance, explicit deterministic and nondeterministic reuse semantics, controlled perturbation, and later graph simulation so engineers can measure how agentic workflows actually behave rather than treating retry counts, recurrence limits, recovery branches, evaluator placement, fan-out, prompts, and other graph structure as untested convention.
 
 The long-term research target is the **empirical study of agentic graph architecture**: measuring real traversal, latency distributions, failures, retries, recurrence, resource use, branch utility, and recovery behavior; intentionally perturbing those graphs; and using observed distributions to simulate proposed structural changes. See [`docs/empirical-agentic-graph-engineering.md`](docs/empirical-agentic-graph-engineering.md).
@@ -68,6 +70,10 @@ Nothing in this repository should currently be treated as a stable API, file for
 ## Design laws
 
 - **Immutable state is shared. Mutable execution state is private. External authority is explicit.** Persistent filesystem state crosses through Capture/Publish; Waking effects such as network or device authority are modeled separately from filesystem bindings.
+- **Observation is not authority.** Preserved evidence does not become a successful output, terminal fact, resource-limit cause, or external-effect conclusion without the authoritative record that owns that meaning.
+- **Causality is an explicit partial order.** Happens-before comes from recorded ancestry, dataflow, continuation, frontier, and other causal relationships; wall-clock time, UUID order, scheduler order, insertion order, and merge direction never manufacture causality.
+- **Compatible authoritative histories converge by identity-preserving union.** Merge is commutative, associative, and idempotent at the fact layer; concurrent legitimate observations survive, while same-identity/different-body history is an integrity failure rather than last-writer-wins.
+- **Views are projections over authoritative immutable history; the view is not the history.** Materialized trees, operator views, indexes, caches, and future chunked physical representations may change or be rebuilt without becoming the logical state they project.
 - **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, private filesystem scopes, external-effect authority, resources, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
 - **Declared structure bounds runtime execution.** The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime may traverse declared control and instantiate finite mapped activations at declared expansion sites from preserved finite collections; it may not introduce undeclared executable definitions or connectivity relations.
 - **The workflow is an experimental object.** Graph structure and policies should be measurable and, where practical, experimentally challengeable.

@@ -65,6 +65,7 @@
 //! cosmetic one. Reclaiming *complete* entries no realization references any
 //! more is retention's question, not this module's; `DEFERRED.md` records it.
 
+use crate::anchored_walk::EnginePrivateLocation;
 use giwri_definition::OciDigest;
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -93,7 +94,7 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// materialized from them.
 #[derive(Debug, Clone)]
 pub(crate) struct BlobCache {
-    root: PathBuf,
+    root: EnginePrivateLocation,
 }
 
 impl BlobCache {
@@ -104,17 +105,70 @@ impl BlobCache {
     /// documentation), and the directories themselves are created by the first
     /// write that needs them, where a failure can become a refusal a caller
     /// can read.
-    pub(crate) fn open(root: PathBuf) -> Self {
+    ///
+    /// The sweep is destructive, though, and every other destructive act
+    /// beneath this cache happens under the shared reclamation hold. It used to
+    /// be the exception, and being opportunistic did not excuse it: a
+    /// reclamation moving entries aside under its exclusive hold is exactly
+    /// what a sweep deciding a name is dead residue should not be running
+    /// beside. So the hold is taken here too, and where it cannot be taken the
+    /// sweep simply does not happen — which is what "opportunistic" is supposed
+    /// to mean, and costs nothing beyond leaving residue for the next open.
+    pub(crate) fn open(root: EnginePrivateLocation) -> Self {
         let cache = Self { root };
-        cache.sweep();
+        // Asked of a cache that is already there, and only of one. Taking the
+        // hold creates the lock entry, and creating the lock entry creates the
+        // directories around it — which is exactly what this constructor is
+        // documented not to do, and what the first write is for. A cache that
+        // does not exist has no residue to sweep and no writer to be raced by,
+        // so there is nothing on this path that wanted the hold anyway.
+        if cache.root.open().is_ok()
+            && let Ok(held) = cache.held_against_reclamation()
+        {
+            cache.sweep();
+            drop(held);
+        }
         cache
+    }
+
+    /// The pathname of `name` beneath this cache, for reading and for handing
+    /// on as a projection source.
+    fn at(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    /// Brings `name` into existence beneath this cache, through held
+    /// descriptors rather than through a pathname.
+    ///
+    /// `create_dir_all` over the joined pathname was the earlier shape, and it
+    /// resolved every component the ordinary way: a symbolic link standing at
+    /// `.giwri` — or at any component of the engine-composed remainder below it
+    /// — redirected the whole cache, and this provider then wrote verified blob
+    /// content and materialized root filesystems into a directory somebody else
+    /// chose. Anchoring the creation refuses the link instead. See
+    /// [`EnginePrivateLocation`].
+    ///
+    /// The answer is discarded because the caller wants the *pathname* — the
+    /// content is written and the roots are renamed by ordinary filesystem
+    /// calls, and that is deliberate: what this closes is the redirection of
+    /// the engine-private tree itself, not the ordinary races inside a
+    /// directory the engine did put there.
+    fn anchor(&self, name: &str) -> io::Result<()> {
+        self.root.join(name).create().map(drop)
+    }
+
+    /// The shared hold every write beneath this cache takes, so that no write
+    /// of this engine's overlaps a reclamation moving an entry aside and
+    /// deleting it. See [`crate::runtime_cache_reclamation::RECLAMATION_LOCK`].
+    fn held_against_reclamation(&self) -> io::Result<posix::fcntl::Flock<fs::File>> {
+        crate::runtime_cache_reclamation::hold_for_provider_write(&self.root)
     }
 
     /// Removes every `.partial.` entry under both directories whose writing
     /// process no longer exists, ignoring every failure — including a cache
     /// root that does not exist yet, which is the ordinary first-run case.
     fn sweep(&self) {
-        for directory in [self.root.join(BLOBS), self.root.join(ROOTS)] {
+        for directory in [self.at(BLOBS), self.at(ROOTS)] {
             let Ok(entries) = fs::read_dir(&directory) else {
                 continue;
             };
@@ -139,13 +193,13 @@ impl BlobCache {
     /// `sha256:` and 64 lowercase hex digits, so no value reaching here can
     /// name a path outside this directory.
     fn blob(&self, digest: &OciDigest) -> PathBuf {
-        self.root.join(BLOBS).join(flattened(digest))
+        self.at(BLOBS).join(flattened(digest))
     }
 
     /// Where the root filesystem materialized for the manifest `digest` names
     /// lives, held or not.
     pub(crate) fn root_filesystem(&self, digest: &OciDigest) -> PathBuf {
-        self.root.join(ROOTS).join(flattened(digest))
+        self.at(ROOTS).join(flattened(digest))
     }
 
     /// Whether this cache holds the blob `digest` names, *and* its bytes still
@@ -154,6 +208,26 @@ impl BlobCache {
     /// An entry that disagrees with its own name is removed before answering
     /// `false`, so the next acquisition is a clean write rather than a link
     /// beside corruption.
+    ///
+    /// # Why the removal is decided twice
+    ///
+    /// The first read is unheld on purpose: the overwhelmingly common answer is
+    /// "the bytes are there and they are right", and taking a lock to say so
+    /// would put every cache hit behind the reclamation hold for nothing.
+    ///
+    /// The removal is another matter. [`Self::store`] publishes under the
+    /// shared hold, and a caller that read corrupt bytes, waited, and then
+    /// deleted "the corrupt entry" would be deleting whatever is standing there
+    /// *now* — including a valid blob a locked writer published in between,
+    /// which this cache then reports as absent and the realization that needed
+    /// it re-fetches or fails over. The decision would be about bytes nobody
+    /// holds any more.
+    ///
+    /// So the hold is taken and the question is asked again beneath it, and
+    /// only an entry that is still wrong under the hold is removed. Where the
+    /// hold cannot be taken nothing is deleted at all: answering `None` is
+    /// already correct — these bytes are not the blob — and a cache miss costs
+    /// a re-fetch, while a wrong deletion costs somebody else's correct entry.
     pub(crate) fn held(&self, digest: &OciDigest) -> Option<PathBuf> {
         let path = self.blob(digest);
         let Ok(bytes) = fs::read(&path) else {
@@ -162,7 +236,12 @@ impl BlobCache {
         if sha256_of(&bytes) == digest.as_str() {
             return Some(path);
         }
-        drop(fs::remove_file(&path));
+        if let Ok(held) = self.held_against_reclamation() {
+            if fs::read(&path).is_ok_and(|bytes| sha256_of(&bytes) != digest.as_str()) {
+                drop(fs::remove_file(&path));
+            }
+            drop(held);
+        }
         None
     }
 
@@ -188,6 +267,7 @@ impl BlobCache {
     /// it promises; and the operating system's own refusal when the entry
     /// cannot be written or published.
     pub(crate) fn store(&self, digest: &OciDigest, bytes: &[u8]) -> io::Result<PathBuf> {
+        let _held = self.held_against_reclamation()?;
         if sha256_of(bytes) != digest.as_str() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -196,7 +276,7 @@ impl BlobCache {
         }
         let published = self.blob(digest);
         let partial = partial_beside(&published);
-        fs::create_dir_all(self.root.join(BLOBS))?;
+        self.anchor(BLOBS)?;
         fs::write(&partial, bytes)?;
         let linked = fs::hard_link(&partial, &published);
         drop(fs::remove_file(&partial));
@@ -217,8 +297,16 @@ impl BlobCache {
     /// Returns the operating system's refusal when the directory cannot be
     /// created.
     pub(crate) fn staging(&self, digest: &OciDigest) -> io::Result<PathBuf> {
+        let _held = self.held_against_reclamation()?;
+        // Anchored like every other creation beneath the engine-composed
+        // remainder — `create_dir_all` over the joined pathname would resolve
+        // `.giwri` and everything below it the ordinary way, and this is the
+        // directory a whole root filesystem is about to be materialized into.
         let partial = partial_beside(&self.root_filesystem(digest));
-        fs::create_dir_all(&partial)?;
+        self.root
+            .join(ROOTS)
+            .join(file_name_of(&partial))
+            .create()?;
         Ok(partial)
     }
 
@@ -237,8 +325,9 @@ impl BlobCache {
     /// Returns the operating system's refusal when the directory cannot be
     /// published and nobody else published it either.
     pub(crate) fn publish(&self, staging: &Path, digest: &OciDigest) -> io::Result<PathBuf> {
+        let _held = self.held_against_reclamation()?;
         let published = self.root_filesystem(digest);
-        fs::create_dir_all(self.root.join(ROOTS))?;
+        self.anchor(ROOTS)?;
         match fs::rename(staging, &published) {
             Ok(()) => Ok(published),
             Err(_) if self.materialized(digest) => {
@@ -405,7 +494,7 @@ mod tests {
 
     fn cache() -> (tempfile::TempDir, BlobCache) {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        let cache = BlobCache::open(directory.path().join("oci"));
+        let cache = BlobCache::open(EnginePrivateLocation::named(directory.path().join("oci")));
         (directory, cache)
     }
 
@@ -452,7 +541,7 @@ mod tests {
         assert_eq!(cache.held(&digest), Some(stored.clone()));
         assert_eq!(fs::read(&stored).unwrap(), b"layer bytes");
         assert!(
-            residue_in(&cache.root.join(BLOBS)).is_empty(),
+            residue_in(&cache.at(BLOBS)).is_empty(),
             "publishing leaves no temporary behind"
         );
     }
@@ -472,7 +561,7 @@ mod tests {
             .store(&digest, b"layer bytes")
             .expect("converges rather than failing");
         assert_eq!(first, second);
-        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+        assert!(residue_in(&cache.at(BLOBS)).is_empty());
         assert_eq!(cache.held(&digest), Some(first));
     }
 
@@ -517,13 +606,47 @@ mod tests {
         assert_eq!(cache.held(&digest), Some(stored));
     }
 
+    /// A corrupt entry the reclamation hold cannot cover is answered for but
+    /// never deleted.
+    ///
+    /// The deletion is the act that can go wrong: what it removes is whatever
+    /// stands at the name when it runs, and only the hold makes that the same
+    /// thing the corruption was read from. Without it the honest answer is
+    /// still `None` — these bytes are not the blob — and the entry is left for
+    /// whoever can take the hold.
+    #[test]
+    fn a_corrupt_entry_is_left_standing_when_the_hold_cannot_be_taken() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"layer bytes");
+        let stored = cache
+            .store(&digest, b"layer bytes")
+            .expect("a writable cache");
+        fs::write(&stored, b"layer bytes tampered").expect("the entry is writable");
+        let lock = cache
+            .root
+            .path()
+            .join(crate::runtime_cache_reclamation::RECLAMATION_LOCK);
+        fs::remove_file(&lock).expect("the lock entry an earlier store created");
+        fs::create_dir(&lock).expect("something that is not a lock file stands at the lock name");
+
+        assert_eq!(
+            cache.held(&digest),
+            None,
+            "the entry is still not the blob it promises"
+        );
+        assert!(
+            stored.exists(),
+            "but nothing was deleted on a decision the hold could not cover"
+        );
+    }
+
     /// A name already holding the very bytes being stored is the ordinary
     /// convergence: the winner is read back, re-hashed, and accepted.
     #[test]
     fn a_name_already_holding_the_same_bytes_converges() {
         let (_directory, cache) = cache();
         let digest = digest_of(b"layer bytes");
-        fs::create_dir_all(cache.root.join(BLOBS)).expect("a writable cache");
+        fs::create_dir_all(cache.at(BLOBS)).expect("a writable cache");
         fs::write(cache.blob(&digest), b"layer bytes").expect("a winner published first");
 
         let stored = cache
@@ -531,7 +654,7 @@ mod tests {
             .expect("converges rather than failing");
         assert_eq!(stored, cache.blob(&digest));
         assert_eq!(cache.held(&digest), Some(stored));
-        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+        assert!(residue_in(&cache.at(BLOBS)).is_empty());
     }
 
     /// A name already taken by bytes that are not the ones it names is not a
@@ -542,7 +665,7 @@ mod tests {
     fn a_name_already_holding_foreign_bytes_is_never_read_as_convergence() {
         let (_directory, cache) = cache();
         let digest = digest_of(b"layer bytes");
-        fs::create_dir_all(cache.root.join(BLOBS)).expect("a writable cache");
+        fs::create_dir_all(cache.at(BLOBS)).expect("a writable cache");
         fs::write(cache.blob(&digest), b"somebody else's bytes").expect("writable");
 
         let refused = cache
@@ -555,7 +678,7 @@ mod tests {
             b"somebody else's bytes",
             "a refusal removes nothing: the entry could be another writer's live object"
         );
-        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+        assert!(residue_in(&cache.at(BLOBS)).is_empty());
 
         // Nor is an entry that cannot be read at all: unread bytes are never
         // bytes that agree with their name.
@@ -585,7 +708,7 @@ mod tests {
             .expect_err("only a regular file can be the blob its name promises");
         assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
         assert!(cache.blob(&digest).is_dir(), "a refusal removes nothing");
-        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+        assert!(residue_in(&cache.at(BLOBS)).is_empty());
     }
 
     /// A symlink wearing a published tree's name is not that tree. Following
@@ -599,7 +722,7 @@ mod tests {
         let elsewhere = directory.path().join("elsewhere");
         fs::create_dir_all(&elsewhere).expect("a directory somewhere else");
         fs::write(elsewhere.join("bin"), b"host userspace").expect("writable");
-        fs::create_dir_all(cache.root.join(ROOTS)).expect("a writable cache");
+        fs::create_dir_all(cache.at(ROOTS)).expect("a writable cache");
         std::os::unix::fs::symlink(&elsewhere, cache.root_filesystem(&digest))
             .expect("the cache is ours");
 
@@ -652,7 +775,7 @@ mod tests {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).expect("the root is ours");
         fs::set_permissions(root.join(ROOTS), fs::Permissions::from_mode(0o555))
             .expect("the roots directory is ours");
-        let cache = BlobCache::open(root.clone());
+        let cache = BlobCache::open(EnginePrivateLocation::named(root.clone()));
 
         let digest = digest_of(b"layer bytes");
         assert!(cache.store(&digest, b"layer bytes").is_err());
@@ -727,7 +850,7 @@ mod tests {
             "the losing copy is discarded, not left as residue"
         );
         assert!(cache.materialized(&digest));
-        assert!(residue_in(&cache.root.join(ROOTS)).is_empty());
+        assert!(residue_in(&cache.at(ROOTS)).is_empty());
     }
 
     /// Concurrent realizations of one manifest inside one process — the
@@ -768,9 +891,9 @@ mod tests {
         );
         assert!(cache.materialized(&digest));
         assert_eq!(fs::read(published[0].join("bin")).unwrap(), b"userspace");
-        assert!(residue_in(&cache.root.join(ROOTS)).is_empty());
+        assert!(residue_in(&cache.at(ROOTS)).is_empty());
         assert_eq!(
-            fs::read_dir(cache.root.join(ROOTS)).unwrap().count(),
+            fs::read_dir(cache.at(ROOTS)).unwrap().count(),
             1,
             "exactly one tree is published"
         );
@@ -805,8 +928,8 @@ mod tests {
 
         assert!(stored.iter().all(|path| *path == cache.blob(&digest)));
         assert_eq!(cache.held(&digest), Some(cache.blob(&digest)));
-        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
-        assert_eq!(fs::read_dir(cache.root.join(BLOBS)).unwrap().count(), 1);
+        assert!(residue_in(&cache.at(BLOBS)).is_empty());
+        assert_eq!(fs::read_dir(cache.at(BLOBS)).unwrap().count(), 1);
     }
 
     /// Two staging requests for one digest never share a name, so neither
@@ -855,20 +978,14 @@ mod tests {
             .rev()
             .find(|pid| !process_exists(*pid))
             .expect("some process id is free");
-        let stray_blob = cache
-            .root
-            .join(BLOBS)
-            .join(format!("sha256-0f.partial.{dead}.0"));
-        let stray_root = cache
-            .root
-            .join(ROOTS)
-            .join(format!("sha256-0f.partial.{dead}.1"));
-        let unowned = cache.root.join(BLOBS).join("sha256-0f.partial.unknown");
+        let stray_blob = cache.at(BLOBS).join(format!("sha256-0f.partial.{dead}.0"));
+        let stray_root = cache.at(ROOTS).join(format!("sha256-0f.partial.{dead}.1"));
+        let unowned = cache.at(BLOBS).join("sha256-0f.partial.unknown");
         fs::write(&stray_blob, b"2604410 of 3846391 bytes").expect("writable");
         fs::create_dir_all(stray_root.join("nested")).expect("writable");
         fs::write(&unowned, b"residue of an older layout").expect("writable");
 
-        let reopened = BlobCache::open(directory.path().join("oci"));
+        let reopened = BlobCache::open(EnginePrivateLocation::named(directory.path().join("oci")));
 
         assert!(
             !stray_blob.exists(),
@@ -888,6 +1005,36 @@ mod tests {
         assert!(kept_root.is_dir(), "and so is a published root filesystem");
     }
 
+    /// Cache creation is anchored, so a symbolic link standing at a component
+    /// of the engine-composed remainder is refused rather than followed.
+    ///
+    /// `create_dir_all` over the joined pathname was the earlier shape: it
+    /// resolved `.giwri` the ordinary way, and this provider then wrote
+    /// verified blob content into whatever directory the link chose.
+    #[test]
+    fn a_symlinked_component_beneath_the_engine_root_refuses_the_cache_creation() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let victim = directory.path().join("victim");
+        fs::create_dir(&victim).expect("the victim directory");
+        let engine_state = directory.path().join(".giwri");
+        std::os::unix::fs::symlink(&victim, &engine_state).expect("a writable workspace");
+
+        let cache = BlobCache::open(EnginePrivateLocation::beneath(
+            directory.path(),
+            ".giwri/runtime/oci",
+        ));
+        let digest = digest_of(b"a layer");
+        assert!(
+            cache.store(&digest, b"a layer").is_err(),
+            "a link is not the engine's own storage"
+        );
+        assert!(cache.staging(&digest).is_err());
+        assert!(
+            !victim.join("runtime").exists(),
+            "nothing was created inside the link's target"
+        );
+    }
+
     /// Sweeping is opportunistic: a cache root it cannot read is not a reason
     /// to refuse to start.
     #[test]
@@ -899,7 +1046,7 @@ mod tests {
         fs::set_permissions(root.join(BLOBS), fs::Permissions::from_mode(0o000))
             .expect("the directory is ours");
 
-        let cache = BlobCache::open(root.clone());
+        let cache = BlobCache::open(EnginePrivateLocation::named(root.clone()));
         assert_eq!(cache.held(&digest_of(b"anything")), None);
 
         fs::set_permissions(root.join(BLOBS), fs::Permissions::from_mode(0o755)).expect("restored");

@@ -76,7 +76,9 @@
 //! `ambiguous_retry` recovery, whichever of these it recorded; ordinary retry
 //! policy decides whether another attempt follows.
 
-use crate::record_encoding::member;
+use crate::record_encoding::{BodyReader, RecordDecodeError, member};
+use crate::secret_placement::PlacementError;
+use crate::secret_resolution::{DeliveryFailure, SecretUnresolved};
 use crate::slot_observation::{SlotFailure, SlotObservation};
 use giwri_definition::{CanonicalJson, Disposition, Name};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
@@ -186,12 +188,6 @@ impl DetailCode {
     /// list is refused rather than reported as an unknown string.
     #[must_use]
     pub fn of_keyword(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|code| code.keyword() == value)
-    }
-
-    /// The code a registered spelling names, or `None` when it names none.
-    #[must_use]
-    pub fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|code| code.keyword() == value)
     }
 
@@ -327,6 +323,133 @@ impl TerminalEvidence {
                 CanonicalJson::array(bindings.iter().map(ConflictBinding::to_canonical_value)),
             )]),
         }
+    }
+
+    /// The evidence one recorded `terminal_evidence` member states, read
+    /// against the shape its code registers.
+    ///
+    /// The shape is not guessed from the value: it comes from the code, which
+    /// is the whole point of a registry that pairs the two. A body whose
+    /// evidence does not match its own code's registered shape is refused
+    /// rather than read as whatever it happens to look like, because a reader
+    /// that accepted it would be reporting evidence GIWRI never wrote.
+    fn decode(
+        shape: EvidenceShape,
+        member_name: &str,
+        value: &CanonicalJson,
+    ) -> Result<Self, RecordDecodeError> {
+        // One match over the registered shapes, so every arm is a shape some
+        // code actually carries. Absent is answered here rather than ahead of
+        // the others because `null` is not an object and must not be read as
+        // one: it is the spelling a code that registers no evidence writes, and
+        // anything else under such a code is evidence GIWRI never recorded.
+        match shape {
+            EvidenceShape::Absent => {
+                if *value == CanonicalJson::null() {
+                    Ok(Self::Absent)
+                } else {
+                    Err(RecordDecodeError::Malformed(format!(
+                        "{member_name} states evidence for a code that registers none"
+                    )))
+                }
+            }
+            EvidenceShape::ExitCode => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::ExitCode(narrow(evidence, "exit_code")?))
+            }),
+            EvidenceShape::Signal => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Signal(narrow(evidence, "signal")?))
+            }),
+            EvidenceShape::Slot => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Slot(
+                    evidence.named("slot", |slot| Name::new(slot).ok())?,
+                ))
+            }),
+            EvidenceShape::Bindings => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Bindings(
+                    evidence
+                        .array("bindings")?
+                        .iter()
+                        .map(|binding| {
+                            BodyReader::item("bindings", binding, |one| {
+                                Ok(ConflictBinding::new(one.text("from")?, one.text("target")?))
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ))
+            }),
+        }
+    }
+}
+
+/// One evidence number, refused when it is outside what the encoder can write.
+///
+/// [`CanonicalJson::integer`] takes an [`i32`], so a wider value in a body did
+/// not come from this encoder and reading it would mean inventing a number
+/// GIWRI never recorded.
+fn narrow(reader: &BodyReader<'_>, member_name: &str) -> Result<i32, RecordDecodeError> {
+    i32::try_from(reader.integral(member_name)?).map_err(|_| {
+        RecordDecodeError::Malformed(format!(
+            "{member_name} is outside the range this encoder can write"
+        ))
+    })
+}
+
+impl DispositionDetail {
+    /// The detail one recorded `disposition_detail` object states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] when the code names nothing this build
+    /// registers, when the evidence does not match that code's registered
+    /// shape, or when the object states a member this envelope never wrote.
+    pub fn decode(member_name: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        BodyReader::item(member_name, value, |detail| {
+            let code = detail.named("code", DetailCode::of_keyword)?;
+            let evidence = TerminalEvidence::decode(
+                code.evidence_shape(),
+                "terminal_evidence",
+                detail.required_member("terminal_evidence")?,
+            )?;
+            Ok(Self { code, evidence })
+        })
+    }
+}
+
+impl TerminalClassification {
+    /// The classification one recorded body's `disposition` and
+    /// `disposition_detail` members state.
+    ///
+    /// `null` is how a resolved attempt states that it carries no detail, so
+    /// absence is read from that exact spelling and from nothing else.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] when either member is missing or misshapen,
+    /// or when the detail's code does not belong to the stated disposition —
+    /// the registry assigns each code to exactly one class, so a body pairing
+    /// them differently is one this engine never wrote.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let disposition = reader.named("disposition", Disposition::from_key)?;
+        let stated = reader.required_member("disposition_detail")?;
+        if *stated == CanonicalJson::null() {
+            return Ok(Self {
+                disposition,
+                detail: None,
+            });
+        }
+        let detail = DispositionDetail::decode("disposition_detail", stated)?;
+        if detail.disposition() != disposition {
+            return Err(RecordDecodeError::Malformed(format!(
+                "the detail code '{}' belongs to '{}' and the body states '{}'",
+                detail.code(),
+                detail.disposition().key(),
+                disposition.key()
+            )));
+        }
+        Ok(Self {
+            disposition,
+            detail: Some(detail),
+        })
     }
 }
 
@@ -531,9 +654,134 @@ pub enum PreLaunchFailure {
     SecretUnresolved {
         /// The declared requirement that could not be made available.
         reference: Name,
-        /// Why, in non-secret terms.
-        detail: String,
+        /// Why, as one of a closed set of reasons.
+        reason: SecretUnavailable,
+        /// The originating refusal's own rendering, for a reader watching the
+        /// invocation happen — and for nothing that is written down.
+        ///
+        /// See [`SecretUnavailable`] for why this is separate from `reason`
+        /// rather than being it.
+        diagnostic: Option<String>,
     },
+}
+
+/// Why a payload secret was not available, as a closed vocabulary.
+///
+/// The reason a durable record may state has to be a reason this build
+/// enumerates. `docs/runtime-environment-and-secret-semantics.md` §8.3 forbids
+/// retaining secret bytes, and a terminal fact is exactly the kind of durable,
+/// immutable record it forbids retaining them in — but a rule about *bytes*
+/// only holds if there is no channel through which arbitrary text reaches the
+/// record. An open `String` carried straight into
+/// [`AttemptOutcome::to_canonical_value`] was such a channel: the reasons this
+/// engine produces today are all non-secret, and nothing in the type said so,
+/// so a provider adapter, a filesystem error rendering a path, or any future
+/// caller could put whatever it liked into immutable history.
+///
+/// So the durable half is closed and the diagnostic half is not written down.
+/// The originating refusals — [`SecretUnresolved`], [`DeliveryFailure`],
+/// [`PlacementError`] — are each already closed at their own layer; what was
+/// open was the rendering, and this maps each of them onto a reason instead of
+/// onto its prose. The requirement's declared [`Name`] rides along beside it,
+/// because a name an author wrote in the Ritual is not a secret and is the
+/// first thing an operator needs.
+///
+/// A reader who wants the underlying prose still gets it: the live value
+/// carries it, [`fmt::Display`] renders it, and the awaken surface's diagnostic
+/// annotation channel is where free text belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretUnavailable {
+    /// The selected Runtime declares no such requirement.
+    Undeclared,
+    /// No engine-private source selection is configured for it.
+    Unconfigured,
+    /// The explicitly selected source held no value.
+    Absent,
+    /// It is delivered as an ephemeral file and no placement was established.
+    NoPlacement,
+    /// The filesystem refused the ephemeral file.
+    Unwritable,
+    /// Its declared file name has no in-sandbox path.
+    Unnameable,
+    /// The ephemeral placement would have broken §8.0's law.
+    PlacementRefused,
+    /// The filesystem refused to supply the ephemeral directory.
+    PlacementUnavailable,
+}
+
+impl SecretUnavailable {
+    /// Every reason, in the order the closed vocabulary states them.
+    pub const ALL: [Self; 8] = [
+        Self::Undeclared,
+        Self::Unconfigured,
+        Self::Absent,
+        Self::NoPlacement,
+        Self::Unwritable,
+        Self::Unnameable,
+        Self::PlacementRefused,
+        Self::PlacementUnavailable,
+    ];
+
+    /// The stable keyword this reason is recorded and reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Undeclared => "undeclared",
+            Self::Unconfigured => "unconfigured",
+            Self::Absent => "absent",
+            Self::NoPlacement => "no_placement",
+            Self::Unwritable => "unwritable",
+            Self::Unnameable => "unnameable",
+            Self::PlacementRefused => "placement_refused",
+            Self::PlacementUnavailable => "placement_unavailable",
+        }
+    }
+
+    /// The reason a resolution refusal is.
+    #[must_use]
+    pub const fn of_resolution(unresolved: SecretUnresolved) -> Self {
+        match unresolved {
+            SecretUnresolved::Undeclared => Self::Undeclared,
+            SecretUnresolved::Unconfigured => Self::Unconfigured,
+            SecretUnresolved::Absent => Self::Absent,
+        }
+    }
+
+    /// The reason a delivery refusal is.
+    #[must_use]
+    pub const fn of_delivery(failure: &DeliveryFailure) -> Self {
+        match failure {
+            DeliveryFailure::NoPlacement(_) => Self::NoPlacement,
+            DeliveryFailure::Unwritable { .. } => Self::Unwritable,
+            DeliveryFailure::Unnameable { .. } => Self::Unnameable,
+        }
+    }
+
+    /// The reason a placement refusal is.
+    #[must_use]
+    pub const fn of_placement(error: &PlacementError) -> Self {
+        match error {
+            PlacementError::Refused(_) => Self::PlacementRefused,
+            PlacementError::Unavailable(_) => Self::PlacementUnavailable,
+        }
+    }
+}
+
+impl fmt::Display for SecretUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Undeclared => "the selected Runtime declares no such secret requirement",
+            Self::Unconfigured => "no engine-private source selection is configured for it",
+            Self::Absent => "the explicitly selected engine-private source held no value",
+            Self::NoPlacement => {
+                "it is delivered as an ephemeral file and no secret directory was established"
+            }
+            Self::Unwritable => "its ephemeral file could not be written",
+            Self::Unnameable => "its declared file name has no in-sandbox path",
+            Self::PlacementRefused => "the ephemeral secret directory was not admissible",
+            Self::PlacementUnavailable => "no ephemeral secret directory could be created",
+        })
+    }
 }
 
 impl PreLaunchFailure {
@@ -556,14 +804,52 @@ impl PreLaunchFailure {
     }
 }
 
+impl PreLaunchFailure {
+    /// The rendering the durable `WakingResult` carries.
+    ///
+    /// Deliberately not [`fmt::Display`]. The two renderings answer different
+    /// questions: an operator watching an invocation wants the originating
+    /// refusal's own words, and immutable history may carry only what this
+    /// build enumerates. Writing one method and using it for both would settle
+    /// that question in whichever direction the last edit happened to leave it,
+    /// so the durable one is named and the readable one is `Display`.
+    ///
+    /// The sandbox arm renders the sandbox's own closed four-way taxonomy,
+    /// which is that layer's to state.
+    #[must_use]
+    pub fn canonical_detail(&self) -> String {
+        match self {
+            Self::Sandbox(error) => error.to_string(),
+            Self::SecretUnresolved {
+                reference, reason, ..
+            } => format!("the required secret '{reference}' could not be delivered: {reason}"),
+        }
+    }
+}
+
 impl fmt::Display for PreLaunchFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Sandbox(error) => error.fmt(f),
-            Self::SecretUnresolved { reference, detail } => write!(
-                f,
-                "the required secret '{reference}' could not be delivered: {detail}"
-            ),
+            Self::SecretUnresolved {
+                reference,
+                reason,
+                diagnostic,
+            } => {
+                // Composed and written once rather than written and then
+                // appended to. Two `write!`s would need the first one's error
+                // propagated, and a formatter that refuses halfway through is
+                // a branch nothing in this workspace can reach — an
+                // unexecutable line is worse than a temporary `String` on a
+                // path that only ever renders a refusal for a person to read.
+                let annotation = diagnostic
+                    .as_ref()
+                    .map_or_else(String::new, |diagnostic| format!(" ({diagnostic})"));
+                write!(
+                    f,
+                    "the required secret '{reference}' could not be delivered: {reason}{annotation}"
+                )
+            }
         }
     }
 }
@@ -591,14 +877,92 @@ impl AttemptOutcome {
                     i128::try_from(limit.as_millis()).unwrap_or(i128::MAX),
                 ),
             ),
-            Self::NeverLaunched(failure) => {
-                ("never_launched", CanonicalJson::string(failure.to_string()))
-            }
+            // The *canonical* rendering, not the readable one: a durable record
+            // carries only reasons this build enumerates. See
+            // [`PreLaunchFailure::canonical_detail`].
+            Self::NeverLaunched(failure) => (
+                "never_launched",
+                CanonicalJson::string(failure.canonical_detail()),
+            ),
         };
         CanonicalJson::object_of_distinct_members(vec![
             member("kind", CanonicalJson::string(kind)),
             member("detail", detail),
         ])
+    }
+}
+
+impl AttemptOutcome {
+    /// States that one recorded `outcome` member is a shape this encoder writes.
+    ///
+    /// Validation rather than decoding, and the module doc says why:
+    /// [`Self::NeverLaunched`] records what the sandbox *said*, as prose the
+    /// sandbox wrote, and no reader can turn a rendered message back into the
+    /// [`SandboxError`] it came from. Inventing one would put a fabricated
+    /// refusal into a value the engine then treats as observed. What can
+    /// honestly be checked is checked: the kind is one of the four this encoder
+    /// writes, and its detail is the shape that kind carries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] when the member is not an object, states a
+    /// kind this build does not write, carries a detail of the wrong shape or
+    /// outside the numeric domain that kind's encoder can produce, or states
+    /// anything else at all.
+    ///
+    /// The domains are checked and not merely the shapes, because a whole
+    /// number is not one kind of thing here. An `exited` or `signalled` detail
+    /// comes from an `i32`, and a `timed_out` one from a saturating
+    /// non-negative millisecond count, so a stored `i64` outside either range
+    /// describes an outcome this runtime cannot construct. This is the whole
+    /// trust check a `WakingResult` gets before its projections are used, so a
+    /// value it waves through is a value the engine goes on to treat as
+    /// observed.
+    pub fn validate(member_name: &str, value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+        BodyReader::item(member_name, value, |outcome| {
+            // The kind decides which of the encoder's three numeric domains
+            // the detail has to fall in, so it is carried rather than collapsed
+            // to "is it a number".
+            let kind = outcome.named("kind", |kind| match kind {
+                "exited" | "signalled" | "timed_out" | "never_launched" => Some(kind.to_owned()),
+                _ => None,
+            })?;
+            match kind.as_str() {
+                // `TerminalOutcome`'s exit code and signal number are both
+                // `i32` (`giwri_sandbox::boundary`), and `CanonicalJson::integer`
+                // takes exactly that. A stored `i64` outside the range is a
+                // shape this runtime cannot construct and therefore cannot have
+                // written, so admitting it would be admitting a record from
+                // somewhere else as one of ours.
+                "exited" | "signalled" => {
+                    i32::try_from(outcome.integral("detail")?)
+                        .map(drop)
+                        .map_err(|_| {
+                            BodyReader::wrong_shape(
+                                "detail",
+                                "a whole number an exit status can be",
+                            )
+                        })?;
+                }
+                // The timed-out detail is a duration in milliseconds, encoded
+                // with `CanonicalJson::saturating_integer` from a `u128` count:
+                // never negative, and never past the safe-integer bound the
+                // clamp enforces. `integral` already refuses anything outside
+                // that bound, so what is left to say is the sign.
+                "timed_out" => {
+                    if outcome.integral("detail")? < 0 {
+                        return Err(BodyReader::wrong_shape(
+                            "detail",
+                            "a non-negative whole number of milliseconds",
+                        ));
+                    }
+                }
+                _ => {
+                    outcome.text("detail")?;
+                }
+            }
+            Ok(())
+        })
     }
 }
 
@@ -763,6 +1127,78 @@ mod tests {
         Name::new(value).expect("a canonical slot name")
     }
 
+    /// One `outcome` member, as a stored history would hold it.
+    fn outcome(kind: &str, detail: CanonicalJson) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string(kind)),
+            member("detail", detail),
+        ])
+    }
+
+    /// The validator admits exactly the numeric domains the encoder writes,
+    /// and no wider.
+    ///
+    /// This is the whole trust check a stored `WakingResult` gets before its
+    /// projections are used, so a number it lets through is a number the engine
+    /// then treats as an observed exit status, signal, or elapsed interval. An
+    /// exit status and a signal are `i32` where they are produced; a timed-out
+    /// detail is a saturating non-negative millisecond count. A stored value
+    /// outside either describes an outcome this runtime cannot construct and
+    /// therefore cannot have written.
+    #[test]
+    fn the_outcome_validator_admits_only_what_its_encoder_can_write() {
+        for kind in ["exited", "signalled"] {
+            AttemptOutcome::validate("outcome", &outcome(kind, CanonicalJson::integer(i32::MAX)))
+                .expect("the widest status this runtime can produce");
+            AttemptOutcome::validate("outcome", &outcome(kind, CanonicalJson::integer(i32::MIN)))
+                .expect("and the narrowest");
+            for beyond in [i128::from(i32::MAX) + 1, i128::from(i32::MIN) - 1] {
+                assert!(
+                    AttemptOutcome::validate(
+                        "outcome",
+                        &outcome(kind, CanonicalJson::saturating_integer(beyond)),
+                    )
+                    .is_err(),
+                    "{beyond} is not a status a {kind} outcome can carry"
+                );
+            }
+        }
+
+        AttemptOutcome::validate(
+            "outcome",
+            &outcome("timed_out", CanonicalJson::saturating_integer(0)),
+        )
+        .expect("an interval of no length is still an interval");
+        assert!(
+            AttemptOutcome::validate("outcome", &outcome("timed_out", CanonicalJson::integer(-1)),)
+                .is_err(),
+            "a ceiling is never a negative number of milliseconds"
+        );
+
+        // The shapes the validator already refused, still refused.
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("exited", CanonicalJson::string("nought")),
+            )
+            .is_err(),
+            "a numeric kind carries a number"
+        );
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("never_launched", CanonicalJson::integer(1)),
+            )
+            .is_err(),
+            "and a never-launched one carries the sandbox's own prose"
+        );
+        assert!(
+            AttemptOutcome::validate("outcome", &outcome("vanished", CanonicalJson::integer(0)))
+                .is_err(),
+            "a kind this build does not write is not a kind"
+        );
+    }
+
     fn digest(bytes: &[u8]) -> ContentDigest {
         ContentDigest::compute(DigestDomain::FileContent, bytes)
     }
@@ -870,11 +1306,11 @@ mod tests {
             assert_eq!(DetailCode::ALL[index], code);
             assert_eq!(code.keyword(), keyword);
             assert_eq!(code.to_string(), keyword);
-            assert_eq!(DetailCode::from_keyword(keyword), Some(code));
+            assert_eq!(DetailCode::of_keyword(keyword), Some(code));
             assert_eq!(code.disposition(), disposition);
             assert_eq!(code.evidence_shape(), shape);
         }
-        assert_eq!(DetailCode::from_keyword("exploded"), None);
+        assert_eq!(DetailCode::of_keyword("exploded"), None);
         assert_ne!(DetailCode::Timeout, DetailCode::SpawnFailed);
         assert!(DetailCode::NonzeroExit < DetailCode::Signalled);
 
@@ -1064,7 +1500,8 @@ mod tests {
             (
                 AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                     reference: name("agent-api"),
-                    detail: "no engine-private source selection is configured".to_owned(),
+                    reason: SecretUnavailable::Unconfigured,
+                    diagnostic: None,
                 }),
                 DetailCode::SecretUnresolved,
                 TerminalEvidence::Absent,
@@ -1161,6 +1598,106 @@ mod tests {
         assert!(format!("{:?}", AttemptAuthority::AnotherPermitted).contains("AnotherPermitted"));
     }
 
+    /// Immutable history carries only reasons this build enumerates.
+    ///
+    /// The live value is allowed the originating refusal's own words — an
+    /// operator watching an invocation needs them — and the record is not. A
+    /// diagnostic standing in for a provider adapter's arbitrary text is
+    /// carried here and must reach the rendering and not the canonical body.
+    #[test]
+    fn a_pre_launch_secret_refusal_records_only_its_closed_reason() {
+        let secretish = "s3cr3t-token-value";
+        let failure = PreLaunchFailure::SecretUnresolved {
+            reference: name("agent-api"),
+            reason: SecretUnavailable::Unwritable,
+            diagnostic: Some(format!("the adapter said: {secretish}")),
+        };
+
+        let rendered = failure.to_string();
+        assert!(
+            rendered.contains(secretish),
+            "a reader watching the invocation still gets the refusal's own words: {rendered}"
+        );
+
+        let recorded =
+            encoded(&AttemptOutcome::NeverLaunched(failure.clone()).to_canonical_value());
+        assert!(
+            !recorded.contains(secretish),
+            "free provider text reached immutable history: {recorded}"
+        );
+        assert!(
+            recorded.contains("agent-api"),
+            "the declared requirement name is not a secret and is what an operator needs: \
+             {recorded}"
+        );
+        assert!(
+            recorded.contains("could not be written"),
+            "the closed reason is what the record states: {recorded}"
+        );
+        assert_eq!(
+            failure.canonical_detail(),
+            "the required secret 'agent-api' could not be delivered: its ephemeral file could \
+             not be written"
+        );
+
+        // Every reason renders, keywords are distinct, and each maps back from
+        // the closed refusal it stands for — a vocabulary with a member nothing
+        // produces is a vocabulary that has drifted from what it describes.
+        let mut keywords = std::collections::BTreeSet::new();
+        for reason in SecretUnavailable::ALL {
+            assert!(
+                keywords.insert(reason.keyword()),
+                "{reason:?} is spelled twice"
+            );
+            assert!(!reason.to_string().is_empty());
+            assert!(format!("{reason:?}").len() > 2);
+        }
+        assert_eq!(
+            SecretUnavailable::of_resolution(SecretUnresolved::Undeclared),
+            SecretUnavailable::Undeclared
+        );
+        assert_eq!(
+            SecretUnavailable::of_resolution(SecretUnresolved::Unconfigured),
+            SecretUnavailable::Unconfigured
+        );
+        assert_eq!(
+            SecretUnavailable::of_resolution(SecretUnresolved::Absent),
+            SecretUnavailable::Absent
+        );
+        assert_eq!(
+            SecretUnavailable::of_delivery(&DeliveryFailure::NoPlacement(name("agent-api"))),
+            SecretUnavailable::NoPlacement
+        );
+        assert_eq!(
+            SecretUnavailable::of_delivery(&DeliveryFailure::Unwritable {
+                reference: name("agent-api"),
+                source: std::io::Error::other("refused"),
+            }),
+            SecretUnavailable::Unwritable
+        );
+        assert_eq!(
+            SecretUnavailable::of_delivery(&DeliveryFailure::Unnameable {
+                reference: name("agent-api"),
+                detail: String::new(),
+            }),
+            SecretUnavailable::Unnameable
+        );
+        assert_eq!(
+            SecretUnavailable::of_placement(&PlacementError::Unavailable(std::io::Error::other(
+                "refused"
+            ))),
+            SecretUnavailable::PlacementUnavailable
+        );
+        assert_eq!(
+            SecretUnavailable::of_placement(&PlacementError::Refused(
+                crate::secret_placement::PlacementRefusal::ProjectRoot(std::path::PathBuf::from(
+                    "/project"
+                ))
+            )),
+            SecretUnavailable::PlacementRefused
+        );
+    }
+
     /// The sandbox's own taxonomy survives beside the classification, because
     /// the frozen code cannot express it.
     #[test]
@@ -1211,10 +1748,15 @@ mod tests {
         // too, naming the requirement without carrying anything of its value.
         let failure = PreLaunchFailure::SecretUnresolved {
             reference: name("agent-api"),
-            detail: "the explicitly selected engine-private source held no value".to_owned(),
+            reason: SecretUnavailable::Absent,
+            diagnostic: None,
         };
         assert_eq!(failure.detail(), DispositionDetail::secret_unresolved());
         assert_eq!(failure.sandbox(), None);
+        // With no diagnostic to carry, the reading and the record say the same
+        // thing — there is nothing extra to say and nothing is invented.
+        assert_eq!(failure.to_string(), failure.canonical_detail());
+        assert!(failure.to_string().ends_with("held no value"), "{failure}");
         let sandbox_failure =
             PreLaunchFailure::Sandbox(SandboxError::Refused("the ceiling is zero".into()));
         assert!(sandbox_failure.sandbox().is_some());

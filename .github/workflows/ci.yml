@@ -14,16 +14,16 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
-      - name: Architecture rules
+      - name: Repository rules
         run: |
-          bash ./scripts/architecture-check.test.sh
-          bash ./scripts/architecture-check.sh
+          bash ./scripts/rules-check.test.sh
+          bash ./scripts/rules-check.sh
       - name: Duplication ratchet (report-only)
         # Report-only for now, per docs/engineering-rules.md's posture on
         # heuristics: the check earns blocking authority in a follow-up
         # carrying the evidence package that section requires. The witness
         # test runs immediately before the check itself, mirroring the
-        # architecture-check pair above — a check whose witness test does not
+        # rules-check pair above — a check whose witness test does not
         # run in CI can silently stop recognizing its target.
         continue-on-error: true
         run: |

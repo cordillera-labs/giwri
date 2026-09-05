@@ -55,7 +55,9 @@ use std::fmt;
 
 use crate::input_resolution::{InputResolutionError, ResolvedInput};
 use crate::projection::Overlap;
-use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+};
 
 /// One contradiction, and the two declared inputs that could not both hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,11 +106,12 @@ impl WitnessedOverlap {
     /// The witnessed contradiction one recorded object states, the inverse of
     /// [`Self::to_canonical_value`] and beside it.
     fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        let reader = BodyReader::item(member, value)?;
-        Ok(Self {
-            first: ResolvedInput::decode("first", reader.required_member("first")?)?,
-            second: ResolvedInput::decode("second", reader.required_member("second")?)?,
-            overlap: Overlap::decode("overlap", reader.required_member("overlap")?)?,
+        BodyReader::item(member, value, |reader| {
+            Ok(Self {
+                first: ResolvedInput::decode("first", reader.required_member("first")?)?,
+                second: ResolvedInput::decode("second", reader.required_member("second")?)?,
+                overlap: Overlap::decode("overlap", reader.required_member("overlap")?)?,
+            })
         })
     }
 }
@@ -269,11 +272,12 @@ impl InputConflictFact {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: record_identity(reader, RecordKind::InputConflict)?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
+            })
         })
     }
 }
@@ -308,10 +312,11 @@ impl InputConflictFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
+        BodyReader::of_record_projection(&body, |reader| {
+            Ok(Self {
+                id: record_identity(reader, RecordKind::InputConflict)?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+            })
         })
     }
 
@@ -415,11 +420,12 @@ impl TerminalDisposition {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            disposition: reader.named("disposition", Disposition::from_key)?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: record_identity(reader, RecordKind::TerminalDisposition)?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                disposition: reader.named("disposition", Disposition::from_key)?,
+            })
         })
     }
 }
@@ -499,24 +505,73 @@ where
         ));
     }
 
-    let conflict_body = content
-        .preserve(InputConflictFact::DOMAIN, &conflict.to_canonical_bytes())
-        .map_err(InputResolutionError::from)?;
-    let disposition_body = content
-        .preserve(
-            TerminalDisposition::DOMAIN,
-            &disposition.to_canonical_bytes(),
-        )
-        .map_err(InputResolutionError::from)?;
+    record_disposition(
+        content,
+        registry,
+        Some(&Evidence {
+            id: conflict.id(),
+            domain: InputConflictFact::DOMAIN,
+            bytes: conflict.to_canonical_bytes(),
+        }),
+        disposition,
+    )
+    .map_err(ConflictGroupOutcome::from)
+}
 
-    let mut transaction = registry.begin().map_err(InputResolutionError::from)?;
-    transaction
-        .admit(conflict.id(), conflict_body)
-        .map_err(InputResolutionError::from)?;
-    transaction
-        .admit(disposition.id(), disposition_body)
-        .map_err(InputResolutionError::from)?;
-    Ok(transaction.finalize().map_err(InputResolutionError::from)?)
+/// The record a terminal disposition is determined by, ready to be made
+/// durable: which identity it will be admitted under, which domain its body is
+/// digested in, and the canonical body itself.
+///
+/// Named rather than a triple because the three are only meaningful together
+/// and only in that order — an identity of one family carrying another family's
+/// body would be durable history that reads as authoritative — and because the
+/// two callers compose it out of two different record families, which a
+/// positional tuple leaves them free to compose differently.
+pub(crate) struct Evidence {
+    /// The identity the body is admitted under.
+    pub(crate) id: RecordId,
+    /// The domain the body is digested in.
+    pub(crate) domain: DigestDomain,
+    /// The canonical body, exactly as it will be preserved.
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// The one preserve-then-admit sequence every Waking-free terminal disposition
+/// is recorded through, with the evidence body that determines it when one
+/// exists.
+///
+/// Both bodies are preserved before either identity is admitted and the
+/// admissions finalize together, so the one invalid recovered state — an
+/// authoritative record whose body the store cannot produce — has no moment at
+/// which it could be created, and a group is either wholly visible or wholly
+/// absent. Two spellings of that sequence would be two chances to get the
+/// order wrong for one of the two callers.
+pub(crate) fn record_disposition<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    evidence: Option<&Evidence>,
+    disposition: &TerminalDisposition,
+) -> Result<Finalized, InputResolutionError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let preserved_evidence = match evidence {
+        None => None,
+        Some(evidence) => Some((
+            evidence.id,
+            content.preserve(evidence.domain, &evidence.bytes)?,
+        )),
+    };
+    let stated = disposition.to_canonical_bytes();
+    let disposition_body = content.preserve(TerminalDisposition::DOMAIN, &stated)?;
+
+    let mut transaction = registry.begin()?;
+    if let Some((id, body)) = preserved_evidence {
+        transaction.admit(id, body)?;
+    }
+    transaction.admit(disposition.id(), disposition_body)?;
+    Ok(transaction.finalize()?)
 }
 
 /// Why recording a conflict group did not succeed: the group would not have
@@ -926,6 +981,55 @@ mod tests {
             fact.disposition().id(),
             disposition.id(),
             "each is its own observation"
+        );
+    }
+
+    /// A disagreement keyword this build does not record is refused naming
+    /// the member, through the same reader every recorded witness arrives by.
+    #[test]
+    fn an_unrecorded_disagreement_keyword_is_refused_by_name() {
+        let (store, _) = fixture::store();
+        let fact = fixture::simple_conflict(&store);
+        let spelled = String::from_utf8(fact.to_canonical_bytes()).expect("canonical text");
+        let start = spelled
+            .find("\"disagreement\":\"")
+            .expect("the member is spelled")
+            + 16;
+        let end = start + spelled[start..].find('"').expect("the value closes");
+        let corrupted = format!("{}unrecorded{}", &spelled[..start], &spelled[end..]);
+        let refused = InputConflictFact::decode(corrupted.as_bytes()).expect_err("refused");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "disagreement"),
+            "{refused:?}"
+        );
+    }
+
+    /// A strict full decoder refuses a member this build does not read, and a
+    /// projection still refuses a layout schema it does not implement — the
+    /// two refusals of the closed-body law, each named.
+    #[test]
+    fn the_closed_body_refusals_name_the_member_and_the_schema() {
+        let disposition = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            ActivationId::generate(),
+            Disposition::ExecutionFailed,
+        );
+        let spelled = String::from_utf8(disposition.to_canonical_bytes()).expect("canonical text");
+
+        let padded = spelled.replace(",\"id\":", ",\"extra\":true,\"id\":");
+        let refused = TerminalDisposition::decode(padded.as_bytes())
+            .expect_err("an unread member is refused, not discarded");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnclaimedMember(member) if member == "extra"),
+            "{refused:?}"
+        );
+
+        let advanced = spelled.replace("\"schema\":1", "\"schema\":9");
+        let refused = crate::exec_records::WakingResultFacts::decode(advanced.as_bytes())
+            .expect_err("a projection still refuses a layout it does not implement");
+        assert!(
+            matches!(refused, RecordDecodeError::UnsupportedSchema(9)),
+            "{refused:?}"
         );
     }
 

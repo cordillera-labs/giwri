@@ -70,7 +70,7 @@
 use crate::activation::{ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, EnvelopeSummary, ObtainedRuntimeReference, Waking,
-    record_waking,
+    WakingAdmissions, record_waking,
 };
 use crate::instance_recovery::recorded_family;
 use crate::materialization_cache::{CopyMechanism, MaterializationCache};
@@ -1114,7 +1114,13 @@ fn mutable_provider_history(
             executor,
             ObservationTimestamp::observe(ClockQuality::Synchronized),
         );
-        record_waking(open.content(), open.registry(), &waking).expect("the Waking is authorized");
+        record_waking(
+            open.content(),
+            open.registry(),
+            &WakingAdmissions::new(),
+            &waking,
+        )
+        .expect("the Waking is authorized");
     }
     assert_eq!(provider.asked(), 2, "the provider really re-resolved");
 

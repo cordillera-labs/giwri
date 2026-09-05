@@ -4,7 +4,7 @@
 
 GIWRI records durable observations across decentralized, highly parallel, potentially offline executors with no privileged machine, no privileged branch tip, and no global clock. Timing evidence must remain useful after histories are copied, branched, merged, and reconciled across arbitrary executor topologies.
 
-This document composes with [`execution-identity-and-environment.md`](execution-identity-and-environment.md) (run identity, UUIDv7 law) and [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md) (provenance dimensions).
+This document composes with [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md) (happens-before, concurrency, history convergence), [`execution-identity-and-environment.md`](execution-identity-and-environment.md) (run identity, UUIDv7 law), and [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md) (provenance dimensions).
 
 ## Core laws
 

@@ -91,7 +91,7 @@ use crate::activation::{ActivationPlan, plan_reuse};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeSummary, EvidenceRetention,
     ExecutionRecordError, HarvestEvidenceError, HarvestedValue, ObtainedRuntimeReference, Waking,
-    WakingResult, harvest_evidence, record_terminal, record_waking,
+    WakingAdmissions, WakingResult, harvest_evidence, record_terminal, record_waking,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
@@ -107,7 +107,9 @@ use crate::secret_resolution::{
     deliver_secrets, deliver_secrets_into_sandbox, resolve_runtime_secrets,
 };
 use crate::slot_observation::{SlotObservation, SlotObservationError, observe_slots};
-use crate::terminal::{AttemptOutcome, PreLaunchFailure, TerminalClassification, classify};
+use crate::terminal::{
+    AttemptOutcome, PreLaunchFailure, SecretUnavailable, TerminalClassification, classify,
+};
 use crate::view_assembly::{AssemblyError, assemble};
 use giwri_core::{
     ClockQuality, ExecutorInstanceId, ObservationDuration, ObservationTimestamp, RecordKind,
@@ -260,6 +262,10 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     clock: ClockQuality,
     secrets: Option<&'engine dyn SecretSource>,
     ephemeral_root: Option<PathBuf>,
+    /// What this executor admitted, so that recording a terminal fact does not
+    /// re-read the project's whole `Waking` history to find an authorization it
+    /// wrote itself. See [`WakingAdmissions`].
+    admissions: WakingAdmissions,
 }
 
 impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'engine, P, R, S> {
@@ -288,6 +294,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             clock: ClockQuality::Unknown,
             secrets: None,
             ephemeral_root: None,
+            admissions: WakingAdmissions::new(),
         }
     }
 
@@ -429,7 +436,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         // The launch-authorization boundary. Everything above this line is
         // engine staging; nothing below it may happen if this does not return.
-        let admitted = match record_waking(self.content, self.registry, &waking) {
+        let admitted = match record_waking(self.content, self.registry, &self.admissions, &waking) {
             Ok(admitted) => admitted,
             Err(cause) => {
                 drop(view.discard());
@@ -783,7 +790,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         );
 
         let fate = Self::fate(plan, waking, &classification, &result);
-        record_terminal(self.content, self.registry, &result, fate.as_ref())?;
+        record_terminal(
+            self.content,
+            self.registry,
+            &self.admissions,
+            &result,
+            fate.as_ref(),
+        )?;
         Ok(Attempt {
             waking: waking.clone(),
             result,
@@ -848,7 +861,8 @@ impl AttemptedOutcome {
         Self {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: failure.reference().clone(),
-                detail: failure.reason().to_string(),
+                reason: SecretUnavailable::of_resolution(failure.reason()),
+                diagnostic: None,
             }),
             secrets,
         }
@@ -867,7 +881,11 @@ impl AttemptedOutcome {
         Self {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: refusal.reference().clone(),
-                detail: refusal.to_string(),
+                reason: SecretUnavailable::of_delivery(refusal.failure()),
+                // The refusal's own words are worth reading and are not worth
+                // writing down: a delivery failure can render a filesystem
+                // error, and a filesystem error renders a path.
+                diagnostic: Some(refusal.to_string()),
             }),
             secrets: refusal.provenance().clone(),
         }
@@ -884,7 +902,8 @@ impl AttemptedOutcome {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: Name::new("ephemeral-placement")
                     .expect("'ephemeral-placement' is a canonical name"),
-                detail: error.to_string(),
+                reason: SecretUnavailable::of_placement(error),
+                diagnostic: Some(error.to_string()),
             }),
             secrets: SecretDeliveryProvenance::default().with_cleanup(CleanupOutcome::Removed),
         }
@@ -3348,7 +3367,8 @@ mod tests {
             outcome,
             &AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
                 reference: name("agent-api"),
-                detail: crate::SecretUnresolved::Unconfigured.to_string(),
+                reason: SecretUnavailable::Unconfigured,
+                diagnostic: None,
             }),
             "the record names the requirement and the non-secret reason, and \
              spells neither as a sandbox refusal nor as an exit status"

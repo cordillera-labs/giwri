@@ -21,14 +21,43 @@
 //! # Why the walk is deterministic
 //!
 //! Nothing here consults anything that could differ between two runs over one
-//! unchanged tree. Directory entries are sorted bytewise by name before any of
-//! them is opened, so `read_dir`'s arbitrary order never reaches the encoding;
-//! the four closed entry kinds are decided from `symlink_metadata` alone; the
+//! unchanged tree. Every name is listed from the descriptor the walk is
+//! holding — `Directory::entry_names` — and sorted
+//! bytewise before any of them is opened, so the filesystem's arbitrary
+//! listing order never reaches the encoding; the four closed entry kinds are
+//! decided by one no-follow inspection of that same held descriptor, so a link
+//! is classified as the link it is rather than as whatever it names; bytes and
+//! link targets are read descriptor-relative, resolving no path component; the
 //! only mode bit consulted is owner-execute; and no timestamp, inode, owner, or
 //! size participates. Two walks of one tree therefore produce byte-identical
 //! records, and two different roots holding identical content converge on one
 //! `TreeDigest` — which is what makes structure sharing free: an unchanged
 //! subtree is already preserved under the digest it had before.
+//!
+//! # What the anchoring guarantees, and what it does not
+//!
+//! Every descent here is through a held descriptor, so what the walk observes is
+//! contained: no link redirects it out of the anchor, no rename relocates a
+//! subtree it has already entered, and the descriptor a step inspected is the
+//! descriptor the next step reads. That is a guarantee about *where* the
+//! preserved bytes came from, and it is the whole of the guarantee.
+//!
+//! It is not point-in-time atomicity, and the difference matters enough to state
+//! rather than let a reader infer. A project mutated while a Capture runs
+//! produces a tree that is a valid *interleaving* of the states the project
+//! passed through — a file rewritten after the walk passed it is preserved as it
+//! was, one rewritten before the walk reached it is preserved as it became —
+//! and no arrangement of those bytes need ever have existed all at once. Each
+//! entry was really there; the tree as a whole may correspond to no moment.
+//!
+//! That is deliberate. A Capture observes a mutable root GIWRI does not own and
+//! the operator is free to keep working in, so the alternatives are freezing
+//! somebody's working tree or refusing an observation a concurrent editor
+//! touched. The recorded identity stays honest either way: the `TreeDigest`
+//! names exactly the bytes preserved, so the result reproduces and verifies —
+//! it simply is not a photograph.
+//! `docs/boundary-summon-semantics.md` §5.1 states this alongside the same-user
+//! threat bound it shares with §7.1.
 //!
 //! # Preserve is bottom-up, and that is the durability contract
 //!
@@ -57,20 +86,17 @@
 //! all, so the same rejection that stops an author from listing one stops the
 //! walk from entering one. There is no second reserved-name list in this file.
 
+use crate::anchored_walk::{Directory, NodeState, ReservedNamePolicy};
 use giwri_core::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
 use giwri_definition::{
     Capture, CapturePattern, CapturePatternError, Containment, capture_containment,
 };
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
+use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
-
-/// The owner-execute bit, the only mode information a tree record carries.
-const OWNER_EXECUTE: u32 = 0o100;
 
 /// What stopped a Capture from observing the mutable root truthfully.
 ///
@@ -115,6 +141,18 @@ pub enum CaptureError {
         /// The entry with no canonical tree kind.
         path: PathBuf,
     },
+    /// An explicit Capture source names a node that is neither a directory nor
+    /// a regular file. A Capture Summon produces one tree or one file matching
+    /// the source kind, so a link — or a socket, fifo, or device node — has no
+    /// value to produce. It is refused by kind rather than read: honouring an
+    /// alias would let path spelling, not the project grant, decide which
+    /// content leaves the project.
+    UnusableSource {
+        /// The source that was named.
+        path: PathBuf,
+        /// What actually stands there.
+        found: NodeState,
+    },
     /// Preserving observed content did not complete durably.
     Storage(StoreError),
 }
@@ -143,6 +181,11 @@ impl fmt::Display for CaptureError {
                 "{} is not a file, executable file, symbolic link, or directory",
                 path.display()
             ),
+            Self::UnusableSource { path, found } => write!(
+                f,
+                "{} is a {found} and an explicit Capture source names a directory or a regular file",
+                path.display()
+            ),
             Self::Storage(error) => error.fmt(f),
         }
     }
@@ -155,7 +198,9 @@ impl std::error::Error for CaptureError {
             Self::Unnameable { source, .. } => Some(source),
             Self::Unlocatable { source, .. } => Some(source),
             Self::Storage(error) => Some(error),
-            Self::UnnameableBytes { .. } | Self::Unrepresentable { .. } => None,
+            Self::UnnameableBytes { .. }
+            | Self::Unrepresentable { .. }
+            | Self::UnusableSource { .. } => None,
         }
     }
 }
@@ -168,7 +213,7 @@ impl From<StoreError> for CaptureError {
 
 /// What the authored boundary says about one project-relative node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Participation {
+pub enum Participation {
     /// The node itself participates, along with everything beneath it that a
     /// narrower exclude does not remove.
     Take,
@@ -179,6 +224,18 @@ enum Participation {
     Traverse,
     /// Nothing at or beneath this node participates.
     Skip,
+}
+
+/// The one question the walk asks of a boundary about one project-relative
+/// node.
+///
+/// It exists so that a *composed* boundary is a composition rather than a
+/// second implementation: [`RefinedBoundary`] answers by asking the very
+/// predicate [`CaptureBoundary`] already owns, twice, and conjoining the two
+/// answers.
+pub trait Boundary {
+    /// What this boundary says about the node `pattern` names.
+    fn participation(&self, pattern: &CapturePattern) -> Participation;
 }
 
 /// The effective Capture boundary, as the walk asks it.
@@ -197,7 +254,9 @@ impl<'a> CaptureBoundary<'a> {
     pub const fn new(capture: &'a Capture) -> Self {
         Self { capture }
     }
+}
 
+impl Boundary for CaptureBoundary<'_> {
     /// What the boundary says about the node `pattern` names.
     ///
     /// Excludes are consulted first and win outright, which is what makes a
@@ -206,7 +265,7 @@ impl<'a> CaptureBoundary<'a> {
     /// preservation-first whole-root default. With one, a node participates when
     /// an include equals or contains it, and is merely traversed when it is
     /// itself an ancestor of one.
-    fn participation(self, pattern: &CapturePattern) -> Participation {
+    fn participation(&self, pattern: &CapturePattern) -> Participation {
         let covers = |scope: &CapturePattern| {
             matches!(
                 capture_containment(scope, pattern),
@@ -232,6 +291,54 @@ impl<'a> CaptureBoundary<'a> {
     }
 }
 
+/// A project Capture grant refined by one explicit selection.
+///
+/// The two boundaries are asked separately and their answers conjoined, which
+/// is what makes a selection unable to widen: whatever the grant Skips is
+/// Skipped, whatever the selection Skips is Skipped, and a node is Taken only
+/// when both take it. A node either side merely traverses is traversed, so an
+/// include beneath a Traversed directory is still reachable.
+///
+/// The selection's patterns are **not** re-based onto the source subtree. They
+/// stay project-relative, exactly as authored, and the walk carries the
+/// project-relative prefix down with it — which is why a source subtree needs no
+/// pattern spelling of its own and why a nested engine-reserved name beneath the
+/// source behaves exactly as it does under a whole-project Capture.
+#[derive(Debug, Clone, Copy)]
+pub struct RefinedBoundary<'a> {
+    grant: CaptureBoundary<'a>,
+    selection: CaptureBoundary<'a>,
+}
+
+impl<'a> RefinedBoundary<'a> {
+    /// The boundary `selection` carves out of `grant`.
+    #[must_use]
+    pub const fn new(grant: &'a Capture, selection: &'a Capture) -> Self {
+        Self {
+            grant: CaptureBoundary::new(grant),
+            selection: CaptureBoundary::new(selection),
+        }
+    }
+}
+
+impl Boundary for RefinedBoundary<'_> {
+    fn participation(&self, pattern: &CapturePattern) -> Participation {
+        conjoin(
+            self.grant.participation(pattern),
+            self.selection.participation(pattern),
+        )
+    }
+}
+
+/// Two boundaries' answers about one node, as one answer.
+const fn conjoin(grant: Participation, selection: Participation) -> Participation {
+    match (grant, selection) {
+        (Participation::Skip, _) | (_, Participation::Skip) => Participation::Skip,
+        (Participation::Take, Participation::Take) => Participation::Take,
+        _ => Participation::Traverse,
+    }
+}
+
 /// One preserved subtree and whether anything actually participates in it.
 struct Subtree {
     preserved: Preserved,
@@ -247,32 +354,259 @@ struct Subtree {
 /// all, which is exactly the distinction the definition layer keeps between an
 /// omitted `[capture]` and an explicitly empty one.
 ///
+/// `root` is opened once and every name beneath it is resolved against the
+/// descriptor the walk holds, so a directory replaced mid-walk cannot redirect
+/// what the walk reads.
+///
 /// # Errors
 ///
-/// Returns [`CaptureError`] when any entry beneath `root` cannot be read, named,
-/// located, or represented, or when preserving an observed value fails. Nothing
-/// is ever omitted to keep the walk going.
-pub fn preserve_root<P: PhysicalObjectStore>(
+/// Returns [`CaptureError`] when `root` cannot be opened, when any entry
+/// beneath it cannot be read, named, located, or represented, or when
+/// preserving an observed value fails. Nothing is ever omitted to keep the walk
+/// going.
+pub fn preserve_root<P: PhysicalObjectStore, B: Boundary + Copy>(
     store: &ContentStore<P>,
     root: &Path,
-    boundary: CaptureBoundary<'_>,
+    boundary: B,
 ) -> Result<Preserved, CaptureError> {
-    preserve_directory(store, root, "", boundary).map(|subtree| subtree.preserved)
+    preserve_anchored(store, root, boundary, ReservedNamePolicy::FirstSegment)
 }
 
-/// Preserves the directory at `host`, whose project-relative node is `prefix`
-/// (empty for the root itself).
-fn preserve_directory<P: PhysicalObjectStore>(
+/// [`preserve_root`] with the reserved-name policy chosen by the caller.
+///
+/// A project-anchored walk is [`preserve_root`] and needs no second spelling.
+/// An **operator-anchored** walk — one whose root is an arbitrary destination
+/// that may sit above projects rather than at one — needs
+/// [`ReservedNamePolicy::EveryDepth`], so that preserving a destination which
+/// happens to contain a whole project never reads that project's
+/// engine-private storage. Both are this one walk under different policies
+/// rather than two walks, which is what keeps the refusal list stated once.
+///
+/// Like [`preserve_subtree`] it preserves and returns; it records nothing.
+///
+/// # Errors
+///
+/// The same refusals [`preserve_root`] returns.
+pub fn preserve_anchored<P: PhysicalObjectStore, B: Boundary + Copy>(
     store: &ContentStore<P>,
-    host: &Path,
+    root: &Path,
+    boundary: B,
+    policy: ReservedNamePolicy,
+) -> Result<Preserved, CaptureError> {
+    let anchor = Directory::open(root).map_err(unreadable(root))?;
+    preserve_anchored_at(store, &anchor, root, boundary, policy)
+}
+
+/// [`preserve_anchored`] against an anchor the caller already holds.
+///
+/// A caller with earlier stages to bind to this same directory — a Capture that
+/// read the project's configuration and opened its substrate before walking, a
+/// Publish that checked its destination before mutating it — opens the root
+/// once and walks it here, rather than handing over a pathname this would
+/// resolve for itself. Resolving it twice is what leaves a window for the
+/// directory to be replaced between the check and the walk; there is no such
+/// window when the descriptor never leaves the caller's hand. `at` names the
+/// anchor for diagnostics only and is never resolved.
+///
+/// # Errors
+///
+/// The refusals [`preserve_root`] returns, less the one for a root that cannot
+/// be opened: the caller already holds it open.
+pub fn preserve_anchored_at<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    anchor: &Directory,
+    at: &Path,
+    boundary: B,
+    policy: ReservedNamePolicy,
+) -> Result<Preserved, CaptureError> {
+    preserve_directory(store, anchor, at, "", boundary, policy).map(|subtree| subtree.preserved)
+}
+
+/// [`preserve_root`] against an anchor the caller already holds.
+///
+/// The project-anchored spelling of [`preserve_anchored_at`]: the policy a
+/// project's own root is walked under is not a caller's choice.
+///
+/// # Errors
+///
+/// The refusals [`preserve_anchored_at`] returns.
+pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    anchor: &Directory,
+    at: &Path,
+    boundary: B,
+) -> Result<Preserved, CaptureError> {
+    preserve_anchored_at(
+        store,
+        anchor,
+        at,
+        boundary,
+        ReservedNamePolicy::FirstSegment,
+    )
+}
+
+/// Walks the subtree at `prefix` beneath `root`, preserving every observed
+/// value bottom-up.
+///
+/// This is [`preserve_root`] with the walk anchored below the project root
+/// while the boundary is still asked in project-relative terms — the seeded
+/// prefix is what keeps an authored `include`/`exclude` meaning the same thing
+/// here as it does in a whole-project Capture, with no pattern re-based onto
+/// the subtree and no spelling invented for the subtree's own root.
+///
+/// The subtree is reached by descending every component of `prefix` *above*
+/// its last from the root's own held descriptor with the ordinary no-follow
+/// walk. A component that is a symbolic link — wherever it points — is
+/// therefore a refusal, not a traversal: path spelling inside the project must
+/// not become authority over whatever filesystem state an alias names.
+///
+/// The last component is inspected rather than descended, because a
+/// [`CapturePattern`] names a node without saying which kind it is. A
+/// directory source preserves its subtree; a regular-file source preserves the
+/// single-entry tree holding exactly that file, observed by the same walk that
+/// would have observed it as an entry of its parent; anything else — a link
+/// above all — is [`CaptureError::UnusableSource`], refused by kind before a
+/// byte of it is read.
+///
+/// It preserves and returns; it records nothing. A caller that wants a durable
+/// Capture observation of a subtree wants [`crate::capture_within`], which has
+/// a project configuration to draw the ordinary source evidence from. A caller
+/// preserving a destination's pre-state before displacing it — merge and force
+/// Publish — wants exactly this and no record at all, because source evidence
+/// shaped like a project's would be a false statement about where the content
+/// came from.
+///
+/// # Errors
+///
+/// The same refusals [`preserve_root`] returns, over the subtree, plus
+/// [`CaptureError::UnusableSource`] when the source itself is neither a
+/// directory nor a regular file.
+pub fn preserve_subtree<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    root: &Path,
+    prefix: &CapturePattern,
+    boundary: B,
+    policy: ReservedNamePolicy,
+) -> Result<Preserved, CaptureError> {
+    let anchor = Directory::open(root).map_err(unreadable(root))?;
+    preserve_subtree_at(store, &anchor, root, prefix, boundary, policy)
+}
+
+/// [`preserve_subtree`] against an anchor the caller already holds.
+///
+/// The subtree walk stands to [`preserve_subtree`] exactly as
+/// [`preserve_root_at`] stands to [`preserve_root`], and for the same reason: a
+/// refined Capture reads the project's configuration and takes its Git
+/// provenance before it walks anything, and those stages are only one
+/// observation of one project if they are all bound to one held root. Opening
+/// the root again here would put a second resolution of the same pathname in the
+/// middle of that sequence, which is the whole seam the anchor exists to close.
+/// `at` names the anchor for diagnostics only and is never resolved.
+///
+/// # Errors
+///
+/// The refusals [`preserve_subtree`] returns, less the one for a root that
+/// cannot be opened: the caller already holds it open.
+pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    anchor: &Directory,
+    at: &Path,
+    prefix: &CapturePattern,
+    boundary: B,
+    policy: ReservedNamePolicy,
+) -> Result<Preserved, CaptureError> {
+    let root = at;
+    let node = prefix.path().as_str();
+    // The source's own final component is held back from the descent. Every
+    // component above it must be a directory to reach the next one, so
+    // descending them is the walk's ordinary no-follow step; the last one is
+    // whatever the author named, and a `CapturePattern` says nothing about
+    // which kind that is.
+    let (parents, name) = node.rsplit_once('/').unwrap_or(("", node));
+
+    // The descent starts from the descriptor the caller is holding, so the
+    // project root is never resolved twice: every component below it is the
+    // ordinary no-follow step, and the root itself was resolved once, by
+    // whoever opened the anchor. The chain is kept rather than replaced because
+    // the anchor is borrowed and the descended directories are owned; the last
+    // one held — the anchor itself when the source is a direct entry — is what
+    // the source is then asked of.
+    let mut at = root.to_path_buf();
+    let mut descended: Vec<Directory> = Vec::new();
+    for parent in parents.split('/').filter(|segment| !segment.is_empty()) {
+        let segment = OsStr::new(parent);
+        at.push(segment);
+        let from = descended.last().unwrap_or(anchor);
+        descended.push(from.descend(segment).map_err(unreadable(&at))?);
+    }
+    let held = descended.last().unwrap_or(anchor);
+
+    let entry_name = OsStr::new(name);
+    at.push(entry_name);
+    // Asked of the descriptor the walk is holding, without following a link at
+    // the name, so the kind that decides what happens next is the kind of the
+    // node the walk then reads — not of whatever the name meant a moment ago.
+    let source = held.inspect(entry_name).map_err(unreadable(&at))?;
+
+    match source {
+        NodeState::Directory => {
+            let within = held.descend(entry_name).map_err(unreadable(&at))?;
+            preserve_directory(store, &within, &at, node, boundary, policy)
+                .map(|subtree| subtree.preserved)
+        }
+        // A file-valued source preserves the single-entry tree it selects. The
+        // observation is the walk's own — same kind vocabulary, same execute
+        // bit, same refusals — so a file reached as a source and the same file
+        // reached as an entry of its parent preserve identically; only which
+        // tree names it differs.
+        NodeState::File => {
+            let observed = observe(
+                store,
+                held,
+                &at,
+                name,
+                node,
+                boundary.participation(prefix),
+                boundary,
+                policy,
+            )?;
+            let (entries, children) = observed
+                .map(|observed| (vec![observed.entry], vec![observed.child]))
+                .unwrap_or_default();
+            let record = TreeRecord::new(entries).map_err(unnameable(&at))?;
+            Ok(store.preserve_tree(&record, &children)?)
+        }
+        // A link, a socket, a fifo, a device node: none of them is a value this
+        // boundary can hand over. §4 of the boundary semantics has a Capture
+        // Summon produce one tree or one file matching the source kind, and a
+        // source with neither kind has nothing to produce. Reading through a
+        // link would be worse than useless: it would let an alias, rather than
+        // the project grant, decide which content leaves the project.
+        state @ (NodeState::Symlink | NodeState::Other | NodeState::Absent) => {
+            Err(CaptureError::UnusableSource {
+                path: at,
+                found: state,
+            })
+        }
+    }
+}
+
+/// Preserves the directory `host` holds open, whose project-relative node is
+/// `prefix` (empty for the root itself). `at` names it for diagnostics only and
+/// is never resolved.
+fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    host: &Directory,
+    at: &Path,
     prefix: &str,
-    boundary: CaptureBoundary<'_>,
+    boundary: B,
+    policy: ReservedNamePolicy,
 ) -> Result<Subtree, CaptureError> {
     let mut entries = Vec::new();
     let mut children = Vec::new();
 
-    for name in sorted_names(host)? {
-        let child = host.join(&name);
+    for name in sorted_names(host, at)? {
+        let child = at.join(&name);
         TreeEntry::check_name(&name).map_err(unnameable(&child))?;
         let relative = if prefix.is_empty() {
             name.clone()
@@ -281,9 +615,9 @@ fn preserve_directory<P: PhysicalObjectStore>(
         };
 
         // Consuming `CapturePattern` here is what excludes `.giwri` and `.git`
-        // unconditionally: the engine-reserved rejection the definition layer
-        // already enforces against configuration is the same rejection the walk
-        // reads as "never enter this".
+        // at the first segment: the engine-reserved rejection the definition
+        // layer already enforces against configuration is the same rejection
+        // the walk reads as "never enter this".
         let pattern = match CapturePattern::new(&relative) {
             Ok(pattern) => pattern,
             Err(CapturePatternError::EngineReserved(_)) => continue,
@@ -294,12 +628,27 @@ fn preserve_directory<P: PhysicalObjectStore>(
                 });
             }
         };
+        // And this is the only thing a wider policy adds: the nested depths the
+        // pattern vocabulary treats as ordinary content. It consumes the same
+        // one list rather than restating it.
+        if policy.refuses_nested(&name) {
+            continue;
+        }
         let participation = boundary.participation(&pattern);
         if participation == Participation::Skip {
             continue;
         }
 
-        if let Some(entry) = observe(store, &child, &name, &relative, participation, boundary)? {
+        if let Some(entry) = observe(
+            store,
+            host,
+            &child,
+            &name,
+            &relative,
+            participation,
+            boundary,
+            policy,
+        )? {
             children.push(entry.child);
             entries.push(entry.entry);
         }
@@ -308,7 +657,7 @@ fn preserve_directory<P: PhysicalObjectStore>(
     let populated = !entries.is_empty();
     // Names were sorted before anything was opened, and every entry that
     // survived kept its name, so the record is already in canonical order.
-    let record = TreeRecord::new(entries).map_err(unnameable(host))?;
+    let record = TreeRecord::new(entries).map_err(unnameable(at))?;
     Ok(Subtree {
         preserved: store.preserve_tree(&record, &children)?,
         populated,
@@ -321,60 +670,77 @@ struct Observed {
     child: Preserved,
 }
 
-/// Observes one entry, preserving whatever value it names, or reports that a
-/// merely-traversed node contributes nothing.
-fn observe<P: PhysicalObjectStore>(
+/// Observes one entry through `host`'s descriptor, preserving whatever value it
+/// names, or reports that a merely-traversed node contributes nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the walk's whole state — store, held descriptor, diagnostic path, \
+              entry name, project-relative node, this node's participation, the \
+              boundary, and the reserved-name policy — is what one observation \
+              needs; bundling it into a context struct would hide the fact that \
+              only the first three change between an entry and its parent"
+)]
+fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
     store: &ContentStore<P>,
-    host: &Path,
+    host: &Directory,
+    at: &Path,
     name: &str,
     relative: &str,
     participation: Participation,
-    boundary: CaptureBoundary<'_>,
+    boundary: B,
+    policy: ReservedNamePolicy,
 ) -> Result<Option<Observed>, CaptureError> {
-    let metadata = fs::symlink_metadata(host).map_err(unreadable(host))?;
+    let entry_name = OsStr::new(name);
+    let node = host.inspect(entry_name).map_err(unreadable(at))?;
 
-    if metadata.is_symlink() {
-        return leaf(participation, || {
-            let target = fs::read_link(host).map_err(unreadable(host))?;
-            let bytes = target.as_os_str().as_bytes();
-            let child = store.preserve(TreeEntryKind::Symlink.child_domain(), bytes)?;
-            let entry = TreeEntry::symlink(name, bytes).map_err(unnameable(host))?;
+    match node {
+        NodeState::Symlink => leaf(participation, || {
+            let target = host.read_symlink(entry_name).map_err(unreadable(at))?;
+            let bytes = target.into_vec();
+            let child = store.preserve(TreeEntryKind::Symlink.child_domain(), &bytes)?;
+            let entry = TreeEntry::symlink(name, &bytes).map_err(unnameable(at))?;
             Ok(Observed { entry, child })
-        });
-    }
-
-    if metadata.is_dir() {
-        let subtree = preserve_directory(store, host, relative, boundary)?;
-        // A directory reached only because an include sits beneath it is not
-        // itself selected, so it appears only if something under it does.
-        if participation == Participation::Traverse && !subtree.populated {
-            return Ok(None);
+        }),
+        NodeState::Directory => {
+            let held = host.descend(entry_name).map_err(unreadable(at))?;
+            let subtree = preserve_directory(store, &held, at, relative, boundary, policy)?;
+            // A directory reached only because an include sits beneath it is not
+            // itself selected, so it appears only if something under it does.
+            if participation == Participation::Traverse && !subtree.populated {
+                return Ok(None);
+            }
+            let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
+                .map_err(unnameable(at))?;
+            Ok(Some(Observed {
+                entry,
+                child: subtree.preserved,
+            }))
         }
-        let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
-            .map_err(unnameable(host))?;
-        return Ok(Some(Observed {
-            entry,
-            child: subtree.preserved,
-        }));
-    }
-
-    if metadata.is_file() {
-        let kind = if metadata.permissions().mode() & OWNER_EXECUTE == 0 {
-            TreeEntryKind::File
-        } else {
-            TreeEntryKind::ExecutableFile
-        };
-        return leaf(participation, || {
-            let bytes = fs::read(host).map_err(unreadable(host))?;
+        // The kind `inspect` answered chooses the arm; it does not decide the
+        // record. `read_file` resolves the name once and answers with the
+        // execute bit and the bytes from that one descriptor, so a file swapped
+        // for another file between the classification and the read cannot
+        // contribute its mode to one entry and its bytes to another — and a
+        // file swapped for something that is not one refuses there rather than
+        // being recorded as a file.
+        NodeState::File => leaf(participation, || {
+            let (bytes, executable) = host.read_file(entry_name).map_err(unreadable(at))?;
+            let kind = if executable {
+                TreeEntryKind::ExecutableFile
+            } else {
+                TreeEntryKind::File
+            };
             let child = store.preserve(kind.child_domain(), &bytes)?;
-            let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(host))?;
+            let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
             Ok(Observed { entry, child })
-        });
+        }),
+        // `Absent` cannot arrive: `inspect` refuses an entry that is no longer
+        // there rather than answering, because a listing that named it and a
+        // walk that cannot find it disagree about the state being preserved.
+        NodeState::Other | NodeState::Absent => Err(CaptureError::Unrepresentable {
+            path: at.to_path_buf(),
+        }),
     }
-
-    Err(CaptureError::Unrepresentable {
-        path: host.to_path_buf(),
-    })
 }
 
 /// The refusal an operating-system read failure at `path` becomes.
@@ -405,32 +771,30 @@ fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
 ///
 /// Nothing sits beneath a file or a link, so a node reached only on the way to
 /// an include has nothing there to reach: `Traverse` contributes no leaf, and
-/// the bytes are never read.
+/// the bytes are never read. `Skip` reaches here too — a file-valued Capture
+/// source hands its own participation straight over — and it is answered
+/// identically, because a leaf that selects nothing and a leaf that is excluded
+/// contribute the same nothing.
 fn leaf(
     participation: Participation,
     observe: impl FnOnce() -> Result<Observed, CaptureError>,
 ) -> Result<Option<Observed>, CaptureError> {
     match participation {
         Participation::Take => observe().map(Some),
-        // `Skip` was already handled by the caller; only `Traverse` reaches
-        // here, and it selects nothing at a leaf.
+        // Neither selects this leaf: `Traverse` is a way past a node that is
+        // not one, and `Skip` is an exclusion. Nothing beneath either is read.
         Participation::Traverse | Participation::Skip => Ok(None),
     }
 }
 
-/// Every entry name in `host`, in bytewise order, read before any of them is
-/// opened.
-fn sorted_names(host: &Path) -> Result<Vec<String>, CaptureError> {
-    let listing = fs::read_dir(host).map_err(unreadable(host))?;
+/// Every entry name in the directory `host` holds, in bytewise order, read
+/// before any of them is opened. `at` names it for diagnostics only.
+fn sorted_names(host: &Directory, at: &Path) -> Result<Vec<String>, CaptureError> {
     let mut names = Vec::new();
-    for entry in listing {
-        let entry = entry.map_err(unreadable(host))?;
-        let raw = entry.file_name();
+    for raw in host.entry_names().map_err(unreadable(at))? {
         let name = raw
             .into_string()
-            .map_err(|raw| CaptureError::UnnameableBytes {
-                path: host.join(raw),
-            })?;
+            .map_err(|raw| CaptureError::UnnameableBytes { path: at.join(raw) })?;
         names.push(name);
     }
     // Rust's `String` ordering is already bytewise over UTF-8, which is the
@@ -445,6 +809,9 @@ mod tests {
     use giwri_definition::ProjectConfig;
     use giwri_store::AssumedDurable;
     use giwri_store::MemoryObjectStore;
+    use std::fs;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::os::unix::net::UnixListener;
     use tempfile::TempDir;
 
@@ -596,6 +963,250 @@ mod tests {
             digest_of(&store, root.path(), ""),
             "modes other than owner-execute are outside tree identity"
         );
+    }
+
+    fn pattern(value: &str) -> CapturePattern {
+        CapturePattern::new(value).expect("the fixture pattern is a portable scope")
+    }
+
+    fn subtree_digest(
+        store: &Store,
+        root: &Path,
+        source: &str,
+        boundary: RefinedBoundary<'_>,
+        policy: ReservedNamePolicy,
+    ) -> giwri_core::ContentDigest {
+        preserve_subtree(store, root, &pattern(source), boundary, policy)
+            .expect("the subtree walks")
+            .digest()
+    }
+
+    /// Decision 5, pinned: a subtree-anchored walk observes exactly what the
+    /// whole-project walk observes under that subtree — same digest, so
+    /// byte-for-byte the same entries, verbatim links included.
+    #[test]
+    fn a_subtree_walk_matches_the_whole_project_walk_restricted_to_it() {
+        let store = store();
+        let root = project();
+        std::os::unix::fs::symlink("../README.md", root.path().join("src").join("up"))
+            .expect("the fixture link is created");
+
+        let whole = store
+            .load_tree(&digest_of(&store, root.path(), ""))
+            .expect("loads");
+        let under_src = *whole.lookup("src").expect("present").child();
+
+        let grant = config("");
+        let selection = Capture {
+            include: Some(vec![pattern("src")]),
+            exclude: Vec::new(),
+        };
+        assert_eq!(
+            subtree_digest(
+                &store,
+                root.path(),
+                "src",
+                RefinedBoundary::new(&grant.capture, &selection),
+                ReservedNamePolicy::FirstSegment,
+            ),
+            under_src,
+            "the subtree walk converges on the very tree the whole-project walk preserved"
+        );
+
+        let listed = names(&store, &under_src);
+        assert_eq!(listed, ["generated", "lib.rs", "up"]);
+        assert_eq!(
+            store
+                .load_tree(&under_src)
+                .expect("loads")
+                .lookup("up")
+                .expect("present")
+                .child(),
+            TreeEntry::symlink("up", b"../README.md")
+                .expect("a valid link")
+                .child(),
+            "and a link is still its own target bytes, unresolved"
+        );
+    }
+
+    /// Decision 5's nested-reserved-name half: `sub/.git` is ordinary content
+    /// under the project-anchored policy, and it is the same ordinary content
+    /// whether the walk started at the project root or at `sub`.
+    #[test]
+    fn a_nested_reserved_name_is_content_from_either_anchor_and_gone_at_every_depth() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "sub/.git/config", b"[core]\n");
+        write(root.path(), "sub/kept.txt", b"kept\n");
+        write(root.path(), ".git/config", b"[core]\n");
+
+        let whole = store
+            .load_tree(&digest_of(&store, root.path(), ""))
+            .expect("loads");
+        assert_eq!(
+            names(&store, &digest_of(&store, root.path(), "")),
+            ["sub"],
+            "the first-segment reserved name is never entered"
+        );
+        let under_sub = *whole.lookup("sub").expect("present").child();
+        assert_eq!(
+            names(&store, &under_sub),
+            [".git", "kept.txt"],
+            "while a nested one is ordinary content"
+        );
+
+        let grant = config("");
+        let selection = Capture {
+            include: Some(vec![pattern("sub")]),
+            exclude: Vec::new(),
+        };
+        let refined = RefinedBoundary::new(&grant.capture, &selection);
+        assert_eq!(
+            subtree_digest(
+                &store,
+                root.path(),
+                "sub",
+                refined,
+                ReservedNamePolicy::FirstSegment
+            ),
+            under_sub,
+            "and the subtree-anchored walk agrees with the whole-project walk exactly"
+        );
+
+        // The operator-anchored policy is the one that refuses it at depth,
+        // which is what a walk anchored above a project needs.
+        assert_eq!(
+            names(
+                &store,
+                &subtree_digest(
+                    &store,
+                    root.path(),
+                    "sub",
+                    refined,
+                    ReservedNamePolicy::EveryDepth
+                )
+            ),
+            ["kept.txt"]
+        );
+    }
+
+    /// Decision 6, pinned: a source broader than the grant's include yields
+    /// exactly the granted part of the subtree — the conjunction traverses to
+    /// reach it and takes nothing beside it.
+    #[test]
+    fn a_source_above_the_grant_yields_exactly_the_granted_part() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "a/b/kept.txt", b"kept\n");
+        write(root.path(), "a/c/other.txt", b"other\n");
+
+        let grant = config("[capture]\ninclude = [\"a/b\"]\n");
+        let selection = Capture {
+            include: Some(vec![pattern("a")]),
+            exclude: Vec::new(),
+        };
+        let digest = subtree_digest(
+            &store,
+            root.path(),
+            "a",
+            RefinedBoundary::new(&grant.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        );
+        assert_eq!(names(&store, &digest), ["b"], "only the granted part");
+        let under_b = *store
+            .load_tree(&digest)
+            .expect("loads")
+            .lookup("b")
+            .expect("present")
+            .child();
+        assert_eq!(names(&store, &under_b), ["kept.txt"]);
+    }
+
+    /// A project exclude survives every composition: a selection cannot take
+    /// back what the project removed, whichever side of the conjunction asks.
+    #[test]
+    fn a_project_exclude_survives_every_composition() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "a/secrets/key", b"secret\n");
+        write(root.path(), "a/kept.txt", b"kept\n");
+
+        let grant = config("[capture]\nexclude = [\"a/secrets\"]\n");
+        for selection in [
+            Capture {
+                include: Some(vec![pattern("a")]),
+                exclude: Vec::new(),
+            },
+            Capture {
+                include: Some(vec![pattern("a"), pattern("a/secrets")]),
+                exclude: Vec::new(),
+            },
+        ] {
+            let digest = subtree_digest(
+                &store,
+                root.path(),
+                "a",
+                RefinedBoundary::new(&grant.capture, &selection),
+                ReservedNamePolicy::FirstSegment,
+            );
+            assert_eq!(names(&store, &digest), ["kept.txt"]);
+        }
+    }
+
+    /// The conjunction, asked directly at every pairing, because a composed
+    /// predicate that is right in one walk and wrong in another is not a
+    /// composition.
+    #[test]
+    fn the_conjunction_answers_every_pairing_of_two_boundaries() {
+        use Participation::{Skip, Take, Traverse};
+        for (grant, selection, composed) in [
+            (Take, Take, Take),
+            (Take, Traverse, Traverse),
+            (Take, Skip, Skip),
+            (Traverse, Take, Traverse),
+            (Traverse, Traverse, Traverse),
+            (Traverse, Skip, Skip),
+            (Skip, Take, Skip),
+            (Skip, Traverse, Skip),
+            (Skip, Skip, Skip),
+        ] {
+            assert_eq!(
+                conjoin(grant, selection),
+                composed,
+                "{grant:?}/{selection:?}"
+            );
+        }
+    }
+
+    /// A subtree that cannot be opened at all is a refusal naming it, not an
+    /// empty tree.
+    #[test]
+    fn an_unopenable_anchor_is_refused_rather_than_walked_as_empty() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        let grant = config("");
+        let selection = Capture {
+            include: Some(vec![pattern("absent")]),
+            exclude: Vec::new(),
+        };
+        let refused = preserve_subtree(
+            &store,
+            root.path(),
+            &pattern("absent"),
+            RefinedBoundary::new(&grant.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect_err("there is no such subtree");
+        assert_eq!(refusal(&refused), ("unreadable", true));
+        assert!(refused.to_string().contains("absent"));
+
+        let missing = preserve_root(
+            &store,
+            &root.path().join("absent"),
+            CaptureBoundary::new(&grant.capture),
+        )
+        .expect_err("there is no such root");
+        assert_eq!(refusal(&missing), ("unreadable", true));
     }
 
     /// A link pointing outside the root is captured as its target bytes and is
@@ -972,6 +1583,7 @@ mod tests {
             CaptureError::Unnameable { .. } => "unnameable",
             CaptureError::Unlocatable { .. } => "unlocatable",
             CaptureError::Unrepresentable { .. } => "unrepresentable",
+            CaptureError::UnusableSource { .. } => "unusable_source",
             CaptureError::Storage(_) => "storage",
         };
         (named, std::error::Error::source(error).is_some())
@@ -1077,5 +1689,177 @@ mod tests {
         assert_eq!(wrapped.to_string(), error.to_string());
         assert!(std::error::Error::source(&wrapped).is_some());
         assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+
+    /// A Capture source names a project-relative node, and that spelling
+    /// encodes no kind: `README.md` is as ordinary a source as `src/`. A
+    /// file-valued source therefore preserves the single-entry tree it selects
+    /// — the one node the source names, under the name it has — instead of
+    /// being descended as a directory it never was.
+    #[test]
+    fn a_file_valued_source_preserves_the_one_entry_tree_it_selects() {
+        let store = store();
+        let root = project();
+        let config = config("");
+
+        for (source, kind, bytes) in [
+            ("README.md", TreeEntryKind::File, b"readme\n".to_vec()),
+            (
+                "run.sh",
+                TreeEntryKind::ExecutableFile,
+                b"#!/bin/sh\nexit 0\n".to_vec(),
+            ),
+            (
+                "src/lib.rs",
+                TreeEntryKind::File,
+                b"pub fn main() {}\n".to_vec(),
+            ),
+        ] {
+            let selected = CapturePattern::new(source).expect("the fixture source is a scope");
+            let selection = Capture {
+                include: Some(vec![selected.clone()]),
+                exclude: Vec::new(),
+            };
+            let preserved = preserve_subtree(
+                &store,
+                root.path(),
+                &selected,
+                RefinedBoundary::new(&config.capture, &selection),
+                ReservedNamePolicy::FirstSegment,
+            )
+            .expect("a file-valued source preserves");
+
+            let name = source.rsplit('/').next().expect("a source names a node");
+            assert_eq!(
+                names(&store, &preserved.digest()),
+                vec![name.to_owned()],
+                "{source}: the selected node alone, never its siblings"
+            );
+            let tree = store
+                .load_tree(&preserved.digest())
+                .expect("the preserved tree loads");
+            let entry = tree.lookup(name).expect("the selected node is the entry");
+            assert_eq!(
+                entry.kind(),
+                kind,
+                "{source}: the leaf kind is the walk's own"
+            );
+            assert_eq!(
+                store.load(entry.child()).expect("the leaf loads"),
+                bytes,
+                "{source}: and the bytes are the file's"
+            );
+        }
+    }
+
+    /// A boundary that does not take the file-valued source it was handed
+    /// preserves the empty tree, exactly as a wholly excluded directory source
+    /// does — and reads no bytes on the way, because a leaf the boundary
+    /// refuses is never opened.
+    #[test]
+    fn a_file_valued_source_the_boundary_refuses_preserves_the_empty_tree() {
+        let store = store();
+        let root = project();
+        let config = config("[capture]\nexclude = [\"README.md\"]\n");
+        let source = CapturePattern::new("README.md").expect("the fixture source is a scope");
+
+        let preserved = preserve_subtree(
+            &store,
+            root.path(),
+            &source,
+            CaptureBoundary::new(&config.capture),
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect("the refused source still preserves an observation");
+
+        assert!(
+            names(&store, &preserved.digest()).is_empty(),
+            "an observation of nothing is still an observation"
+        );
+        assert!(
+            !store
+                .contains(&giwri_core::ContentDigest::compute(
+                    giwri_core::DigestDomain::FileContent,
+                    b"readme\n",
+                ))
+                .expect("reads"),
+            "and the refused leaf's bytes were never read"
+        );
+    }
+
+    /// A source that is neither a directory nor a regular file is refused by
+    /// kind. An alias has no boundary value of its own — a Capture Summon
+    /// produces a tree or a file matching the source kind — and honouring one
+    /// would let path spelling decide which content the project hands over.
+    #[test]
+    fn a_source_that_is_neither_directory_nor_file_is_refused_by_kind() {
+        let store = store();
+        let root = project();
+        let config = config("");
+        let listener = UnixListener::bind(root.path().join("socket")).expect("the fixture socket");
+        drop(listener);
+
+        for (source, found) in [("link", NodeState::Symlink), ("socket", NodeState::Other)] {
+            let selected = CapturePattern::new(source).expect("the fixture source is a scope");
+            let selection = Capture {
+                include: Some(vec![selected.clone()]),
+                exclude: Vec::new(),
+            };
+            let refused = preserve_subtree(
+                &store,
+                root.path(),
+                &selected,
+                RefinedBoundary::new(&config.capture, &selection),
+                ReservedNamePolicy::FirstSegment,
+            )
+            .expect_err("a source of no publishable kind is refused");
+
+            assert!(
+                matches!(&refused, CaptureError::UnusableSource { found: state, .. }
+                    if *state == found),
+                "{source}: refused by kind: {refused:?}"
+            );
+            assert!(
+                refused.to_string().contains(source),
+                "{source}: the refusal names the source: {refused}"
+            );
+            assert!(
+                !refused.to_string().contains("readme"),
+                "{source}: and never what the alias points at: {refused}"
+            );
+            assert_eq!(refusal(&refused), ("unusable_source", false));
+        }
+    }
+
+    /// A file-valued source the operating system will not let the walk read is
+    /// the ordinary read refusal, not an empty tree: a single-entry tree that
+    /// named content nobody observed would be a statement about project state
+    /// that never happened.
+    #[test]
+    fn a_file_valued_source_that_cannot_be_read_is_refused_rather_than_emptied() {
+        let store = store();
+        let root = project();
+        let config = config("");
+        let sealed = root.path().join("README.md");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000))
+            .expect("the fixture file is sealed");
+
+        let source = CapturePattern::new("README.md").expect("the fixture source is a scope");
+        let selection = Capture {
+            include: Some(vec![source.clone()]),
+            exclude: Vec::new(),
+        };
+        let refused = preserve_subtree(
+            &store,
+            root.path(),
+            &source,
+            RefinedBoundary::new(&config.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect_err("a sealed source cannot be observed truthfully");
+
+        assert_eq!(refusal(&refused), ("unreadable", true));
+        assert!(refused.to_string().contains("README.md"));
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o644)).expect("restored");
     }
 }

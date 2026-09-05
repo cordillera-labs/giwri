@@ -57,7 +57,16 @@
 //!   build` run without `HOME` refuses there outright — the flake enablement
 //!   the frozen vector deliberately does not spell arrives through the
 //!   account's configuration, not through an option GIWRI passes. `HOME` is
-//!   also where the evaluation and fetch caches live.
+//!   also where the evaluation and fetch caches live. What passing it does
+//!   *not* extend to is the setting that decides whether a realization is
+//!   isolated at all: an account configuration this process does not own would
+//!   otherwise be able to turn the build boundary off while every record still
+//!   described an isolated realization. That one setting is stated on the
+//!   realization command line, which the provider applies after every
+//!   configuration file — `crate::hermetic_store_resolution`'s
+//!   `BUILD_ISOLATION_SETTING` carries the argument and its cost. The rest of
+//!   what the account file says is still trusted, deliberately, and this list
+//!   is the statement of that trust rather than an oversight in it.
 //! - **`NIX_SSL_CERT_FILE`**, because it names the certificate bundle
 //!   substitution's transport trusts. The measured host resolves a bundle
 //!   without it, but an installation whose only bundle is the one Nix itself
@@ -150,6 +159,56 @@
 //! hour is past anything this provider's V1 contract asks for and short of
 //! forever, which is the whole of what it is for.
 //!
+//! # And neither is a tool that will not stop talking
+//!
+//! The wall-clock ceiling bounds how long a tool may run; it says nothing
+//! about how much it may say. The located executable is whatever a host
+//! installed — and `GIWRI_NIX` lets an operator name one outright — so a tool
+//! that prints without end would be read into this process's memory without
+//! end, and would exhaust it long before an hour of clock had passed. A
+//! transport that reads a stream it does not control needs a bound in bytes as
+//! well as in seconds, and [`SAID_CEILING`] is it.
+//!
+//! Reaching it is a refusal rather than a shortened answer. The stream is read
+//! through a reader that stops one byte past the ceiling, so a breach is
+//! observed rather than inferred from a length that might have been the whole
+//! truth, and the invocation becomes [`NixStatus::Oversaid`]. Nothing
+//! downstream is ever handed a truncated statement as if it were complete: a
+//! closure that stops mid-list is not a small closure, and an adapter that
+//! accepted one would record a runtime environment missing members it needs.
+//!
+//! The breach ends the tool at once rather than leaving it to the clock. Once
+//! this side stops reading, a tool still writing blocks on a pipe nothing
+//! drains, and the only thing left to end it would be the wall-clock ceiling —
+//! an hour spent waiting for a process already known to be unusable. So the
+//! reader thread raises a flag the waiting thread watches, and the wait ends
+//! the process group by the same path and for the same reason the deadline
+//! does.
+//!
+//! # And a stream can outlive the tool that opened it
+//!
+//! Both ceilings watch a running tool, and neither watches a stream. The
+//! invocation is given a process group of its own, so everything the tool
+//! shells out to inherits the write end of the pipe this side reads, and a
+//! descendant outliving its parent keeps that end open after the tool has
+//! exited and been reaped. The read would then end when that descendant ends
+//! and not before: the wall-clock ceiling stopped watching at the tool's exit,
+//! and the byte ceiling cannot fire on a stream that has stopped arriving. A
+//! transport bounded twice would be unbounded exactly where nobody was
+//! looking.
+//!
+//! So an invocation is over when the *stream* is over, not merely when the
+//! child is. A tool that has ended with the read unfinished is given
+//! [`SAID_FLUSH_GRACE`] — a descendant part-way through saying something is
+//! ordinary, and cutting it off would lose what it had left to say — and the
+//! group is ended after it, by the same path both ceilings use.
+//!
+//! Ending it says nothing about the tool. The child exited on its own before
+//! any of this, so its status is the answer; a group GIWRI decided to end
+//! afterwards is GIWRI's decision, and reporting it as the tool's failure
+//! would attribute this transport's housekeeping to the thing it was keeping
+//! house for.
+//!
 //! The kill is addressed to the process group rather than to the child,
 //! because `nix` shells out — that is `giwri_sandbox`'s `Supervised`'s reason
 //! too, and the idiom is deliberately the same one. The supervision itself is
@@ -162,10 +221,12 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::io::Read as _;
+use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The environment variable that states where this host's `nix` is.
@@ -470,6 +531,11 @@ pub(crate) enum NixStatus {
     /// process group and all. It decided nothing either, and the ceiling it
     /// outlasted is carried so a refusal can name it.
     Overdue(Duration),
+    /// The tool said more than the transport accepts and was ended, whole
+    /// process group and all, at the byte ceiling it carries. What it had
+    /// printed is not an answer: a statement cut off partway is not a shorter
+    /// statement, so this is a refusal and never a success.
+    Oversaid(usize),
 }
 
 /// What one invocation said — which is its exit status and its standard
@@ -559,11 +625,52 @@ pub(crate) trait LocatedNix {
 /// surface for how long the engine may spend on it.
 const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
 
+/// How much one Nix invocation may say before it is ended as unbounded.
+///
+/// A bound on a stream this process does not control rather than a budget for
+/// an answer, argued in the module's "will not stop talking" section. The
+/// largest honest answer this provider's V1 command surface asks for is a
+/// closure query, which prints one store path per line — around a hundred
+/// bytes each — and tens of thousands of members is an ordinary runtime
+/// closure. Sixty-four mebibytes is hundreds of thousands of members past
+/// that, and is still a fraction of the memory an engine holding one string
+/// can spare, which is the whole of what it is for. Like the wall-clock
+/// ceiling it is stated here rather than authored: nothing about an engine's
+/// own transport is an authored surface.
+const SAID_CEILING: usize = 64 * 1024 * 1024;
+
+/// How long anything the tool started may keep the standard output open after
+/// the tool itself has ended.
+///
+/// A tool's exit is not its stream's end. The invocation runs in a process
+/// group of its own, so everything the tool forked inherited the write end of
+/// the pipe this side reads, and a descendant still holding it keeps the read
+/// unfinished after the child is reaped — with neither ceiling watching, since
+/// the wall-clock one stops at the child's exit and the byte one only fires on
+/// a stream that keeps arriving. A descendant part-way through flushing what
+/// it has to say is ordinary and deserves to be waited for; one that will hold
+/// the pipe for as long as it lives is indistinguishable from it after a
+/// moment, and this is that moment. Seconds rather than milliseconds because a
+/// flush is scheduling, not work, and far short of either ceiling because
+/// waiting longer than this would be waiting on a tool that has already
+/// finished speaking.
+const SAID_FLUSH_GRACE: Duration = Duration::from_secs(5);
+
 /// How often the transport asks whether the tool has ended.
 ///
 /// A realization is measured in seconds at its very fastest, so a poll this
 /// coarse costs nothing against it and costs no core to wait out an hour.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// How much of the tool's statement the reader takes in one read.
+///
+/// The reader appends to a shared buffer as it goes rather than answering once
+/// at the end, so the size is the granularity at which the invocation can see
+/// what has arrived — and the interval over which the lock is held. A pipe's
+/// own buffer is 64 KiB on Linux and everything this transport reads is far
+/// smaller than that, so this is one read in practice and a bound on the lock
+/// hold in principle.
+const READ_CHUNK: usize = 8_192;
 
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
@@ -623,6 +730,7 @@ pub(crate) struct HostNix {
     search: NixSearch,
     environment: NixEnvironment,
     ceiling: Duration,
+    said_ceiling: usize,
 }
 
 impl HostNix {
@@ -633,6 +741,7 @@ impl HostNix {
             search: NixSearch::of_this_process(),
             environment: NixEnvironment::of_this_process(),
             ceiling: INVOCATION_CEILING,
+            said_ceiling: SAID_CEILING,
         }
     }
 
@@ -645,6 +754,7 @@ impl HostNix {
             search,
             environment: NixEnvironment::passing(Vec::new()),
             ceiling: INVOCATION_CEILING,
+            said_ceiling: SAID_CEILING,
         }
     }
 
@@ -668,6 +778,20 @@ impl HostNix {
         self.ceiling = ceiling;
         self
     }
+
+    /// The same tooling accepting `said_ceiling` bytes of standard output
+    /// rather than the stated ceiling.
+    ///
+    /// Only a test states this, and for the reason [`HostNix::waiting`] gives:
+    /// the stated ceiling is measured in mebibytes on purpose, so the breach
+    /// *mechanism* is measured against a real overprinting child under a
+    /// ceiling of kibibytes while the ceiling *value* stays stated in one
+    /// place.
+    #[cfg(test)]
+    pub(crate) const fn accepting(mut self, said_ceiling: usize) -> Self {
+        self.said_ceiling = said_ceiling;
+        self
+    }
 }
 
 impl NixTooling for HostNix {
@@ -676,6 +800,7 @@ impl NixTooling for HostNix {
             installation: self.search.resolve().map_err(NixUnavailable::new)?,
             environment: &self.environment,
             ceiling: self.ceiling,
+            said_ceiling: self.said_ceiling,
         }))
     }
 }
@@ -688,6 +813,7 @@ struct HostInstallation<'tooling> {
     installation: NixInstallation,
     environment: &'tooling NixEnvironment,
     ceiling: Duration,
+    said_ceiling: usize,
 }
 
 impl LocatedNix for HostInstallation<'_> {
@@ -723,50 +849,136 @@ impl LocatedNix for HostInstallation<'_> {
         // Read while the tool runs rather than after it ends: a closure query
         // prints a line per member, and a large one would fill the pipe and
         // stop the tool at a write nothing was draining.
-        let mut stream = child.stdout.take().expect("a piped standard output");
+        let stream = child.stdout.take().expect("a piped standard output");
+        // The reader is bounded one byte past what this transport accepts, so
+        // a stream that reaches that length is known to have had more to say
+        // rather than merely having filled the ceiling exactly. Raising the
+        // flag is what ends the tool: the wait below is watching it.
+        let bound = self.said_ceiling.saturating_add(1);
+        let breached = Arc::new(AtomicBool::new(false));
+        let raising = Arc::clone(&breached);
+        // What the tool has said *so far*, shared rather than returned. The
+        // reader appends to it as the bytes arrive, so the invocation can take
+        // what was read at any moment rather than only at the read's end.
+        let collected: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+        let collecting = Arc::clone(&collected);
+        // The one thing that ends a read the stream itself will not end. It is
+        // raised by whichever of the two waiting paths below decides this
+        // invocation is over — the ceiling's kill, or the grace's — and the
+        // reader answers it at its next poll rather than at the end of a read
+        // nobody can promise will end.
+        let give_up = Arc::new(AtomicBool::new(false));
+        let giving_up = Arc::clone(&give_up);
         let reading = std::thread::spawn(move || {
-            let mut said = Vec::new();
-            // A stream this process cannot finish reading leaves what it read,
-            // and the status below is what the answer is judged on either way.
-            // Nothing downstream trusts a partial statement: an output list, a
-            // closure, and a provenance line are each accepted only in an
-            // exact shape `crate::hermetic_store_resolution` checks, so a
-            // truncated one is refused there rather than believed here.
-            #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-            let _ = stream.read_to_end(&mut said);
-            said
+            drain(stream, bound, &collecting, &raising, &giving_up);
         });
 
-        let ended = self.wait(&mut child);
-        // The tool and everything it started are gone by now in the overdue
-        // case, and ended on their own in every other, so the write end of the
-        // pipe is closed and this read has reached its end.
-        let said = reading.join().unwrap_or_default();
-        let status = match ended {
-            None => NixStatus::Overdue(self.ceiling),
-            Some(ended) if ended.success() => NixStatus::Succeeded,
-            Some(ended) => ended
-                .code()
-                .map_or(NixStatus::Interrupted, NixStatus::Failed),
+        let ended = self.wait(&mut child, &breached, &reading, &give_up);
+        // Joined, and the join is a bounded one.
+        //
+        // The join this restored was removed because it was not bounded, and
+        // the reasoning for removing it was sound about the reader as it then
+        // was: a descendant that calls `setsid` before the tool exits is in a
+        // session and a group the kill never addressed, and it holds the
+        // inherited write end for as long as it likes. `settle` returned at its
+        // grace, and a reader blocked in a `read` on that pipe waited out the
+        // escapee's whole life. Abandoning the thread bounded the *invocation*
+        // and left the thread: one worker held for as long as somebody else's
+        // process chose to live, and one more for every realization an
+        // arbitrary expression could arrange, which is unbounded in the length
+        // of an engine's life rather than in the length of one call.
+        //
+        // So the reader was bounded instead of abandoned. It reads through a
+        // non-blocking descriptor and waits on `poll` for [`POLL_INTERVAL`] at
+        // a time, so it is never inside a read that cannot return, and it
+        // answers the give-up flag both waiting paths raise — the ceiling's
+        // kill and the grace's — by dropping its descriptor and ending. The
+        // join therefore returns within a poll of whichever of them happened,
+        // and the thread is gone with it.
+        //
+        // What the invocation answers with is still what the reader had
+        // appended by the time the wait ended, which in every ordinary case is
+        // everything the tool said and in the escaped case is everything it
+        // said up to the grace. The answer stays truthful because a partial
+        // statement was already never believed. `crate::hermetic_store_resolution`
+        // accepts an output list, a closure, and a provenance line only in an
+        // exact shape, so a statement cut short at the grace is refused there —
+        // and the status below is judged on the child's own exit either way.
+        //
+        // A reader that panicked is a thread that ended, which is all this
+        // waits for; there is nothing in the join's answer to act on, because
+        // what was collected is collected under a lock this side takes anyway.
+        drop(reading.join());
+        let said = collected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        // A breach outranks whatever the wait saw. The group was killed for
+        // it, so the exit status is this transport's own doing rather than
+        // anything the tool decided, and reporting it as a signal or an exit
+        // code would attribute GIWRI's decision to the tool.
+        let status = if breached.load(std::sync::atomic::Ordering::SeqCst) {
+            NixStatus::Oversaid(self.said_ceiling)
+        } else {
+            match ended {
+                None => NixStatus::Overdue(self.ceiling),
+                Some(ended) if ended.success() => NixStatus::Succeeded,
+                Some(ended) => ended
+                    .code()
+                    .map_or(NixStatus::Interrupted, NixStatus::Failed),
+            }
         };
         Ok(NixAnswer::new(status, String::from_utf8_lossy(&said)))
     }
 }
 
 impl HostInstallation<'_> {
-    /// Waits for `child` until it ends or the ceiling is reached, and says how
-    /// it ended — or nothing at all, which is the ceiling having ended it.
+    /// Waits for `child` until it ends, either ceiling is reached, and says
+    /// how it ended — or nothing at all, which is a ceiling having ended it.
     ///
-    /// A wait that cannot be answered is read as "not yet", so the ceiling
+    /// `breached` is raised by the reader thread when the tool has said more
+    /// than this transport accepts. It is watched here rather than acted on
+    /// there because ending the process group is the waiting thread's job in
+    /// both cases, and because a tool this side has stopped reading would
+    /// otherwise block on a full pipe until the wall-clock ceiling — an hour
+    /// spent on a process already known to be unusable.
+    ///
+    /// `reading` is the thread draining the tool's standard output, and it is
+    /// consulted here rather than joined here: the tool's exit ends neither the
+    /// group nor the stream, so a child that has ended while the read has not
+    /// is [`Self::settle`]'s case rather than an answer already. The join
+    /// itself belongs to the caller, once this has decided the invocation is
+    /// over.
+    ///
+    /// `give_up` is that decision, told to the reader. Every path out of this
+    /// loop raises it, because every path out of it has already ended the
+    /// invocation: a ceiling's kill leaves an escaped descendant holding the
+    /// write end exactly as a clean exit can, and a reader still waiting on a
+    /// stream nothing will close is the one thing that could make the caller's
+    /// join unbounded.
+    ///
+    /// A wait that cannot be answered is read as "not yet", so a ceiling
     /// remains the one thing that always ends this loop.
-    fn wait(&self, child: &mut Child) -> Option<std::process::ExitStatus> {
+    fn wait(
+        &self,
+        child: &mut Child,
+        breached: &AtomicBool,
+        reading: &std::thread::JoinHandle<()>,
+        give_up: &AtomicBool,
+    ) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + self.ceiling;
         loop {
-            if let Some(ended) = child.try_wait().ok().flatten() {
-                return Some(ended);
+            if exited(child) {
+                // The leader is a zombie and stays one until the `wait` below.
+                // Everything between here and there — the grace, and the group
+                // kill that may end it — therefore addresses a process
+                // identifier the kernel cannot have handed to anybody else.
+                Self::settle(child, reading, give_up);
+                return child.wait().ok();
             }
-            if Instant::now() >= deadline {
+            if breached.load(Ordering::SeqCst) || Instant::now() >= deadline {
                 terminate_group(child);
+                give_up.store(true, Ordering::SeqCst);
                 // The direct child is reaped so the ceiling leaves no zombie;
                 // the rest of its group is already unreachable from here.
                 drop(child.wait());
@@ -775,6 +987,174 @@ impl HostInstallation<'_> {
             std::thread::sleep(POLL_INTERVAL);
         }
     }
+
+    /// Ends the group when the tool's stream outlives the tool.
+    ///
+    /// The child has ended, and if the read ended with it there is nothing to
+    /// do: the group emptied itself, and this returns having signalled
+    /// nothing, which is what an ordinary invocation does. What this is for is
+    /// the other case — a descendant still holding the write end the tool
+    /// passed it — where the caller's join would otherwise wait out that
+    /// descendant's whole life with neither ceiling watching. So the flush is
+    /// waited for, and then at [`SAID_FLUSH_GRACE`] the group is ended, the
+    /// write end closes with it, and the read reaches its end.
+    ///
+    /// The kill is this transport's decision rather than the tool's, so it
+    /// changes nothing about how the invocation is reported: a breach still
+    /// outranks, and a child that exited cleanly before its descendants were
+    /// ended is still an invocation that exited cleanly. What was read is
+    /// judged on its shape downstream either way.
+    ///
+    /// What this does *not* reach is a descendant that left the group before
+    /// the tool ended — one that called `setsid` or `setpgid` and took the
+    /// inherited write end with it. The kill is addressed to a group that
+    /// process is no longer in, and no signal sent from here will reach it, so
+    /// the stream stays open past the kill and the read would never reach an
+    /// end of its own. That is why the grace ends with `give_up` raised as well
+    /// as with the group signalled: [`drain`] answers the flag at its next
+    /// poll, drops the descriptor, and ends, so the caller's join costs a poll
+    /// rather than the escapee's lifetime.
+    fn settle(child: &Child, reading: &std::thread::JoinHandle<()>, give_up: &AtomicBool) {
+        let grace = Instant::now() + SAID_FLUSH_GRACE;
+        while !reading.is_finished() {
+            if Instant::now() >= grace {
+                terminate_group(child);
+                give_up.store(true, Ordering::SeqCst);
+                return;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+}
+
+/// Reads what the tool says, until it stops saying it or this transport stops
+/// waiting for it.
+///
+/// The whole of the difficulty is that a pipe's read end has no deadline of its
+/// own. The write end belongs to everything the tool started, so a read ends
+/// when the last of them lets go — which an arbitrary expression's descendant
+/// is free never to do. A reader blocked in that read cannot be told anything,
+/// and a thread nobody can tell anything to is a thread the engine keeps for as
+/// long as somebody else's process chooses to live.
+///
+/// So the descriptor is made non-blocking and the wait is [`posix::poll::poll`]
+/// with a timeout, which turns "wait for bytes" into "wait for bytes, for
+/// [`POLL_INTERVAL`]". Between two of those the reader is asked whether this
+/// transport still wants the answer: `give_up` is raised by whichever waiting
+/// path ended the invocation, and raising it ends this within one interval —
+/// the descriptor is dropped with `stream`, and the write end is left to
+/// whoever is holding it.
+///
+/// What is read is appended to `collected` as it arrives rather than returned
+/// at the end, so what the tool said up to any moment is already there for an
+/// invocation that stops waiting. `bound` is one byte past what this transport
+/// accepts: reaching it raises `breached` and ends the read, which is the
+/// observation that a statement had more to it rather than an inference from a
+/// length. A stream this process does not finish reading leaves what it read,
+/// and nothing downstream trusts a partial statement — an output list, a
+/// closure, and a provenance line are each accepted only in an exact shape
+/// `crate::hermetic_store_resolution` checks, so a truncated one is refused
+/// there rather than believed here.
+fn drain<S: std::io::Read + AsFd>(
+    mut stream: S,
+    bound: usize,
+    collected: &Mutex<Vec<u8>>,
+    breached: &AtomicBool,
+    give_up: &AtomicBool,
+) {
+    // A descriptor this call owns for as long as it reads through it, so the
+    // mode is nobody else's business. A refusal here is not a reason to stop
+    // reading: `poll` still says when there is something to read, and a read
+    // taken only after `poll` said so returns what is there rather than
+    // blocking — so the give-up flag is still consulted between reads. What a
+    // blocking descriptor loses is only the guarantee against a read that
+    // returns less than was promised, which the loop tolerates by asking again.
+    let _ = posix::fcntl::fcntl(
+        stream.as_fd(),
+        posix::fcntl::FcntlArg::F_SETFL(posix::fcntl::OFlag::O_NONBLOCK),
+    );
+    // `poll` takes whole milliseconds, and the interval is stated in them. A
+    // value it could not take would only make this ask more often than it
+    // needs to, never wait longer than it says.
+    let asking =
+        posix::poll::PollTimeout::try_from(POLL_INTERVAL).unwrap_or(posix::poll::PollTimeout::ZERO);
+    let mut chunk = [0_u8; READ_CHUNK];
+    let mut total = 0_usize;
+    while !give_up.load(Ordering::SeqCst) {
+        let mut watched = [posix::poll::PollFd::new(
+            stream.as_fd(),
+            posix::poll::PollFlags::POLLIN,
+        )];
+        // Nothing yet, or an ask the kernel would not answer, which is read as
+        // "nothing yet" for [`exited`]'s reason: the give-up flag remains the
+        // one thing that always ends this loop.
+        if !matches!(posix::poll::poll(&mut watched, asking), Ok(1..)) {
+            continue;
+        }
+        // Never past the bound, so the length held is the observation itself
+        // rather than however much a last read happened to bring.
+        let want = READ_CHUNK.min(bound - total);
+        // A readable descriptor that then has nothing to give is a race this
+        // side lost, and a read a signal interrupted said nothing either. Both
+        // are "nothing yet" rather than an end: an end is a read of zero, and
+        // only the write ends closing produces one.
+        let Ok(read) = stream.read(&mut chunk[..want]) else {
+            continue;
+        };
+        if read == 0 {
+            break;
+        }
+        total += read;
+        collected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(&chunk[..read]);
+        if total == bound {
+            breached.store(true, Ordering::SeqCst);
+            break;
+        }
+    }
+}
+
+/// Whether the direct child has ended — asked without reaping it.
+///
+/// # Why this is not `try_wait`
+///
+/// [`Child::try_wait`] answers the same question and *collects* the child while
+/// doing so, and collecting it is what made the answer dangerous. The child was
+/// spawned into a process group of its own, so the group identifier this
+/// transport later signals is the child's own process identifier. A reaped
+/// process identifier is free for the kernel to hand out again, and everything
+/// that happens after the exit — the whole of [`HostInstallation::settle`]'s
+/// grace, and the [`terminate_group`] that may end it — used to run holding
+/// nothing but that recycled number. A host busy enough to wrap around inside
+/// the grace would have had an unrelated process group killed by a `nix`
+/// invocation that had already finished, which is about as far from this
+/// transport's business as a signal can land.
+///
+/// `waitid` with `WNOWAIT` reports the exit and leaves the child a zombie. A
+/// zombie still owns its process identifier — that is what a zombie *is* — so
+/// the group identifier derived from it cannot be reused by anybody while this
+/// transport still has a use for it. The reap happens afterwards, once the
+/// group is settled and there is nothing left to address.
+///
+/// An unanswerable wait is read as "not yet", so a ceiling remains the one
+/// thing that always ends the loop above.
+fn exited(child: &Child) -> bool {
+    // A process identifier always fits a signed integer on Linux, where
+    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
+    // rather than a case that could be taken.
+    let pid = posix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+    // `WEXITED` states which transition is being asked about, `WNOWAIT` leaves
+    // it standing for the reap that follows, and `WNOHANG` is what makes this a
+    // question rather than a wait.
+    let flags = posix::sys::wait::WaitPidFlag::WEXITED
+        | posix::sys::wait::WaitPidFlag::WNOWAIT
+        | posix::sys::wait::WaitPidFlag::WNOHANG;
+    !matches!(
+        posix::sys::wait::waitid(posix::sys::wait::Id::Pid(pid), flags),
+        Ok(posix::sys::wait::WaitStatus::StillAlive) | Err(_)
+    )
 }
 
 /// Kills everything the invocation started.
@@ -783,6 +1163,10 @@ impl HostInstallation<'_> {
 /// `nix` shells out and a fetcher left behind would outlive the ceiling that
 /// ended its parent — and would hold the standard-error-free pipe this
 /// transport is still reading.
+///
+/// Every caller holds the child *unreaped* when it calls this — see [`exited`]
+/// — so the identifier negated below still belongs to this invocation's group
+/// and to nothing else.
 fn terminate_group(child: &Child) {
     // A process identifier always fits a signed integer on Linux, where
     // pid_max is bounded far below `i32::MAX`, so this is a total conversion
@@ -791,9 +1175,9 @@ fn terminate_group(child: &Child) {
     // A group whose last member ended between the deadline and this signal is
     // an ordinary race, not a fault: the wait below reaps the child either
     // way, and there is no second thing to try.
-    let _ = nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(-group),
-        nix::sys::signal::Signal::SIGKILL,
+    let _ = posix::sys::signal::kill(
+        posix::unistd::Pid::from_raw(-group),
+        posix::sys::signal::Signal::SIGKILL,
     );
 }
 
@@ -802,6 +1186,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::fs;
+    use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
 
     /// An installation directory holding two executables that behave like the
@@ -1222,6 +1607,400 @@ mod tests {
         assert_eq!(answered.status(), NixStatus::Succeeded);
         assert_eq!(answered.stdout().lines().count(), LINES);
         assert!(answered.stdout().ends_with("/nix/store/member-19999\n"));
+    }
+
+    /// A tool that says more than the transport accepts is ended there and
+    /// then, with everything it started, and is answered as oversaid rather
+    /// than as a success holding a truncated statement.
+    ///
+    /// The wall-clock ceiling here is many times the measurement's own budget,
+    /// so what the assertions prove is that the *byte* ceiling ended this
+    /// invocation: an invocation that had to wait out the clock would not
+    /// return in time to make them. The child forks a heartbeat before hanging
+    /// for the same reason the overdue specimen does — a kill addressed to the
+    /// tool alone would leave a real `nix`'s fetcher running.
+    #[test]
+    fn a_tool_that_says_more_than_the_transport_accepts_is_ended_and_refused() {
+        const SAYS: usize = 8_192;
+        const ACCEPTS: usize = 4_096;
+
+        let root = temporary();
+        let beats = root.path().join("beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "head -c {SAYS} /dev/zero | tr '\\0' x\n( while : ; do printf x >> {beats} ; \
+                 sleep 0.02 ; done ) &\nsleep 300",
+                beats = beats.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(120))
+            .accepting(ACCEPTS);
+
+        let began = Instant::now();
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(
+                NixTool::NixStore,
+                &["--query", "--requisites", "/nix/store/aaa-env"],
+            ))
+            .expect("the tool ran, and said too much");
+        let took = began.elapsed();
+
+        assert_eq!(
+            answered.status(),
+            NixStatus::Oversaid(ACCEPTS),
+            "a tool that outsays the transport is refused in its own vocabulary, and the refusal \
+             carries the ceiling it exceeded"
+        );
+        assert!(
+            took < Duration::from_secs(30),
+            "the breach ends the invocation at once rather than leaving it to the wall-clock \
+             ceiling: {took:?}"
+        );
+
+        let at_kill = fs::read(&beats).expect("the fork really ran").len();
+        assert!(at_kill > 0, "the forked child must have been running");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            fs::read(&beats).expect("the file outlives the group").len(),
+            at_kill,
+            "the whole process group stops dead at the byte ceiling too"
+        );
+    }
+
+    /// A tool that ends while something it started still holds the standard
+    /// output open does not hold the transport open with it.
+    ///
+    /// A direct child's exit is not the end of its stream: the invocation runs
+    /// in a process group of its own, and anything the tool forked inherited
+    /// the write end of the pipe this side reads. Waiting on the child alone
+    /// would hand the length of the read to a descendant's lifetime, past both
+    /// ceilings — the wall-clock one stops watching at the child's exit, and
+    /// the byte one never fires on a stream that has stopped arriving. So the
+    /// group is ended once the grace has passed, and the answer is still the
+    /// child's own: a group this transport ended after a clean exit is GIWRI's
+    /// doing and is never attributed to the tool.
+    #[test]
+    fn a_descendant_that_outlives_the_tool_never_holds_the_transport_open() {
+        let root = temporary();
+        let beats = root.path().join("beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "echo early\n( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) &\nexit 0",
+                beats = beats.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(600));
+
+        let began = Instant::now();
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        let took = began.elapsed();
+
+        assert_eq!(
+            answered.status(),
+            NixStatus::Succeeded,
+            "the tool exited cleanly, and a group this transport ended afterwards is its own \
+             doing rather than a failure the tool decided"
+        );
+        assert_eq!(
+            answered.stdout().trim(),
+            "early",
+            "what the tool said before it ended is read"
+        );
+        assert!(
+            took < SAID_FLUSH_GRACE * 4,
+            "a descendant holding the stream open bounds the wait at the grace rather than at \
+             the wall-clock ceiling: {took:?}"
+        );
+
+        let at_kill = fs::read(&beats).expect("the fork really ran").len();
+        assert!(at_kill > 0, "the forked child must have been running");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            fs::read(&beats).expect("the file outlives the group").len(),
+            at_kill,
+            "the group ends with the stream rather than merely with the tool"
+        );
+    }
+
+    /// A descendant that leaves the process group entirely still cannot hold
+    /// the invocation open.
+    ///
+    /// This is the case the group kill cannot reach. The tool forks two things
+    /// and exits: one that stays in the group, and one that calls `setsid` and
+    /// is therefore in a session and a process group of its own. Both inherited
+    /// the write end of the pipe this side reads, so the stream stays open
+    /// after the group is ended and the read has no end of its own to reach.
+    ///
+    /// So the four things worth pinning are pinned separately: the invocation
+    /// comes back inside the grace and with the tool's own status, the reader
+    /// came back with it, the group minus the escapee really is dead, and the
+    /// escapee really is beyond reach. The reader's end is asserted through the
+    /// invocation's own return, which joins it: the return *is* the join, so an
+    /// invocation that answered inside the grace is an invocation that had no
+    /// thread left waiting on the escapee. The escapee is given a life of its
+    /// own that ends well after the grace and well before any patience a suite
+    /// has, because a specimen about a process that cannot be killed must not
+    /// leave one behind — and neither this test nor the transport waits on it,
+    /// which is the very property under test.
+    #[test]
+    fn a_descendant_that_leaves_the_group_cannot_hold_the_invocation_open() {
+        let root = temporary();
+        let escaped = root.path().join("escaped-beats");
+        let grouped = root.path().join("grouped-beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "echo early
+                 setsid sh -c 'i=0; while [ $i -lt 1500 ]; do printf x >> {escaped}; sleep 0.02; i=$((i+1)); done' &
+                 ( while : ; do printf y >> {grouped} ; sleep 0.02 ; done ) &
+                 exit 0",
+                escaped = escaped.display(),
+                grouped = grouped.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(600));
+
+        let began = Instant::now();
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        let took = began.elapsed();
+
+        assert!(
+            took < SAID_FLUSH_GRACE + Duration::from_secs(1),
+            "the invocation — the reader's join among it — is bounded by the grace and one poll \
+             past it, not by the escapee's lifetime: {took:?}"
+        );
+        assert_eq!(
+            answered.status(),
+            NixStatus::Succeeded,
+            "the answer is the tool's own exit, not this transport's decision about its children"
+        );
+        assert_eq!(
+            answered.stdout().trim(),
+            "early",
+            "and what the tool said before it ended was read"
+        );
+
+        // The group really did end: the sibling that stayed in it stops.
+        let grouped_at_kill = fs::read(&grouped).expect("the grouped fork ran").len();
+        assert!(
+            grouped_at_kill > 0,
+            "the grouped fork must have been running"
+        );
+        // The escapee really did escape: it is still writing.
+        let escaped_at_kill = fs::read(&escaped).expect("the escaped fork ran").len();
+        assert!(
+            escaped_at_kill > 0,
+            "the escaped fork must have been running"
+        );
+
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            fs::read(&grouped)
+                .expect("the file outlives the group")
+                .len(),
+            grouped_at_kill,
+            "the sibling inside the group was ended with it"
+        );
+        assert!(
+            fs::read(&escaped)
+                .expect("the file outlives the group")
+                .len()
+                > escaped_at_kill,
+            "and the one that left the group was not, which is exactly why the invocation must \
+             not have been waiting on it"
+        );
+    }
+
+    /// The reader ends when the transport gives up on it, and not before.
+    ///
+    /// This is the escaped descendant's case reduced to its mechanism: a write
+    /// end nothing will close, and a reader that must nonetheless be endable.
+    /// The stream stays open throughout, so a reader waiting on the stream's
+    /// own end would still be waiting when this specimen finished — and the
+    /// give-up flag is the whole of what ends it, within a poll of being
+    /// raised.
+    #[test]
+    fn a_reader_whose_stream_will_not_close_ends_when_the_transport_gives_up() {
+        let (reader, mut writer) = std::io::pipe().expect("a pipe");
+        let collected = Arc::new(Mutex::new(Vec::new()));
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(false));
+        let (collecting, raising, giving_up) = (
+            Arc::clone(&collected),
+            Arc::clone(&breached),
+            Arc::clone(&give_up),
+        );
+        let draining =
+            std::thread::spawn(move || drain(reader, 1_024, &collecting, &raising, &giving_up));
+
+        writer.write_all(b"early").expect("a writable pipe");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while collected.lock().expect("an unpoisoned buffer").is_empty() {
+            assert!(Instant::now() < deadline, "the reader never read anything");
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        assert!(
+            !draining.is_finished(),
+            "the write end is still open, so the read has not reached an end of its own"
+        );
+
+        give_up.store(true, Ordering::SeqCst);
+        let raised = Instant::now();
+        // One poll interval is always waited before the reader is asked, so a
+        // reader that ends within the first interval — the usual case — walks
+        // the same path as one that takes several.
+        let ended = std::iter::repeat_with(|| {
+            std::thread::sleep(POLL_INTERVAL);
+            draining.is_finished() || raised.elapsed() > SAID_FLUSH_GRACE
+        })
+        .find(|settled| *settled)
+        .is_some_and(|_| draining.is_finished());
+        assert!(
+            ended,
+            "the reader must end at the give-up rather than at a stream nobody will close"
+        );
+        drop(draining.join());
+        let took = raised.elapsed();
+        assert!(
+            took < POLL_INTERVAL * 50,
+            "and it ends within a poll of being told, not within a grace: {took:?}"
+        );
+
+        assert_eq!(
+            collected.lock().expect("an unpoisoned buffer").as_slice(),
+            b"early",
+            "what was said before the give-up is what the invocation answers with"
+        );
+        assert!(!breached.load(Ordering::SeqCst), "and nothing was overlong");
+        // And the reader let its own descriptor go rather than merely stopping
+        // reading through it, which is the property this is about: the write
+        // end that outlived it now has nobody on the other side at all.
+        assert_eq!(
+            writer
+                .write_all(b"late")
+                .expect_err("the read end went with the reader")
+                .kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    /// A read that cannot be answered is nothing said yet, not the stream's
+    /// end.
+    ///
+    /// A non-blocking descriptor may answer a read with "not now" even after a
+    /// poll said it was readable — a race this side lost — and a signal may
+    /// interrupt one. A reader that treated either as an end would truncate a
+    /// statement the tool made in full, silently, and a truncated statement is
+    /// refused downstream rather than believed: the invocation would report a
+    /// perfectly ordinary tool as unusable. So both are answered by asking
+    /// again, and the balky reader below is the substituted answer that reaches
+    /// the arm no host can be made to produce on demand.
+    #[test]
+    fn a_read_that_cannot_be_answered_is_asked_again_rather_than_read_as_an_end() {
+        /// A pipe that refuses its first `refusals` reads the way a
+        /// non-blocking descriptor refuses one, and then answers ordinarily.
+        struct Balky {
+            pipe: std::io::PipeReader,
+            refusals: u8,
+        }
+
+        impl std::io::Read for Balky {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if let Some(left) = self.refusals.checked_sub(1) {
+                    self.refusals = left;
+                    return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+                }
+                self.pipe.read(buffer)
+            }
+        }
+
+        impl AsFd for Balky {
+            fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+                self.pipe.as_fd()
+            }
+        }
+
+        let (reader, mut writer) = std::io::pipe().expect("a pipe");
+        writer.write_all(b"said in full").expect("a writable pipe");
+        drop(writer);
+
+        let collected = Mutex::new(Vec::new());
+        let breached = AtomicBool::new(false);
+        let give_up = AtomicBool::new(false);
+        drain(
+            Balky {
+                pipe: reader,
+                refusals: 2,
+            },
+            1_024,
+            &collected,
+            &breached,
+            &give_up,
+        );
+
+        assert_eq!(
+            collected.into_inner().expect("an unpoisoned buffer"),
+            b"said in full",
+            "the refusals cost the reader two polls and nothing else"
+        );
+        assert!(!breached.load(Ordering::SeqCst));
+    }
+
+    /// A tool that says exactly what the transport accepts is not a breach,
+    /// and neither is an ordinary short statement.
+    ///
+    /// The ceiling is a limit on what may be held, not a limit one byte below
+    /// it, and the boundary is where an off-by-one would live.
+    #[test]
+    fn a_statement_at_the_ceiling_and_a_short_one_are_both_answered_entire() {
+        const ACCEPTS: usize = 4_096;
+
+        let root = temporary();
+        let nix = installation(
+            root.path(),
+            &format!("head -c {ACCEPTS} /dev/zero | tr '\\0' x"),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(60))
+            .accepting(ACCEPTS);
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(
+            answered.stdout().len(),
+            ACCEPTS,
+            "a statement of exactly the accepted size arrives whole"
+        );
+
+        let brief = temporary();
+        let nix = installation(brief.path(), "echo /nix/store/aaa-env");
+        let answered = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(60))
+            .accepting(ACCEPTS)
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(answered.stdout().trim(), "/nix/store/aaa-env");
     }
 
     /// A located executable that will not start, and a host with no

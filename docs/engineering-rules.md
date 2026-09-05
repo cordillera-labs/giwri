@@ -1,10 +1,14 @@
 # Engineering constraints and local gates
 
-GIWRI is small enough to establish structural discipline before legacy exceptions exist. The repository therefore treats some architecture rules as executable constraints rather than prose conventions.
+GIWRI is small enough to establish structural discipline before legacy exceptions exist. The repository therefore treats some repository rules as executable constraints rather than prose conventions.
 
 The goal is not to maximize the number of lints. A check earns its place when it names a concrete failure mode, can be enforced with acceptably low ambiguity, and gives an actionable failure.
 
-## Architecture rules are code when they can be precise
+These **repository rules** are deliberately narrower than GIWRI's architecture-conformance obligations. A repository rule recognizes a forbidden source/repository shape mechanically; its challenge test proves the rule still recognizes representative valid and forbidden fixtures. An **architecture test** instead exercises implementation behavior against a normative semantic claim, possibly through restart, real-kernel, provider, or durability evidence. The two may appear in the same aggregate quality gate, but they are not the same kind of proof.
+
+The current inventory and evidence taxonomy for architecture tests lives in [`architecture-test-contract-assessment.md`](architecture-test-contract-assessment.md).
+
+## Repository rules are code when they can be precise
 
 If a repository invariant can be recognized mechanically without guessing about intent, GIWRI should prefer a checked rule over an honor-system sentence in a style guide. A narrow rule that reliably rejects one dangerous shape is better than a broad heuristic presented as architectural truth.
 
@@ -33,7 +37,7 @@ Prefer purpose names such as `formatters`, `time`, `paths`, `digests`, `identiti
 
 Names such as `common`, `shared`, or `misc` may deserve scrutiny for the same reason, but they are not currently forbidden. A future ban should be justified by an observed failure mode rather than by expanding a naming blacklist reflexively.
 
-The current rule is enforced by `scripts/architecture-check.sh`.
+The current rule is enforced by `scripts/rules-check.sh`.
 
 ## Filesystem layout is progressive disclosure
 
@@ -70,7 +74,7 @@ arbitrary fragmentation.
 
 ## Typed lints: the dylint seed corpus
 
-Rules that need type information live one tier above the textual architecture
+Rules that need type information live one tier above the textual rules
 check, in the dylint library `lints/giwri_lints`, run by `scripts/dylint.sh`
 and enforced in CI beside clippy. Running it needs `pkg-config` and the OpenSSL
 development headers on the host, because building dylint's rustc driver reaches
@@ -89,7 +93,7 @@ corpbook ESLint corpus. A sanctioned exception is
 spelled beside the code it excuses —
 `#[cfg_attr(dylint_lib = "giwri_lints", allow(<lint>))]` with a justification
 comment — inert under ordinary builds and greppable. New lints follow the same
-loop the architecture check uses: incident, rule citing the incident, valid
+loop the rules check uses: incident, rule citing the incident, valid
 and forbidden fixtures under `lints/giwri_lints/ui/`.
 
 ## Supply-chain gate
@@ -141,7 +145,7 @@ dual-licensed crates — every identifier in `about.toml` must be either in
 
 ## The banned VCS persistence verb has one narrow exemption
 
-`scripts/architecture-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.
+`scripts/rules-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.
 
 The exemption is deliberately narrow and purely mechanical: a line is exempt only when the verb appears as `.<verb>(` — a method call syntactically bound to some receiver — or as the verb's uppercase SQL-keyword form inside a double-quoted string literal. Both shapes are recognizable without judging intent.
 
@@ -151,7 +155,7 @@ This does **not** exempt any path, file, or crate wholesale. `crates/**/*.rs` re
 
 A gate that has only ever been observed green has weak evidence behind it. When practical, every repository-specific check should have a representative valid fixture and a representative forbidden fixture. The invalid case should verify the expected diagnosis, not only a nonzero exit code.
 
-An architecture guard that silently stops recognizing its target is worse than no guard because it creates false confidence.
+A repository-rule guard that silently stops recognizing its target is worse than no guard because it creates false confidence.
 
 This is the first layer of **Rule Witness Analysis**: preserve evidence that the rule can still detect a representative violation, then distinguish that synthetic challenge evidence from violations encountered in real proposed code.
 

@@ -19,16 +19,17 @@
 //! them correctly and records truthfully what it is told.
 
 use crate::activation::ActivationPlan;
+use crate::anchored_walk::EnginePrivateLocation;
 use crate::execution_view::{ExecutionView, HarvestRoot, ResolvedScope};
 use crate::hermetic_provider::tests::{authority, authority_for, nix_sourced_graph};
 use crate::hermetic_provider::{
     NixRuntimeProvider, SelectedProvider, SelectedRealization, select_provider,
 };
 use crate::hermetic_store_fixture::{
-    FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
+    FIXTURE_SAID_CEILING, FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
 };
 use crate::hermetic_store_resolution::{
-    AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, OVERDUE, PROVENANCE_UNSTATED,
+    AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, OVERDUE, OVERSAID, PROVENANCE_UNSTATED,
     TOOLING_UNAVAILABLE, UNREALIZED,
 };
 use crate::hermetic_store_tooling::{
@@ -73,7 +74,8 @@ fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
     NixRuntimeProvider::composing(
         Box::new(Arc::clone(nix)),
         nix.store().to_path_buf(),
-        nix.roots().to_path_buf(),
+        EnginePrivateLocation::named(nix.roots()),
+        nix.configuration().to_path_buf(),
     )
 }
 
@@ -297,7 +299,8 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
         asked,
         vec![
             format!(
-                "nix build --out-link {} --print-out-paths --no-write-lock-file -- {INSTALLABLE}",
+                "nix build --out-link {} --print-out-paths --no-write-lock-file --option sandbox true \
+                 -- {INSTALLABLE}",
                 held_root.display()
             ),
             format!("nix-store --query --requisites {}", output.display()),
@@ -314,13 +317,62 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
         "--update-input",
         "--refresh",
         "--substituters",
-        "--option",
     ] {
         assert!(
             !asked.iter().any(|line| line.contains(refused)),
             "{refused} reached a Nix invocation"
         );
     }
+    // `--option` is a general settings channel: it spells a credential
+    // channel, a substituter, or a store location as readily as it spells the
+    // build isolation this engine forces. So the surface admits exactly one
+    // use of it, and this says which — a second override anywhere fails here.
+    assert_eq!(
+        asked
+            .iter()
+            .map(|line| line.matches("--option").count())
+            .sum::<usize>(),
+        1,
+        "the frozen surface states exactly one option override"
+    );
+    assert!(
+        asked
+            .iter()
+            .any(|line| line.contains("--option sandbox true")),
+        "and it is the build isolation the account configuration must not decide"
+    );
+}
+
+/// The forced option is one half of the isolation contract; the attestation is
+/// the other, and the conformance surface states both.
+///
+/// The option is applied last in the provider's own configuration ordering, so
+/// it outranks every file — wherever the client is the builder. Where a daemon
+/// is, the client cannot reach the setting at all, and nothing this engine is
+/// characterized to ask distinguishes the two. So the system-wide configuration
+/// is read on every realization and a stated disablement refuses, which is what
+/// makes the recorded claim of isolation true in both cases.
+#[test]
+fn a_realization_is_refused_when_the_installations_configuration_disables_isolation() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.stating("nix.conf", "sandbox = false\n");
+    let graph = graph();
+    let provider = provider(&nix);
+    let granted = authority(&provider, &graph);
+
+    let refused = provider
+        .realize(&granted)
+        .expect_err("an installation that states the boundary off realizes nothing here");
+
+    assert!(
+        format!("{refused:?}").contains("nix_build_isolation_disabled"),
+        "the refusal names the isolation attestation: {refused:?}"
+    );
+    assert_eq!(
+        nix.invoked(),
+        0,
+        "and nothing was asked of Nix, so nothing was built unisolated"
+    );
 }
 
 /// Every way a provider operation can fail records a failed result and
@@ -449,7 +501,8 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
             vec![(NixOrigin::Daemon, nowhere.path().join("absent/nix"))],
         ))),
         PathBuf::from("/nix/store"),
-        nowhere.path().join("held-roots"),
+        EnginePrivateLocation::named(nowhere.path().join("held-roots")),
+        nowhere.path().to_path_buf(),
     );
     let graph = graph();
 
@@ -678,6 +731,65 @@ fn an_overdue_realization_is_provider_trouble_and_replays_ordinarily() {
     );
 }
 
+/// A tool that says more than the transport accepts is provider trouble in its
+/// own vocabulary, and the refusal names the ceiling it exceeded.
+///
+/// The engine's side of the byte ceiling is what is measured here: an
+/// invocation ended for saying too much decided nothing about the installable,
+/// so it records a failed result and authorizes no Waking — and its durable
+/// detail is GIWRI's own words, naming the invocation it built and the number
+/// of bytes past which it stopped listening. Whether the transport really
+/// stops such a tool, and stops it at once, is measured against a real child
+/// in `crate::hermetic_store_tooling::tests`.
+#[test]
+fn an_oversaid_realization_is_provider_trouble_and_names_its_ceiling() {
+    let nix = Arc::new(ScriptedNix::start());
+    let (content, records) = stores();
+    let graph = graph();
+    let provider = provider(&nix);
+
+    nix.oversaid();
+    let failure = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .expect_err("the tool said more than the transport accepts");
+    assert!(
+        failure.to_string().contains(OVERSAID),
+        "a tool GIWRI stopped listening to has its own code: {failure}"
+    );
+
+    let operations = provider_operations(&content, &records).expect("recorded history reads");
+    assert_eq!(operations.len(), 1);
+    assert!(matches!(
+        operations[0].state(),
+        ProviderOperationState::Failed { .. }
+    ));
+    assert!(!operations[0].state().authorizes_waking());
+    assert!(
+        !operations[0].state().proves_payload_ran(),
+        "an invocation nothing read to its end proves no workflow payload ran"
+    );
+
+    let refusal = refusal_of(operations[0].state()).expect("the operation refused");
+    assert_eq!(refusal.code(), &name(OVERSAID));
+    let detail = refusal
+        .provenance()
+        .get(&name("detail"))
+        .expect("a stated detail")
+        .to_string();
+    assert!(
+        detail.contains("nix build --out-link")
+            && detail.contains(INSTALLABLE)
+            && detail.contains(&FIXTURE_SAID_CEILING.to_string())
+            && detail.contains("bytes"),
+        "a refusal names the invocation and the byte ceiling it exceeded: {detail}"
+    );
+}
+
 /// A source that resolves consistently does, and one that does not fails
 /// truthfully rather than being substituted.
 ///
@@ -843,7 +955,7 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
     let graph = graph();
     let selected = select_provider(
         graph.runtime(&name("only")).expect("declared Summon"),
-        nix.store(),
+        &EnginePrivateLocation::named(nix.store()),
     );
     assert_eq!(selected.provider(), &name("nix"));
 
@@ -1537,7 +1649,8 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
     let provider = NixRuntimeProvider::composing(
         Box::new(Arc::clone(&nix)),
         nix.store().to_path_buf(),
-        roots.clone(),
+        EnginePrivateLocation::named(roots.clone()),
+        nix.configuration().to_path_buf(),
     );
     let (content, records) = stores();
     let graph = graph();
@@ -1565,7 +1678,7 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
     let released = crate::runtime_cache_reclamation::stage_reclamation(
         &content,
         &records,
-        cache.path(),
+        &EnginePrivateLocation::named(cache.path()),
         crate::runtime_cache_reclamation::IdleThreshold::of_days(7).expect("a threshold"),
         long_after,
     )

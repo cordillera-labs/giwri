@@ -155,8 +155,13 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
         Command::Init => return dispatch_init(&cli, out, err),
         Command::Capture => return dispatch_capture(&cli, out, err),
-        Command::Publish { content_ref, to } => {
-            return dispatch_publish(&cli, content_ref, to, out, err);
+        Command::Publish {
+            content_ref,
+            to,
+            mode,
+            base,
+        } => {
+            return dispatch_publish(&cli, content_ref, to, *mode, base.as_deref(), out, err);
         }
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
@@ -236,7 +241,7 @@ enum DocumentCommand<'a> {
 )]
 fn report_awaken(
     json: bool,
-    project_root: &Path,
+    anchored: &giwri_exec::ProjectAnchor,
     path: &Path,
     entry: &[String],
     events: bool,
@@ -248,19 +253,22 @@ fn report_awaken(
     let render_json = json || events;
     let mut warnings = Vec::new();
     // For the execution surface `--project` is the project root, not a
-    // configuration file — and a root only reaches here after resolution by
-    // its `giwri.toml` marker, so that file is read unconditionally: one
-    // that will not load fails the invocation exactly as `capture` refuses
-    // it, before any execution begins. When it loads, its useless Capture
-    // narrowings seed the warning channel [`crate::awaken_command::run`]
-    // appends to.
-    match load_project(&project_root.join("giwri.toml")) {
-        Ok(config) => warnings = capture_warnings(&config),
-        Err(error) => return report_error(&error, render_json, warnings, out, err),
-    }
+    // configuration file — and a root only reaches here after resolution by its
+    // `giwri.toml` marker, so that file is read unconditionally, and one that
+    // will not load fails the invocation exactly as `capture` refuses it,
+    // before any execution begins.
+    //
+    // That read is not repeated here. [`crate::awaken_command::run`] takes it
+    // as its first act, keeps the parsed configuration, and hands it to
+    // admission, so the invocation runs on one reading of one file: a
+    // pre-flight here would be a second read of a file that can change between
+    // the two, and would leave admission free to run under an authority nobody
+    // checked. It also owns the authored-narrowing warnings, seeded from that
+    // same reading before anything can fail, so each is reported exactly once
+    // and none is lost to a failure earlier than admission.
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
-    let result = crate::awaken_command::run(
-        project_root,
+    let result = crate::awaken_command::run_anchored(
+        anchored,
         path,
         entry,
         unsandboxed,
@@ -310,8 +318,11 @@ fn dispatch_init(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCod
 
 /// Preserves the mutable project root and reports it.
 fn dispatch_capture(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    match crate::project_resolution::resolve_project(cli.project.as_deref()) {
-        Ok(root) => report_capture(cli.json, &root, out, err),
+    // The project is resolved *and held* once, here, and the anchor is what
+    // every stage below receives. See
+    // [`crate::project_resolution::resolve_anchored_project`].
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_capture(cli.json, &anchored, out, err),
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
     }
 }
@@ -325,11 +336,11 @@ fn dispatch_recorded_why(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let project_root = match resolved_project(cli, out, err) {
-        Ok(root) => root,
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    report_recorded_why(cli.json, &project_root, recorded, id, out, err)
+    report_recorded_why(cli.json, &anchored, recorded, id, out, err)
 }
 
 /// Resolves the project root an `awaken` invocation runs against and runs it.
@@ -355,13 +366,13 @@ fn dispatch_awaken(
         let _ = writeln!(err, "--json and --events cannot both be given");
         return ExitCode::from(EXIT_USAGE);
     }
-    let project_root = match resolved_project(cli, out, err) {
-        Ok(root) => root,
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
     report_awaken(
         cli.json,
-        &project_root,
+        &anchored,
         path,
         entry,
         events,
@@ -384,9 +395,9 @@ fn dispatch_reclaim(
     err: &mut dyn Write,
 ) -> ExitCode {
     let (asked, idle_days) = form.asked();
-    match crate::project_resolution::resolve_project(cli.project.as_deref()) {
-        Ok(root) => report_rendered(
-            crate::reclaim_command::run(cli.json, &root, asked, idle_days),
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_rendered(
+            crate::reclaim_command::run_anchored(cli.json, &anchored, asked, idle_days),
             cli.json,
             out,
             err,
@@ -434,12 +445,12 @@ fn render_awaken_result(
 /// envelope's as much as the success envelope's — under `--json`.
 fn report_capture(
     json: bool,
-    project_root: &Path,
+    anchored: &giwri_exec::ProjectAnchor,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
     let mut warnings = Vec::new();
-    let result = crate::capture_command::run(json, project_root, &mut warnings);
+    let result = crate::capture_command::run_anchored(json, anchored, &mut warnings);
     if !json {
         for warning in &warnings {
             let _ = writeln!(err, "{}", warning_line(warning));
@@ -461,13 +472,13 @@ fn report_capture(
 /// engine substrate lives beneath rather than as that file.
 fn report_recorded_why(
     json: bool,
-    project_root: &Path,
+    anchored: &giwri_exec::ProjectAnchor,
     question: crate::why_execution_command::RecordedQuestion,
     id: &str,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    match crate::why_execution_command::run(json, project_root, question, id) {
+    match crate::why_execution_command::run_anchored(json, anchored, question, id) {
         Ok(rendered) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(EXIT_SUCCESS)
@@ -526,14 +537,23 @@ fn dispatch_publish(
     cli: &Cli,
     content_ref: &str,
     to: &Path,
+    mode: crate::cli::PublicationModeArgument,
+    base: Option<&str>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let project_root = match resolved_project(cli, out, err) {
-        Ok(root) => root,
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    match crate::publish_command::run(cli.json, &project_root, content_ref, to) {
+    match crate::publish_command::run_anchored(
+        cli.json,
+        &anchored,
+        content_ref,
+        to,
+        mode.into(),
+        base,
+    ) {
         Ok((rendered, sound)) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
@@ -542,14 +562,14 @@ fn dispatch_publish(
     }
 }
 
-/// The initialized project root this invocation operates on, or the exit
-/// code its refusal was already reported as.
+/// The project anchor this invocation operates on, or the exit code its
+/// refusal was already reported as.
 fn resolved_project(
     cli: &Cli,
     out: &mut dyn Write,
     err: &mut dyn Write,
-) -> Result<PathBuf, ExitCode> {
-    crate::project_resolution::resolve_project(cli.project.as_deref())
+) -> Result<giwri_exec::ProjectAnchor, ExitCode> {
+    crate::project_resolution::resolve_anchored_project(cli.project.as_deref())
         .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
 }
 
