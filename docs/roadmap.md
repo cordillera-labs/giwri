@@ -215,12 +215,13 @@ This is the final major V1 capability. It is intentionally implemented after the
 
 ## Post-V1 research sequence and EAGE publication boundary
 
-Milestone 4 remains the **minimal V1 release boundary**. The immediate milestones after it are deliberately ordered around the next research objective rather than around infrastructure completeness: GIWRI must first represent a large fraction of realistic agentic control structures, then support longitudinal controlled comparison over retained evidence, then add reusable fault campaigns. Large-object scaling, tiered storage, lifecycle hardening, human gates, notification infrastructure, and self-hosting remain valuable, but they are not prerequisites for the first Empirical Agentic Graph Engineering results paper.
+Milestone 4 remains the **minimal V1 release boundary**. The immediate milestones after it are deliberately ordered around the next research objective rather than around infrastructure completeness: GIWRI must first represent a large fraction of realistic agentic control structures, then support longitudinal controlled comparison over retained evidence, then add reusable fault campaigns. Static Ritual verification follows immediately after that publication-oriented sequence so the same declared graph can be checked formally before execution as well as characterized empirically after execution. Large-object scaling, tiered storage, lifecycle hardening, human gates, notification infrastructure, and self-hosting remain valuable, but they are not prerequisites for the first Empirical Agentic Graph Engineering results paper.
 
-The research sequence therefore has two explicit gates:
+The research sequence therefore has three explicit gates:
 
 - **After Milestone 6, GIWRI is research-capable for longitudinal EAGE pilot studies.** It can represent the required bounded control motifs and derive repeated-cohort/treatment analyses from immutable execution history.
 - **After Milestone 7, GIWRI reaches the intended EAGE publication-readiness target.** The fault engine adds the explicit controlled-fault campaign already required by the paper's minimum evidentiary bar. Publication still depends on obtaining the actual multi-workflow, multi-intervention evidence corpus; the milestone is a tooling boundary, not a claim that results exist automatically.
+- **After Milestone 8, GIWRI gains first-class pre-execution structural/workflow verification over the exact Ritual representation.** This is intentionally complementary to, not a prerequisite for, the first EAGE paper.
 
 ### Milestone 5: research-capable control flow and bounded recurrence
 
@@ -233,7 +234,7 @@ This milestone pulls forward the subset of the former general-control milestone 
 - Preserve the semantic distinction between retry and recurrence: retry is another Waking of one Activation under the same exact contract; revenance creates a new semantic Activation that resolves current inputs anew.
 - Keep control decisions and recurrence ancestry reconstructable from authoritative history and explainable through `--why`.
 - Add conformance specimens for an evaluator-driven bounded revision loop, a conditional recovery path, recurrence exhaustion, and a branch whose stop predicate terminates without another Waking.
-- Leave reusable graph components, richer general reduce/composition policy, durable manual Vigils, capability attenuation, and broader human-in-the-loop control to Milestone 10 unless a reference workflow proves one of them is required earlier.
+- Leave reusable graph components, richer general reduce/composition policy, durable manual Vigils, capability attenuation, and broader human-in-the-loop control to Milestone 11 unless a reference workflow proves one of them is required earlier.
 
 ### Milestone 6: EAGE longitudinal experiment and analysis layer
 
@@ -265,7 +266,27 @@ This milestone is intentionally **analysis-side rather than execution-kernel ont
 
 **Publication-readiness target:** completion of Milestone 7 plus a satisfactory empirical corpus is the intended boundary for serious drafting/submission of the first EAGE results paper. Milestones 8 and later should not block that paper unless the experiments themselves expose a concrete dependency.
 
-### Milestone 8: large-object/storage hardening and substantial workloads
+### Milestone 8: static Ritual analysis and workflow verification
+
+This milestone makes static verification a first-class consumer of the same exact normalized/elaborated Ritual representation that GIWRI executes. It should not introduce a second manually maintained formal model merely to answer graph-level questions. Detailed design and prior-art notes live in [`static-analysis-and-workflow-verification.md`](static-analysis-and-workflow-verification.md).
+
+- Implement a versioned analyzer over the exact normalized/elaborated Ritual graph, with no framework extraction layer.
+- Implement reachability, reverse reachability, dead-end, strongly-connected-component/cycle, dominance/post-dominance, and witness-path infrastructure.
+- Implement GIWRI-aware control-shape checks for conditional routing, recurrence, mapped expansion/gather, and terminal dispositions.
+- Implement bounded-recurrence checks that distinguish retry from semantic recurrence and verify finite recurrence/exhaustion structure where statically decidable.
+- Implement mapped expansion/gather template checks plus membership-aware validation for concrete recorded expansion instances where static template analysis alone is insufficient.
+- Implement Vigil path/dominance analysis, including whether a selected target or external-effect boundary is reachable without crossing a Vigil.
+- Implement generic authority/effect reachability selectors over Runtime capabilities, Waking external-effect authority, Capture/Publish boundaries, exact node identities, and author-defined tags without introducing domain-specific node roles.
+- Implement contract-completeness checks instead of special-purpose `tool` declarations.
+- Generate machine-readable and human-readable witness paths/counterexamples for every failed path property.
+- Define a small generic path/temporal-policy representation and prototype graph × automaton verification for high-value safety forms before considering full LTL.
+- Version analyzer and policy definitions so verification results name the exact Ritual/elaborated-graph revision and can be recomputed.
+- Add conformance fixtures for bypassed Vigils, trapped recurrence regions, impossible termination, malformed gather/expansion structures, effect-authority bypass paths, and conservative/unknown outcomes.
+- Explicitly classify analyses as complete, conservative, membership-dependent, or unsupported rather than converting inability to prove into a defect claim.
+- Investigate classical workflow/model-checking prior art — workflow-net soundness, BPM temporal compliance, SPIN/Promela, NuSMV, YAWL verification, and related decidability results — before freezing native analysis claims.
+- Treat static complexity/risk metrics as hypotheses that can later be validated against Milestone-6/7 empirical evidence rather than as inherently meaningful scores.
+
+### Milestone 9: large-object/storage hardening and substantial workloads
 
 - Add whole-file/chunk storage descriptors if not already active.
 - Implement and benchmark content-defined large-object chunking before high-volume 3D/simulation adoption.
@@ -276,7 +297,7 @@ This milestone is intentionally **analysis-side rather than execution-kernel ont
 - Exercise the system on substantial deterministic, scientific-data, and 3D/asset-generation workloads, feeding their retained evidence through the Milestone-6 analysis layer where useful.
 - Verify that evidence histories collected independently on multiple authority replicas can be unioned without double-counting copied observations and analyzed as one provenance-preserving corpus.
 
-### Milestone 9: lifecycle and tiered-storage hardening
+### Milestone 10: lifecycle and tiered-storage hardening
 
 - Add activation resource/residue ledgers and stronger quiescence checks.
 - Add process-group/cgroup/Job-Object cleanup where practical.
@@ -290,7 +311,7 @@ This milestone is intentionally **analysis-side rather than execution-kernel ont
 - Support authority-complete but payload-sparse replicas without treating physical absence as deletion intent.
 - Add richer reclamation/eviction policy using observed recomputation/storage economics.
 
-### Milestone 10: general graph composition and human gates
+### Milestone 11: general graph composition and human gates
 
 This milestone broadens Milestone 5's deliberately narrow research-capable control subset into richer reusable workflow-control facilities.
 
@@ -300,7 +321,7 @@ This milestone broadens Milestone 5's deliberately narrow research-capable contr
 - Broaden control/composition features beyond the bounded recurrence and conditional routing required for the initial EAGE specimens, while preserving declared connectivity and explicit authority.
 - Model requests for additional authority, budget, review, clarification, or other judgment through ordinary typed result-envelope values, producer output policy, and Vigils. Do not add a generic escalation node/operation; a Vigil selects among declared continuations and never mutates an existing Waking's authority.
 
-### Milestone 11: Bell Tower attention and optional daemon infrastructure
+### Milestone 12: Bell Tower attention and optional daemon infrastructure
 
 - Add durable attention-event/outbox model distinct from event history and gate state.
 - Add deduplication/correlation/severity policy and terminal inspection first.
@@ -308,7 +329,7 @@ This milestone broadens Milestone 5's deliberately narrow research-capable contr
 - Add external adapters only when maintainable; no adapter is required for correctness.
 - Experiment with an optional daemon for outbox delivery/waiting/scheduled work without moving semantic ownership out of the core library.
 
-### Milestone 12: Necropolis workflows and self-hosting integration
+### Milestone 13: Necropolis workflows and self-hosting integration
 
 - Implement the generic capabilities needed by Necropolis workflows; do not add Necropolis-specific node roles to GIWRI.
 - Let the Necropolis repository define reconstruction, scoring/evaluation, Woundkeeping, selection, review, and treatment/control graph definitions from ordinary primitives.
