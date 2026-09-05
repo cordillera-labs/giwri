@@ -6,6 +6,11 @@ if ! cargo llvm-cov --version >/dev/null 2>&1; then
   exit 2
 fi
 
+# The provenance tests hold the observer to answering about a real repository,
+# which a Git below its floor never does. Refused here, in seconds, rather than
+# fourteen failures after the instrumented build.
+bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
+
 # --lib: measure instrumented coverage from library targets only. The bin target
 # is a three-line shim (`main -> giwri_cli::run`); including it causes LLVM to
 # instrument a second copy of every library function linked into the binary,

@@ -14,6 +14,38 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+      - name: Host tooling the shell scripts need
+        # `runs-on: [self-hosted, linux]` promises only a Linux box, and a
+        # freshly registered runner has whatever its distro shipped: Ubuntu
+        # 22.04's python3 is 3.10, which predates the `tomllib` that
+        # scripts/alias-check.py imports, and node is absent unless someone
+        # installed it. Provisioning these from the workflow rather than by
+        # hand on each runner keeps any registered runner usable and makes the
+        # job's prerequisites visible in one place. Versions are pinned per
+        # TOOL-S3, matching what bootstrap-dev.sh expects locally
+        # (python >= 3.11, node >= 18).
+        #
+        # Python comes through uv rather than actions/setup-python: that
+        # action resolves its downloads by distro ID and refuses anything it
+        # does not recognize (a Linux Mint runner was turned away), while uv's
+        # standalone builds run on any glibc Linux. uv is bootstrapped the way
+        # rustup is below.
+        run: |
+          command -v uv >/dev/null 2>&1 || \
+            curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv python install 3.12
+          dirname "$(uv python find 3.12)" >> "$GITHUB_PATH"
+      - name: Node for the pinned jscpd
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Confirm the provisioned interpreters
+        run: |
+          python3 --version
+          python3 -c 'import tomllib'
+          node --version
       - name: Repository rules
         run: |
           bash ./scripts/rules-check.test.sh
@@ -98,6 +130,13 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal --component llvm-tools-preview
+      - name: Host Git meets the provenance floor
+        # docs/engineering-rules.md, "Silence is not success": a host whose
+        # Git is below the observer's floor is refused here, legibly and in
+        # seconds, rather than through fourteen test failures after the
+        # instrumented build. coverage.sh asks the same question itself; this
+        # step exists so the answer is the job's own headline.
+        run: bash ./scripts/require-git-floor.sh
       - name: Install cargo-llvm-cov
         # Pinned per TOOL-S3. See the dylint step above for the same
         # command-v-is-existence-only-not-version-aware caveat.
@@ -124,7 +163,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
+        # Bootstrap rustup the same way the quality and coverage jobs do: this
+        # job may land on a different runner than they did, so their install
+        # is no guarantee of one here.
         run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal
           rustup target add "$GIWRI_TARGET" --toolchain stable
       - name: Install cargo-deb

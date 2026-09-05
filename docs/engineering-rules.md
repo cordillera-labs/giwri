@@ -250,6 +250,18 @@ A successful check, a skipped check, and a check that never ran are distinct sta
 
 Diagnostics should identify the violated path/object/invariant whenever practical. `architecture violation` is weaker than `crates/giwri-core/src/utils.rs: generic module name 'utils' is forbidden`.
 
+Host requirements are stated up front by the check that has them, not discovered
+by the failures they cause. Node is named by `scripts/bootstrap-dev.sh` and the
+duplication check's preflight; Git is held to a floor (currently 2.43, the
+provenance observer's `ATTRIBUTE_SOURCE_SINCE`) by `scripts/require-git-floor.sh`,
+run by both `bootstrap-dev.sh` and `scripts/coverage.sh` before any build. The
+engine records no provenance from an older Git by design, and the provenance
+tests hold the observer to answering about a real repository, so an older host
+fails fourteen tests after a full instrumented build; refusing in seconds with
+the floor and its reason is the legible form of that fact. A runner that does not
+meet a named requirement is unsuitable for that job, and the preflight says so
+where the job's log begins.
+
 ## Pre-record is a seatbelt; CI is authority
 
 The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the current local aggregate check; the intended long-term contributor interface is `giwri-dev check`. CI independently enforces merge invariants.
