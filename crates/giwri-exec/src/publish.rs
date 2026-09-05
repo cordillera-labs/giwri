@@ -4909,6 +4909,96 @@ mod tests {
         assert!(verify(&bench.store, &bench.registry).is_clean());
     }
 
+    /// A directory intended where another user's file stands is refused the
+    /// same way: the law is about the node at the destination, not the shape
+    /// of its replacement.
+    ///
+    /// A directory is made in place rather than staged, but the displacement
+    /// of what stood there is the same displacement, and a directory created
+    /// by the publisher belongs to the publisher just as a staged file does.
+    #[test]
+    fn a_directory_over_another_users_file_is_refused_before_it_is_displaced() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one", Laid::Directory)]);
+        let destination = bench.destination("out", &[("one", Laid::File(b"before\n"))]);
+        let stranger = geteuid().as_raw().wrapping_add(1);
+        publishing_as(stranger, getegid().as_raw(), vec![getegid().as_raw()]);
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        let refusal = reported.refusal().expect("a reverted outcome says why");
+        assert!(
+            refusal.message().contains("belongs to user"),
+            "the refusal names the ownership it would have changed: {refusal:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("one")).unwrap(),
+            b"before\n",
+            "the file is exactly as it was found"
+        );
+        let staged = beside(&destination);
+        assert!(staged.is_empty(), "and nothing was moved aside: {staged:?}");
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A directory replacing a file under a group the publisher belongs to is
+    /// given that group, exactly as a staged leaf would be.
+    #[test]
+    fn a_directory_over_a_file_carries_the_group_the_file_stood_under() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one", Laid::Directory)]);
+        let destination = bench.destination("out", &[("one", Laid::File(b"before\n"))]);
+        let held = fs::metadata(destination.join("one")).unwrap().gid();
+        publishing_as(geteuid().as_raw(), held.wrapping_add(1), vec![held]);
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "applied", "{reported:?}");
+        assert!(destination.join("one").is_dir(), "a directory stands there");
+        assert_eq!(
+            fs::metadata(destination.join("one")).unwrap().gid(),
+            held,
+            "under the group the file stood under before"
+        );
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
+    /// A group the host will not put on the new directory reverts the whole
+    /// attempt: the directory this attempt made is removed and the file it
+    /// displaced is put back.
+    #[test]
+    fn a_directory_group_restoration_the_host_refuses_reverts_the_whole_attempt() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one", Laid::Directory)]);
+        let destination = bench.destination("out", &[("one", Laid::File(b"before\n"))]);
+        let held = fs::metadata(destination.join("one")).unwrap().gid();
+        publishing_as(geteuid().as_raw(), held.wrapping_add(1), vec![held]);
+        REFUSED_GROUP.with(|refused| refused.set(true));
+
+        let outcome = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        REFUSED_GROUP.with(|refused| refused.set(false));
+
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        assert_eq!(
+            fs::read(destination.join("one")).unwrap(),
+            b"before\n",
+            "the file is back where it stood"
+        );
+        let staged = beside(&destination);
+        assert!(staged.is_empty(), "and nothing is left aside: {staged:?}");
+        assert!(verify(&bench.store, &bench.registry).is_clean());
+    }
+
     /// A destination standing under a group the publisher belongs to keeps
     /// that group.
     ///

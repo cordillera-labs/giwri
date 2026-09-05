@@ -1065,7 +1065,10 @@ fn drain<S: std::io::Read + AsFd>(
     // A descriptor this call owns for as long as it reads through it, so the
     // mode is nobody else's business. A refusal here is not a reason to stop
     // reading: `poll` still says when there is something to read, and a read
-    // that then blocks is bounded by the give-up the caller raises either way.
+    // taken only after `poll` said so returns what is there rather than
+    // blocking — so the give-up flag is still consulted between reads. What a
+    // blocking descriptor loses is only the guarantee against a read that
+    // returns less than was promised, which the loop tolerates by asking again.
     let _ = posix::fcntl::fcntl(
         stream.as_fd(),
         posix::fcntl::FcntlArg::F_SETFL(posix::fcntl::OFlag::O_NONBLOCK),

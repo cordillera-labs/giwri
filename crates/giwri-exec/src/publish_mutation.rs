@@ -14,35 +14,35 @@
 //! # The order the transition runs in, and why each step is where it is
 //!
 //! 1. **Resolve the operands.** The source tree, and — when given — the base
-//!    tree, are flattened into path-keyed projections through the same
-//!    availability-checked expansion safe Publish plans with. A value that
-//!    cannot be produced refuses the whole attempt before anything external is
-//!    touched.
+//! tree, are flattened into path-keyed projections through the same
+//! availability-checked expansion safe Publish plans with. A value that
+//! cannot be produced refuses the whole attempt before anything external is
+//! touched.
 //! 2. **Refuse a destination that is engine state.** A destination that equals,
-//!    contains, or lies beneath the project's engine-private root is refused
-//!    *before* preservation, because preserving it would ingest the content
-//!    store into itself and force could then delete the engine out from under
-//!    the attempt recording the deletion.
+//! contains, or lies beneath the project's engine-private root is refused
+//! *before* preservation, because preserving it would ingest the content
+//! store into itself and force could then delete the engine out from under
+//! the attempt recording the deletion.
 //! 3. **Preserve.** The current destination subtree becomes an immutable CAS
-//!    tree through [`preserve_anchored`], under the operator-anchored
-//!    [`ReservedNamePolicy::EveryDepth`] reading, so a destination that happens
-//!    to contain whole projects never reads their engine-private storage. The
-//!    preservation is **grant-independent**: the project's authored `[capture]`
-//!    boundary governs what a Capture of the *project* takes, and has no
-//!    authority to make somebody else's file unrecoverable. Preservation is the
-//!    data-loss law, which is absolute.
+//! tree through [`preserve_anchored`], under the operator-anchored
+//! [`ReservedNamePolicy::EveryDepth`] reading, so a destination that happens
+//! to contain whole projects never reads their engine-private storage. The
+//! preservation is **grant-independent**: the project's authored `[capture]`
+//! boundary governs what a Capture of the *project* takes, and has no
+//! authority to make somebody else's file unrecoverable. Preservation is the
+//! data-loss law, which is absolute.
 //! 4. **Merge, purely.** Three-way resolution over the three projections and
-//!    nothing else — no filesystem, no host tooling, no clock. A conflict
-//!    records [`crate::PublishAttemptOutcome::MergeConflicted`] with the
-//!    destination untouched. A success becomes an immutable merged tree, and
-//!    that tree is preserved **before** the first destination byte moves.
+//! nothing else — no filesystem, no host tooling, no clock. A conflict
+//! records [`crate::PublishAttemptOutcome::MergeConflicted`] with the
+//! destination untouched. A success becomes an immutable merged tree, and
+//! that tree is preserved **before** the first destination byte moves.
 //! 5. **Apply.** Every replacement is built beside its destination under a
-//!    reserved per-process staging name — in the destination's *own* directory,
-//!    so no rename ever crosses a filesystem — the displaced node is renamed
-//!    aside, and the staged node is renamed in. Deletions rename aside too.
-//!    Nothing is unlinked until the whole set has established.
+//! reserved per-process staging name — in the destination's *own* directory,
+//! so no rename ever crosses a filesystem — the displaced node is renamed
+//! aside, and the staged node is renamed in. Deletions rename aside too.
+//! Nothing is unlinked until the whole set has established.
 //! 6. **Verify, then record.** The managed projection is re-observed through
-//!    the descriptors the apply held and compared against what was intended.
+//! the descriptors the apply held and compared against what was intended.
 //!
 //! # Rollback can never destroy state
 //!
@@ -385,10 +385,10 @@ fn side(node: Option<&PlannedNode>) -> NodeState {
 ///
 /// - the target and the destination already agree, so there is nothing to do;
 /// - the target did not move from the base, so the destination's own change
-///   stands;
+/// stands;
 /// - the destination did not move from the base, so the target's change lands;
 /// - otherwise both sides moved, to different states, and only a person can say
-///   which was meant.
+/// which was meant.
 ///
 /// A fourth rule is structural rather than per-path: a resolution that would
 /// place a leaf where another resolved path needs a parent directory is not a
@@ -515,14 +515,14 @@ impl Transition {
 /// everything else:
 ///
 /// - Host state **narrower than or equal to** what the flag requires survives
-///   unchanged: a `0750` file receiving an executable update stays `0750`,
-///   because the host already declared a narrower audience and GIWRI has no
-///   opinion about group and other.
+/// unchanged: a `0750` file receiving an executable update stays `0750`,
+/// because the host already declared a narrower audience and GIWRI has no
+/// opinion about group and other.
 /// - Host state that **contradicts** the flag is corrected on the governed bits
-///   only: the same `0750` file receiving a non-executable update becomes
-///   `0640`, and a `0640` file receiving an executable one becomes `0740`.
+/// only: the same `0750` file receiving a non-executable update becomes
+/// `0640`, and a `0640` file receiving an executable one becomes `0740`.
 /// - A flag's absence is a value: "not executable" clears execute, or a stale
-///   `+x` would outlive a Publish that deliberately removed it.
+/// `+x` would outlive a Publish that deliberately removed it.
 ///
 /// Ownership is not among the bits, here or anywhere: the engine has no
 /// authority over it, and a node it cannot chmod is a recorded refusal rather
@@ -553,12 +553,12 @@ const FRESH_EXECUTABLE_MODE: u32 = 0o755;
 /// destination state.
 ///
 /// - A destination **beneath** the engine root would have force replace and
-///   delete content-addressed objects and authoritative records.
+/// delete content-addressed objects and authoritative records.
 /// - A destination that **is** the engine root is the same thing said outright.
 /// - A destination that **contains** the engine root would have the
-///   preservation walk read the content store into itself before force went on
-///   to delete it — the store ingesting a copy of every object it holds, under
-///   an attempt that could then remove the originals.
+/// preservation walk read the content store into itself before force went on
+/// to delete it — the store ingesting a copy of every object it holds, under
+/// an attempt that could then remove the originals.
 ///
 /// It runs before preservation, because a refusal after preservation would have
 /// already done the reading.
@@ -854,13 +854,13 @@ impl Publisher {
     fn cannot_replace(&self, host: AccessState) -> Option<String> {
         if host.owner != self.user {
             return Some(format!(
-                "it belongs to user {}, and this publication is user {}: replacing it stages a                  new node and renames it over the old one, so the node standing here afterwards                  would be owned by the publisher — and publication has no authority to give a                  destination a new owner",
+                "it belongs to user {}, and this publication is user {}: replacing it stages a new node and renames it over the old one, so the node standing here afterwards would be owned by the publisher — and publication has no authority to give a destination a new owner",
                 host.owner, self.user
             ));
         }
         if !self.may_set_group(host.group) {
             return Some(format!(
-                "it belongs to group {}, which this publication is not a member of, so the                  replacement could not be given the group the destination stands under",
+                "it belongs to group {}, which this publication is not a member of, so the replacement could not be given the group the destination stands under",
                 host.group
             ));
         }
@@ -1165,10 +1165,10 @@ impl Apply<'_> {
     /// destruction:
     ///
     /// 1. parents before children, creating what is absent and staging what is
-    ///    occupied;
+    /// occupied;
     /// 2. children before parents, renaming aside what must go;
     /// 3. and only then, once every path has reached its intended state,
-    ///    removing the aside-renamed nodes.
+    /// removing the aside-renamed nodes.
     ///
     /// A failure anywhere in the first two stages rolls the whole thing back.
     /// A failure in the third does not: everything the caller asked for is
@@ -1322,21 +1322,43 @@ impl Apply<'_> {
     ///
     /// An existing directory is left exactly as found: §2.4 gives GIWRI
     /// authority over the access bits its flags speak to, and a tree records no
-    /// flag about a directory at all.
+    /// flag about a directory at all. Whatever else was there is subject to
+    /// the same ownership rule as a leaf's destination, because displacing it
+    /// is the same displacement.
     fn place_directory(
         &mut self,
         path: &Path,
         found: Option<&PlannedNode>,
         ops: &dyn Mutations,
     ) -> Result<(), Refusal> {
+        let recorded = self.recorded(path);
+        let (directory, name) = (directory_of(path), name_of(path));
         // A directory where a directory is intended never reaches here: the
         // apply skips a path whose observed node already equals the intended
-        // one, and that is the whole of "left exactly as found".
+        // one, and that is the whole of "left exactly as found". What does
+        // reach here is some other node standing where the directory goes,
+        // and the ownership rule is about that node, not about the shape of
+        // its replacement: a directory `mkdirat` makes belongs to the
+        // publisher exactly as a staged file does, so a destination another
+        // user owns is refused before it is moved aside, and one under a group
+        // the publisher may set is given that group once made.
+        let host = match found {
+            Some(_) => Some(
+                self.open(&directory)?
+                    .access_state(&name)
+                    .refused_at(&recorded)?,
+            ),
+            None => None,
+        };
+        let publisher = Publisher::now().refused_at(&recorded)?;
+        if let Some(host) = host
+            && let Some(why) = publisher.cannot_replace(host)
+        {
+            return Err(Refusal::at(recorded, why));
+        }
         if let Some(found) = found {
             self.displace(path, found, false, ops)?;
         }
-        let recorded = self.recorded(path);
-        let (directory, name) = (directory_of(path), name_of(path));
         self.open(&directory)?;
         let made = self.at(&directory).create_directory(&name);
         // Recorded before the creation is even read for its refusal: a
@@ -1355,6 +1377,14 @@ impl Apply<'_> {
             });
         }
         made.refused_at(&recorded)?;
+        // The directory is in the ledger before its group is touched, so a
+        // restoration the host refuses is rolled back like any other: the
+        // directory removed, the displaced node put back.
+        if let Some(host) = host
+            && host.group != publisher.group
+        {
+            restore_group(self.at(&directory), &name, host.group).refused_at(&recorded)?;
+        }
         if found.is_some() {
             self.replaced.push(recorded);
         } else {

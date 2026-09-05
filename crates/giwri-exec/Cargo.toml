@@ -37,7 +37,7 @@ ocirender.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 
-# Three things this crate needs from the platform, named here rather than
+# Four things this crate needs from the platform, named here rather than
 # borrowed from another crate's feature selection: a workspace build unions
 # features, but `cargo test -p giwri-exec` does not pull `giwri-sandbox` in
 # (that dependency runs the other way), so anything this crate uses must be
@@ -53,6 +53,10 @@ tokio.workspace = true
 # `symlinkat`, `readlinkat`) and lists a directory through that same descriptor,
 # which is what makes the boundary walks unable to be redirected by a path
 # swapped underneath them.
+#
+# `user`: preservation-first Publish replaces a destination by a node this
+# process creates, so the ownership rule needs to know who this process is
+# (`geteuid`, `getegid`, `getgroups`) before it may displace anything.
 #
 # `poll`: the Nix transport's stdout reader waits on a non-blocking descriptor
 # with a timeout rather than inside a read only a descendant can end, which is
