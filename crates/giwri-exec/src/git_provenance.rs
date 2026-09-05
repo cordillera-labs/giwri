@@ -299,10 +299,22 @@ fn executable(candidate: &Path) -> bool {
 /// annotation, and the annotation is explicitly not identity; a program of the
 /// repository's choosing running inside a Capture is not a tradeoff at all.
 fn sanitized_configuration(empty_tree: &str) -> [String; 3] {
+    let [fsmonitor, pager] = baseline_settings();
+    [fsmonitor, pager, format!("attr.tree={empty_tree}")]
+}
+
+/// The settings every question this module asks is forced under, whatever else
+/// it forces.
+///
+/// Stated once because the question that finds the attribute source cannot
+/// itself be asked with one — [`empty_tree`] is what produces the name
+/// `attr.tree` is then given — and two spellings of the pair would be two
+/// chances for one of the two askers to drift out from under a setting the
+/// other one is relying on.
+fn baseline_settings() -> [String; 2] {
     [
         "core.fsmonitor=false".to_owned(),
         "core.pager=cat".to_owned(),
-        format!("attr.tree={empty_tree}"),
     ]
 }
 
@@ -649,10 +661,7 @@ fn empty_tree(program: &Path, environment: &GitEnvironment, root: &Directory) ->
     ask(
         program,
         environment,
-        &[
-            "core.fsmonitor=false".to_owned(),
-            "core.pager=cat".to_owned(),
-        ],
+        &baseline_settings(),
         Some(root),
         &["hash-object", "-t", "tree", "/dev/null"],
     )

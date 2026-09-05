@@ -1181,6 +1181,22 @@ impl Directory {
         Ok(names)
     }
 
+    /// Removes `name` and everything beneath it, proving every node before it
+    /// is unlinked.
+    ///
+    /// # Why the recursion is not depth-bounded
+    ///
+    /// The recursion goes as deep as the tree nests, so a tree nested deeply
+    /// enough would exhaust this thread's stack rather than refuse. That is
+    /// accepted rather than overlooked: the only caller is
+    /// `crate::runtime_cache_reclamation`, which removes a cache tree the
+    /// engine built itself beneath `.giwri`, under a name only this invocation
+    /// knows. A depth that could reach the stack is a depth the engine wrote,
+    /// and a bound imposed here would turn the engine's own materialization
+    /// into an unremovable one — residue that could never be reclaimed, which
+    /// is a worse failure than the one it would be guarding against. A caller
+    /// that walked a tree somebody else composed would need that bound, and
+    /// would be the reason to add it.
     fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
         let identity = self.entry_identity(name)?.ok_or_else(|| {
             io::Error::new(

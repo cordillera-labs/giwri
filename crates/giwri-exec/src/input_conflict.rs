@@ -508,14 +508,32 @@ where
     record_disposition(
         content,
         registry,
-        Some(&(
-            conflict.id(),
-            InputConflictFact::DOMAIN,
-            conflict.to_canonical_bytes(),
-        )),
+        Some(&Evidence {
+            id: conflict.id(),
+            domain: InputConflictFact::DOMAIN,
+            bytes: conflict.to_canonical_bytes(),
+        }),
         disposition,
     )
     .map_err(ConflictGroupOutcome::from)
+}
+
+/// The record a terminal disposition is determined by, ready to be made
+/// durable: which identity it will be admitted under, which domain its body is
+/// digested in, and the canonical body itself.
+///
+/// Named rather than a triple because the three are only meaningful together
+/// and only in that order — an identity of one family carrying another family's
+/// body would be durable history that reads as authoritative — and because the
+/// two callers compose it out of two different record families, which a
+/// positional tuple leaves them free to compose differently.
+pub(crate) struct Evidence {
+    /// The identity the body is admitted under.
+    pub(crate) id: RecordId,
+    /// The domain the body is digested in.
+    pub(crate) domain: DigestDomain,
+    /// The canonical body, exactly as it will be preserved.
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// The one preserve-then-admit sequence every Waking-free terminal disposition
@@ -531,7 +549,7 @@ where
 pub(crate) fn record_disposition<P, R>(
     content: &ContentStore<P>,
     registry: &R,
-    evidence: Option<&(RecordId, DigestDomain, Vec<u8>)>,
+    evidence: Option<&Evidence>,
     disposition: &TerminalDisposition,
 ) -> Result<Finalized, InputResolutionError>
 where
@@ -540,7 +558,10 @@ where
 {
     let preserved_evidence = match evidence {
         None => None,
-        Some((id, domain, bytes)) => Some((*id, content.preserve(*domain, bytes)?)),
+        Some(evidence) => Some((
+            evidence.id,
+            content.preserve(evidence.domain, &evidence.bytes)?,
+        )),
     };
     let stated = disposition.to_canonical_bytes();
     let disposition_body = content.preserve(TerminalDisposition::DOMAIN, &stated)?;

@@ -632,6 +632,36 @@ pub(crate) fn path_array(
         .collect()
 }
 
+/// The list of plain strings one member states.
+///
+/// [`path_array`]'s sibling for the members whose entries are text and stay
+/// text: a Capture's include and exclude patterns are authored spellings the
+/// boundary matches on, not paths this crate resolves, so nothing about them
+/// goes through the escaping the path members carry.
+///
+/// # Errors
+///
+/// Returns [`RecordDecodeError`] when the member is absent, is not an array, or
+/// holds anything that is not a string.
+pub(crate) fn string_array(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<Vec<String>, RecordDecodeError> {
+    reader
+        .array(member)?
+        .iter()
+        .map(|entry| {
+            entry
+                .text()
+                .map(str::to_owned)
+                .ok_or(RecordDecodeError::UnexpectedShape {
+                    member: member.to_owned(),
+                    expected: "an array of strings",
+                })
+        })
+        .collect()
+}
+
 /// The single filesystem path one member states, inverting [`path_value`].
 ///
 /// # Errors

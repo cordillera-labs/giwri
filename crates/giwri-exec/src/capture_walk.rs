@@ -771,15 +771,18 @@ fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
 ///
 /// Nothing sits beneath a file or a link, so a node reached only on the way to
 /// an include has nothing there to reach: `Traverse` contributes no leaf, and
-/// the bytes are never read.
+/// the bytes are never read. `Skip` reaches here too — a file-valued Capture
+/// source hands its own participation straight over — and it is answered
+/// identically, because a leaf that selects nothing and a leaf that is excluded
+/// contribute the same nothing.
 fn leaf(
     participation: Participation,
     observe: impl FnOnce() -> Result<Observed, CaptureError>,
 ) -> Result<Option<Observed>, CaptureError> {
     match participation {
         Participation::Take => observe().map(Some),
-        // `Skip` was already handled by the caller; only `Traverse` reaches
-        // here, and it selects nothing at a leaf.
+        // Neither selects this leaf: `Traverse` is a way past a node that is
+        // not one, and `Skip` is an exclusion. Nothing beneath either is read.
         Participation::Traverse | Participation::Skip => Ok(None),
     }
 }

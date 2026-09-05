@@ -66,7 +66,7 @@ use crate::capture_walk::{
 };
 use crate::git_provenance::{GitProvenance, observe_git_at};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+    BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
 };
 use giwri_core::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
@@ -165,27 +165,13 @@ impl SourceRootEvidence {
     /// they are different boundaries: an omitted `include` is the whole-root
     /// default, and an empty one authorizes nothing.
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
-        let strings = |member: &str| -> Result<Vec<String>, RecordDecodeError> {
-            reader
-                .array(member)?
-                .iter()
-                .map(|entry| {
-                    entry.text().map(str::to_owned).ok_or_else(|| {
-                        RecordDecodeError::UnexpectedShape {
-                            member: member.to_owned(),
-                            expected: "an array of strings",
-                        }
-                    })
-                })
-                .collect()
-        };
         Ok(Self {
             root: PathBuf::from(reader.text("root")?),
             include: match reader.optional_member("include") {
                 None => None,
-                Some(_) => Some(strings("include")?),
+                Some(_) => Some(string_array(reader, "include")?),
             },
-            exclude: strings("exclude")?,
+            exclude: string_array(reader, "exclude")?,
         })
     }
 }
@@ -274,24 +260,10 @@ impl SelectionEvidence {
     }
 
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
-        let strings = |member: &str| -> Result<Vec<String>, RecordDecodeError> {
-            reader
-                .array(member)?
-                .iter()
-                .map(|entry| {
-                    entry.text().map(str::to_owned).ok_or_else(|| {
-                        RecordDecodeError::UnexpectedShape {
-                            member: member.to_owned(),
-                            expected: "an array of strings",
-                        }
-                    })
-                })
-                .collect()
-        };
         Ok(Self {
             source: reader.text("source")?.to_owned(),
-            include: strings("include")?,
-            exclude: strings("exclude")?,
+            include: string_array(reader, "include")?,
+            exclude: string_array(reader, "exclude")?,
         })
     }
 }

@@ -532,7 +532,10 @@ fn attest_build_isolation(configuration: &Path) -> Result<(), Unrealized> {
 /// and is refused, for [`attest_build_isolation`]'s reason: a directory this
 /// process cannot read is where a disabling drop-in the daemon reads perfectly
 /// well would sit, and answering "empty" for it is answering for files nobody
-/// looked at.
+/// looked at. A listing that opens and then fails part-way through is refused
+/// by the same rule and for the same reason: the entries it did not reach are
+/// exactly the ones nobody looked at, and dropping them would answer "these are
+/// all the drop-ins" about a directory that was never read to its end.
 ///
 /// # Errors
 ///
@@ -555,9 +558,20 @@ fn configuration_files(configuration: &Path) -> Result<Vec<PathBuf>, Unrealized>
             ));
         }
     };
-    let mut drop_ins: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
+    let listed = entries
+        .map(listed_path)
+        .collect::<Result<Vec<PathBuf>, std::io::Error>>()
+        .map_err(|error| {
+            Unrealized::new(
+                CONFIGURATION_UNREADABLE,
+                format!(
+                    "{} is there and could not be listed to its end, so whether a drop-in states                      {BUILD_ISOLATION_SETTING} off is unknown and this engine will not record a                      realization as isolated on a configuration it could not inspect: {error}",
+                    directory.display()
+                ),
+            )
+        })?;
+    let mut drop_ins: Vec<PathBuf> = listed
+        .into_iter()
         .filter(|path| {
             path.extension()
                 .is_some_and(|last| last == DROP_IN_EXTENSION)
@@ -566,6 +580,31 @@ fn configuration_files(configuration: &Path) -> Result<Vec<PathBuf>, Unrealized>
     drop_ins.sort();
     files.extend(drop_ins);
     Ok(files)
+}
+
+/// One listed entry's path, or why the listing could not be read that far.
+///
+/// A listing answers per entry, and an entry it cannot answer is a fault this
+/// attestation has to surface rather than a name to skip past. The substitution
+/// below is how a specimen reaches that arm: a directory listing can be made to
+/// fail mid-iteration by a kernel this suite cannot arrange, so the *answer* is
+/// substituted at the one point that reads it — the same shape, and the same
+/// reasoning, as `crate::anchored_walk`'s tamper cells.
+fn listed_path(entry: std::io::Result<std::fs::DirEntry>) -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    if ENTRY_UNLISTABLE.get() {
+        return Err(std::io::Error::other("the listing stopped part-way"));
+    }
+    entry.map(|entry| entry.path())
+}
+
+// Whether a directory listing answers its entries as a listing that failed
+// part-way through. Test-only, and no production path reads it.
+#[cfg(test)]
+thread_local! {
+    /// Raised for as long as a specimen wants the listing to stop answering.
+    pub(crate) static ENTRY_UNLISTABLE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// The first directive in one configuration file's text that pulls in another
@@ -1154,6 +1193,40 @@ mod tests {
             detail.contains(NIX_CONFIGURATION_DROP_INS),
             "the refusal names the directory: {detail}"
         );
+    }
+
+    /// A drop-in directory that opens and then stops answering part-way
+    /// through its listing is refused, exactly as one that would not open.
+    ///
+    /// The two failures are one fact: the entries nobody reached are the ones a
+    /// disabling drop-in would sit in. Dropping them would answer "these are
+    /// all the drop-ins" about a directory that was never read to its end,
+    /// which is the fail-open this attestation exists to refuse.
+    #[test]
+    fn a_drop_in_listing_that_stops_part_way_refuses_the_realization() {
+        let nix = ScriptedNix::start();
+        nix.stating(NIX_CONFIGURATION_FILE, "");
+        nix.stating(
+            &format!("{NIX_CONFIGURATION_DROP_INS}/10-anything.conf"),
+            "",
+        );
+
+        ENTRY_UNLISTABLE.set(true);
+        let refused = attesting(&nix);
+        ENTRY_UNLISTABLE.set(false);
+
+        let refusal = refused.expect_err("the drop-ins were not read to their end");
+        assert_eq!(refusal.code(), CONFIGURATION_UNREADABLE);
+        let detail = refusal.detail();
+        assert!(
+            detail.contains(NIX_CONFIGURATION_DROP_INS),
+            "the refusal names the directory: {detail}"
+        );
+        assert!(
+            detail.contains("to its end"),
+            "and says the listing stopped rather than that it never opened: {detail}"
+        );
+        assert_eq!(nix.located(), 0, "and nothing was located or built");
     }
 
     /// A configuration that reaches into another file is unattestable, and a

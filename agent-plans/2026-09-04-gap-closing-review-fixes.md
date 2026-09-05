@@ -41,14 +41,14 @@
 ## Slice C — provider transport, records, deferrals (Opus)
 
 1. Tests first:
-   - [ ] `hermetic_store_tooling.rs`: the escaped-descendant specimen additionally asserts the reader thread has exited within grace + poll interval (HPRC-S1).
-   - [ ] `hermetic_store_resolution.rs`: a per-entry `read_dir` error surfaces as `CONFIGURATION_UNREADABLE` (HPRC-F1), via the existing seam or a fixture.
+   - [x] `hermetic_store_tooling.rs`: the escaped-descendant specimen additionally asserts the reader thread has exited within grace + poll interval (HPRC-S1).
+   - [x] `hermetic_store_resolution.rs`: a per-entry `read_dir` error surfaces as `CONFIGURATION_UNREADABLE` (HPRC-F1), via the existing seam or a fixture.
 2. Implementation:
-   - [ ] HPRC-S1 non-blocking pipe + `poll` loop with a give-up flag set once the grace has passed; the reader closes its own descriptor and exits; DEFERRED entry "Bounding the transport against a descendant that leaves the process group" updated to say the thread is now bounded too.
-   - [ ] HPRC-F1 `collect::<Result<_, _>>()`; HPRC-M1 collapse the two whitespace runs.
-   - [ ] BCAW-M6 `leaf()` doc; BCAW-M5 `string_array` helper beside `path_array`; BCAW-M8 named `Evidence` struct for `record_disposition`; ERRP-M1 shared git baseline settings; BCAW-F3 depth note in `remove_tree`'s doc.
-   - [ ] DEFERRED.md entries: materialization-cache expanded-entry anchoring (BCAW-S1, pre-existing); `test_item` closed-body sibling (PMA-M2); fold PMA-M1, BCAW-M4, CCD-M10 into the existing decomposition entries; ASD-S2 documented as path-based in `packaging-and-host-integration.md`. FUTURE_SCALING_CONCERNS.md: `WakingAdmissions` growth with its trigger (ERRP-F1).
-3. - [ ] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
+   - [x] HPRC-S1 non-blocking pipe + `poll` loop with a give-up flag set once the grace has passed; the reader closes its own descriptor and exits; DEFERRED entry "Bounding the transport against a descendant that leaves the process group" updated to say the thread is now bounded too.
+   - [x] HPRC-F1 `collect::<Result<_, _>>()`; HPRC-M1 collapse the two whitespace runs.
+   - [x] BCAW-M6 `leaf()` doc; BCAW-M5 `string_array` helper beside `path_array`; BCAW-M8 named `Evidence` struct for `record_disposition`; ERRP-M1 shared git baseline settings; BCAW-F3 depth note in `remove_tree`'s doc.
+   - [x] DEFERRED.md entries: materialization-cache expanded-entry anchoring (BCAW-S1, pre-existing); `test_item` closed-body sibling (PMA-M2); fold PMA-M1, BCAW-M4, CCD-M10 into the existing decomposition entries; ASD-S2 documented as path-based in `packaging-and-host-integration.md`. FUTURE_SCALING_CONCERNS.md: `WakingAdmissions` growth with its trigger (ERRP-F1).
+3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
 
 ## Coordinator
 
