@@ -1875,10 +1875,10 @@ mod tests {
             "the reader must end at the give-up rather than at a stream nobody will close"
         );
         drop(draining.join());
+        let took = raised.elapsed();
         assert!(
-            raised.elapsed() < POLL_INTERVAL * 50,
-            "and it ends within a poll of being told, not within a grace: {:?}",
-            raised.elapsed()
+            took < POLL_INTERVAL * 50,
+            "and it ends within a poll of being told, not within a grace: {took:?}"
         );
 
         assert_eq!(
