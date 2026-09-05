@@ -72,6 +72,11 @@ jobs:
         run: cargo +stable fmt --all --check
       - name: Clippy
         run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Workspace tests
+        # Coverage is intentionally --lib and cannot stand in for execution of
+        # Cargo integration tests or doctests. Keep ordinary test execution as
+        # an independent merge gate.
+        run: cargo +stable test --workspace --all-features
       - name: Portable sandbox compile (non-Linux target)
         run: |
           rustup target add aarch64-apple-darwin
@@ -114,7 +119,7 @@ jobs:
           bash ./scripts/complexity.sh
 
   coverage:
-    name: coverage-100
+    name: coverage-library
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
@@ -136,7 +141,7 @@ jobs:
         # Pinned per TOOL-S3. See the dylint step above for the same
         # command-v-is-existence-only-not-version-aware caveat.
         run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --version "=0.9.0" --locked
-      - name: Require 100% coverage
+      - name: Require library coverage gate
         run: ./scripts/coverage.sh
 
   package:

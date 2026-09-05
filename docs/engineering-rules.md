@@ -39,6 +39,39 @@ Names such as `common`, `shared`, or `misc` may deserve scrutiny for the same re
 
 The current rule is enforced by `scripts/rules-check.sh`.
 
+## Filesystem layout is progressive disclosure
+
+The repository tree is part of GIWRI's architectural interface. A contributor or
+agent should be able to narrow the context it needs by traversing the filesystem,
+rather than by opening monolithic files or searching a flat namespace.
+
+Directory depth should correspond approximately to conceptual depth. Top-level
+modules should name major responsibilities. When one of those responsibilities
+grows, keep its primary module as the readable surface and disclose subordinate
+responsibilities beneath it:
+
+```text
+src/
+  ritual.rs
+  ritual/
+    parsing.rs
+    validation.rs
+    normalization.rs
+    tests.rs
+```
+
+The decomposition must carry information. Splitting a large file into
+`waking_part1.rs`, `waking_part2.rs`, or `waking_misc.rs` changes file size
+without improving architectural navigation. Likewise, introducing directories
+only to satisfy a line-count target is not a successful repartitioning.
+
+This principle applies to tests as well as production code: the path to the
+evidence for a responsibility should usually begin at the same conceptual
+boundary as the responsibility itself. It is currently design guidance rather
+than a blocking architecture rule; a mechanical ratchet should wait for a
+measured baseline and a rule that can distinguish meaningful disclosure from
+arbitrary fragmentation.
+
 ## Typed lints: the dylint seed corpus
 
 Rules that need type information live one tier above the textual rules
@@ -138,7 +171,14 @@ See [`developer-tooling.md`](developer-tooling.md) for the `giwri-dev` boundary 
 
 ## Test integrity: coverage is necessary, not sufficient
 
-GIWRI requires 100% line, function, and region coverage for executable Rust, but execution coverage does not establish that an assertion can detect a defect.
+GIWRI's instrumented coverage gate currently measures workspace **library targets**.
+It requires 100% function coverage, zero uncovered lines in the LCOV export, and
+at least 99% region coverage; the one-point region allowance is a documented LLVM
+instrumentation artifact in `scripts/coverage.sh`, not permission to leave known
+behavior untested. Binary, kernel-policy, and package/integration behavior is
+covered by explicit conformance and integration tests rather than being silently
+conflated with the `--lib` coverage number. Execution coverage still does not
+establish that an assertion can detect a defect.
 
 Tests should therefore:
 
@@ -149,6 +189,60 @@ Tests should therefore:
 - verify important regressions red against representative broken behavior when practical.
 
 This is ordinary test integrity, not experiment-specific GIWRI semantics. More sophisticated mutation-witness analysis belongs to workflows and research tooling built on top of GIWRI.
+
+### Test topology follows ownership
+
+Test organization should make the repository easier to navigate, not merely move
+test text away from implementation text.
+
+**Unit tests** own private invariants and remain children of the module they test.
+When the test body is substantial, prefer an external child module over a large
+inline `#[cfg(test)] mod tests { ... }` block:
+
+```text
+src/
+  ritual.rs
+  ritual/
+    tests.rs
+```
+
+with `#[cfg(test)] mod tests;` in `ritual.rs`. The child test module retains
+access to its parent's private items through Rust's normal module privacy while
+the primary implementation file remains readable. Tiny tests may stay inline
+when extraction would add more navigation than it removes; large inline test
+blocks are migration debt rather than the preferred steady state.
+
+**Crate integration tests** belong to the crate whose public contract they prove.
+Use Cargo's native `crates/<crate>/tests/` boundary and name integration test
+crates by the contract under test rather than collecting unrelated behavior in a
+single `integration.rs`:
+
+```text
+tests/
+  ritual_contract.rs
+  ritual_contract/
+    fixtures.rs
+    roundtrip.rs
+    invalid_documents.rs
+```
+
+Each top-level file under `tests/` is already a separate Cargo integration test
+crate. Module-specific integration evidence should stay at that granularity.
+
+A **workspace-level system-test crate** is justified only when the behavior under
+test is genuinely assembled across package boundaries — for example a
+definition-to-execution-to-store-to-sandbox path. It is not the default home for
+ordinary integration tests, and it must not become a giant miscellaneous test
+crate that collapses the filesystem's information hierarchy.
+
+Shared fixtures and harness code should likewise live at the narrowest coherent
+responsibility boundary. A test should reveal what subsystem owns its evidence
+from its path before a reader has to open the file.
+
+Normal test execution and coverage are independent gates. CI and
+`scripts/check.sh` run `cargo test --workspace --all-features` so unit,
+integration, and doctest targets actually execute; `scripts/coverage.sh` then
+measures the narrower instrumented library-coverage contract described above.
 
 ## Silence is not success
 
@@ -196,6 +290,14 @@ Longitudinal evidence should distinguish at least synthetic challenge witnesses,
 ## Future ratchets
 
 Potential later measured checks include duplication, cyclomatic/cognitive complexity, module size, dependency direction, dependency centrality, and architectural carrying cost. Their thresholds are deliberately not specified before GIWRI has enough code to measure.
+
+Module-size measurement must distinguish implementation text from test text.
+Extracting a two-thousand-line inline test module into `foo/tests.rs` is a real
+navigation improvement, but it is not evidence that `foo`'s implementation
+became less complex. Conversely, a size rule that counts the two together would
+hide whether the implementation itself needs another meaningful disclosure
+boundary. Any future module-size ratchet should report both dimensions and judge
+repartitioning by responsibility, not raw file-count proliferation.
 
 Complexity is now **measured** — as a report, not a gate — in three metrics side by side. `scripts/complexity.sh` computes **modified** and **classic** cyclomatic complexity per function with the in-repo `tools/complexity` (a small `syn` tool) and merges in **cognitive** complexity from `rust-code-analysis`; a report-only CI step (`continue-on-error`, never blocking) prints the distribution and the hotspots on every run. Report-only is not the same as silent about its own failures: the measuring tool exits non-zero when it could not read, parse, walk, or emit something, and the script surfaces that as a `WARNING` banner above the distribution so an incomplete dataset is never read as a complete one. The report itself still always exits 0. This is the "measure before setting a threshold" step the paragraph above prescribes.
 
