@@ -34,6 +34,7 @@ use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write as _};
 use std::os::fd::AsFd;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -215,6 +216,10 @@ fn read_through<S: Read + AsFd>(
     ReadOutcome::GaveUp
 }
 
+/// The mode a spill is created with: owner read/write only, matching the
+/// FIFO the same capture arrives through.
+const SPILL_MODE: u32 = 0o600;
+
 /// A semantic capture: everything, up to one byte past the ceiling, spilling
 /// to a file once the resident budget is gone.
 struct SemanticSink {
@@ -274,8 +279,18 @@ impl SemanticSink {
     /// stopping would turn an engine-side storage fault into a payload's
     /// truncated statement, and the caller refuses the capture on the recorded
     /// error instead.
+    ///
+    /// Minted owner-only, as the FIFO beside it is: the spill holds whatever
+    /// the payload wrote, and its mode is stated here rather than left to the
+    /// process umask. And minted new: a node already at the path is somebody
+    /// else's, and is refused rather than truncated into.
     fn opened(&mut self) -> bool {
-        match File::create(&self.spill_at) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(SPILL_MODE)
+            .open(&self.spill_at)
+        {
             Ok(file) => {
                 self.spill = Some((self.spill_at.clone(), file));
                 let flushed = std::mem::take(&mut self.resident);
@@ -551,6 +566,7 @@ impl EngineWriteEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -1109,6 +1125,48 @@ mod tests {
             says
         );
         assert!(observed.complete());
+        // Owner-only, as the FIFO beside it is: the spill holds whatever the
+        // payload wrote, and its mode is stated at creation rather than left to
+        // the process umask. Asserted under the test process's own umask, which
+        // an explicit `0o600` is unaffected by unless the umask strips owner
+        // bits — and no umask a test runner runs under does.
+        assert_eq!(
+            std::fs::metadata(scratch.path().join("spill"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            SPILL_MODE,
+            "the spill is owner-only whatever the umask"
+        );
+    }
+
+    /// A node already at the spill path is refused, not truncated into. The
+    /// spill is minted for exactly one capture, so anything already there is
+    /// somebody else's — and writing a payload's bytes into a file this side
+    /// did not create is the one thing an engine-owned spill must never do.
+    #[test]
+    fn a_spill_path_that_is_already_occupied_is_refused_rather_than_truncated_into() {
+        let scratch = tempfile::tempdir().unwrap();
+        let occupied = scratch.path().join("spill");
+        std::fs::write(&occupied, b"somebody else's").unwrap();
+        let says = CAPTURE_BUDGET_BYTES + 1_024;
+
+        let refused = drained(
+            scratch.path(),
+            CaptureMode::Semantic {
+                limit: says as u64 * 2,
+            },
+            &format!("head -c {says} /dev/zero | tr '\\0' p >&3"),
+            occupied.clone(),
+        )
+        .expect_err("the node is there");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&occupied).unwrap(),
+            b"somebody else's",
+            "and what was there is untouched"
+        );
     }
 
     /// A spill the engine cannot open, and one it can open and not write, are
@@ -1132,11 +1190,23 @@ mod tests {
         .expect_err("there is no directory to spill into");
         assert_eq!(unopenable.kind(), std::io::ErrorKind::NotFound);
 
-        // `/dev/full` opens and refuses every write, which is the other half of
-        // the fault and the half a missing directory cannot reach.
-        let unwritable = drained(scratch.path(), mode, &writes, PathBuf::from("/dev/full"))
-            .expect_err("a device that accepts nothing keeps nothing");
-        assert_eq!(unwritable.kind(), std::io::ErrorKind::StorageFull);
+        // The other half of the fault: a spill that opened and then refuses a
+        // write. `/dev/full` refuses every write, but it is a node that already
+        // exists and the reader refuses to open one of those — so the write end
+        // of the fault is reached on the sink itself, with the device standing
+        // in for the file the reader would have minted.
+        let mut sink = SemanticSink::new(says as u64 * 2, PathBuf::from("/dev/full"));
+        sink.spill = Some((
+            PathBuf::from("/dev/full"),
+            OpenOptions::new().write(true).open("/dev/full").unwrap(),
+        ));
+        sink.take(b"kept nowhere");
+        assert_eq!(
+            sink.refused
+                .expect("a device that accepts nothing keeps nothing")
+                .kind(),
+            std::io::ErrorKind::StorageFull
+        );
     }
 
     /// Creating the endpoint twice at one path is refused rather than reusing
