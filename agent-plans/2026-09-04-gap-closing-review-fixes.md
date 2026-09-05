@@ -1,7 +1,7 @@
 # Plan: gap-closing review fixes at the train top
 
 **Date:** 2026-09-04
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Repair the confirmed defects from the 2026-09-04 gap-closing review of `agent/unconfined-helper-refusal` (a3077c0 vs 45476608f2): the fallback-acquisition rollback gap, lost settlement residue, the unimplemented ownership-preservation refusal that §2.4 of the portable-tree document already requires, the abandoned provider reader thread, the fail-open drop-in scan, and the `why boundary` diagnostic omissions — plus the cheap mechanical minors, in three conflict-free slices dispatched to subagents and gate-verified once at the train top.
 **Consumes:** `.code-review/final-report.md` (2026-09-04, 43 validated findings).
 **Does not implement:** the publish/anchored-walk/CLI module decompositions (DEFERRED), the materialization-cache anchoring pass (DEFERRED), `test_item` closure sibling (DEFERRED), vocabulary renames (BCAW-M2/M3, PMA-M12, ERRP-M2, CCD-M7), `WakingAdmissions` eviction (scaling note only).
@@ -52,6 +52,7 @@
 
 ## Coordinator
 
-- [ ] Merge the three slice branches onto the train top, resolving DEFERRED.md/doc overlaps by hand.
-- [ ] Full gate at the train top: `scripts/architecture-check.sh`, `cargo fmt --check`, workspace pedantic clippy `-D warnings`, full workspace tests, `scripts/coverage.sh`; fix failures.
-- [ ] Push; `cargo clean`; remove slice worktrees.
+- [x] Merge the three slice branches onto the train top, resolving DEFERRED.md/doc overlaps by hand.
+- [x] Full gate at the train top: `scripts/architecture-check.sh`, `cargo fmt --check`, workspace pedantic clippy `-D warnings`, full workspace tests, `scripts/coverage.sh`; fix failures.
+- [x] Push; `cargo clean`; remove slice worktrees.
+- [x] Coordinator follow-through after merge inspection: the ownership rule extended to `place_directory` (a directory displacing another user's node is refused the same way; a group the publisher may set is carried onto the made directory), the `drain` fcntl comment corrected, the posix `user` feature documented, and a timing-dependent test loop made deterministic for the line gate.
