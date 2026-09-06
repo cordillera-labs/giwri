@@ -390,6 +390,8 @@ git -C "${origin_repo}" checkout -q pr-branch >/dev/null
 # classifies correctly.
 shallow_clone="${tmp_dir}/shallow-clone"
 git clone -q --depth=1 --branch pr-branch "file://${origin_repo}" "${shallow_clone}"
+git -C "${shallow_clone}" config user.email test@example.invalid
+git -C "${shallow_clone}" config user.name 'GIWRI CI classify challenge'
 if git -C "${shallow_clone}" cat-file -e "${base_point_sha}^{${vcs_record}}" 2>/dev/null; then
   fail 'shallow clone fixture unexpectedly already has the base object'
 fi
@@ -404,6 +406,8 @@ expect_docs_only true 'shallow clone resolves the merge base and classifies docs
 # already present) and leaves no .git/shallow behind.
 complete_clone="${tmp_dir}/complete-clone"
 git clone -q "file://${origin_repo}" "${complete_clone}"
+git -C "${complete_clone}" config user.email test@example.invalid
+git -C "${complete_clone}" config user.name 'GIWRI CI classify challenge'
 git -C "${complete_clone}" checkout -q pr-branch
 run_classify "${complete_clone}" pull_request refs/pull/3/merge "${base_point_sha}" "${pr_tip_sha}"
 expect_docs_only true 'complete clone resolves the merge base and classifies docs-only'
