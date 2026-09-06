@@ -477,19 +477,32 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `a_ceiling_preserves_whatever_was_captured_before_it`;
   `crates/giwri-sandbox/src/spec.rs` — `a_ceiling_that_cannot_be_enforced_is_refused`;
   `crates/giwri-sandbox/tests/kernel_isolation.rs` —
-  `criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal`.
+  `criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal`;
+  `crates/giwri-sandbox/src/capture.rs` (the bounded reader that enforces each
+  stream's ceiling); and the R0 mechanism suite
+  `crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs` — thirteen cases
+  measuring what each candidate ceiling bounds, its terminal behaviour, and its
+  descendant reach, including
+  `the_unsandboxed_backend_ignores_every_ceiling_it_is_given` and
+  `wall_clock_on_the_group_backend_does_not_reach_a_session_escapee`.
 - **Class:** real-kernel/mechanism specimen + behavioral execution fixture.
-- **Layer:** direct for wall clock only.
-- **Environment:** Linux.
+- **Layer:** direct for wall clock, for engine-owned STDIO capture, and for the
+  R0 mechanism measurements.
+- **Environment:** Linux; per dimension, section 7.
 - **Challenge:** `spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` is
   the fail-closed negative; the process-group test defeats an implementation that
-  bounds only the direct child.
+  bounds only the direct child; and the R0 suite is adversarial by construction —
+  each case is written to defeat the *stronger* claim its dimension invites, so a
+  per-process mechanism cannot pass as a per-Waking one.
 - **Gap:** `EffectiveResourceCeilings` does not exist as a type yet — the
-  resolved ceiling is one `Duration`. Aggregate writable-storage growth and
-  engine-owned STDIO capture are unbounded. Section 6.3 records the A5 review of
-  the plan that closes this.
+  resolved ceilings are one `Duration` and two per-stream byte limits, recorded
+  on the envelope separately. Aggregate writable-storage growth is still
+  unbounded, and its candidate mechanism is unmeasured on any host available to
+  this work (section 7). Section 6.3 records the A5 review of the plan that
+  closes this.
 - **Status:** executable-partial.
-- **Cadence:** every PR for wall clock.
+- **Cadence:** every PR for wall clock, engine-owned STDIO capture, and the R0
+  mechanism suite's unprivileged cases.
 
 ### 5.17 Boundary Capture/Publish operations do not mint Wakings
 
@@ -639,14 +652,14 @@ time of this review, so the review is of its specified test obligations.
 
 | A5 obligation | Review finding |
 | --- | --- |
-| R0 specimens exercise real kernel/process behavior | **satisfied by design** — the plan's first step truth-tests the existing `setrlimit` mechanisms before freezing public resource names, which is the right order: naming a dimension the kernel does not enforce is the defect this obligation exists to prevent |
+| R0 specimens exercise real kernel/process behavior | **satisfied, and executed 2026-09-05** — the plan's first step truth-tested the existing `setrlimit` mechanisms before freezing public resource names, which was the right order and the right answer: five of the six bound one process rather than one Waking, and the vocabulary closed without them (`waking-resource-ceiling-semantics.md` §8). Naming a dimension the kernel does not enforce at the claimed scope is the defect this obligation exists to prevent, and populating the enum would have been that defect |
 | every authorized Waking has fully resolved finite ceilings | **satisfied by design** — the plan generalizes the existing finite wall-clock default rather than adding an optional field, so "unresolved" has no representation |
-| retry preserves identical ceilings across one Activation's Wakings | **specified, and worth an explicit fixture** — the plan states retention of exact effective-ceiling provenance; a multi-Waking equality assertion should be named as its own test rather than inferred from provenance retention |
+| retry preserves identical ceilings across one Activation's Wakings | **specified, and the fixture is now planned** — the plan states retention of exact effective-ceiling provenance, and R7's first item names the multi-Waking byte-identity assertion as its own fixture rather than leaving it inferred from provenance retention. Still unwritten: R7 has not run |
 | recorded ceilings equal enforced ceilings end to end | **satisfied by design** — the plan requires provable limit-hit evidence, which is the only form of this obligation that is not self-confirming |
 | unsupported enforcement refuses before launch | **already true for wall clock** — `crates/giwri-sandbox/src/spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` is the existing precedent the generalization must preserve per dimension |
 | resource-limit cause is typed only where backend evidence establishes it | **specified** — this is the observation-is-not-authority law (5.4) applied to a dimension that does not exist yet; the fixture belongs with the ceiling work |
-| aggregate writable-storage specimens | **open** — this is one of the two bounds the assessment names as unclosed; many individually legal files must not bypass the finite bound |
-| enabled STDIO capture is finitely bounded | **open, and cross-plan** — the bound is a ceiling obligation, the terminal spelling `stdio_capture_limit_exceeded` is a STDIO obligation, and the two plans must agree on which owns the refusal |
+| aggregate writable-storage specimens | **open, and now measured as open** — R0's `file_size_bounds_one_file_and_not_the_footprint` demonstrates the bypass rather than asserting it: 512 individually legal files under a per-file ceiling. The candidate mechanism is named (`size=`/`nr_inodes=` on the helper's tmpfs mounts, a narrowed `/dev` grant, and a stated answer for host-backed writable scopes) and remains unmeasured for want of mount authority — section 7 |
+| enabled STDIO capture is finitely bounded | **closed 2026-09-05** — the STDIO slice landed the bound as an engine-side reader that stops at `limit + 1` bytes, so the ceiling is enforced by the transport rather than measured afterwards; the terminal spelling `stdio_capture_limit_exceeded` and the pre-launch `capture_unenforceable` refusal are both registered in `crates/giwri-exec/src/terminal.rs`, and the two plans agreed on the ceiling plan owning the refusal |
 | no machine-concurrency assertions | **respected** — the plan's non-goals exclude admission, scheduling, and aggregate capacity explicitly |
 
 ---
@@ -666,7 +679,11 @@ result measured on a named environment is evidence about that environment.
 | provider-specific realization | `crates/giwri-exec/src/hermetic_conformance.rs`, `crates/giwri-exec/src/hermetic_store_conformance.rs` | Linux, in-repository hermetic fixtures | the cases outside the measured library suite are `#[ignore]`d and print why |
 | packaging and host integration | `crates/giwri-sandbox/tests/packaged_helper.rs` | a clean host with the installed profile | needs an ephemeral runner; a developer host cannot establish it |
 | durability at the device tier | none | reset- or power-loss-capable storage | **open gap.** Process death is not power loss and this document does not let it stand in |
-| cgroup-v2 enforcement and accounting | none | a host with a delegated cgroup tree | **open gap**, and a prerequisite for several `EffectiveResourceCeilings` dimensions |
+| cgroup-v2 enforcement and accounting | none | a host with a delegated cgroup tree | **open gap**, and the prerequisite for the two dimensions R0 measured and refused: `cpu.max` and `memory.max` bound the whole Waking's process tree, which `RLIMIT_CPU` and `RLIMIT_AS` cannot |
+| per-Waking ceiling mechanisms — CPU time, address space, single-file size, open files, process count, core file, descendant inheritance | `crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs` | ordinary Linux: `setrlimit` on the calling process needs no privilege | **measured**, on x86-64 Ubuntu, kernel 6.8.0-138-generic, four cores, 2026-09-05. Each case asserts as well as prints, so a mechanism that changes underneath the table turns the suite red |
+| per-Waking ceiling mechanisms — Landlock rule anchored on a node | same suite, `a_landlock_rule_on_a_node_narrows_rather_than_degrades` | `landlock` present in `/sys/kernel/security/lsm` | **measured** on the same host, at kernel 6.8 against the ABI V5 the helper asks for — where even the present directory rule reports `PartiallyEnforced`. The result on a kernel at or above the asked-for ABI is a separate, unmeasured environment |
+| per-Waking ceiling mechanisms — whole-Waking writable footprint (`size=`, `nr_inodes=`) | same suite, `a_tmpfs_size_bound_needs_mount_authority` | mount authority: root, or `CAP_SYS_ADMIN` in a user namespace the host permits | **open gap.** The R0 host sets `kernel.apparmor_restrict_unprivileged_userns=1`, so the case skipped with that reason printed. Nothing about the mechanism's terminal behaviour has been measured anywhere |
+| per-Waking ceiling mechanisms — the namespace backend's wall-clock reach over a session escapee | same suite, `wall_clock_on_the_namespace_backend_reaches_a_session_escapee` | a host that will build the sandbox | **open gap** for the same reason. The group backend's half of that pair *is* measured, and measured as unenforced: a `setsid` descendant outlived the ceiling |
 
 **Reporting defect, recorded rather than fixed here.** A host without the
 required kernel features runs the sandbox suite to a green result with skip
@@ -697,7 +714,7 @@ section 5 entry is the assignment; this is the summary and the policy behind it.
 
 | Cadence | Obligations | Why |
 | --- | --- | --- |
-| every PR | 5.2, 5.3, 5.4, 5.5, 5.6 (retry half), 5.8 (process-death tier), 5.9, 5.12, 5.13, 5.14, 5.16 (wall clock), 5.17 | deterministic, in-process or in-repository, and cheap enough that a regression should never reach a second change |
+| every PR | 5.2, 5.3, 5.4, 5.5, 5.6 (retry half), 5.8 (process-death tier), 5.9, 5.12, 5.13, 5.14, 5.16 (wall clock, engine-owned STDIO capture, and the R0 mechanism suite's unprivileged cases), 5.17 | deterministic, in-process or in-repository, and cheap enough that a regression should never reach a second change. The R0 suite qualifies despite being a kernel measurement: `setrlimit` on the calling process needs no privilege, so its cases run wherever the workspace's tests do, and the two that need mount authority or a usable sandbox skip with their reason printed |
 | every PR on a capable runner | 5.10 kernel criteria | the mechanism is the evidence, so a runner without the kernel features produces a qualification rather than a result |
 | dedicated or clean host | 5.10 packaged-helper specimen | an installed profile cannot be established on a shared developer host |
 | dedicated hardware | 5.8 device-level power loss | needs storage that can be cut, not a process that can be killed |
