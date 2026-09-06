@@ -665,7 +665,8 @@ fn criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entri
         .running(
             "dd if=/dev/zero of=/tmp/big bs=65536 count=64 2>/dev/null; \
              echo \"held=$(wc -c < /tmp/big)\"; \
-             i=0; while [ $i -lt 4096 ]; do : > /tmp/n$i 2>/dev/null || break; i=$((i+1)); done; \
+             i=0; while [ $i -lt 4096 ]; do (: > /tmp/n$i) 2>/dev/null || break; \
+             i=$((i+1)); done; \
              echo \"names=$i\"",
         )
         .scratch_bounded_by(ScratchBound::new(1024 * 1024, 32));
@@ -716,7 +717,7 @@ fn criterion_4_the_engine_policy_hardening_is_what_the_payload_observes() {
         .running(
             "echo \"core=$(ulimit -c)\"; \
              echo x > /dev/null 2>/dev/null && echo node=writable || echo node=denied; \
-             : > /dev/sibling 2>/dev/null && echo sibling=granted || echo sibling=denied",
+             (: > /dev/sibling) 2>/dev/null && echo sibling=granted || echo sibling=denied",
         )
         .bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]));
     let outcome = run(&sandbox, &spec);
@@ -911,6 +912,7 @@ fn criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal() {
         ],
         limit,
     )
+    .scratch_bounded_by(TEST_SCRATCH)
     .granting(fixture.running("true").scopes().to_vec())
     .routing(
         OutputRouting::File(fixture.at("stdout")),
@@ -977,6 +979,7 @@ fn criterion_9_setup_spawn_and_payload_failures_stay_distinct() {
         vec!["/bin/there-is-no-such-program".to_owned()],
         Duration::from_secs(30),
     )
+    .scratch_bounded_by(TEST_SCRATCH)
     .granting(fixture.running("true").scopes().to_vec());
     let error = sandbox
         .launch(&absent_image)
@@ -1125,6 +1128,7 @@ fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> Sandb
         vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         Duration::from_secs(30),
     )
+    .scratch_bounded_by(TEST_SCRATCH)
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
@@ -1342,6 +1346,7 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
         vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
         Duration::from_secs(30),
     )
+    .scratch_bounded_by(TEST_SCRATCH)
     .projecting(vec![RuntimeProjection::new(
         fixture.at("no-such-realization"),
         PathBuf::from("/"),
@@ -1439,6 +1444,7 @@ fn realized_from_store(
         realization.command(script),
         Duration::from_secs(30),
     )
+    .scratch_bounded_by(TEST_SCRATCH)
     .projecting(realization.projections())
     .granting(vec![
         ScopeGrant::new(
