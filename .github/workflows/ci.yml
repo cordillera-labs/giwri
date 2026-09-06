@@ -3,7 +3,10 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
+    tags: ['v*']
+  # A package build on demand, for a ref that is not a release ref.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -153,6 +156,18 @@ jobs:
     # self-hosted, so it does. A future install/AppArmor/durability VALIDATION
     # job is the one that must pin an ephemeral clean host.
     name: package-deb
+    # Construction is a release-channel activity, not a per-change check: a
+    # release build is a second full workspace build on the same disk-limited
+    # self-hosted runner, and an artifact nobody installs is not worth it for
+    # every pull request or every push to main. So the job runs only for a
+    # push to a `release/**` branch (`release/latest` is the default channel),
+    # a `v*` tag, or a manual dispatch. A packaging defect therefore surfaces
+    # during the release process rather than on the change that introduced
+    # it, which is the accepted trade.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')))
     # Gate artifact construction on the quality and coverage gates passing;
     # otherwise a failing lint/deny/coverage run would not stop the package
     # job from building and uploading a .deb anyway (TOOL-F1).

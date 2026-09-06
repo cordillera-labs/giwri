@@ -488,6 +488,19 @@ policy, or modify host-wide security configuration. The runner choice for this
 archive-construction step is operational, not part of GIWRI's execution
 semantics.
 
+### Construction runs on release refs, not on every change
+
+The `package-deb` job builds and uploads the `.deb` only for a push to a
+`release/**` branch, a `v*` tag, or a manual `workflow_dispatch`; pull requests
+and pushes to `main` run the quality and coverage gates alone. `release/latest`
+is the default release channel, and a maintenance line is another
+`release/<line>` branch with no workflow change. The job still requires those
+gates to pass on the same revision, so a release build is never less checked than
+a merge — it is only built less often. The trade this accepts is that a
+packaging defect surfaces when a release is cut rather than on the change that
+introduced it, which is where packaging is exercised anyway; a contributor who
+wants the artifact for an unreleased ref dispatches the workflow by hand.
+
 ### Privileged package validation requires a disposable clean host
 
 Package installation and host-integration validation are different from package
