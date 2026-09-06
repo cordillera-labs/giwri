@@ -541,12 +541,12 @@ fn file_size_bounds_one_file_and_not_the_footprint() {
     );
 }
 
-/// The whole-Waking writable footprint has no mechanism in the current
-/// composition, and the tmpfs bound that would supply one cannot be established
-/// on an ordinary developer host.
+/// The engine-provided writable-scratch footprint has no mechanism in the
+/// current composition; the tmpfs `size=`/`nr_inodes=` bound that R5 names for
+/// it needs mount authority, which an ordinary developer host denies.
 ///
-/// Host qualification: mount authority. This case is the plan's `size=` /
-/// `nr_inodes=` item, and it skips rather than substituting a weaker
+/// Host qualification: an unprivileged user namespace. This case is the plan's
+/// `size=` / `nr_inodes=` item, and it skips rather than substituting a weaker
 /// measurement.
 #[test]
 fn a_tmpfs_size_bound_needs_mount_authority() {
@@ -570,9 +570,22 @@ fn a_tmpfs_size_bound_needs_mount_authority() {
         return;
     }
     assert_eq!(bounded.reported("overflow"), "ENOSPC");
+    assert_eq!(bounded.reported("inode-overflow"), "ENOSPC");
+    assert_eq!(
+        bounded.status.code(),
+        Some(0),
+        "both refusals are error returns, not signals: {}",
+        bounded.output
+    );
+    let written = bounded.reported("written");
+    let names = bounded.reported("names");
     println!(
-        "MEASURED writable-footprint/tmpfs: a size-bounded tmpfs refuses the write with ENOSPC \
-         and delivers no signal, so the payload observes an ordinary write failure."
+        "MEASURED writable-scratch/tmpfs: inside an unprivileged user namespace owning a private \
+         mount namespace, a tmpfs mounted with size=1m,nr_inodes=16 accepted {written} bytes and \
+         then refused the write with ENOSPC, and accepted {names} further names and then refused \
+         the next with ENOSPC — both ordinary error returns, no signal. The bound is the mount's, \
+         not any process's: it holds across every process that writes there and needs no rlimit \
+         slot. This is the mechanism R5 names for the engine-provided scratch surface."
     );
 }
 
@@ -924,7 +937,7 @@ mod payload {
     use nix::sys::resource::{Resource, getrlimit, setrlimit};
     use std::io::Write as _;
     use std::path::PathBuf;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     /// Announces the payload and hands back the directory it may work in.
@@ -1118,32 +1131,63 @@ mod payload {
     #[test]
     #[ignore = "a payload of a_tmpfs_size_bound_needs_mount_authority"]
     fn tmpfs_bound() {
-        use nix::mount::{MsFlags, mount};
-
-        use nix::sched::{CloneFlags, unshare};
-
         let workspace = begin("tmpfs_bound");
-        let point = workspace.join("bounded");
-        std::fs::create_dir_all(&point).expect("a mount point");
-        // Mount authority arrives only inside a user namespace that owns a
-        // mount namespace — the helper's own first two steps. The root must be
-        // made private first, or the bounded mount would propagate back out.
-        let uid = nix::unistd::geteuid();
-        let gid = nix::unistd::getegid();
+        // `unshare(CLONE_NEWUSER)` refuses a multithreaded caller with EINVAL,
+        // and every libtest payload runs on a thread beside the harness's main
+        // thread — which is why the namespace is entered by exec rather than
+        // in place. util-linux's `unshare(1)` writes the deny-setgroups /
+        // uid_map / gid_map triple and makes the root private, exactly the
+        // helper's first two steps, and then execs this binary into the inner
+        // payload as PID 1's peer in a fresh mount namespace.
+        //
         // The sysctl the test process read is one host's spelling of the
         // refusal; a kernel without it (phobos, 2026-09-06) can still deny
         // the namespace. The namespace itself is the qualification, so the
         // payload reports the answer rather than assuming it.
-        if let Err(refused) = unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWNS) {
-            report("userns", &format!("{refused}"));
+        let inner = Command::new("unshare")
+            .args([
+                "--user",
+                "--map-root-user",
+                "--mount",
+                "--propagation",
+                "private",
+                "--",
+            ])
+            .arg(std::env::current_exe().expect("this test binary's own path"))
+            .args([
+                "payload::tmpfs_bound_inside",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(WORKSPACE, &workspace)
+            .stdin(Stdio::null())
+            .output()
+            .expect("util-linux unshare is on the path");
+        let stdout = String::from_utf8_lossy(&inner.stdout);
+        if stdout.contains("userns=granted") {
+            print!("{stdout}");
             return;
         }
+        let refusal = String::from_utf8_lossy(&inner.stderr);
+        report("userns", &refusal.trim().replace('\n', " / "));
+    }
+
+    /// The inside of [`tmpfs_bound`]: already root in a user namespace that
+    /// owns a private mount namespace.
+    #[test]
+    #[ignore = "a payload of a_tmpfs_size_bound_needs_mount_authority, inside its namespaces"]
+    fn tmpfs_bound_inside() {
+        use nix::mount::{MsFlags, mount};
+
+        let point =
+            PathBuf::from(std::env::var(WORKSPACE).expect("a workspace was told")).join("bounded");
+        std::fs::create_dir_all(&point).expect("a mount point");
+        // libtest prints its own `test … ...` prefix without a newline, so the
+        // first report must start a fresh line to be read back.
+        println!();
         report("userns", &"granted");
-        std::fs::write("/proc/self/setgroups", b"deny").expect("setgroups is denied first");
-        std::fs::write("/proc/self/uid_map", format!("0 {uid} 1")).expect("one uid maps");
-        std::fs::write("/proc/self/gid_map", format!("0 {gid} 1")).expect("one gid maps");
-        mount::<str, str, str, str>(None, "/", None, MsFlags::MS_REC | MsFlags::MS_PRIVATE, None)
-            .expect("the root becomes private");
         mount::<str, PathBuf, str, str>(
             Some("tmpfs"),
             &point,
@@ -1151,20 +1195,43 @@ mod payload {
             MsFlags::empty(),
             Some("size=1m,nr_inodes=16"),
         )
-        .expect("this host grants the mount");
+        .expect("this namespace grants the mount");
         let block = vec![0_u8; 64 * 1024];
         let mut file = std::fs::File::create(point.join("filler")).expect("a file on the tmpfs");
-        let mut refusal = String::from("none");
-        for _ in 0..64 {
-            if let Err(error) = file.write_all(&block).and_then(|()| file.flush()) {
-                refusal = format!("{:?}", error.raw_os_error());
-                if error.raw_os_error() == Some(28) {
-                    refusal = "ENOSPC".to_owned();
-                }
-                break;
+        let (written, overflow) = until_refused(0..64, |_| {
+            file.write_all(&block).and_then(|()| file.flush())
+        });
+        report("overflow", &overflow);
+        report("written", &(written * block.len()));
+        // The inode bound is the second half of the option pair: the sixteenth
+        // name is refused as ENOSPC too, once the root and the filler are
+        // counted.
+        let (names, inode_overflow) = until_refused(0..32, |index| {
+            std::fs::File::create(point.join(format!("name-{index}"))).map(drop)
+        });
+        report("inode-overflow", &inode_overflow);
+        report("names", &names);
+    }
+
+    /// Repeats `attempt` until it is refused: how many attempts succeeded, and
+    /// the refusal's spelling — `ENOSPC` by name, any other errno by number,
+    /// `none` when every attempt succeeded.
+    fn until_refused(
+        attempts: std::ops::Range<usize>,
+        mut attempt: impl FnMut(usize) -> std::io::Result<()>,
+    ) -> (usize, String) {
+        let mut succeeded = 0_usize;
+        for index in attempts {
+            if let Err(error) = attempt(index) {
+                let refusal = match error.raw_os_error() {
+                    Some(28) => "ENOSPC".to_owned(),
+                    other => format!("{other:?}"),
+                };
+                return (succeeded, refusal);
             }
+            succeeded += 1;
         }
-        report("overflow", &refusal);
+        (succeeded, "none".to_owned())
     }
 
     /// Descriptors, opened until the table is full.
