@@ -497,7 +497,9 @@ impl CaptureEndpoint {
     /// The read end is non-blocking so that opening it does not wait for a
     /// writer, and the write end is opened second for the same reason in
     /// reverse: a blocking `O_WRONLY` open of a FIFO waits for a reader, and
-    /// this side is the reader.
+    /// this side is the reader. Both ends are close-on-exec: the helper is
+    /// launched while the engine holds them, and a payload that inherited the
+    /// read end could read its own stream out from under the bounded reader.
     ///
     /// # Errors
     ///
@@ -510,7 +512,9 @@ impl CaptureEndpoint {
         let read = File::from(
             nix::fcntl::open(
                 &path,
-                nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_NONBLOCK,
+                nix::fcntl::OFlag::O_RDONLY
+                    | nix::fcntl::OFlag::O_NONBLOCK
+                    | nix::fcntl::OFlag::O_CLOEXEC,
                 nix::sys::stat::Mode::empty(),
             )
             .map_err(io::Error::from)?,
@@ -634,13 +638,18 @@ mod tests {
         // And the reader let its own descriptor go rather than merely stopping
         // reading through it, which is the property this is about: the write
         // end that outlived it now has nobody on the other side at all.
-        assert_eq!(
-            writer
-                .write_all(b"late")
-                .expect_err("the read end went with the reader")
-                .kind(),
-            std::io::ErrorKind::BrokenPipe
-        );
+        // Another test in this binary may be between `fork` and `exec` at this
+        // instant, and that child holds a copy of the read end until the exec
+        // closes it; the pipe breaks within that window, not necessarily on
+        // the first write.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut broken = None;
+        while broken.is_none() {
+            assert!(Instant::now() < deadline, "the read end never went away");
+            std::thread::sleep(POLL_INTERVAL);
+            broken = writer.write_all(b"late").err().map(|error| error.kind());
+        }
+        assert_eq!(broken, Some(std::io::ErrorKind::BrokenPipe));
     }
 
     /// A read that cannot be answered is nothing said yet, not the stream's
@@ -1226,6 +1235,41 @@ mod tests {
         let nowhere = CaptureEndpoint::create(scratch.path().join("absent").join("out"))
             .expect_err("there is no directory to create it in");
         assert_eq!(nowhere.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    /// Neither of the engine's ends crosses an `exec`. The read end is the
+    /// enforcement itself — a payload holding a copy could read its own
+    /// stream out from under the bounded reader and leave the record silently
+    /// short — and the helper is launched while both ends are open, so the
+    /// flag on the descriptor, not any later hygiene, is what keeps them
+    /// engine-side. Both are pinned by the flag and by an exec'd child that
+    /// looks for them and finds nothing.
+    #[test]
+    fn the_engines_ends_do_not_cross_an_exec() {
+        use std::os::fd::AsRawFd as _;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let held = endpoint(scratch.path(), "out");
+        let ends = [&held.read, held.write.as_ref().expect("held until release")];
+        for file in ends {
+            let end = file.as_raw_fd();
+            let flags = nix::fcntl::fcntl(file, nix::fcntl::FcntlArg::F_GETFD)
+                .expect("the descriptor is open");
+            assert!(
+                nix::fcntl::FdFlag::from_bits_truncate(flags)
+                    .contains(nix::fcntl::FdFlag::FD_CLOEXEC),
+                "descriptor {end} would survive an exec"
+            );
+            let looked = std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("readlink /proc/self/fd/{end}")])
+                .output()
+                .expect("a shell to look from");
+            let seen = String::from_utf8_lossy(&looked.stdout);
+            assert!(
+                !seen.contains("out"),
+                "an exec'd child found the engine's end: {seen}"
+            );
+        }
     }
 
     /// Releasing is idempotent: the caller that knows the payload ended and
