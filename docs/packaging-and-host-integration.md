@@ -221,7 +221,7 @@ silently downgraded — a version-skewed helper is refused by exactly the same l
 that refuses a host without user namespaces.
 
 Milestone 2 made this operationally visible twice, and the protocol now stands at
-version 5. Version 1 handed the request to stage 1 as `argv[1]`, which
+version 6. Version 1 handed the request to stage 1 as `argv[1]`, which
 `/proc/<pid>/cmdline` publishes host-wide; once a request could carry ephemeral
 secret delivery, that became a credential published to every process on the
 machine, so version 2 writes the whole request to standard input instead
@@ -272,11 +272,30 @@ than leaving it to a decoder, because a helper that silently gave a payload a nu
 standard input where a value was declared would produce a Waking that ran with the
 wrong inputs and recorded that it had the right ones.
 
+The bounded writable-scratch surface then moved it to version 6, on the same
+criterion the two moves before it were decided by: what the payload gets changed.
+A request now carries `scratch-bytes` and `scratch-entries` — their own fields
+rather than a smuggled `rlimit`, because a tmpfs bound is a property of the mount
+every process of the Waking writes through and not of any one process — and the
+helper mounts the payload's `/tmp` under them, verifies that the kernel took
+them, and refuses at its own `scratch-bound` setup step when it did not. The same
+move narrows the Landlock grant under `/dev` from the directory to one rule per
+bound device node, so the payload can no longer create entries beside the nodes
+and grow the sandbox root through them. A version-5 helper handed a version-6
+request would refuse it at `protocol-decode`, since the field vocabulary is
+closed; a version-6 helper handed a version-5 request would find no bound to
+mount at all, which is the disagreement the version number exists to state — the
+Waking's envelope records the footprint as enforced, and a helper that mounted an
+unbounded `/tmp` would make that record false.
+
 The AppArmor profile needs no change for any of this. Its file rule already admits
 the whole filesystem for the helper's own construction work, and a FIFO the engine
 created is an ordinary path the helper opens for writing like any other; the
 profile does not distinguish node kinds, and there is no new region of the
-filesystem involved — the engine's own workspace was already reachable.
+filesystem involved — the engine's own workspace was already reachable. The
+version-6 mount options need none either: the profile grants `mount` and
+`umount` unqualified, and `size=`/`nr_inodes=` are options on a mount it already
+permits.
 
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before either change speaks an older version than

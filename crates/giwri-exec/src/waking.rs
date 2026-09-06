@@ -104,8 +104,8 @@ use crate::activation::{ActivationPlan, ReuseOutcome, plan_reuse};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
-    ObtainedRuntimeReference, StdioFacts, StreamEnvelope, StreamFact, Waking, WakingAdmissions,
-    WakingResult, harvest_evidence, record_terminal, record_waking,
+    ObtainedRuntimeReference, StdioFacts, StreamFact, Waking, WakingAdmissions, WakingResult,
+    harvest_evidence, record_terminal, record_waking,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
@@ -257,27 +257,36 @@ pub fn runtime_projections(realization: &dyn RuntimeRealization) -> Vec<RuntimeP
 /// and `environment` is the map the Waking body explains and the engine
 /// retains.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a specification is exactly these authorizations, and the backend kind decides \
+              two of the ceilings it carries; a struct holding them would name the same \
+              obligation twice"
+)]
 pub fn sandbox_spec(
     view: &ExecutionView,
     plan: &ActivationPlan,
+    sandbox: SandboxKind,
     sandbox_root: PathBuf,
     projections: Vec<RuntimeProjection>,
     environment: &EffectiveEnvironment,
     secrets: SandboxSecretDelivery,
     streams: &StreamRouting,
 ) -> SandboxSpec {
-    SandboxSpec::new(
-        sandbox_root,
-        plan.command().to_vec(),
-        plan.effective_ceiling(),
-    )
-    .projecting(projections)
-    .granting(view.scopes().iter().map(scope_grant).collect())
-    .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
-    .told(environment.as_process_environment())
-    .delivering(secrets)
-    .routing(streams.stdout.clone(), streams.stderr.clone())
-    .reading(streams.stdin.clone())
+    // The same resolution the Waking's envelope was built from — one
+    // implementation, called twice — so the specification a backend is given
+    // and the contract the record states can never be two different things.
+    let ceilings = plan.effective_ceilings(sandbox);
+    SandboxSpec::new(sandbox_root, plan.command().to_vec(), ceilings.wall_clock())
+        .bounded_by(ceilings.backend_ceilings())
+        .scratch_bounded_by(ceilings.scratch())
+        .projecting(projections)
+        .granting(view.scopes().iter().map(scope_grant).collect())
+        .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
+        .told(environment.as_process_environment())
+        .delivering(secrets)
+        .routing(streams.stdout.clone(), streams.stderr.clone())
+        .reading(streams.stdin.clone())
 }
 
 /// Where one specification routes the payload's three streams.
@@ -370,22 +379,6 @@ impl CaptureTransport {
             .draining(StreamName::Stdout, self.stdout.0, self.stdout.1)
             .draining(StreamName::Stderr, self.stderr.0, self.stderr.1);
         (routing, self.directory)
-    }
-}
-
-/// What one stream's mode is, as the *process-visible* execution contract
-/// states it.
-///
-/// A semantic capture is visible to the payload — it decides whether the
-/// payload's output became a value and under what ceiling its writes were cut
-/// off — and the retention policy governing an unclaimed stream is not, because
-/// an unclaimed stream is drained either way. So only the first reaches the
-/// envelope, which is the process-visible contract and the future exact-reuse
-/// key; the retention disposition is recorded on the Waking's result instead.
-const fn stream_envelope(mode: CaptureMode) -> StreamEnvelope {
-    match mode {
-        CaptureMode::Semantic { limit } => StreamEnvelope::Captured { limit_bytes: limit },
-        CaptureMode::Diagnostic | CaptureMode::Discard => StreamEnvelope::Uncaptured,
     }
 }
 
@@ -585,7 +578,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // The envelope of the *declared* contract, composed without building
         // anything: the key must be computable before a view exists, and the
         // composition it reads is the same one assembly performs.
-        let envelope = Self::declared_envelope(plan)?;
+        let envelope = Self::declared_envelope(plan, self.sandbox.kind())?;
         let key = self
             .contract(plan, &envelope, obtained.realization().identity())?
             .map(|contract| contract.key());
@@ -701,17 +694,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// that cannot succeed is an ordinary staging failure and mints no reuse
     /// decision: nothing was decided, because there was no coherent contract to
     /// decide about.
-    fn declared_envelope(plan: &ActivationPlan) -> Result<EnvelopeSummary, ExecutionFailure> {
+    fn declared_envelope(
+        plan: &ActivationPlan,
+        sandbox: SandboxKind,
+    ) -> Result<EnvelopeSummary, ExecutionFailure> {
         let scopes = composed_envelope_scopes(plan.view())
             .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
         Ok(EnvelopeSummary::new(
             scopes,
             NetworkAuthority::of_capabilities(plan.capabilities()),
-            plan.effective_ceiling(),
-        )
-        .capturing(
-            stream_envelope(plan.capture_mode(StreamName::Stdout)),
-            stream_envelope(plan.capture_mode(StreamName::Stderr)),
+            plan.effective_ceilings(sandbox),
         ))
     }
 
@@ -1126,6 +1118,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let specification = sandbox_spec(
             view,
             plan,
+            self.sandbox.kind(),
             sandbox_root,
             projections,
             environment,
@@ -2129,9 +2122,10 @@ pub fn observed_slots(attempt: &Attempt) -> &[SlotObservation] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activation::AttemptCoordinates;
     use crate::activation::ReuseOutcome;
-    use crate::activation::{AttemptCoordinates, DEFAULT_CEILING};
     use crate::materialization_cache::CopyMechanism;
+    use crate::resource_ceilings::{DEFAULT_CEILING, EffectiveResourceCeilings};
     use crate::reuse_decision::{MissReason, ReuseAnswer};
     use crate::runtime_fixture::any_effective_runtime;
     use crate::scheduler::{ActivationDecider, traverse};
@@ -3745,7 +3739,7 @@ mod tests {
             "a network capability makes replay of an unreported attempt unsafe by default"
         );
         assert_eq!(
-            waking.envelope().ceiling(),
+            waking.envelope().ceilings().wall_clock(),
             std::time::Duration::from_secs(120)
         );
         assert_eq!(waking.envelope().network(), NetworkAuthority::Granted);
@@ -3778,6 +3772,7 @@ mod tests {
         let spec = sandbox_spec(
             &view,
             &plan,
+            giwri_sandbox::SandboxKind::LinuxNamespaces,
             engine.root.join("sandbox"),
             Vec::new(),
             &composed(&plan),
@@ -3853,6 +3848,7 @@ mod tests {
         let spec = sandbox_spec(
             &view,
             &plan,
+            giwri_sandbox::SandboxKind::LinuxNamespaces,
             engine.root.join("sandbox"),
             Vec::new(),
             &composed(&plan),
@@ -4664,7 +4660,11 @@ mod tests {
                 ReuseOutcome::Miss,
                 None,
                 &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
-                EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+                EnvelopeSummary::new(
+                    Vec::new(),
+                    NetworkAuthority::Denied,
+                    EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING),
+                ),
                 SandboxKind::Unsandboxed,
                 executor_id,
                 ObservationTimestamp::observe(ClockQuality::Unknown),
@@ -4921,6 +4921,7 @@ mod tests {
         let spec = sandbox_spec(
             &view,
             &plan,
+            giwri_sandbox::SandboxKind::LinuxNamespaces,
             engine.root.join("sandbox"),
             whole.clone(),
             &composed(&plan),
@@ -5301,28 +5302,29 @@ mod tests {
         let envelope = EnvelopeSummary::of_view(
             &ExecutionView::new(PathBuf::from("/nowhere"), Vec::new(), Vec::new()),
             NetworkAuthority::Denied,
-            claimed.effective_ceiling(),
-        )
-        .capturing(
-            stream_envelope(claimed.capture_mode(StreamName::Stdout)),
-            stream_envelope(claimed.capture_mode(StreamName::Stderr)),
+            claimed.effective_ceilings(SandboxKind::LinuxNamespaces),
         );
         assert_eq!(
             envelope.stdout(),
-            StreamEnvelope::Captured { limit_bytes: 4_096 }
+            crate::exec_records::StreamEnvelope::Captured
         );
-        assert_eq!(envelope.stderr(), StreamEnvelope::Uncaptured);
+        assert_eq!(
+            envelope.ceilings().stdout_bytes(),
+            Some(4_096),
+            "the claimed stream's effective ceiling is stated once, in the ceilings"
+        );
+        assert_eq!(envelope.ceilings().stderr_bytes(), None);
 
         let unbounded = shell(
             "true",
             "slots.said = { stream = \"stderr\", kind = \"file\" }\n",
         );
         assert_eq!(
-            stream_envelope(unbounded.capture_mode(StreamName::Stderr)),
-            StreamEnvelope::Captured {
-                limit_bytes: crate::activation::DEFAULT_CAPTURE_LIMIT
-            },
-            "an omitted ceiling records the executor's stated default, so no later \\
+            unbounded
+                .effective_ceilings(SandboxKind::LinuxNamespaces)
+                .stderr_bytes(),
+            Some(crate::resource_ceilings::DEFAULT_CAPTURE_LIMIT),
+            "an omitted ceiling records the executor's stated default, so no later \
              binary's constants are needed to explain it"
         );
 
@@ -5331,8 +5333,8 @@ mod tests {
         let retained = shell("true", "diagnostic_capture = \"retain\"\n");
         let discarded = shell("true", "diagnostic_capture = \"discard\"\n");
         assert_eq!(
-            stream_envelope(retained.capture_mode(StreamName::Stderr)),
-            stream_envelope(discarded.capture_mode(StreamName::Stderr))
+            retained.effective_ceilings(SandboxKind::LinuxNamespaces),
+            discarded.effective_ceilings(SandboxKind::LinuxNamespaces)
         );
     }
 
@@ -5652,7 +5654,7 @@ mod tests {
             EnvelopeSummary::new(
                 Vec::new(),
                 NetworkAuthority::Denied,
-                plan.effective_ceiling(),
+                plan.effective_ceilings(SandboxKind::Unsandboxed),
             ),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),
@@ -5881,7 +5883,9 @@ mod tests {
             EnvelopeSummary::new(
                 Vec::new(),
                 NetworkAuthority::Denied,
-                std::time::Duration::from_secs(1),
+                crate::resource_ceilings::EffectiveResourceCeilings::sandboxed(
+                    std::time::Duration::from_secs(1),
+                ),
             ),
             SandboxKind::LinuxNamespaces,
             ExecutorInstanceId::generate(),

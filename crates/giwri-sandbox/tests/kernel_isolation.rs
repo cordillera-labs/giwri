@@ -35,13 +35,19 @@ use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
     InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, ResourceCeiling,
     RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
-    SecretDelivery, SetupStage, SetupStep, TerminalOutcome, UnavailableReason, Writability, probe,
+    ScratchBound, SecretDelivery, SetupStage, SetupStep, TerminalOutcome, UnavailableReason,
+    Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+/// The scratch bound every specimen here runs under, generous enough that no
+/// ordinary case reaches it and small enough that the case which means to
+/// reach it does so quickly.
+const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
 
 // The store-shaped realization M2.3 §8 is measured over, shared with
 // `tests/network_conformance.rs` because it is a physical construction that
@@ -156,6 +162,7 @@ impl Fixture {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
             Duration::from_secs(30),
         )
+        .scratch_bounded_by(TEST_SCRATCH)
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),
@@ -243,6 +250,7 @@ fn criterion_2_availability_is_established_by_launching_a_real_sandbox() {
                     unavailability.reason(),
                     UnavailableReason::UsernsDenied
                         | UnavailableReason::MountDenied
+                        | UnavailableReason::ScratchBoundUnavailable
                         | UnavailableReason::LandlockUnavailable
                 ),
                 "a refusing host must name the facility at fault, not merely fail: {unavailability}"
@@ -633,6 +641,113 @@ fn criterion_4_a_writable_scope_nested_in_a_read_only_one_stays_writable() {
         "nested",
         "the nested writable scope really does land outside the sandbox"
     );
+}
+
+/// The engine-provided writable scratch surface is bounded in both halves, and
+/// the payload is refused with an ordinary error rather than a signal when it
+/// reaches either.
+///
+/// This is the mechanism `waking-resource-ceiling-semantics.md` §8 names for the
+/// footprint dimension, exercised at the layer the claim is made: the bound is
+/// the mount's, so it holds across everything the payload starts, and no
+/// `setrlimit` slot is involved. R0 measured that `RLIMIT_FSIZE` permits 512
+/// individually legal files; this is what stops the same payload.
+///
+/// Host qualification: a host that grants a sandbox at all. Recorded in
+/// `architecture-test-contract-assessment.md` §7.
+#[test]
+fn criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries() {
+    let Some(sandbox) = kernel_sandbox("scratch footprint") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running(
+            "dd if=/dev/zero of=/tmp/big bs=65536 count=64 2>/dev/null; \
+             echo \"held=$(wc -c < /tmp/big)\"; \
+             i=0; while [ $i -lt 4096 ]; do : > /tmp/n$i 2>/dev/null || break; i=$((i+1)); done; \
+             echo \"names=$i\"",
+        )
+        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 32));
+    let outcome = run(&sandbox, &spec);
+
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "a bounded tmpfs refuses with ENOSPC and no signal, so the payload ends of its own \
+         accord: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    let held: u64 = reported(&said, "held").parse().expect("a byte count");
+    assert!(
+        held <= 1024 * 1024,
+        "the byte half of the bound held: {said}"
+    );
+    assert!(
+        held >= 512 * 1024,
+        "and it is the bound that held rather than the write failing for some other reason: \
+         {said}"
+    );
+    let names: u64 = reported(&said, "names").parse().expect("an entry count");
+    assert!(
+        names < 4096,
+        "the entry half of the bound held, which no per-file ceiling can do: {said}"
+    );
+    println!("criterion 4: scratch footprint — {said}");
+}
+
+/// The payload's `/dev` grants exactly the nodes GIWRI bound there, and the
+/// core-file ceiling the engine applies is the one the payload observes.
+///
+/// The two travel together because they are the sandboxed backend's whole
+/// engine-policy half: `RLIMIT_CORE` at zero is what the envelope records as
+/// enforced, and the per-node `/dev` rule is what keeps the fixed root-tmpfs
+/// bound from being spent through a directory the payload could write into.
+///
+/// Host qualification: a host that grants a sandbox at all.
+#[test]
+fn criterion_4_the_engine_policy_hardening_is_what_the_payload_observes() {
+    let Some(sandbox) = kernel_sandbox("engine-policy hardening") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running(
+            "echo \"core=$(ulimit -c)\"; \
+             echo x > /dev/null 2>/dev/null && echo node=writable || echo node=denied; \
+             : > /dev/sibling 2>/dev/null && echo sibling=granted || echo sibling=denied",
+        )
+        .bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]));
+    let outcome = run(&sandbox, &spec);
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+
+    let said = fixture.said();
+    assert_eq!(
+        reported(&said, "core"),
+        "0",
+        "the core-file ceiling is getrlimit-visible, which is why it is in the reuse key: {said}"
+    );
+    assert_eq!(
+        reported(&said, "node"),
+        "writable",
+        "each bound device node stays writable: {said}"
+    );
+    assert_eq!(
+        reported(&said, "sibling"),
+        "denied",
+        "and nothing else in /dev can be created, so the root tmpfs cannot be grown through \
+         it: {said}"
+    );
+    println!("criterion 4: engine-policy hardening — {said}");
+}
+
+/// One `key=value` line the payload printed.
+fn reported(said: &str, key: &str) -> String {
+    said.lines()
+        .find_map(|line| line.strip_prefix(&format!("{key}=")))
+        .unwrap_or_else(|| panic!("the payload reported {key}: {said}"))
+        .to_owned()
 }
 
 // ---------------------------------------------------------------------------

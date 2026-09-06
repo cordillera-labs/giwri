@@ -133,7 +133,8 @@ pub struct WhyScope {
 pub struct WhyEnvelope {
     pub scopes: Vec<WhyScope>,
     pub network: String,
-    pub ceiling_ms: u64,
+    /// Every resource ceiling this Waking was authorized and enforced under.
+    pub ceilings: WhyCeilings,
     pub ambiguous_retry: String,
     pub sandbox: String,
     /// What the payload's standard output was, as the payload could observe
@@ -146,16 +147,39 @@ pub struct WhyEnvelope {
 
 /// One stream's process-visible contract.
 ///
-/// Which retention policy governed an unclaimed stream is deliberately not
-/// here: it is not something the payload could observe, and it lives on the
-/// result beside the evidence it governs.
+/// The mode and nothing else. The effective ceiling a claimed stream was
+/// enforced under is one dimension of [`WhyCeilings`], stated once so the
+/// explanation cannot disagree with itself. Which retention policy governed an
+/// unclaimed stream is deliberately absent too: it is not something the payload
+/// could observe, and it lives on the result beside the evidence it governs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyStreamEnvelope {
     pub mode: String,
-    /// The effective ceiling this capture was enforced under, present exactly
-    /// when a slot claimed the stream.
+}
+
+/// The `EffectiveResourceCeilings` one Waking ran under, as history recorded
+/// them.
+///
+/// Read from the Waking's own envelope and never re-derived: a historical
+/// Waking must be explainable without consulting the current binary's default
+/// constants (`docs/waking-resource-ceiling-semantics.md` §10). The two
+/// engine-policy dimensions carry the status the backend established them
+/// under, which on the explicitly unsandboxed path is `not_established`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyCeilings {
+    pub wall_clock_ms: u64,
+    /// The effective standard-output capture ceiling, present exactly when a
+    /// declared slot claimed the stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit_bytes: Option<u64>,
+    pub stdout_bytes: Option<u64>,
+    /// The same for standard error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_bytes: Option<u64>,
+    pub core_file_bytes: u64,
+    pub core_file_status: String,
+    pub scratch_bytes: u64,
+    pub scratch_entries: u64,
+    pub scratch_status: String,
 }
 
 /// What became of one of a payload's own streams.
@@ -1278,7 +1302,7 @@ fn envelope_of(waking: &Waking) -> WhyEnvelope {
             })
             .collect(),
         network: envelope.network().keyword().to_owned(),
-        ceiling_ms: u64::try_from(envelope.ceiling().as_millis()).unwrap_or(u64::MAX),
+        ceilings: ceilings_of(envelope.ceilings()),
         ambiguous_retry: waking.ambiguous_retry().keyword().to_owned(),
         sandbox: waking.sandbox().keyword().to_owned(),
         stdout: stream_envelope_of(envelope.stdout()),
@@ -1289,7 +1313,20 @@ fn envelope_of(waking: &Waking) -> WhyEnvelope {
 fn stream_envelope_of(envelope: giwri_exec::StreamEnvelope) -> WhyStreamEnvelope {
     WhyStreamEnvelope {
         mode: envelope.keyword().to_owned(),
-        limit_bytes: envelope.limit_bytes(),
+    }
+}
+
+/// The recorded ceilings, rendered as history states them.
+fn ceilings_of(ceilings: &giwri_exec::EffectiveResourceCeilings) -> WhyCeilings {
+    WhyCeilings {
+        wall_clock_ms: u64::try_from(ceilings.wall_clock().as_millis()).unwrap_or(u64::MAX),
+        stdout_bytes: ceilings.stdout_bytes(),
+        stderr_bytes: ceilings.stderr_bytes(),
+        core_file_bytes: ceilings.core_file_bytes(),
+        core_file_status: ceilings.core_file_status().keyword().to_owned(),
+        scratch_bytes: ceilings.scratch().bytes(),
+        scratch_entries: ceilings.scratch().entries(),
+        scratch_status: ceilings.scratch_status().keyword().to_owned(),
     }
 }
 
@@ -1829,8 +1866,12 @@ pub fn explain_input_conflict(
 
 /// One stream's line in the effective envelope: what the payload itself could
 /// observe of that stream, and the ceiling it was enforced under.
-fn render_stream_envelope(label: &str, envelope: &WhyStreamEnvelope) -> String {
-    match envelope.limit_bytes {
+fn render_stream_envelope(
+    label: &str,
+    envelope: &WhyStreamEnvelope,
+    limit_bytes: Option<u64>,
+) -> String {
+    match limit_bytes {
         Some(limit) => format!(
             "    {label}: {} under a {limit}-byte ceiling",
             envelope.mode
@@ -1901,18 +1942,35 @@ pub fn render_waking(answer: &WhyWaking) -> String {
             answer.resolved_input_set
         )),
     }
+    let ceilings = &answer.envelope.ceilings;
     lines.push(format!(
         "  envelope: sandbox {}, network {}, ceiling {}ms, ambiguous_retry {}",
         answer.envelope.sandbox,
         answer.envelope.network,
-        answer.envelope.ceiling_ms,
+        ceilings.wall_clock_ms,
         answer.envelope.ambiguous_retry
     ));
     for scope in &answer.envelope.scopes {
         lines.push(format!("    scope {} {}", scope.kind, scope.path));
     }
-    lines.push(render_stream_envelope("stdout", &answer.envelope.stdout));
-    lines.push(render_stream_envelope("stderr", &answer.envelope.stderr));
+    lines.push(render_stream_envelope(
+        "stdout",
+        &answer.envelope.stdout,
+        ceilings.stdout_bytes,
+    ));
+    lines.push(render_stream_envelope(
+        "stderr",
+        &answer.envelope.stderr,
+        ceilings.stderr_bytes,
+    ));
+    lines.push(format!(
+        "    core-file: {} bytes, {}",
+        ceilings.core_file_bytes, ceilings.core_file_status
+    ));
+    lines.push(format!(
+        "    writable scratch: {} bytes over {} entries, {}",
+        ceilings.scratch_bytes, ceilings.scratch_entries, ceilings.scratch_status
+    ));
     lines.push(format!(
         "  runtime: result {} is {}",
         answer.runtime.runtime_resolution_result, answer.runtime.status
@@ -2214,8 +2272,8 @@ mod tests {
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp, RecordId,
     };
     use giwri_exec::{
-        ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, EnvelopeSummary, ReuseOutcome,
-        ViewSpec, WakingAdmissions, record_waking,
+        ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, EffectiveResourceCeilings,
+        EnvelopeSummary, ReuseOutcome, ViewSpec, WakingAdmissions, record_waking,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use giwri_store::RecordTransaction;
@@ -2430,7 +2488,11 @@ mod tests {
                 RecordId::generate(RecordKind::RuntimeResolutionResult),
                 &giwri_exec::EffectiveEnvironment::default(),
             ),
-            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+            EnvelopeSummary::new(
+                Vec::new(),
+                NetworkAuthority::Denied,
+                EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING),
+            ),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),
             ObservationTimestamp::new(0, ClockQuality::Unknown),
@@ -2487,7 +2549,11 @@ mod tests {
                 runtime_resolution_result,
                 &giwri_exec::EffectiveEnvironment::default(),
             ),
-            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+            EnvelopeSummary::new(
+                Vec::new(),
+                NetworkAuthority::Denied,
+                EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING),
+            ),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),
             ObservationTimestamp::new(0, ClockQuality::Unknown),
@@ -2670,7 +2736,7 @@ mod tests {
         let result = answer.result.as_ref().expect("a reported attempt");
         assert_eq!(result.disposition, "execution_failed");
         assert_eq!(result.detail_code, Some("timeout".to_owned()));
-        assert_eq!(answer.envelope.ceiling_ms, 1_000);
+        assert_eq!(answer.envelope.ceilings.wall_clock_ms, 1_000);
         let rendered = render_waking(&answer);
         assert!(rendered.contains("ceiling 1000ms"), "{rendered}");
     }
@@ -5924,7 +5990,7 @@ mod tests {
     /// member.
     #[test]
     fn an_absent_fragment_says_why_it_is_absent() {
-        use giwri_exec::{EnvelopeSummary, StreamEnvelope};
+        use giwri_exec::EnvelopeSummary;
 
         let scratch = tempfile::tempdir().expect("a scratch directory");
         let ritual = scratch.path().join("ci.giwri");
@@ -5964,15 +6030,25 @@ mod tests {
                 ObservationTimestamp::new(0, ClockQuality::Unknown),
             ))
         };
-        let bare = EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING);
+        let bare = EnvelopeSummary::new(
+            Vec::new(),
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING),
+        );
 
         let unclaimed = of(bare.clone());
         assert!(unclaimed.contains("died with the engine"), "{unclaimed}");
         assert!(unclaimed.contains("ordinary case"), "{unclaimed}");
 
-        let claimed = of(bare.capturing(
-            StreamEnvelope::Captured { limit_bytes: 16 },
-            StreamEnvelope::Uncaptured,
+        let claimed = of(EnvelopeSummary::new(
+            Vec::new(),
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::resolved(
+                DEFAULT_CEILING,
+                Some(4_096),
+                None,
+                SandboxKind::LinuxNamespaces,
+            ),
         ));
         assert!(
             claimed.contains("a declared slot would have claimed"),
@@ -6001,8 +6077,10 @@ mod tests {
             giwri_core::DigestDomain::FileContent,
             b"what it said",
         );
-        answer.envelope.stdout = stream_envelope_of(StreamEnvelope::Captured { limit_bytes: 4096 });
+        answer.envelope.stdout = stream_envelope_of(StreamEnvelope::Captured);
         answer.envelope.stderr = stream_envelope_of(StreamEnvelope::Uncaptured);
+        answer.envelope.ceilings.stdout_bytes = Some(4_096);
+        answer.envelope.ceilings.stderr_bytes = None;
         let result = answer.result.as_mut().expect("a reported attempt");
         result.stdout = stream_of(&StreamFact::new(
             CaptureRetention::Semantic,

@@ -1224,6 +1224,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
     let spec = sandbox_spec(
         &view,
         &plan,
+        giwri_sandbox::SandboxKind::LinuxNamespaces,
         held.path().join("sandbox"),
         runtime_projections(&realization),
         &EffectiveEnvironment::compose(&BTreeMap::new(), &runtime.definition().env),

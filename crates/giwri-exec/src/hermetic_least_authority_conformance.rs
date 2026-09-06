@@ -285,6 +285,7 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
     sandbox_spec(
         &view,
         &plan,
+        giwri_sandbox::SandboxKind::LinuxNamespaces,
         root.join("sandbox"),
         projections,
         &environment,

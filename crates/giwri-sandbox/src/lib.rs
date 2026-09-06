@@ -111,8 +111,8 @@ pub use runtime_projection::{PIVOT_PARKING, ProjectedEntry, ProjectionFailure, p
 pub use spec::{
     CAPTURE_BUDGET_BYTES, CaptureMode, CapturedBytes, DIAGNOSTIC_HEAD_BYTES, DIAGNOSTIC_TAIL_BYTES,
     DeliveredSecret, GIWRI_FACILITIES, InputRouting, NetworkAuthority, OutputRouting,
-    ResourceCeiling, RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, StreamCapture,
-    Writability,
+    ResourceCeiling, RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery,
+    StreamCapture, Writability,
 };
 
 #[cfg(target_os = "linux")]

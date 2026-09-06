@@ -373,6 +373,7 @@ mod tests {
     use crate::exec_records::{
         ActivationResolution, Basis, EnvelopeSummary, Waking, WakingAdmissions, record_waking,
     };
+    use crate::resource_ceilings::EffectiveResourceCeilings;
     use crate::runtime_fixture::{any_obtained_runtime, any_plan, name};
     use crate::slot_observation::SlotCandidate;
     use giwri_core::{
@@ -393,7 +394,11 @@ mod tests {
     }
 
     fn envelope() -> EnvelopeSummary {
-        EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(1))
+        EnvelopeSummary::new(
+            Vec::new(),
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::sandboxed(Duration::from_secs(1)),
+        )
     }
 
     /// One recorded attempt, with the three facts eligibility reads.

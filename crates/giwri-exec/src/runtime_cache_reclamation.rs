@@ -2013,7 +2013,9 @@ mod tests {
                 EnvelopeSummary::new(
                     Vec::new(),
                     NetworkAuthority::Denied,
-                    Duration::from_secs(900),
+                    crate::resource_ceilings::EffectiveResourceCeilings::sandboxed(
+                        Duration::from_secs(900),
+                    ),
                 ),
                 SandboxKind::Unsandboxed,
                 ExecutorInstanceId::generate(),
