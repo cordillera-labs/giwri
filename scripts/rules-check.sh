@@ -65,6 +65,81 @@ done < <(
     || true
 )
 
+# GIWRI's Rust unit tests live in the same file as the code they exercise, and
+# `git grep` has no notion of test code. A rule about production code that also
+# fired inside a test module would be either wrong or unenforceable, so the two
+# rules below read a file's *production region*: every line above its first
+# top-level `#[cfg(test)]`. A file with no test module is production
+# throughout — except one that is nothing but a test module, which by
+# convention is named `tests.rs` or sits under a `tests/` directory.
+#
+# The region is printed as `line:text`, so a violation names its line exactly
+# the way `git grep -n` does.
+is_production_file() {
+    case "$1" in
+        tests.rs | */tests.rs) return 1 ;;
+        */tests/*) return 1 ;;
+    esac
+    return 0
+}
+
+production_region() {
+    [[ -f "$1" ]] || return 0
+    awk 'index($0, "#[cfg(test)]") == 1 { exit } { print NR ":" $0 }' "$1"
+}
+
+# The authored grammar has one home, `crates/giwri-definition/src/grammar/`.
+# A parser that spells an authored key at the read site is a second definition
+# of that key, and the one nobody thinks to update when the surface moves —
+# which is how the `giwri init` template came to offer a `[rituals.build]`
+# table the parser reads as `[ritual.<alias>]`. `TableReader::optional` and
+# `required` therefore take a named constant, never a string literal,
+# everywhere outside the grammar module itself.
+#
+# Only the read position is scanned. A bare scan for the key *names* is not
+# attempted: `name`, `path`, and `source` are ordinary words, and such a scan
+# would either miss or drown.
+while IFS= read -r -d '' path; do
+    case "${path}" in
+        crates/giwri-definition/src/grammar/*) continue ;;
+        crates/giwri-definition/src/*.rs | crates/giwri-definition/src/*/*.rs) ;;
+        *) continue ;;
+    esac
+    is_production_file "${path}" || continue
+    while IFS= read -r occurrence; do
+        [[ -z "${occurrence}" ]] && continue
+        violations+=("${path}:${occurrence%%:*}: authored key spelled at the read site; import it from giwri_definition::grammar")
+    done < <(
+        production_region "${repo_root}/${path}" \
+            | grep -E '\.(optional|required)\("' \
+            || true
+    )
+done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/src/**')
+
+# The project manifest's file name is a document fact with one home,
+# `grammar::documents::PROJECT_MANIFEST`: project resolution finds a root by
+# it, `init` writes it, and refusals name it. Prose may spell it — it is named
+# in doc comments all over the tree — so line comments are masked before the
+# scan and only what survives is code.
+manifest_name="giwri.toml"
+while IFS= read -r -d '' path; do
+    case "${path}" in
+        crates/giwri-definition/src/grammar/*) continue ;;
+        *.rs) ;;
+        *) continue ;;
+    esac
+    is_production_file "${path}" || continue
+    while IFS= read -r occurrence; do
+        [[ -z "${occurrence}" ]] && continue
+        violations+=("${path}:${occurrence%%:*}: the project manifest name is spelled in code; import giwri_definition::grammar::documents::PROJECT_MANIFEST")
+    done < <(
+        production_region "${repo_root}/${path}" \
+            | sed -E 's@//.*$@@' \
+            | grep -F "${manifest_name}" \
+            || true
+    )
+done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/src/**')
+
 # The platform crate is declared twice in the workspace manifest on purpose:
 # `giwri-exec` is the generic executor and its vocabulary rule keeps its
 # sources clear of every provider ecosystem's physical model, which the
@@ -95,7 +170,7 @@ if (( ${#violations[@]} > 0 )); then
     for violation in "${violations[@]}"; do
         printf '  - %s\n' "${violation}" >&2
     done
-    printf '\nEvery module name must state its responsibility, and GIWRI persistence terminology must distinguish Preserve from Record.\n' >&2
+    printf '\nEvery module name must state its responsibility, GIWRI persistence terminology must distinguish Preserve from Record, and the authored grammar has one home.\n' >&2
     exit 1
 fi
 

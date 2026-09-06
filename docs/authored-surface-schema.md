@@ -4,6 +4,10 @@ This document settles the V1 TOML authoring surface for GIWRI project configurat
 
 The shapes below were validated by a naive-author reconstruction exercise: independent weaker models from two model families authored candidate surfaces from the semantic documents alone, and the shapes adopted here are those the authors converged on independently, with divergences resolved by explicit decision. Prior art informed the edge model: consumer-side input declaration (CWL/WDL/Bazel/GitHub Actions tradition) combined with producer-side outcome routing (Step Functions tradition), matching GIWRI's settled producer-side output policy.
 
+## Where the grammar lives
+
+Every name this document settles — the manifest's file name, the `giwri_schema` key, and every table and key of both authored files — is defined once in `crates/giwri-definition/src/grammar/`, and imported by every parser, emitter, and refusal message that names it. `scripts/rules-check.sh` refuses a re-spelling at a read site. Canonical *record member* names deliberately do not import from there: record layout is versioned separately from the authored surface, so an authored-key rename must never alter recorded bytes. See [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
+
 ## Two authored files
 
 - **`giwri.toml`** — tracked project configuration at the project root. Single authority for the **maximum project Capture boundary**. Ritual Capture Summons may refine that grant but never widen or bypass it. Never contains Ritual definitions.

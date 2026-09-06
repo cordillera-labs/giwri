@@ -151,6 +151,12 @@ The exemption is deliberately narrow and purely mechanical: a line is exempt onl
 
 This does **not** exempt any path, file, or crate wholesale. `crates/**/*.rs` remains fully in scope; an ordinary GIWRI comment written in prose using the banned verb still fails the check on the same line, even in a file that also contains an exempt third-party call elsewhere. The exemption only ever suppresses the specific line whose shape matches one of the two patterns above.
 
+## The authored grammar has one home
+
+`scripts/rules-check.sh` rejects a `TableReader::optional`/`required` call whose argument is a string literal anywhere under `crates/giwri-definition/src/` outside `grammar/`: an authored key spelled at the read site is a second definition of that key, and the one nobody thinks to update when the surface moves. It likewise rejects the project manifest's file name spelled in code anywhere under `crates/*/src/` outside `grammar/`, since that name is a document fact whose one home is `grammar::documents::PROJECT_MANIFEST`; prose may still name it, so line comments are masked before that scan.
+
+Both rules read a file's **production region** — every line above its first *top-level* `#[cfg(test)]` — because GIWRI's unit tests live in the same file as what they exercise and a fixture is authored prose, not a second definition. A file with no test module is production throughout, except one that is nothing but a test module (`tests.rs`, or anything under a `tests/` directory).
+
 ## Checks need evidence that they bite
 
 A gate that has only ever been observed green has weak evidence behind it. When practical, every repository-specific check should have a representative valid fixture and a representative forbidden fixture. The invalid case should verify the expected diagnosis, not only a nonzero exit code.

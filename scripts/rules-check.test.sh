@@ -128,6 +128,89 @@ git -C "${repo}" rm -q --cached crates/demo/src/double_sql.rs crates/demo/src/do
 rm "${repo}/crates/demo/src/double_sql.rs" "${repo}/crates/demo/src/double_method.rs"
 git -C "${repo}" add .
 
+# --- The authored grammar has one home ---------------------------------------
+#
+# Both rules below read a file's production region — everything above its first
+# top-level `#[cfg(test)]` — so these fixtures establish that boundary as much
+# as the rules that stand on it.
+mkdir -p "${repo}/crates/giwri-definition/src/grammar"
+
+# A read that spells its authored key is a violation, and the diagnostic names
+# the line.
+printf 'fn parse(r: &mut R) { let _ = r.required("command"); }\n' \
+    > "${repo}/crates/giwri-definition/src/probe.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a literal authored key at a read site was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/giwri-definition/src/probe.rs:1"* ]]; then
+    echo 'rules-check test failed: the literal-key diagnostic did not name the line' >&2
+    exit 1
+fi
+
+# The same call below the file's first top-level `#[cfg(test)]` is test code
+# and is not scanned.
+printf 'fn parse(r: &mut R) { let _ = r.required(KEY); }\n#[cfg(test)]\nmod tests {\n    fn t(r: &mut R) { let _ = r.required("command"); }\n}\n' \
+    > "${repo}/crates/giwri-definition/src/probe.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# An indented `#[cfg(test)]` is an inner attribute of something else and does
+# not open the file's test region, so a violation beneath it is still a
+# violation. This is what makes the boundary "the file's first *top-level*
+# test module" rather than "the first occurrence of the string".
+printf 'mod inner {\n    #[cfg(test)]\n    const X: u8 = 0;\n}\nfn parse(r: &mut R) { let _ = r.required("command"); }\n' \
+    > "${repo}/crates/giwri-definition/src/probe.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an indented cfg(test) ended the production region' >&2
+    exit 1
+fi
+
+# A file that is nothing but a test module — `tests.rs`, or anything under a
+# `tests/` directory — is test code throughout, because it carries no
+# `#[cfg(test)]` line of its own to cut at.
+rm "${repo}/crates/giwri-definition/src/probe.rs"
+mkdir -p "${repo}/crates/giwri-definition/src/parser"
+printf 'fn t(r: &mut R) { let _ = r.required("command"); }\n' \
+    > "${repo}/crates/giwri-definition/src/parser/tests.rs"
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# The grammar module is where the authored keys are defined, so it is exempt
+# from both rules.
+rm "${repo}/crates/giwri-definition/src/parser/tests.rs"
+printf 'pub const COMMAND: &str = "command";\npub const PROJECT_MANIFEST: &str = "giwri.toml";\nfn probe(r: &mut R) { let _ = r.required("command"); }\n' \
+    > "${repo}/crates/giwri-definition/src/grammar/documents.rs"
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# The manifest's name is a document fact with one home. Code anywhere in the
+# workspace that spells it is a violation...
+printf 'const MARKER: &str = "giwri.toml";\n' > "${repo}/crates/demo/src/marker.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a re-spelled project manifest name was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/demo/src/marker.rs:1"* ]]; then
+    echo 'rules-check test failed: the manifest diagnostic did not name the line' >&2
+    exit 1
+fi
+
+# ...but prose may name it. The manifest is described in doc comments all over
+# the tree, and a rule that forbade that would forbid explaining the surface.
+printf '//! The giwri.toml this writes is the marker.\n/// Reads giwri.toml.\nconst MARKER: &str = PROJECT_MANIFEST;\n' \
+    > "${repo}/crates/demo/src/marker.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+git -C "${repo}" rm -q --cached crates/demo/src/marker.rs crates/giwri-definition/src/grammar/documents.rs
+rm -rf "${repo}/crates/demo/src/marker.rs" "${repo}/crates/giwri-definition" 
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 # The platform crate's two workspace declarations must stay one package at one
 # version: Cargo cannot inherit a dependency under a second key, so the alias
 # is a second declaration nothing but this check holds together. This is
