@@ -777,18 +777,35 @@ fn the_unsandboxed_backend_ignores_every_ceiling_it_is_given() {
 
     let observed = std::fs::read_to_string(&reported).expect("the payload reported its limits");
     let lines: Vec<&str> = observed.split_whitespace().collect();
+    // The host's own answer to the same five questions, asked with no backend
+    // in between. A host may well set a finite descriptor or core limit of its
+    // own; what the measurement pins is that the backend changed none of them.
+    let host = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "ulimit -t; ulimit -v; ulimit -f; ulimit -n; ulimit -c",
+        ])
+        .output()
+        .expect("the host answers directly");
+    let host = String::from_utf8_lossy(&host.stdout);
+    let host_lines: Vec<&str> = host.split_whitespace().collect();
     assert_eq!(
-        lines,
-        vec!["unlimited", "unlimited", "unlimited", lines[3], "0"],
+        lines, host_lines,
         "the payload observed this host's own limits rather than the specification's: {observed}"
+    );
+    assert_eq!(
+        &lines[..3],
+        ["unlimited", "unlimited", "unlimited"],
+        "and this host's own CPU, address-space and file-size limits are unlimited, so the \
+         specification's finite values were visibly not applied: {observed}"
     );
 
     println!(
         "MEASURED unsandboxed/ceilings: a specification carrying five ceilings ran a payload that \
-         observed none of them — CPU, address space and file size unlimited, descriptors this \
-         host's own {}. The development backend does not enforce and does not refuse, which is \
-         the silent best-effort §9 forbids.",
-        lines[3]
+         observed none of them — CPU, address space and file size unlimited, descriptors and \
+         core this host's own {} and {}. The development backend does not enforce and does not \
+         refuse, which is the silent best-effort §9 forbids.",
+        lines[3], lines[4]
     );
 }
 
@@ -843,13 +860,19 @@ fn a_landlock_rule_on_a_node_narrows_rather_than_degrades() {
              narrowing the grant from the directory to the nodes"
         );
     }
+    // Measured 2026-09-06 on zebes: anchoring `from_all` on a non-directory
+    // reports `PartiallyEnforced` where the directory rule reports
+    // `FullyEnforced` — the crate drops the directory-only accesses and says
+    // so — while still enforcing what remains. `from_file` carries only the
+    // accesses a node can have, so it must keep the directory rule's status;
+    // that is the shape the `/dev` narrowing has to use, and the reason it
+    // may not use `from_all` per node.
     assert_eq!(
-        all.reported("ruleset"),
+        file.reported("ruleset"),
         baseline.reported("ruleset"),
-        "anchoring the rule on a non-directory does not change the enforcement status: whatever \
-         this host reports, it reports for the directory rule too"
+        "anchoring file-only accesses on a non-directory does not change the enforcement \
+         status: whatever this host reports, it reports for the directory rule too"
     );
-    assert_eq!(file.reported("ruleset"), baseline.reported("ruleset"));
 
     println!(
         "MEASURED landlock/from_file: this host runs kernel {} and the helper asks for Landlock \
@@ -857,11 +880,12 @@ fn a_landlock_rule_on_a_node_narrows_rather_than_degrades() {
          directory-anchored from_all rule — the shape the helper writes today — reports \
          ruleset={} and leaves the whole directory writable; anchoring the same access on one \
          node reports ruleset={} with from_all and ruleset={} with from_file, and both leave the \
-         node writable while denying a sibling. The narrowing is mechanically available today \
-         and costs no enforcement status the current rule does not already cost. Two consequences \
-         for R5: the status is the same for all three, so the helper's NotEnforced-only check \
-         cannot tell a downgraded rule from an intact one, and from_file is the spelling that \
-         states the intent the crate would otherwise infer.",
+         node writable while denying a sibling. The narrowing is mechanically available today, \
+         and from_file costs no enforcement status the current rule does not already cost. Two \
+         consequences for R5: a per-node from_all rule reports the downgrade the crate applies \
+         but the helper's NotEnforced-only check would accept it without a word, so the \
+         narrowing must be spelled from_file — the spelling that states the intent — and a test \
+         must pin that the /dev rules report the directory rule's status.",
         file.reported("host-kernel"),
         file.reported("asked-abi"),
         baseline.reported("ruleset"),
@@ -1080,9 +1104,23 @@ mod payload {
     fn tmpfs_bound() {
         use nix::mount::{MsFlags, mount};
 
+        use nix::sched::{CloneFlags, unshare};
+
         let workspace = begin("tmpfs_bound");
         let point = workspace.join("bounded");
         std::fs::create_dir_all(&point).expect("a mount point");
+        // Mount authority arrives only inside a user namespace that owns a
+        // mount namespace — the helper's own first two steps. The root must be
+        // made private first, or the bounded mount would propagate back out.
+        let uid = nix::unistd::geteuid();
+        let gid = nix::unistd::getegid();
+        unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWNS)
+            .expect("this host grants an unprivileged user namespace");
+        std::fs::write("/proc/self/setgroups", b"deny").expect("setgroups is denied first");
+        std::fs::write("/proc/self/uid_map", format!("0 {uid} 1")).expect("one uid maps");
+        std::fs::write("/proc/self/gid_map", format!("0 {gid} 1")).expect("one gid maps");
+        mount::<str, str, str, str>(None, "/", None, MsFlags::MS_REC | MsFlags::MS_PRIVATE, None)
+            .expect("the root becomes private");
         mount::<str, PathBuf, str, str>(
             Some("tmpfs"),
             &point,
