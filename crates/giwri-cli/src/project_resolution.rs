@@ -25,11 +25,9 @@
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_definition::ProjectConfig;
+use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use giwri_exec::{CaptureFailure, ProjectAnchor};
 use std::path::{Path, PathBuf};
-
-/// The file whose presence marks an initialized project root.
-const PROJECT_MARKER: &str = "giwri.toml";
 
 /// The initialized project root this invocation operates on.
 ///
@@ -136,7 +134,7 @@ pub(crate) fn resolve_anchored_project(
     // caller receives is the directory that passed.
     let anchored = ProjectAnchor::open(&root)
         .map_err(|_| GiwriError::from(CliError::new(located.clone(), missing)))?;
-    if anchored.read(PROJECT_MARKER).is_err() {
+    if anchored.read(PROJECT_MANIFEST).is_err() {
         return Err(GiwriError::from(CliError::new(located, unmarked)));
     }
     Ok(anchored)
@@ -146,7 +144,7 @@ pub(crate) fn resolve_anchored_project(
 pub(crate) fn nearest_root(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
-        .find(|candidate| candidate.join(PROJECT_MARKER).is_file())
+        .find(|candidate| candidate.join(PROJECT_MANIFEST).is_file())
         .map(Path::to_path_buf)
 }
 
@@ -188,7 +186,7 @@ pub(crate) fn anchor_project(project_root: &Path) -> Result<ProjectAnchor, Giwri
 /// Returns [`GiwriError`] when the marker cannot be read through the anchor, is
 /// not text, or is not a project document.
 pub(crate) fn read_anchored_project(anchored: &ProjectAnchor) -> Result<ProjectConfig, GiwriError> {
-    let located = anchored.path().join(PROJECT_MARKER);
+    let located = anchored.path().join(PROJECT_MANIFEST);
     let unreadable = |source: &dyn std::fmt::Display| {
         GiwriError::from(CliError::new(
             located.display().to_string(),
@@ -196,7 +194,7 @@ pub(crate) fn read_anchored_project(anchored: &ProjectAnchor) -> Result<ProjectC
         ))
     };
     let bytes = anchored
-        .read(PROJECT_MARKER)
+        .read(PROJECT_MANIFEST)
         .map_err(|source| unreadable(&source))?;
     let text = String::from_utf8(bytes).map_err(|source| unreadable(&source))?;
     Ok(ProjectConfig::parse(&text)?)
@@ -235,6 +233,25 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// Resolution finds a root by the manifest the authored grammar names, and
+    /// by nothing else. The fixture writes the constant rather than a
+    /// re-spelling, so deleting the constant fails to compile and changing it
+    /// still resolves — a literal here would have been a second definition.
+    #[test]
+    fn the_project_marker_is_the_manifest_the_grammar_names() {
+        let root = TempDir::new().unwrap();
+        fs::write(root.path().join(PROJECT_MANIFEST), "").unwrap();
+        assert!(resolve_project(Some(root.path())).is_ok());
+
+        let other = TempDir::new().unwrap();
+        fs::write(other.path().join("giwri-configuration.toml"), "").unwrap();
+        assert_eq!(
+            crate::error_code::code(&resolve_project(Some(other.path())).unwrap_err()),
+            "project_not_initialized",
+            "a file that is not the manifest does not mark a project root"
+        );
+    }
 
     #[test]
     fn an_explicit_initialized_root_resolves_to_itself_absolutely() {
