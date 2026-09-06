@@ -109,12 +109,17 @@ indistinguishable from an intact one by that check alone, on every kernel below
 the asked-for ABI. `AccessFs::from_file` is the spelling that states the intent
 rather than leaving the crate to infer it.
 
-**The unsandboxed backend enforces no ceiling and refuses nothing.** A
+**The unsandboxed backend applies no `setrlimit` ceiling and refuses none.** A
 specification carrying five `setrlimit` ceilings ran a payload that observed none
 of them — CPU, address space and file size all unlimited, descriptors this host's
-own million. That is the silent best-effort
+own million. Under
 [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md) §9
-forbids, and R5 owns the choice between enforcing and refusing.
+that is acceptable for exactly the engine-policy dimensions and exactly this
+backend, provided the record says so: the envelope is to carry each such
+dimension as *not established*, the way `SandboxKind::Unsandboxed` already
+carries the unbound filesystem view and the absent network denial. Every authored
+ceiling is engine-enforced on this backend already. What the measurement rules
+out is a record that claims a ceiling this backend never applied.
 
 **Where these were measured.** Every row above marked measured was measured on
 one host: x86-64 Ubuntu, kernel 6.8.0-138-generic, four cores,
