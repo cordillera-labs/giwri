@@ -594,3 +594,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Prerequisite:** An execution-history comparison surface, which is adjacent to the history-domain `why` questions already deferred in this file.
 - **Until then:** Assessment 5.13 is executable-conforming for the identity law and executable-partial for the comparison story, stated separately rather than averaged.
 - **Status:** Pending
+
+## Affected-crate incremental tests on pull requests (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-ci-docs-only-fast-path-and-job-split.md`, rule 9.
+- **What remains:** A `test` job that runs `cargo test -p` over the reverse-dependency closure of the crates owning the changed paths, with its own classification and witnesses; prerequisites per rule 9: this plan complete with its measurement recorded (rule 7), its own classification with the same "unclassifiable means full" law as rule 8, and its own `.test.sh` witnesses.
+- **Why deferred:** The coverage gate asserts a workspace-wide invariant and cannot run on a subset without changing what it asserts, so the incremental path only ever saves the `test` job's time; this plan's relief should land and be measured first. If this plan's validation measurement shows the code-change case regressed past its stated threshold, that number is appended here as this slice's motivation.
+- **Status:** Pending

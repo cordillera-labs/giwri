@@ -50,8 +50,20 @@ while IFS= read -r occurrence; do
     [[ -z "${occurrence}" ]] && continue
     violations+=("${occurrence}: deprecated VCS-derived persistence terminology; use Preserve or Record")
 done < <(
+    # docs/*.md is kept as-is, not widened to docs/**/*.md: the default git
+    # pathspec's `*` already crosses `/` (wildmatch without WM_PATHNAME), so
+    # docs/*.md already reaches any docs/<sub>/x.md, and the `**` spelling
+    # would need `:(glob)` to mean what it looks like -- without that magic it
+    # matches none of this repository's docs (an empty `git ls-files --
+    # 'docs/**/*.md'`), which would silently turn the scan off. CLAUDE.md and
+    # FUTURE_SCALING_CONCERNS.md are docs too (the CI docs-only fast-path
+    # plan's classifier treats them as such) and are added explicitly because
+    # neither is under docs/. agent-plans/** stays out on purpose: plans quote
+    # the tools they discuss, including this banned verb, and a plan cannot
+    # change any code check's inputs.
     git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
-        'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
+        'README.md' 'DEFERRED.md' 'CLAUDE.md' 'FUTURE_SCALING_CONCERNS.md' \
+        'docs/*.md' 'crates/**/*.rs' \
         'scripts/*.sh' ':!scripts/rules-check.sh' \
         ':!docs/git-interoperability-and-lifecycle-hooks.md' 2>/dev/null \
     | sed -E \

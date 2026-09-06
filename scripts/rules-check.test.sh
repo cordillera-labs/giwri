@@ -102,6 +102,59 @@ fi
 git -C "${repo}" rm -q --cached crates/demo/src/mixed_method.rs
 rm "${repo}/crates/demo/src/mixed_method.rs"
 
+# The widened scan (CI docs-only fast-path plan, checklist §2) must reach
+# CLAUDE.md and FUTURE_SCALING_CONCERNS.md, and docs/*.md must already reach a
+# subdirectory (the default git pathspec's `*` crosses `/`) so nobody widens
+# it to `docs/**/*.md` later and turns the scan off. agent-plans/ stays a
+# deliberately unscanned third class.
+printf '# notes\n\n%s the record\n' "${banned_vcs_verb}" > "${repo}/CLAUDE.md"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: the banned verb in CLAUDE.md was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"CLAUDE.md"* ]]; then
+    echo 'rules-check test failed: CLAUDE.md diagnostic did not name the path' >&2
+    exit 1
+fi
+git -C "${repo}" rm -q --cached CLAUDE.md
+rm "${repo}/CLAUDE.md"
+
+printf '# notes\n\n%s the record\n' "${banned_vcs_verb}" > "${repo}/FUTURE_SCALING_CONCERNS.md"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: the banned verb in FUTURE_SCALING_CONCERNS.md was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"FUTURE_SCALING_CONCERNS.md"* ]]; then
+    echo 'rules-check test failed: FUTURE_SCALING_CONCERNS.md diagnostic did not name the path' >&2
+    exit 1
+fi
+git -C "${repo}" rm -q --cached FUTURE_SCALING_CONCERNS.md
+rm "${repo}/FUTURE_SCALING_CONCERNS.md"
+
+mkdir -p "${repo}/docs/sub"
+printf '# notes\n\n%s the record\n' "${banned_vcs_verb}" > "${repo}/docs/sub/x.md"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: the banned verb in docs/sub/x.md was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"docs/sub/x.md"* ]]; then
+    echo 'rules-check test failed: docs/sub/x.md diagnostic did not name the path' >&2
+    exit 1
+fi
+git -C "${repo}" rm -q --cached docs/sub/x.md
+rm -rf "${repo}/docs/sub"
+
+mkdir -p "${repo}/agent-plans"
+printf '# plan\n\n%s the record\n' "${banned_vcs_verb}" > "${repo}/agent-plans/x.md"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+git -C "${repo}" rm -q --cached agent-plans/x.md
+rm -rf "${repo}/agent-plans"
+git -C "${repo}" add .
+
 printf 'const SQL: &str = "%s;"; // %s project state\n' "${banned_vcs_verb^^}" "${banned_vcs_verb}" \
     > "${repo}/crates/demo/src/mixed_sql.rs"
 git -C "${repo}" add .
