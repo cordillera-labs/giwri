@@ -1,7 +1,7 @@
 # Plan: Centralize the authored-surface grammar
 
 **Date:** 2026-09-05 (revised 2026-09-06 after first review)
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** One authoritative definition of every name an author can write in `giwri.toml` and a Ritual document — table names, key names, the schema key, the manifest file name — imported by every producer and consumer of that surface (parsers, the `giwri init` template, stanza emitters, error and help text), with a mechanical gate that keeps re-spellings from returning. Owner direction of 2026-09-06: "reserved set grammar should live in a central place and be imported everywhere it's used … if we haven't centralized ritual grammar or other defs we need to do that too." The reserved-name half is carried by the Capture allowlist plan; this plan carries the rest and gives both a shared home.
 **Consumes:** `crates/giwri-definition/src/reader.rs` (`TableReader::optional/required(&'static str)` and the `claimed`-set `UnknownKey` refusal, which is what makes the key set mechanically checkable), the parsers `project.rs`, `ritual.rs`, `document.rs`, `fault_overlay.rs`, the existing single-definition constants `document.rs:25 SCHEMA_VERSION`, `name.rs:15/19 RESERVED_PRODUCER_NAME/RESERVED_PROJECT_SLOT`, and the `reserved.rs` module the Capture allowlist plan introduces (`agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, phase 2a).
 **Unblocks:** an `init` template that cannot drift from the parser (it currently does: `# [rituals.build]` at `crates/giwri-cli/src/init_command.rs:70` for a table the parser reads as `[ritual.<alias>]`); one place to read when the authored surface changes under `docs/authored-surface-schema.md`; a shared home (`grammar/`) for the Capture plan's reserved names.
@@ -46,39 +46,47 @@ Already single-definition and staying where they are unless this plan moves them
 
 ### 1. Tests first (red)
 
-- [ ] `grammar/` module tests: every declared constant is a valid TOML bare key (or a file name for `documents`), no two constants in one table module share a spelling, and every table module declares exactly the keys its parser test below exercises
-- [ ] `project.rs` tests: a `giwri.toml` spelling every `grammar::project` key (for `[project]`, `[capture]`, one `[ritual.<alias>]` body) parses; one undeclared key per closed table is refused with `UnknownKey`; the alias level of `[ritual]` (`project.rs:360`, read through `entries()`) accepts an arbitrary alias
-- [ ] `ritual.rs` / `document.rs` / `fault_overlay.rs` tests, split by how the table is read (first review: `entries()` never claims keys, `reader.rs:196-207`, so `finish()` cannot refuse there): closed tables — `summon`, `runtime`, `expansion`, `gather`, `publish`, the top-level document, `fault_overlay` — get accept-all / refuse-one; open tables — `metadata` (`raw_table`, `document.rs:457`), `slots` (`ritual.rs:1219,1476`), `env` (`:318`), and the keyed construct name levels (`:1554,1598`) — get an accepts-an-arbitrary-key test instead; `policy` (`:982`) is refused through `Disposition::from_key`, a closed enum vocabulary this plan leaves on its type, and is not a grammar test
-- [ ] `init_command.rs` test: uncomment the template's commented stanzas by the decision-4 rule (stanza = commented table header to first blank/non-`# ` line; prose untouched), append to the uncommented body, parse as `giwri.toml`; this fails today on `[rituals.build]` and then on the version-0 placeholder UUIDs
-- [ ] `ritual_command.rs` test: the emitted `[ritual.<alias>]` stanza round-trips through the `giwri.toml` parser; without a continuation its keys are exactly `{PATH, GRIMOIRE}`, with one they are `{PATH, GRIMOIRE, DEFAULT_BLOODLINE}` (`ritual_command.rs:107,111`)
-- [ ] `document_normalization.rs` / `elaborated_graph.rs` tests: each of the five named `record_members::*` constants equals its `grammar::` counterpart today (decision 5), with the module-doc sentence stating that inequality is deliberate divergence, not a bug
-- [ ] `scripts/rules-check.test.sh` fixtures for the production-region mechanism: a literal `.optional("literal")` above a file's first top-level `#[cfg(test)]` fails; the same call below it passes; the same call with an identifier passes; a file with no test module is scanned whole
-- [ ] a test that `project_resolution.rs` locates the manifest through `grammar::documents::PROJECT_MANIFEST` (delete-the-constant-and-it-fails is enough: the tests reference the constant, not a re-spelled literal)
+- [x] `grammar/` module tests: every declared constant is a valid TOML bare key (or a file name for `documents`), no two constants in one table module share a spelling, and every table module declares exactly the keys its parser test below exercises
+- [x] `project.rs` tests: a `giwri.toml` spelling every `grammar::project` key (for `[project]`, `[capture]`, one `[ritual.<alias>]` body) parses; one undeclared key per closed table is refused with `UnknownKey`; the alias level of `[ritual]` (`project.rs:360`, read through `entries()`) accepts an arbitrary alias
+- [x] `ritual.rs` / `document.rs` / `fault_overlay.rs` tests, split by how the table is read (first review: `entries()` never claims keys, `reader.rs:196-207`, so `finish()` cannot refuse there): closed tables — `summon`, `runtime`, `expansion`, `gather`, `publish`, the top-level document, `fault_overlay` — get accept-all / refuse-one; open tables — `metadata` (`raw_table`, `document.rs:457`), `slots` (`ritual.rs:1219,1476`), `env` (`:318`), and the keyed construct name levels (`:1554,1598`) — get an accepts-an-arbitrary-key test instead; `policy` (`:982`) is refused through `Disposition::from_key`, a closed enum vocabulary this plan leaves on its type, and is not a grammar test
+- [x] `init_command.rs` test: uncomment the template's commented stanzas by the decision-4 rule (stanza = commented table header to first blank/non-`# ` line; prose untouched), append to the uncommented body, parse as `giwri.toml`; this fails today on `[rituals.build]` and then on the version-0 placeholder UUIDs
+- [x] `ritual_command.rs` test: the emitted `[ritual.<alias>]` stanza round-trips through the `giwri.toml` parser; without a continuation its keys are exactly `{PATH, GRIMOIRE}`, with one they are `{PATH, GRIMOIRE, DEFAULT_BLOODLINE}` (`ritual_command.rs:107,111`)
+- [x] `document_normalization.rs` / `elaborated_graph.rs` tests: each of the five named `record_members::*` constants equals its `grammar::` counterpart today (decision 5), with the module-doc sentence stating that inequality is deliberate divergence, not a bug
+- [x] `scripts/rules-check.test.sh` fixtures for the production-region mechanism: a literal `.optional("literal")` above a file's first top-level `#[cfg(test)]` fails; the same call below it passes; the same call with an identifier passes; a file with no test module is scanned whole
+- [x] a test that `project_resolution.rs` locates the manifest through `grammar::documents::PROJECT_MANIFEST` (delete-the-constant-and-it-fails is enough: the tests reference the constant, not a re-spelled literal)
 
 ### 2. The module
 
-- [ ] add `crates/giwri-definition/src/grammar/{mod,documents,project,ritual,fault_overlay}.rs`; export `grammar` from `lib.rs`; if the Capture plan's `reserved.rs` has landed, move it to `grammar/reserved.rs` keeping every public name; if not, note in that plan that `reserved.rs` is created as `grammar/reserved.rs`
-- [ ] move `SCHEMA_VERSION` to `grammar::documents` with a `pub use` at its old path (callers unchanged); leave `RESERVED_PRODUCER_NAME`/`RESERVED_PROJECT_SLOT` in `name.rs` with a `grammar::` re-export, since they are `Name` invariants rather than TOML keys
-- [ ] `grammar/mod.rs` module doc: the authored surface is defined here and only here; record member names are not (decision 5, cross-referencing `docs/persistence-schema-freeze-requirements.md`)
+- [x] add `crates/giwri-definition/src/grammar/{mod,documents,project,ritual,fault_overlay}.rs`; export `grammar` from `lib.rs`; if the Capture plan's `reserved.rs` has landed, move it to `grammar/reserved.rs` keeping every public name; if not, note in that plan that `reserved.rs` is created as `grammar/reserved.rs`
+- [x] move `SCHEMA_VERSION` to `grammar::documents` with a `pub use` at its old path (callers unchanged); leave `RESERVED_PRODUCER_NAME`/`RESERVED_PROJECT_SLOT` in `name.rs` with a `grammar::` re-export, since they are `Name` invariants rather than TOML keys
+- [x] `grammar/mod.rs` module doc: the authored surface is defined here and only here; record member names are not (decision 5, cross-referencing `docs/persistence-schema-freeze-requirements.md`)
 
 ### 3. Parsers import
 
-- [ ] `project.rs`: every `optional`/`required` argument becomes a `grammar::project::` path; the `parse_document("giwri.toml", …)` location label becomes `grammar::documents::PROJECT_MANIFEST`
-- [ ] `ritual.rs`: all 57 production reads; `document.rs`: `ritual`, `fault_overlay`, `metadata`, and `read_schema_version` through `grammar::documents::SCHEMA_KEY`; `fault_overlay.rs`: six reads
-- [ ] confirm `TableReader::optional/required` keep `&'static str` (constants satisfy it); no reader API change
+- [x] `project.rs`: every `optional`/`required` argument becomes a `grammar::project::` path; the `parse_document("giwri.toml", …)` location label becomes `grammar::documents::PROJECT_MANIFEST`
+- [x] `ritual.rs`: all 57 production reads; `document.rs`: `ritual`, `fault_overlay`, `metadata`, and `read_schema_version` through `grammar::documents::SCHEMA_KEY`; `fault_overlay.rs`: six reads
+- [x] confirm `TableReader::optional/required` keep `&'static str` (constants satisfy it); no reader API change
 
 ### 4. Emitters, messages, resolution, template
 
-- [ ] `ritual_command.rs:107,111` stanza and `:166,:173,:704` text from constants; `cli_error.rs:117,126` and `lore_error.rs:116` production text from constants (the test-module expectation strings stay literal) (`giwri-lore` already depends on `giwri-definition`, `crates/giwri-lore/Cargo.toml:13`; no new edge)
-- [ ] `project_resolution.rs`: delete `PROJECT_MARKER`, import; `init_command.rs:160`: import
-- [ ] `init_command.rs` template: `# [rituals.build]` → `# [ritual.build]`; placeholder identities become version-7-shaped (decision 4); the template text otherwise stays prose
+- [x] `ritual_command.rs:107,111` stanza and `:166,:173,:704` text from constants; `cli_error.rs:117,126` and `lore_error.rs:116` production text from constants (the test-module expectation strings stay literal) (`giwri-lore` already depends on `giwri-definition`, `crates/giwri-lore/Cargo.toml:13`; no new edge)
+- [x] `project_resolution.rs`: delete `PROJECT_MARKER`, import; `init_command.rs:160`: import
+- [x] `init_command.rs` template: `# [rituals.build]` → `# [ritual.build]`; placeholder identities become version-7-shaped (decision 4); the template text otherwise stays prose
 
 ### 5. Gate and documentation
 
-- [ ] `scripts/rules-check.sh`: the production-region mechanism (stop at the first top-level `#[cfg(test)]`), then the literal-argument rule for `.optional("`/`.required("` in `giwri-definition` outside `grammar/`; extend the reserved-name literal scan (if the Capture plan has landed) or add it (if not) to cover `giwri.toml`, on the same mechanism; tests from phase 1 go green
-- [ ] `docs/authored-surface-schema.md`: "where the grammar lives" note; `docs/engineering-rules.md`: the two new rules-check rules stated in one sentence each
+- [x] `scripts/rules-check.sh`: the production-region mechanism (stop at the first top-level `#[cfg(test)]`), then the literal-argument rule for `.optional("`/`.required("` in `giwri-definition` outside `grammar/`; extend the reserved-name literal scan (if the Capture plan has landed) or add it (if not) to cover `giwri.toml`, on the same mechanism; tests from phase 1 go green
+- [x] `docs/authored-surface-schema.md`: "where the grammar lives" note; `docs/engineering-rules.md`: the two new rules-check rules stated in one sentence each
 
 ### 6. Validation
 
 - [ ] `scripts/check.sh` in full: alias-check and rules-check self-tests, rules-check, duplication, `cargo fmt --check`, pedantic Clippy with warnings denied, the complete workspace test suite, `scripts/coverage.sh` (100% functions, zero uncovered lines, region threshold as documented); fix every failure before ticking
 - [ ] `cargo clean` in the working tree after the gate
+
+## Execution notes (2026-09-06)
+
+Three departures from the letter of the plan, none from its decisions:
+
+- **Module file names.** The per-domain submodules are `grammar::project_config` and `grammar::ritual_document` rather than `grammar::project` and `grammar::ritual`. The plan's leaf spellings are kept exactly (`project::TABLE`, `capture::INCLUDE`, `ritual_binding::PATH`, `summon::COMMAND`, `runtime::CAPABILITIES`, …); only the containing module is renamed, because grouping by table means `grammar::project` would have to contain a `project` module, which `clippy::module_inception` refuses under `-D warnings`.
+- **`record_members::INCLUDE` has one home.** `elaborated_graph` reuses `document_normalization`'s Capture-Summon encoder and never writes an `include` member itself, so declaring the constant there would be dead code. Decision 5's five pairs are pinned in `document_normalization`; the four `elaborated_graph` writes are pinned there.
+- **Closed-table conformance is per key, not per document.** Several closed tables have mutually exclusive keys (`command`/`capture`/`publish`, `path`/`stream`, `from`/`evidence-from`, `env`/`file`) or claim a key only to refuse it with something better than "unknown key" (`capabilities` on a Summon, `evidence-from` on `stdin`, `path` on a gather slot). A single document spelling every declared key would short-circuit before `finish()` and prove nothing. Each declared key is therefore exercised on its own — spelling it never yields `UnknownKey` — and the undeclared probe is written beside the table's minimal valid body so the table actually closes. This is strictly stronger than "one document spelling every key parses without `UnknownKey`".
