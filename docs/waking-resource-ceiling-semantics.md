@@ -91,7 +91,7 @@ The existing `timeout` placement establishes the rule:
 
 > **Per-Waking resource ceilings are attempt contracts. They are not Runtime-definition properties.**
 
-A command Summon may eventually author resource ceilings beside `timeout`. Omitted ceilings are filled from pinned execution resource policy. The Runtime the Summon selects does not narrow or extend them.
+A command Summon may eventually author resource ceilings beside `timeout`. Omitted ceilings are filled from pinned execution resource policy (today a build constant recorded on every envelope — §4). The Runtime the Summon selects does not narrow or extend them.
 
 This keeps two independent questions separate: can this Runtime provide the userspace/authority required to run the command, and can this executor enforce the effective resource ceilings required for this Waking? An executor must answer both before payload launch.
 
@@ -111,7 +111,7 @@ The effective value, not merely the authored spelling, is what later history mus
 
 The exact location and syntax of the execution resource policy remain an implementation-surface decision. Whatever surface is chosen must participate in the normalized/pinned effective execution configuration for the graph instance, and resume on another executor must not silently substitute that executor's local defaults for the already-resolved policy.
 
-**[Stated 2026-09-05]** Until that surface exists, layer 2 is a build constant, and this document says so rather than leaving §4 apparently met. The wall-clock default has always been one — `DEFAULT_CEILING`, in the executor — and the STDIO slice adds a second, `DEFAULT_CAPTURE_LIMIT`, beside it. Both carry exactly the same exposure: a history explained by a *later* binary would read that binary's constant if the effective value were not recorded. It is recorded, on every Waking's envelope, which is what layer 3 exists for and what makes the constant an acceptable interim answer rather than a silent one. What is not yet met is that a *pinned policy* rather than a build supplies the default; that stays open, and the constants are the whole of the Waking-envelope debt (provider acquisition runs under its own constants outside the envelope). **[Re-sequenced 2026-09-06]** Supplying layer 2 from a pinned policy is `agent-plans/2026-09-06-pinned-execution-resource-policy.md`, split from the ceilings plan so that bounded-work enforcement does not wait on a persistence and configuration design; the writable-footprint default the ceilings plan adds joins the constants under the same interim discipline until that plan lands.
+**[Stated 2026-09-05]** Until that surface exists, layer 2 is a build constant, and this document says so rather than leaving §4 apparently met. The wall-clock default has always been one — `DEFAULT_CEILING`, in the executor — and the STDIO slice adds a second, `DEFAULT_CAPTURE_LIMIT`, beside it. Both carry exactly the same exposure: a history explained by a *later* binary would read that binary's constant if the effective value were not recorded. It is recorded, on every Waking's envelope, which is what layer 3 exists for and what makes the constant an acceptable interim answer rather than a silent one. What is not yet met is that a *pinned policy* rather than a build supplies the default; that stays open, and the constants are the whole of the Waking-envelope debt (provider acquisition runs under its own constants outside the envelope). **[Re-sequenced 2026-09-06]** Supplying layer 2 from a pinned policy is `agent-plans/2026-09-06-pinned-execution-resource-policy.md`, split from the ceilings plan so that bounded-work enforcement does not wait on a persistence and configuration design, and itself sequenced behind the instance-level record and resume path it needs (`docs/execution-identity-and-environment.md` already states the law it will implement); the writable-footprint default the ceilings plan adds joins the constants under the same interim discipline until that plan lands.
 
 A host may refuse work it cannot safely admit. It may not rewrite the resource ceilings and then record the attempt as if the authored/pinned contract had been honored.
 
@@ -149,7 +149,7 @@ Exact substitution/reuse likewise evaluates compatibility against the effective 
 - **wall-clock time** — process-visible in the crudest way: the payload either finished or was killed. Already in the envelope and already in the key.
 - **stdout and stderr capture bytes** — a payload whose output was cut at a different ceiling produced a different value or failed to produce one. Already in both.
 - **core-file bytes, fixed at zero** — `getrlimit`-visible, and therefore in by the same rule as the others, at zero cost: it is one engine constant every substitution source shares, so digesting it changes no substitution decision. If it ever becomes authored or host-variable it is already where it must be.
-- **whole-Waking writable footprint** — process-visible as the point at which writes begin failing, and host-variable by construction, so it is in-key for reasons rather than by default.
+- **engine-provided writable-scratch footprint** — process-visible as the point at which writes begin failing, and host-variable by construction, so it is in-key for reasons rather than by default. **[Narrowed 2026-09-06]** The dimension governs the payload's `/tmp` scratch, which the engine mounts; it was admitted on 2026-09-05 as *whole-Waking*, and the seventh review of the ceilings plan found that name outran every available mechanism — host-backed writable scopes are bind mounts onto real filesystems and take no bound — so the name now says what the number governs, and host-backed scope growth is the open hole §11 item 13 keeps.
 
 The body-resident precedent was considered and not followed. `effective_uid` and `effective_gid` sit on the Waking body and are omitted from the key on constancy reasoning; following that here would split one sub-component across two record locations, which §1 and §10 describe as one. "Engine hardening" is not an exemption anywhere in the key's reasoning and must not be written as one — which is exactly why §8 requires any `setrlimit` slot an executor applies without admitting it to be a fixed engine constant identical for every Waking. A ceiling that varies and is not in the envelope would let one Waking substitute for another it never matched.
 
@@ -217,11 +217,11 @@ narrower that a Waking-scoped public name would misdescribe?
 
 | Dimension | How it is set | Enforced by |
 | --- | --- | --- |
-| **wall-clock time** | authored `timeout`, else the pinned execution-policy default | the Waking supervisor: whole-Waking on the namespace backend, process-group only on the unsandboxed one |
-| **stdout capture bytes** | authored slot `limit`, else the pinned default | the engine's bounded reader |
-| **stderr capture bytes** | authored slot `limit`, else the pinned default | the engine's bounded reader |
+| **wall-clock time** | authored `timeout`, else the pinned execution-policy default (today a build constant — §4) | the Waking supervisor: whole-Waking on the namespace backend, process-group only on the unsandboxed one |
+| **stdout capture bytes** | authored slot `limit`, else the pinned default (§4) | the engine's bounded reader |
+| **stderr capture bytes** | authored slot `limit`, else the pinned default (§4) | the engine's bounded reader |
 | **core-file bytes** | fixed at zero by the engine; never authored | `RLIMIT_CORE` |
-| **whole-Waking writable footprint** — bytes and entries | pinned execution policy; not authored in V1 | pending: `size=`/`nr_inodes=` on the helper's tmpfs mounts and a narrowed `/dev` grant. A sandboxed backend that cannot establish it refuses; the explicitly unsandboxed backend records it as not established (§9). The engine-owned capture spill is accounted separately: each stream's spill is bounded by that stream's ceiling, so a Waking's total spill is at most the two stream ceilings summed — finite, and already on the envelope |
+| **engine-provided writable-scratch footprint** — bytes and entries | pinned execution policy (today a build constant — §4); not authored in V1 | pending: `size=`/`nr_inodes=` on the helper's `/tmp` tmpfs; the root tmpfs takes a fixed helper bound plus a per-node `/dev` grant as hardening, not as the dimension. A sandboxed backend that cannot establish it refuses; the explicitly unsandboxed backend records it as not established (§9). Host-backed writable scopes are outside the dimension (no mechanism; §11 item 13). The engine-owned capture spill is accounted separately: each stream's spill is bounded by that stream's ceiling, so a Waking's total spill is at most the two stream ceilings summed — finite, and already on the envelope — but `ByteLimit` has no upper bound, so that sum is bounded by author choice alone until an operator hard maximum exists |
 
 Core-file bytes is admitted as an engine constant rather than an authored key
 because the measurement confirmed the leaning this document already had: at zero
@@ -230,11 +230,13 @@ unchanged, and no value a workflow could choose changes anything the Waking can
 observe. It is hardening with no authoring surface, and it is retained on the
 envelope for the reason §10 gives, not because an author could vary it.
 
-The writable footprint is admitted as a *named obligation* rather than as a
+The scratch footprint is admitted as a *named obligation* rather than as a
 measured mechanism: R0 could not establish a bounded tmpfs on any host available
 to it, so the dimension enters the vocabulary with the enforcement-or-refusal law
-of §9 attached and nothing else. It is the one bounded-work hole §11's item 13
-names, and it is not closed by this section.
+of §9 attached and nothing else. It is one part of the bounded-work hole §11's
+item 13 names, and it is not closed by this section; the other parts — host-backed
+writable scopes, and engine-owned spill under an author-chosen `ByteLimit` — have
+no mechanism in this vocabulary at all.
 
 ### Measured and deliberately not admitted
 
@@ -347,7 +349,7 @@ The first complete `EffectiveResourceCeilings` implementation must prove at mini
 
 1. every Waking has a finite effective wall-clock ceiling;
 2. every additional resource dimension admitted to the active V1 resource-ceiling set resolves to a finite effective ceiling before launch;
-3. omitted Summon authoring resolves from pinned execution policy rather than ambient executor defaults — **[Re-sequenced 2026-09-06]** discharged by `agent-plans/2026-09-06-pinned-execution-resource-policy.md`, not by the ceilings plan; until it lands, the interim answer of §4 (build constant, effective value recorded on every envelope) is the stated one;
+3. omitted Summon authoring resolves from pinned execution policy rather than ambient executor defaults — **[Re-sequenced 2026-09-06]** discharged by `agent-plans/2026-09-06-pinned-execution-resource-policy.md`, which is sequenced behind the instance-level record and resume work it depends on, not by the ceilings plan; until it lands, the interim answer of §4 (build constant, effective value recorded on every envelope) is the stated one;
 4. an explicit authored ceiling survives normalization/elaboration into the effective Waking envelope;
 5. retries preserve the exact `EffectiveResourceCeilings`;
 6. changed resource ceilings are not silently treated as the same execution contract for exact substitution;
@@ -357,7 +359,7 @@ The first complete `EffectiveResourceCeilings` implementation must prove at mini
 10. `why` can explain authored/default/effective values from retained facts;
 11. no execution-machine concurrency/admission semantics are introduced by this work, and no per-Waking field acquires machine-capacity meaning;
 12. ~~enabled STDIO capture has finite effective byte ceilings, with semantic overflow failing rather than truncating into a semantic value;~~ **[Discharged 2026-09-05.]** Every capture has a finite effective ceiling; the ceiling is enforced by a bounded reader rather than measured afterwards; a semantic overflow terminalizes `execution_failed/stdio_capture_limit_exceeded` and produces no value; a transport that cannot be established refuses before launch with `capture_unenforceable`; and each effective ceiling is recorded on the Waking's envelope so no later binary's constants are needed to explain it;
-13. writable filesystem growth is bounded at whole-Waking scope rather than being misrepresented by a per-file `RLIMIT_FSIZE` alone;
+13. writable filesystem growth is bounded at whole-Waking scope rather than being misrepresented by a per-file `RLIMIT_FSIZE` alone — **[Narrowed 2026-09-06]** the ceilings plan bounds the engine-provided scratch surface only; host-backed writable scopes (no mechanism) and engine-owned spill under an unbounded `ByteLimit` (no operator maximum) remain open under this item and are tracked in `DEFERRED.md`;
 14. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
 
 The implementation sequence is tracked in [`../agent-plans/2026-09-03-waking-resource-ceiling-plan.md`](../agent-plans/2026-09-03-waking-resource-ceiling-plan.md).
