@@ -5312,6 +5312,96 @@ mod tests {
         assert_eq!(complained.retained_bytes(), 4, "and it holds all it said");
     }
 
+    /// Two Wakings of one Activation carry byte-identical
+    /// `EffectiveResourceCeilings`, and history can reconstruct them without
+    /// consulting this binary's constants.
+    ///
+    /// `docs/waking-resource-ceiling-semantics.md` §5: a retry is another
+    /// physical Waking of the *same* Activation and therefore retains the exact
+    /// effective ceilings of that Activation's attempt contract. A retry that
+    /// quietly received a longer ceiling would not be a faithful retry. The
+    /// assertion is an explicit equality rather than an inference from
+    /// provenance retention (`docs/architecture-test-contract-assessment.md`
+    /// §6.3), and it is made over the canonical bytes, because equality of two
+    /// values is not the property history depends on — equality of what they
+    /// encode to is.
+    #[test]
+    fn two_wakings_of_one_activation_carry_byte_identical_effective_ceilings() {
+        let engine = engine();
+        let plan = shell(
+            "exit 3",
+            "timeout = \"90s\"\n\
+             slots.said = { stream = \"stdout\", limit = \"4KiB\", kind = \"file\" }\n",
+        );
+
+        let first = attempted(&engine, &plan);
+        let second = attempted(&engine, &plan);
+        assert_eq!(
+            first.disposition(),
+            Disposition::ExecutionFailed,
+            "a failed attempt is what a retry follows"
+        );
+        assert_eq!(
+            first.waking().activation(),
+            second.waking().activation(),
+            "one Activation, two attempts"
+        );
+        assert_ne!(first.waking().id(), second.waking().id());
+
+        let ceilings = |attempt: &Attempt| *attempt.waking().envelope().ceilings();
+        assert_eq!(ceilings(&first), ceilings(&second));
+        assert_eq!(
+            body_bytes(first.waking()),
+            body_bytes(second.waking()),
+            "and the envelopes encode identically, which is the property a later reader has"
+        );
+
+        // Reconstruction reads the record. The authored 90s is not any
+        // constant this build ships, so a reader that had re-defaulted would
+        // say 3600s instead.
+        let read = Waking::decode(&first.waking().to_canonical_bytes())
+            .expect("a recorded Waking reads back");
+        let recorded = read.envelope().ceilings();
+        assert_eq!(recorded.wall_clock(), std::time::Duration::from_secs(90));
+        assert_ne!(
+            recorded.wall_clock(),
+            crate::resource_ceilings::DEFAULT_CEILING,
+            "the recorded value is the authored one, not a later binary's default"
+        );
+        assert_eq!(recorded.stdout_bytes(), Some(4_096));
+        assert_ne!(
+            recorded.stdout_bytes(),
+            Some(crate::resource_ceilings::DEFAULT_CAPTURE_LIMIT)
+        );
+        assert_eq!(*recorded, ceilings(&first));
+
+        // And changing a ceiling is changed execution context rather than an
+        // unnoticed retry mutation: it is a different contract, and the key
+        // says so before anything runs.
+        let longer = shell(
+            "exit 3",
+            "timeout = \"120s\"\n\
+             slots.said = { stream = \"stdout\", limit = \"4KiB\", kind = \"file\" }\n",
+        );
+        assert_ne!(
+            longer.effective_ceilings(SandboxKind::Unsandboxed),
+            plan.effective_ceilings(SandboxKind::Unsandboxed)
+        );
+    }
+
+    /// The canonical envelope bytes of one recorded Waking.
+    fn body_bytes(waking: &Waking) -> Vec<u8> {
+        let rendered = waking.to_canonical_bytes();
+        let text = String::from_utf8(rendered).expect("canonical bytes are text");
+        let start = text
+            .find(r#""envelope":"#)
+            .expect("every Waking states one");
+        let end = text[start..]
+            .find(r#","environment""#)
+            .expect("the envelope is followed by the environment");
+        text.as_bytes()[start..start + end].to_vec()
+    }
+
     /// A configured ceiling and an observed use are two facts in two records,
     /// and the payload's own prose is neither.
     ///

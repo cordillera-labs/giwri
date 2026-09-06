@@ -2613,6 +2613,33 @@ mod tests {
             rendered.contains("writable scratch:") && rendered.contains("not_established"),
             "{rendered}"
         );
+        assert!(
+            rendered.contains("sandbox unsandboxed"),
+            "the enforcement backend is rendered beside the ceilings it explains: {rendered}"
+        );
+
+        // Historical analysis compares values rather than scraping prose: the
+        // machine answer carries every dimension as its own field, named as the
+        // record names it.
+        let machine = serde_json::to_value(&answer).expect("the answer serializes");
+        let ceilings = &machine["envelope"]["ceilings"];
+        for dimension in [
+            "wall_clock_ms",
+            "core_file_bytes",
+            "core_file_status",
+            "scratch_bytes",
+            "scratch_entries",
+            "scratch_status",
+        ] {
+            assert!(
+                !ceilings[dimension].is_null(),
+                "{dimension} is a field an analysis can compare: {ceilings}"
+            );
+        }
+        assert!(
+            ceilings["stdout_bytes"].is_null(),
+            "and a stream no slot claimed states no ceiling rather than a zero: {ceilings}"
+        );
     }
 
     #[test]

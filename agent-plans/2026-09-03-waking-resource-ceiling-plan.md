@@ -159,13 +159,13 @@ A cgroup-v2 follow-on can later add stronger group-level observations without re
 
 This slice is the conformance-test half of the plan: every item is a fixture or an assertion, so the tests-first rule is satisfied by the slice as a whole rather than by a leading item.
 
-- [ ] A named multi-Waking fixture asserting two Wakings of one Activation carry byte-identical `EffectiveResourceCeilings` — an explicit equality assertion, not an inference from provenance retention (`docs/architecture-test-contract-assessment.md` §6.3).
-- [ ] Recovery reconstructs those ceilings from the recorded envelope and never re-defaults from a newer binary or host (the *pinned policy* half of this obligation moves to the pinned-policy plan; here the recorded effective value is the source).
-- [ ] Changing `EffectiveResourceCeilings` is represented as changed execution context, never an unnoticed retry mutation.
-- [ ] Exact substitution compatibility includes every retained dimension (all in-key by placement on `EnvelopeSummary`); a fixture asserts, for each dimension, that changing it changes the key — each dimension being read from its single location under `ceilings` (R1), and for core-file zero that two Wakings with the same constant share a key — rather than restating "according to the frozen rules".
-- [ ] `why waking` renders authored/effective ceilings, enforcement backend, and per-dimension enforcement status (`not_established` on the unsandboxed path); the authored/policy-default distinction arrives with the pinned-policy plan, and until then `why` says "default" for an unauthored value without naming a policy.
-- [ ] Historical analysis can compare effective resource-ceiling values without log scraping.
-- [ ] A Waking refused for unsupported resource enforcement is visibly different from a payload execution failure.
+- [x] A named multi-Waking fixture asserting two Wakings of one Activation carry byte-identical `EffectiveResourceCeilings` — an explicit equality assertion, not an inference from provenance retention (`docs/architecture-test-contract-assessment.md` §6.3).
+- [x] Recovery reconstructs those ceilings from the recorded envelope and never re-defaults from a newer binary or host (the *pinned policy* half of this obligation moves to the pinned-policy plan; here the recorded effective value is the source).
+- [x] Changing `EffectiveResourceCeilings` is represented as changed execution context, never an unnoticed retry mutation.
+- [x] Exact substitution compatibility includes every retained dimension (all in-key by placement on `EnvelopeSummary`); a fixture asserts, for each dimension, that changing it changes the key — each dimension being read from its single location under `ceilings` (R1), and for core-file zero that two Wakings with the same constant share a key — rather than restating "according to the frozen rules".
+- [x] `why waking` renders authored/effective ceilings, enforcement backend, and per-dimension enforcement status (`not_established` on the unsandboxed path); the authored/policy-default distinction arrives with the pinned-policy plan, and until then `why` says "default" for an unauthored value without naming a policy.
+- [x] Historical analysis can compare effective resource-ceiling values without log scraping.
+- [x] A Waking refused for unsupported resource enforcement is visibly different from a payload execution failure.
 
 ## 11. R8 — execution-machine admission and Servitor scheduling are deliberately later
 

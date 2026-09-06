@@ -1689,6 +1689,64 @@ mod tests {
         assert!(AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 }).ran());
     }
 
+    /// A Waking refused because a resource ceiling could not be established is
+    /// visibly a different thing from a payload that ran and failed.
+    ///
+    /// Two refusals, two shapes. The engine's own transport refuses with
+    /// `capture_unenforceable`, which asserts that no payload process ran; a
+    /// helper that could not establish the bounded scratch mount refuses at the
+    /// `scratch-bound` setup step, which reaches `spawn_failed` — the code for
+    /// an authorized attempt under which no payload ran at all — carrying the
+    /// sandbox's own prose so an operator reads which host facility was at
+    /// fault. Neither can be confused with a payload's nonzero exit, which is
+    /// the distinction R7 asks for.
+    #[test]
+    fn a_refusal_to_establish_a_ceiling_is_not_a_payload_failure() {
+        let unbounded = SandboxError::SetupFailed {
+            stage: giwri_sandbox::SetupStage::RootConstruction,
+            step: giwri_sandbox::SetupStep::ScratchBound,
+            detail: "this kernel did not take the bound".to_owned(),
+        };
+        let refused = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(unbounded));
+        let classified = classify(&refused, &[satisfied("report")]);
+        assert_eq!(
+            classified.detail().expect("a refusal is detailed").code(),
+            DetailCode::SpawnFailed
+        );
+        assert!(
+            !refused.ran(),
+            "a ceiling that could not be established is refused before the payload, so there \
+             is no payload disposition to report"
+        );
+        assert!(
+            refused.to_string().contains("scratch-bound"),
+            "the step an operator must act on survives into the record: {refused}"
+        );
+
+        let unenforceable = AttemptOutcome::NeverLaunched(PreLaunchFailure::CaptureUnenforceable {
+            detail: "the endpoint could not be created".to_owned(),
+        });
+        assert_eq!(
+            classify(&unenforceable, &[satisfied("report")])
+                .detail()
+                .expect("a refusal is detailed")
+                .code(),
+            DetailCode::CaptureUnenforceable
+        );
+        assert!(!unenforceable.ran());
+
+        let ran_and_failed = AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 });
+        assert!(ran_and_failed.ran());
+        assert_eq!(
+            classify(&ran_and_failed, &[satisfied("report")])
+                .detail()
+                .expect("a failure is detailed")
+                .code(),
+            DetailCode::NonzeroExit,
+            "a payload that ran and chose a status is none of the above"
+        );
+    }
+
     /// The first unsatisfied slot in canonical order decides, and each slot
     /// failure reaches its own registered code.
     #[test]
