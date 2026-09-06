@@ -53,6 +53,13 @@
 // This suite measures kernel mechanisms and is meaningless off Linux, so the
 // whole binary is gated: a non-Linux `cargo check --all-targets` compiles it to
 // nothing rather than failing on the Linux-only API it uses.
+// justification: this file reads host state — /sys, /proc, and the sizes of
+// files a killed payload left behind — where an unreadable or missing file is a
+// valid observation about this host rather than a failure to propagate. A
+// measurement that refused to run on a host lacking the file it is asking about
+// would answer no question at all. The swallow is the measurement contract here,
+// as it is in `tests/kernel_isolation.rs`.
+#![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
 
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt as _;
@@ -1032,10 +1039,18 @@ mod payload {
         bound(Resource::RLIMIT_FSIZE, 4096);
         let mut file = std::fs::File::create(workspace.join("one")).expect("a file to grow");
         let block = vec![b'x'; 1024];
+        // Reported rather than discarded: on a host where the signal is
+        // delivered this loop never finishes, and on one where it is blocked or
+        // handled the write returns EFBIG instead — which is the other half of
+        // the terminal behaviour under measurement.
+        let mut refusal = String::from("none");
         for _ in 0..8 {
-            let _ = file.write_all(&block);
-            let _ = file.flush();
+            if let Err(failure) = file.write_all(&block).and_then(|()| file.flush()) {
+                refusal = format!("{failure}");
+                break;
+            }
         }
+        report("write-error", &refusal);
         report("survived", &"yes");
     }
 
@@ -1244,7 +1259,10 @@ mod payload {
                 .trim(),
         );
 
-        let anchored = std::env::var("R0_ACCESS").unwrap_or_default();
+        // Named explicitly rather than defaulted from an absent variable: each
+        // of the three shapes is a case the measurement asks for by name.
+        let anchored =
+            std::env::var("R0_ACCESS").expect("the measurement names which rule shape to build");
         let readable = PathBeneath::new(
             PathFd::new("/").expect("the root is openable"),
             AccessFs::from_read(abi),
