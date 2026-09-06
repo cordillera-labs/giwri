@@ -559,6 +559,16 @@ fn a_tmpfs_size_bound_needs_mount_authority() {
     // rather than with a signal, so the footprint dimension's terminal
     // behaviour is known before it is named.
     let bounded = run("payload::tmpfs_bound", &[]);
+    let userns = bounded.reported("userns");
+    if userns != "granted" {
+        println!(
+            "SKIPPED a_tmpfs_size_bound_needs_mount_authority: this host reports no restricting \
+             sysctl and yet refuses an unprivileged user namespace ({userns}), so no mount \
+             namespace can be created and a tmpfs size=/nr_inodes= bound cannot be established \
+             here. Recorded as unmeasured rather than measured weakly."
+        );
+        return;
+    }
     assert_eq!(bounded.reported("overflow"), "ENOSPC");
     println!(
         "MEASURED writable-footprint/tmpfs: a size-bounded tmpfs refuses the write with ENOSPC \
@@ -633,10 +643,16 @@ fn process_count_counts_the_account_rather_than_the_waking() {
         "refused",
         "the payload had started nothing, and could still start nothing"
     );
-    assert_eq!(ran.reported("error"), "EAGAIN");
+    // The errno is the kernel's to choose: EAGAIN on the R0 host and zebes,
+    // EPERM on phobos (2026-09-06). The measured fact is the refusal.
+    let error = ran.reported("error");
+    assert!(
+        error == "EAGAIN" || error.starts_with("Operation not permitted"),
+        "the first spawn was refused for a reason other than the process ceiling: {error}"
+    );
 
     println!(
-        "MEASURED processes: RLIMIT_NPROC = 4 refused the payload's very first spawn with EAGAIN, \
+        "MEASURED processes: RLIMIT_NPROC = 4 refused the payload's very first spawn ({error}), \
          although the payload had created no process at all. The kernel counts processes per real \
          user id per user namespace, so in a shared namespace the ceiling is consumed by the \
          account's other processes and is not Waking-local. It becomes Waking-local only inside \
@@ -1114,8 +1130,15 @@ mod payload {
         // made private first, or the bounded mount would propagate back out.
         let uid = nix::unistd::geteuid();
         let gid = nix::unistd::getegid();
-        unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWNS)
-            .expect("this host grants an unprivileged user namespace");
+        // The sysctl the test process read is one host's spelling of the
+        // refusal; a kernel without it (phobos, 2026-09-06) can still deny
+        // the namespace. The namespace itself is the qualification, so the
+        // payload reports the answer rather than assuming it.
+        if let Err(refused) = unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWNS) {
+            report("userns", &format!("{refused}"));
+            return;
+        }
+        report("userns", &"granted");
         std::fs::write("/proc/self/setgroups", b"deny").expect("setgroups is denied first");
         std::fs::write("/proc/self/uid_map", format!("0 {uid} 1")).expect("one uid maps");
         std::fs::write("/proc/self/gid_map", format!("0 {gid} 1")).expect("one gid maps");
