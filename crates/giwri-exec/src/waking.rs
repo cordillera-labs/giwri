@@ -5312,6 +5312,46 @@ mod tests {
         assert_eq!(complained.retained_bytes(), 4, "and it holds all it said");
     }
 
+    /// A configured ceiling and an observed use are two facts in two records,
+    /// and the payload's own prose is neither.
+    ///
+    /// `docs/waking-resource-ceiling-semantics.md` §6: the configured ceiling is
+    /// authoritative execution policy and lives on the Waking's envelope before
+    /// the payload exists; what the payload actually used is evidence and lives
+    /// on the result beside it. A command writing "out of memory" is evidence
+    /// from the command, not proof that a GIWRI ceiling caused anything, and
+    /// nothing here reads it.
+    #[test]
+    fn a_configured_ceiling_an_observed_use_and_the_payloads_prose_stay_three_things() {
+        let engine = engine();
+        let plan = shell(
+            "printf 'fatal: out of memory' >&2 ; printf ok ; exit 0",
+            "slots.said = { stream = \"stdout\", limit = \"4KiB\", kind = \"file\" }\n",
+        );
+        let attempt = attempted(&engine, &plan);
+
+        assert_eq!(
+            attempt.disposition(),
+            Disposition::Resolved,
+            "classification reads the outcome and the contract, never the payload's prose"
+        );
+        assert!(attempt.result().classification().detail().is_none());
+
+        let ceilings = plan.effective_ceilings(SandboxKind::Unsandboxed);
+        assert_eq!(
+            ceilings.stdout_bytes(),
+            Some(4_096),
+            "the configured ceiling is resolved before the payload and recorded on the envelope"
+        );
+        let said = attempt.result().stdio().stdout();
+        assert_eq!(said.retained_bytes(), 2, "what it used is a separate fact");
+        assert!(
+            said.retained_bytes() < ceilings.stdout_bytes().expect("a claimed stream"),
+            "and the two are compared rather than conflated"
+        );
+        assert!(said.complete() && !said.truncated());
+    }
+
     /// An empty stream is a value in both kinds, and for `collection` it is the
     /// empty collection rather than a refused adapter.
     #[test]

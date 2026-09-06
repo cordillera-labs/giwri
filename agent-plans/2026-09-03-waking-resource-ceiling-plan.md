@@ -143,15 +143,15 @@ The path exists so a developer without a usable sandbox can run a Ritual (`unsan
 
 ## 9. R6 — terminal classification and observed usage
 
-- [ ] Tests first: a provable limit hit carries the typed detail; an unprovable one keeps ordinary signal/exit classification; stdout/stderr prose never changes classification; observed use and configured ceiling are separate fields.
-- [ ] Add a closed typed resource-limit detail only for mechanisms whose cause can be established by the executor/backend. R0 established that no CPU detail can exist (soft-equals-hard `SIGKILL` is indistinguishable from the timeout kill) and CPU is not admitted anyway; whether a footprint breach (`ENOSPC` inside a bounded tmpfs) is attributable is **unmeasured** and must be measured before a typed detail is registered for it — until then it keeps ordinary classification.
+- [x] Tests first: a provable limit hit carries the typed detail; an unprovable one keeps ordinary signal/exit classification; stdout/stderr prose never changes classification; observed use and configured ceiling are separate fields.
+- [x] Add a closed typed resource-limit detail only for mechanisms whose cause can be established by the executor/backend. R0 established that no CPU detail can exist (soft-equals-hard `SIGKILL` is indistinguishable from the timeout kill) and CPU is not admitted anyway; whether a footprint breach (`ENOSPC` inside a bounded tmpfs) is attributable is **unmeasured** and must be measured before a typed detail is registered for it — until then it keeps ordinary classification.
 - [x] ~~When semantic STDIO capture lands, add the reserved `execution_failed/stdio_capture_limit_exceeded` terminal detail and per-stream capture facts.~~ **[Landed 2026-09-05.]** `stdio_capture_limit_exceeded` and `capture_unenforceable` are registered in `terminal.rs`; per-stream facts are on the `WakingResult`. R6 adds only the non-STDIO dimensions. Diagnostic truncation alone remains evidence metadata and does not replace the payload's real disposition.
-- [ ] Do not infer complete-stream length from a truncated diagnostic fragment unless the capture mechanism actually continued counting discarded bytes.
-- [ ] Preserve ordinary signal/exit/infrastructure classification when the backend cannot prove a configured resource ceiling caused it.
-- [ ] Never classify from stdout/stderr prose.
-- [ ] Retain optional observed-use fields separately from configured ceilings.
-- [ ] Keep telemetry samples/nonterminal counters out of authoritative workflow state.
-- [ ] Ensure failure-evidence retention remains independent from resource observations.
+- [x] Do not infer complete-stream length from a truncated diagnostic fragment unless the capture mechanism actually continued counting discarded bytes.
+- [x] Preserve ordinary signal/exit/infrastructure classification when the backend cannot prove a configured resource ceiling caused it.
+- [x] Never classify from stdout/stderr prose.
+- [x] Retain optional observed-use fields separately from configured ceilings.
+- [x] Keep telemetry samples/nonterminal counters out of authoritative workflow state.
+- [x] Ensure failure-evidence retention remains independent from resource observations.
 
 A cgroup-v2 follow-on can later add stronger group-level observations without rewriting these distinctions.
 

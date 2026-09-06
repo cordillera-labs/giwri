@@ -1410,6 +1410,71 @@ mod tests {
         );
     }
 
+    /// Only a mechanism whose cause the backend can establish gets a typed
+    /// resource-limit code, and today exactly two do.
+    ///
+    /// The registry's two resource-caused codes both come from the engine's own
+    /// bounded reader, which knows why it stopped. Nothing else does. R0
+    /// measured that a CPU breach under the helper's soft-equals-hard spelling
+    /// is an uncatchable `SIGKILL` indistinguishable from the supervisor's own
+    /// timeout kill, and CPU is not an admitted dimension anyway; whether a
+    /// writable-scratch breach is attributable is **unmeasured** — a payload
+    /// meeting `ENOSPC` may exit any way it likes, and the engine sees only the
+    /// exit — so the footprint keeps ordinary signal/exit classification and
+    /// gets no code until somebody measures otherwise. This pins that absence:
+    /// registering a footprint code is a deliberate act with a measurement
+    /// behind it, not a tidying-up.
+    #[test]
+    fn a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause() {
+        let resource_caused: Vec<DetailCode> = DetailCode::ALL
+            .into_iter()
+            .filter(|code| code.keyword().contains("capture"))
+            .collect();
+        assert_eq!(
+            resource_caused,
+            vec![
+                DetailCode::StdioCaptureLimitExceeded,
+                DetailCode::CaptureUnenforceable
+            ],
+            "both are the engine's own reader, which is the only mechanism that knows why it \
+             stopped — `retry_limit_exhausted` names a retry budget rather than a machine \
+             resource, and is not one of these"
+        );
+        for absent in [
+            "scratch_footprint_exceeded",
+            "cpu_limit_exceeded",
+            "memory_limit_exceeded",
+            "core_limit_exceeded",
+        ] {
+            assert_eq!(
+                DetailCode::of_keyword(absent),
+                None,
+                "{absent} would claim an attribution nothing has measured"
+            );
+        }
+
+        // And an unprovable end keeps the classification it would have had
+        // under no ceiling at all. `physical_failure` reads the outcome and
+        // nothing else — not the envelope, not the streams — so a payload the
+        // kernel refused an `ENOSPC` to is an ordinary nonzero exit.
+        assert_eq!(
+            physical_failure(&AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 })),
+            Some(DispositionDetail::nonzero_exit(1))
+        );
+        assert_eq!(
+            physical_failure(&AttemptOutcome::Ended(TerminalOutcome::Signalled {
+                signal: 9
+            })),
+            Some(DispositionDetail::signalled(9)),
+            "a kill is a kill: the engine may not read a configured ceiling into a signal it \
+             cannot attribute"
+        );
+        assert_eq!(
+            physical_failure(&AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 })),
+            None
+        );
+    }
+
     /// Every code has exactly one constructor, and each constructor produces
     /// evidence of the shape its code registers. A detail whose evidence
     /// contradicts its code is therefore unrepresentable rather than refused at
