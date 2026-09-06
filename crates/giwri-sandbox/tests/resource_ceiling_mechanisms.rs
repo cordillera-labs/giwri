@@ -762,8 +762,18 @@ fn every_ceiling_is_inherited_across_fork_and_exec() {
 /// it silently does not apply.
 ///
 /// `crates/giwri-sandbox/src/unsandboxed.rs` says so in prose. This measures
-/// it, because §9 of the semantics makes it a refusal obligation rather than an
-/// accepted limitation, and R5 cannot decide what to refuse from a comment.
+/// it, because R5 could not decide what to do about it from a comment.
+///
+/// **What R5 decided (2026-09-06).** Not a refusal. §9's third outcome: the two
+/// *engine-policy* dimensions this backend cannot apply — core-file bytes and
+/// the writable-scratch footprint — are recorded on the Waking's envelope as
+/// **not established**, per dimension, and are therefore in the reuse key, so a
+/// Waking run here shares a contract with no kernel-confined one. The
+/// specification is still given the numbers, exactly as measured below, and the
+/// backend still does not apply them; what changed is that no record claims it
+/// did. Every *authored* ceiling — wall clock and the two stream capture
+/// ceilings — is engine-enforced identically on both backends, so this
+/// measurement rules out nothing an author asked for.
 ///
 /// Host qualification: ordinary Linux with `/bin/sh`.
 #[test]

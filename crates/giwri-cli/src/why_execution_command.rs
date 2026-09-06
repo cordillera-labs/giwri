@@ -2569,6 +2569,52 @@ mod tests {
         attempt
     }
 
+    /// The explicitly unsandboxed backend records what it did not establish,
+    /// and `why waking` says so rather than leaving a reader to infer it from
+    /// the sandbox kind.
+    ///
+    /// `docs/waking-resource-ceiling-semantics.md` §9: for an engine-policy
+    /// dimension this is the third legitimate outcome beside enforce and
+    /// refuse. Nothing is claimed, and the record says exactly what held.
+    #[test]
+    fn an_unsandboxed_waking_explains_which_ceilings_were_never_established() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let answer =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
+
+        assert_eq!(answer.envelope.sandbox, "unsandboxed");
+        let ceilings = &answer.envelope.ceilings;
+        assert_eq!(ceilings.core_file_status, "not_established");
+        assert_eq!(ceilings.scratch_status, "not_established");
+        assert_eq!(
+            ceilings.core_file_bytes, 0,
+            "the resolved value is still finite and still recorded: what the status says is \
+             that this backend did not apply it"
+        );
+        assert!(ceilings.scratch_bytes > 0);
+        assert!(ceilings.scratch_entries > 0);
+        assert!(
+            ceilings.wall_clock_ms > 0,
+            "and every authored ceiling is engine-enforced on this backend, so it carries no \
+             status at all"
+        );
+
+        let rendered = render_waking(&answer);
+        assert!(
+            rendered.contains("core-file: 0 bytes, not_established"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("writable scratch:") && rendered.contains("not_established"),
+            "{rendered}"
+        );
+    }
+
     #[test]
     fn a_resolved_waking_renders_its_summon_envelope_inputs_and_terminal_facts() {
         let (root, ritual) = project(LINEAR);

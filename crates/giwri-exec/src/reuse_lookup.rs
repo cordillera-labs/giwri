@@ -374,6 +374,7 @@ mod tests {
         ActivationResolution, Basis, EnvelopeSummary, Waking, WakingAdmissions, record_waking,
     };
     use crate::resource_ceilings::EffectiveResourceCeilings;
+    use crate::reuse_key::ReuseKeyBody;
     use crate::runtime_fixture::{any_obtained_runtime, any_plan, name};
     use crate::slot_observation::SlotCandidate;
     use giwri_core::{
@@ -551,6 +552,63 @@ mod tests {
             ReuseAnswer::Miss {
                 reason: MissReason::NoSource
             }
+        );
+    }
+
+    /// An explicitly unsandboxed consumer is offered nothing a sandboxed
+    /// source produced, and the *key* is what keeps them apart.
+    ///
+    /// Before the ceilings landed, the two backends computed one key and were
+    /// separated only by the source-side filter above. They now compute two,
+    /// because the envelope records core-file zero and the scratch footprint as
+    /// enforced on one backend and not established on the other, and both are
+    /// process-visible. That is the answer two replicas reach without
+    /// consulting a filter, and its cost is stated rather than discovered: the
+    /// developer path consumes no substitution at all.
+    #[test]
+    fn an_unsandboxed_consumer_shares_no_contract_with_a_sandboxed_source() {
+        let plan = exact_plan();
+        let scopes = Vec::new();
+        let contract = |sandbox| {
+            let envelope = EnvelopeSummary::new(
+                scopes.clone(),
+                NetworkAuthority::Denied,
+                plan.effective_ceilings(sandbox),
+            );
+            ReuseKeyBody::new(
+                plan.command().to_vec(),
+                BTreeMap::new(),
+                Vec::new(),
+                None,
+                BTreeMap::new(),
+                Vec::new(),
+                envelope,
+                "sha256:abcdef",
+            )
+            .key()
+        };
+        let confined = contract(SandboxKind::LinuxNamespaces);
+        let weak = contract(SandboxKind::Unsandboxed);
+        assert_ne!(
+            confined, weak,
+            "the two differ by the enforcement statuses alone, and that is enough"
+        );
+
+        let fixture = Fixture::new();
+        fixture.attempt(
+            &exact_plan(),
+            Some(confined),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+            Some(&[("report", b"a value")]),
+        );
+        assert_eq!(
+            fixture.find(weak).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            },
+            "an unsandboxed consumer never reaches the eligibility filter, because it never \
+             reaches the source's contract"
         );
     }
 

@@ -3806,6 +3806,80 @@ mod tests {
         drop(view.discard());
     }
 
+    /// The specification carries the ceilings the envelope records, and carries
+    /// them the way each mechanism takes them: the one admitted `setrlimit`
+    /// slot as an rlimit, the writable-scratch footprint as the mount bound it
+    /// is.
+    ///
+    /// Both are read from the same resolution the record is built from — one
+    /// implementation, called twice — so a backend can never be given a
+    /// contract the Waking did not state.
+    #[test]
+    fn the_specification_carries_exactly_the_ceilings_the_envelope_records() {
+        let engine = engine();
+        let plan = shell(
+            "exit 0",
+            "slots.said = { stream = \"stdout\", limit = \"4KiB\", kind = \"file\" }\n",
+        );
+        let view = assemble(
+            plan.view(),
+            &engine.store,
+            &engine.cache,
+            &engine.root.join("view"),
+        )
+        .unwrap();
+
+        for sandbox in [SandboxKind::LinuxNamespaces, SandboxKind::Unsandboxed] {
+            let ceilings = plan.effective_ceilings(sandbox);
+            let spec = sandbox_spec(
+                &view,
+                &plan,
+                sandbox,
+                engine.root.join("sandbox"),
+                Vec::new(),
+                &composed(&plan),
+                SandboxSecretDelivery::none(),
+                &StreamRouting::default(),
+            );
+            assert_eq!(spec.timeout(), ceilings.wall_clock());
+            assert_eq!(spec.ceilings(), &ceilings.backend_ceilings());
+            assert_eq!(
+                spec.ceilings(),
+                &std::collections::BTreeMap::from([(
+                    giwri_sandbox::ResourceCeiling::CoreFileBytes,
+                    0
+                )]),
+                "this plan populates the one admitted slot and none of the five R0 measured \
+                 and did not admit"
+            );
+            assert_eq!(spec.scratch(), ceilings.scratch());
+            assert!(!spec.scratch().is_unbounded());
+            assert_eq!(
+                ceilings.stdout_bytes(),
+                Some(4_096),
+                "the authored stream ceiling survives into the resolved set on both backends"
+            );
+        }
+
+        // The two differ in exactly one thing, and it is the thing the
+        // unsandboxed backend cannot do rather than a number it was given.
+        let confined = plan.effective_ceilings(SandboxKind::LinuxNamespaces);
+        let weak = plan.effective_ceilings(SandboxKind::Unsandboxed);
+        assert_eq!(weak.wall_clock(), confined.wall_clock());
+        assert_eq!(weak.stdout_bytes(), confined.stdout_bytes());
+        assert_eq!(weak.scratch(), confined.scratch());
+        assert_eq!(
+            weak.core_file_status(),
+            crate::resource_ceilings::EnforcementStatus::NotEstablished
+        );
+        assert_eq!(
+            weak.scratch_status(),
+            crate::resource_ceilings::EnforcementStatus::NotEstablished
+        );
+        assert_ne!(weak, confined);
+        drop(view.discard());
+    }
+
     /// The specification is told exactly the selected Runtime's authored
     /// `env`, composed through [`EffectiveEnvironment::compose`] with the
     /// (currently empty) provider-default contribution.
