@@ -565,6 +565,48 @@ fn a_ritual_declares_named_runtimes_that_summons_select_by_name() {
     );
 }
 
+/// The V1 resource vocabulary is closed on measurement, and the authored
+/// surface carries exactly the two spellings it already had.
+///
+/// `docs/waking-resource-ceiling-semantics.md` §8 admits five dimensions.
+/// Wall clock is `timeout`; the two stream capture ceilings are the claiming
+/// slot's `limit`; core-file bytes and the writable-scratch footprint are
+/// engine policy an author cannot usefully vary. So V1 adds no key, and this
+/// pins the absence rather than leaving it to be noticed: a later plan that
+/// admits an authored footprint, or a cgroup-backed dimension, has to add the
+/// key deliberately and move this test to say so.
+#[test]
+fn the_authored_surface_admits_no_resource_table_beyond_timeout_and_the_slot_limit() {
+    assert_eq!(
+        summon("timeout = \"15m\"\n").unwrap().timeout,
+        Some(AuthoredDuration::parse("15m").unwrap())
+    );
+    assert_eq!(
+        summon("slots.said = { stream = \"stdout\", limit = \"4KiB\", kind = \"file\" }\n")
+            .unwrap()
+            .slots[&name("said")]
+            .stream()
+            .expect("a declared stream slot")
+            .limit
+            .map(crate::byte_limit::ByteLimit::bytes),
+        Some(4_096)
+    );
+
+    for authored in [
+        "resources = { memory = \"1GiB\" }\n",
+        "ceilings = { scratch_bytes = 1 }\n",
+        "resource_ceilings = { cpu = \"30s\" }\n",
+        "scratch = \"1GiB\"\n",
+        "memory = \"1GiB\"\n",
+        "cpu = \"30s\"\n",
+    ] {
+        assert!(
+            matches!(kind_of(authored), DefinitionErrorKind::UnknownKey(_)),
+            "{authored} is not a resource spelling this surface admits"
+        );
+    }
+}
+
 /// §2.1: the two members of the retired per-Summon `runtime` table
 /// separate by nature. `timeout` is one attempt's ceiling and stays on the
 /// Summon; `capabilities` describe the reusable environment and may be
