@@ -1,0 +1,125 @@
+use super::{documents, fault_overlay, project_config, ritual_document};
+
+/// Every closed table this grammar defines, named as an author would find it,
+/// with the exact key set that table admits. Each entry is exercised against
+/// its parser by an accept-every-key / refuse-one-undeclared pair, so this
+/// list is also the enumeration of what the parsers are held to.
+const CLOSED_TABLES: &[(&str, &[&str])] = &[
+    ("giwri.toml", project_config::document::KEYS),
+    ("[project]", project_config::project::KEYS),
+    ("[capture]", project_config::capture::KEYS),
+    ("[ritual.<alias>]", project_config::ritual_binding::KEYS),
+    ("ritual document", ritual_document::document::KEYS),
+    ("[ritual]", ritual_document::ritual::KEYS),
+    ("[ritual.runtime.<name>]", ritual_document::runtime::KEYS),
+    ("runtime secrets entry", ritual_document::secret::KEYS),
+    ("runtime source", ritual_document::runtime_source::KEYS),
+    ("[ritual.summon.<name>]", ritual_document::summon::KEYS),
+    ("summon binding entry", ritual_document::binding::KEYS),
+    ("summon input entry", ritual_document::input::KEYS),
+    ("summon stdin", ritual_document::stdin::KEYS),
+    ("summon slot", ritual_document::summon_slot::KEYS),
+    ("gather slot", ritual_document::gather_slot::KEYS),
+    ("capture summon", ritual_document::capture_summon::KEYS),
+    ("publish summon", ritual_document::publish_summon::KEYS),
+    (
+        "[ritual.expansion.<name>]",
+        ritual_document::expansion::KEYS,
+    ),
+    ("expansion item", ritual_document::item_binding::KEYS),
+    ("[ritual.gather.<name>]", ritual_document::gather::KEYS),
+    ("[fault_overlay]", fault_overlay::overlay::KEYS),
+    ("fault rule", fault_overlay::rule::KEYS),
+];
+
+/// Every table name this grammar defines.
+const TABLE_NAMES: &[&str] = &[
+    project_config::project::TABLE,
+    project_config::capture::TABLE,
+    project_config::ritual_binding::TABLE,
+    ritual_document::document::RITUAL,
+    ritual_document::document::FAULT_OVERLAY,
+    ritual_document::document::METADATA,
+];
+
+/// A TOML bare key: one or more of `A-Za-z0-9_-`.
+fn is_bare_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+#[test]
+fn every_declared_key_is_a_toml_bare_key() {
+    for (table, keys) in CLOSED_TABLES {
+        for key in *keys {
+            assert!(is_bare_key(key), "{table}: '{key}' is not a TOML bare key");
+        }
+    }
+    for table in TABLE_NAMES {
+        assert!(is_bare_key(table), "'{table}' is not a TOML bare key");
+    }
+    assert!(is_bare_key(documents::SCHEMA_KEY));
+}
+
+/// The manifest is a file name rather than a key, so it is held to the one
+/// property a key set cannot state: it names a file, and a portable one.
+#[test]
+fn the_project_manifest_is_a_plain_relative_file_name() {
+    let manifest = documents::PROJECT_MANIFEST;
+    assert!(!manifest.is_empty());
+    assert!(!manifest.contains('/'));
+    assert!(!manifest.contains('\\'));
+    assert!(!manifest.starts_with('.'));
+    assert!(
+        manifest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    );
+    assert!(
+        !is_bare_key(manifest),
+        "the manifest is a file name, not a key"
+    );
+}
+
+#[test]
+fn no_table_declares_one_spelling_twice() {
+    for (table, keys) in CLOSED_TABLES {
+        let mut seen: Vec<&str> = Vec::new();
+        for key in *keys {
+            assert!(!seen.contains(key), "{table}: '{key}' is declared twice");
+            seen.push(key);
+        }
+    }
+}
+
+/// A closed table with no keys could not be exercised by an accept-every-key
+/// test, so the enumeration above would silently stop meaning anything.
+#[test]
+fn every_closed_table_declares_at_least_one_key() {
+    for (table, keys) in CLOSED_TABLES {
+        assert!(!keys.is_empty(), "{table} declares no key");
+    }
+}
+
+/// The one authored constant this build accepts is the one the schema table
+/// resolves, and both are the same string in one place.
+#[test]
+fn the_schema_version_constant_has_one_home() {
+    assert_eq!(documents::SCHEMA_VERSION, crate::document::SCHEMA_VERSION);
+}
+
+/// The reserved authored names are `Name` invariants rather than TOML keys, so
+/// they stay on `Name` and are reachable here.
+#[test]
+fn the_reserved_authored_names_are_reachable_from_the_grammar() {
+    assert_eq!(
+        super::RESERVED_PRODUCER_NAME,
+        crate::name::RESERVED_PRODUCER_NAME
+    );
+    assert_eq!(
+        super::RESERVED_PROJECT_SLOT,
+        crate::name::RESERVED_PROJECT_SLOT
+    );
+}

@@ -100,6 +100,24 @@ use crate::name::Name;
 use crate::ritual::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
 
+/// The canonical record member names this encoder writes that coincide, today,
+/// with an authored key of [`crate::grammar`].
+///
+/// They are deliberately **not** imported from there. A record's layout is
+/// versioned by [`CANONICAL_RECORD_SCHEMA`](crate::CANONICAL_RECORD_SCHEMA)
+/// and its identity composed from `DomainSchemas`, never from the authored
+/// constant, so an authored-key rename — a `giwri_schema` change — must never
+/// silently alter recorded bytes
+/// (`docs/persistence-schema-freeze-requirements.md`). A test below pins each
+/// pair as equal today; a future inequality is deliberate, reviewed divergence
+/// rather than a bug.
+mod record_members {
+    pub(super) const RUNTIME: &str = "runtime";
+    pub(super) const SUMMON: &str = "summon";
+    pub(super) const COMMAND: &str = "command";
+    pub(super) const TIMEOUT: &str = "timeout";
+}
+
 /// The canonical record of the elaborated graph `graph` describes, digested
 /// under [`DigestDomain::ElaboratedGraph`] by [`elaborated_graph_digest`].
 #[must_use]
@@ -118,7 +136,7 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
 
     push_keyed_constructs(
         &mut members,
-        "runtime",
+        record_members::RUNTIME,
         &ritual.runtimes,
         runtime_definition_record,
     );
@@ -146,7 +164,7 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
         })
         .collect();
     members.push(member(
-        "summon",
+        record_members::SUMMON,
         CanonicalJson::object_of_distinct_members(summons),
     ));
 
@@ -199,7 +217,7 @@ fn elaborated_summon_record(
             let (runtime, definition) =
                 selection.expect("validation gives every command Summon an effective Runtime");
             let mut members = vec![member(
-                "command",
+                record_members::COMMAND,
                 CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
             )];
             members.push(member(
@@ -221,7 +239,10 @@ fn elaborated_summon_record(
             // whose derivation consumed it, so that policy stays explainable
             // from the record without re-resolving a name whose meaning may
             // since have changed.
-            members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+            members.push(member(
+                record_members::RUNTIME,
+                CanonicalJson::string(runtime.as_str()),
+            ));
 
             // Recorded always, declared or derived, for the reason
             // `ambiguous_retry` is: the elaborated graph is what an instance
@@ -239,7 +260,7 @@ fn elaborated_summon_record(
             ));
             if let Some(timeout) = &summon.timeout {
                 members.push(member(
-                    "timeout",
+                    record_members::TIMEOUT,
                     CanonicalJson::string(timeout.to_string()),
                 ));
             }
@@ -843,5 +864,21 @@ mod tests {
             !rendered(&graph(&with_summon("", ""))).contains("\"stdin\""),
             "and is absent when nothing was declared"
         );
+    }
+
+    /// The elaborated record's member names are pinned to the authored keys
+    /// they coincide with today, for the reason
+    /// `document_normalization`'s pin states: the two vocabularies are
+    /// versioned separately, and a divergence must be a decision rather than
+    /// an accident.
+    #[test]
+    fn every_record_member_name_equals_its_authored_key_today() {
+        use crate::grammar::ritual_document::{ritual, summon};
+
+        assert_eq!(record_members::RUNTIME, ritual::RUNTIME);
+        assert_eq!(record_members::RUNTIME, summon::RUNTIME);
+        assert_eq!(record_members::SUMMON, ritual::SUMMON);
+        assert_eq!(record_members::COMMAND, summon::COMMAND);
+        assert_eq!(record_members::TIMEOUT, summon::TIMEOUT);
     }
 }

@@ -28,6 +28,7 @@ mod document_normalization;
 mod elaborated_graph;
 mod error;
 mod fault_overlay;
+pub mod grammar;
 mod graph;
 mod graph_error;
 mod name;
