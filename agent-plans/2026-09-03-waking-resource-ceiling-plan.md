@@ -127,7 +127,7 @@ R0 closed the vocabulary (`docs/waking-resource-ceiling-semantics.md` §8) and i
 - [x] Assert the helper receives every mapped ceiling and every footprint field.
 - [x] Advance `PROTOCOL_VERSION` to 6 (`crates/giwri-sandbox/src/protocol.rs`) for the footprint fields — the tmpfs `size=`/`nr_inodes=` options and the `/dev` narrowing change what the payload gets, which is the criterion under which 4 and 5 advanced. The `ResourceCeiling` keyword vocabulary is unchanged by this plan, so the earlier question of whether a keyword extension alone is a version move is moot; the reasoning is kept for the record. The silent-ignore failure a version exists to prevent is already unreachable for this change: an old helper refuses an unknown `rlimit` keyword at `protocol-decode` (closed `from_keyword` vocabulary, pinned by the existing unknown-keyword test), and a new helper reading an old request enforces exactly the ceilings that request names. That is the `runtime`-field precedent in `docs/execution-sandbox-isolation.md`, under which the protocol's actual revisions (4, 5) were the moves that changed what the payload receives. Decide against that doctrine — a new keyword alone is not such a move; a change to what the helper does with a ceiling it already accepted would be, and so are the tmpfs `size=`/`nr_inodes=` options and the `/dev` narrowing from the footprint item above, because they change what the payload gets (its writable filesystem view). Since this plan makes at least one such move, expect the answer to be **6**, decided on that criterion and not on the keyword extension — and record the answer under "A packaged helper and the engine must speak the same protocol" in `docs/packaging-and-host-integration.md`. Do not rest the decision on `BUILD_FINGERPRINT`, which is constant across builds within one crate version.
 - [x] Keep wall-clock supervisor and process-tree kill as the outer lifetime bound.
-- [ ] Add integration specimens for core-zero and the footprint through the packaged helper path where host support permits; the footprint specimen needs a host that grants unprivileged user namespaces (the R0 host does not; zebes does, and measured the mechanism on 2026-09-06), and its host qualification is recorded in `docs/architecture-test-contract-assessment.md` §7 either way.
+- [x] Add integration specimens for core-zero and the footprint through the packaged helper path where host support permits; the footprint specimen needs a host that grants unprivileged user namespaces (the R0 host does not; zebes does, and measured the mechanism on 2026-09-06), and its host qualification is recorded in `docs/architecture-test-contract-assessment.md` §7 either way. **Measured 2026-09-06 on zebes:** under `size=1MiB,nr_inodes=32` the payload held exactly 1 048 576 bytes and 30 further entries, both `ENOSPC` and neither a signal; `ulimit -c` read `0`; a bound device node stayed writable and a sibling beside it was denied. Both rows are in §7.
 
 ### Explicit weak/unsandboxed path
 
@@ -208,10 +208,32 @@ This plan is complete when:
 
 This gate is an acceptance statement, not an implementation step; the checklist items live in the slices above and in §14.
 
+**Assessed 2026-09-06, after R1-R7.** Items 1-12 and 14 are met. Item 1: every
+Waking resolves the whole closed vocabulary before authorization, and an
+unresolved dimension has no representation. Item 2: the ceilings are one member
+of the existing `EnvelopeSummary` and `why waking` renders every one of them
+from the record. Item 3: wall clock and the stream ceilings are engine-enforced
+on both backends, core-file zero is an applied `setrlimit` slot, and the scratch
+footprint is a mount the helper verifies and refuses at its own `scratch-bound`
+step when the kernel will not take it. Item 4: the unsandboxed backend records
+its two engine-policy dimensions as not established and enforces nothing new.
+Item 5 is asserted over canonical bytes; item 6 reconstructs an authored 90s and
+4 KiB from the record, neither of which is a constant this build ships. Item 7:
+the whole value is in the reuse key by placement, and each dimension is shown to
+move it. Item 8: no code is registered for a cause no backend can establish, and
+a test pins the absence. Item 9: no authored key was added at all. Items 10 and
+11 are untouched by construction. Item 12 was discharged on 2026-09-05.
+
+**Item 13 is deliberately partial, and this is the statement of it.** The
+engine-provided scratch surface is bounded and measured; host-backed writable
+scopes and engine-owned capture spill are not, they are named as open in
+semantics §11 item 13 and in `DEFERRED.md`, and nothing in this plan closes them
+quietly.
+
 ## 14. Validation
 
 - [ ] `scripts/check.sh` (alias-check and rules-check with their fixtures, duplication ratchet, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `scripts/coverage.sh` — 100% function coverage, zero uncovered lines in the LCOV export, the documented ≥99% region threshold)
-- [ ] `scripts/dylint.sh` and `scripts/portable-check.sh`
-- [ ] real-kernel conformance run on a named host, with its qualification recorded in `docs/architecture-test-contract-assessment.md` §7
-- [ ] `docs/roadmap.md`, `DEFERRED.md` ("Waking resource-ceiling enforcement" — its "what remains" still names the pinned default policy absorbing both constants, stale since the split; and the footprint entry), and `docs/persistence-schema-freeze-requirements.md` updated when the vocabulary closes; the **Status** line of `docs/waking-resource-ceiling-semantics.md` rewritten, since R0 closes the spike it names as the open gate
+- [x] `scripts/dylint.sh` and `scripts/portable-check.sh`
+- [x] real-kernel conformance run on a named host, with its qualification recorded in `docs/architecture-test-contract-assessment.md` §7 — **zebes, x86-64, kernel 7.0.0-29-generic, unprivileged user namespaces permitted, 2026-09-06**: the whole workspace suite plus every kernel-gated sandbox suite, including the two new bounded-scratch and engine-policy specimens, which skip green with a printed reason on the developer host
+- [x] `docs/roadmap.md`, `DEFERRED.md` ("Waking resource-ceiling enforcement" — its "what remains" still names the pinned default policy absorbing both constants, stale since the split; and the footprint entry, reframed to hold the two surfaces the dimension does not reach), and `docs/persistence-schema-freeze-requirements.md` updated when the vocabulary closes; the **Status** line of `docs/waking-resource-ceiling-semantics.md` rewritten, since R0 closes the spike it names as the open gate
 - [ ] `cargo clean` in the worktree before reporting completion

@@ -351,7 +351,7 @@ This follows the same law already implemented for wall-clock timeout: effective 
 
 ## 11. V1 conformance obligations
 
-The first complete `EffectiveResourceCeilings` implementation must prove at minimum:
+The first complete `EffectiveResourceCeilings` implementation must prove at minimum — and **[2026-09-06]** every item below is discharged except where the item itself says otherwise, by the fixtures `architecture-test-contract-assessment.md` §5.16 lists:
 
 1. every Waking has a finite effective wall-clock ceiling;
 2. every additional resource dimension admitted to the active V1 resource-ceiling set resolves to a finite effective ceiling before launch;
@@ -365,7 +365,7 @@ The first complete `EffectiveResourceCeilings` implementation must prove at mini
 10. `why` can explain authored/default/effective values from retained facts;
 11. no execution-machine concurrency/admission semantics are introduced by this work, and no per-Waking field acquires machine-capacity meaning;
 12. ~~enabled STDIO capture has finite effective byte ceilings, with semantic overflow failing rather than truncating into a semantic value;~~ **[Discharged 2026-09-05.]** Every capture has a finite effective ceiling; the ceiling is enforced by a bounded reader rather than measured afterwards; a semantic overflow terminalizes `execution_failed/stdio_capture_limit_exceeded` and produces no value; a transport that cannot be established refuses before launch with `capture_unenforceable`; and each effective ceiling is recorded on the Waking's envelope so no later binary's constants are needed to explain it;
-13. writable filesystem growth is bounded at whole-Waking scope rather than being misrepresented by a per-file `RLIMIT_FSIZE` alone — **[Narrowed 2026-09-06]** the ceilings plan bounds the engine-provided scratch surface only; host-backed writable scopes (no mechanism) and engine-owned spill under an unbounded `ByteLimit` (no operator maximum) remain open under this item and are tracked in `DEFERRED.md`;
+13. writable filesystem growth is bounded at whole-Waking scope rather than being misrepresented by a per-file `RLIMIT_FSIZE` alone — **[Narrowed 2026-09-06, and partly discharged the same day]** the ceilings plan bounded the engine-provided scratch surface only, and it is built and measured end to end on a host that grants namespaces: under `size=1MiB,nr_inodes=32` a payload held exactly the byte bound and stopped at the entry bound, both `ENOSPC` and neither a signal. **This item stays open** for the two surfaces that mechanism does not reach: host-backed writable scopes, which are bind mounts onto real filesystems and take no mount option, and engine-owned capture spill, bounded per Waking by the two stream ceilings summed but by author choice alone until an operator maximum exists. Both are tracked in `DEFERRED.md`;
 14. no API/model/provider-specific economic vocabulary enters `EffectiveResourceCeilings`.
 
 The implementation sequence is tracked in [`../agent-plans/2026-09-03-waking-resource-ceiling-plan.md`](../agent-plans/2026-09-03-waking-resource-ceiling-plan.md).
