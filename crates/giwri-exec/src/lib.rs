@@ -279,6 +279,19 @@ mod provider_neutrality_conformance;
 #[cfg(test)]
 mod dataflow_fixture;
 
+// The one real project/executor specimen the crate's execution-conformance
+// suites share, so the launch-phase, observation-authority, and recovery
+// answers are answers about the same engine rather than three harnesses.
+#[cfg(all(test, target_os = "linux"))]
+mod execution_specimen;
+
+// The launch-phase taxonomy and observation-is-not-authority fixtures
+// (`docs/architecture-test-contract-assessment.md` backlog items 21 and 22).
+#[cfg(all(test, target_os = "linux"))]
+mod launch_taxonomy_conformance;
+#[cfg(all(test, target_os = "linux"))]
+mod observation_authority_conformance;
+
 // The one walk every "no durable byte holds this" claim in this crate reads
 // its evidence through, so the guard against a scan that read nothing is
 // stated once rather than remembered four times.

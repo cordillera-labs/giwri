@@ -1,7 +1,7 @@
 # Architecture-test contract assessment
 
 **Status:** current architecture-evidence assessment; not a competing semantic specification  
-**Date:** 2026-09-03  
+**Date:** 2026-09-05  
 **Purpose:** map GIWRI's load-bearing architecture claims to the kind of executable evidence required to support them, distinguish existing evidence from proxies and gaps, and carry the Reference Ritual architecture-test backlog forward as implementation evolves  
 **Normative ownership:** specialist semantic documents continue to define behavior; this document indexes proof obligations and evidence quality
 
@@ -80,90 +80,643 @@ These are assessment terms, not a persisted product enum.
 
 ---
 
-## 5. Initial architecture-claim assessment
+## 5. Traced architecture-claim inventory
 
-This is an initial cross-document inventory, not a declaration that every existing test has already been exhaustively traced. Where the repository has distributed evidence but no central audit, the gap is stated rather than guessed away.
+The first version of this document carried an untraced matrix and said so. This
+section replaces it with the A0 inventory: every claim now names the normative
+section that owns it, the executable evidence that exists today, whether that
+evidence exercises the claim's own layer, what challenges it, and what is still
+missing.
 
-| Architecture claim | Normative owner | Required evidence | Current assessment |
+### 5.1 Index format
+
+The index is deliberately documentation-first. No machine-readable schema, no
+generated report, and no aggregate score: the evidence classes below are
+heterogeneous on purpose, and a format that could total them would have to
+flatten the differences that make them worth distinguishing.
+
+Each entry carries the same seven fields:
+
+```text
+Owner        the normative section(s) that define the expected behavior
+Evidence     concrete file paths and test names that exist today
+Class        evidence class(es) from section 3
+Layer        direct  — exercises the layer at which the claim is made
+             proxy   — supporting evidence only
+Environment  host/backend qualification, or "portable"
+Challenge    the anti-vacuity evidence: negative fixture, defect injection,
+             alternate adapter, failpoint, or kernel challenge
+Gap          what remains unproven, stated rather than rounded away
+Status       section 4 vocabulary
+Cadence      section 8 policy
+```
+
+Test names below are the `fn` names as written; they are the maintained
+reference, and a rename that orphans an entry here is a documentation defect.
+
+### 5.2 Semantic opacity of node purpose
+
+- **Owner:** `technical-spec.md` (graph model); `control-execution-semantics.md`.
+- **Evidence:** `crates/giwri-exec/src/runtime_realization.rs` —
+  `provider_ecosystem_vocabulary_stays_out_of_the_generic_executor`,
+  `one_root_filesystem_is_not_the_sandboxs_vocabulary_either`,
+  `a_weak_identity_never_establishes_that_two_realizations_are_one`;
+  `crates/giwri-exec/src/provider_neutrality_conformance.rs` —
+  `equivalent_workloads_run_the_identical_generic_lifecycle_under_both_providers`.
+- **Class:** static repository rule (in-crate identifier scan) + behavioral execution fixture.
+- **Layer:** direct for the executor's provider vocabulary; proxy for node *purpose*.
+- **Environment:** Linux for the behavioral half; portable for the scans.
+- **Challenge:** the identifier scans fail on an added provider-ecosystem name;
+  `no_layer_infers_that_an_image_and_a_closure_are_one_environment` is the negative.
+- **Gap:** no fixture varies authored node *purpose* while holding the engine
+  path fixed, because V1 has one executable Summon kind. The claim is
+  structurally true and not yet demonstrated by variation.
+- **Status:** executable-partial.
+- **Cadence:** every PR.
+
+### 5.3 Immutable-value graph dataflow
+
+- **Owner:** `state-transition-and-dataflow-semantics.md`;
+  `control-execution-semantics.md` (Activation input resolution).
+- **Evidence:** `crates/giwri-exec/src/input_resolution.rs` —
+  `coherent_projections_become_one_resolved_input_set`,
+  `contradictory_projections_never_produce_a_resolved_input_set`,
+  `a_retry_executes_against_the_recorded_set_not_a_fresh_resolution`,
+  `a_binding_only_accepts_the_value_it_declares`,
+  `a_value_must_arrive_through_the_source_class_that_can_supply_it`,
+  `a_resolved_input_set_body_is_pinned_to_exactly_these_bytes`;
+  `crates/giwri-exec/src/input_conflict.rs` —
+  `a_conflict_and_its_disposition_finalize_together_or_not_at_all`,
+  `a_group_that_would_not_be_one_truthful_fact_is_refused_before_anything_is_preserved`,
+  `a_witness_is_byte_identical_across_independent_runs`;
+  `crates/giwri-exec/src/slot_observation.rs` —
+  `a_file_slot_resolves_to_the_canonical_value_of_its_bytes`,
+  `a_collection_slot_resolves_to_the_canonical_array_rather_than_its_bytes`;
+  `crates/giwri-exec/src/waking.rs` —
+  `a_zero_exit_with_an_unsatisfied_slot_is_not_a_resolved_activation`.
+- **Class:** behavioral execution fixture + pure/encoding conformance.
+- **Layer:** direct.
+- **Environment:** Linux for the Waking-side entries; portable for resolution and encoding.
+- **Challenge:** the contradiction and witness tests are negatives; the pinned-byte
+  tests fail on any silent encoding drift.
+- **Gap:** expansion and Gather dataflow is authored-surface only (see 5.11), so
+  no runtime fixture routes an immutable value through mapped membership.
+- **Status:** executable-conforming for the command-Summon dataflow V1 executes;
+  open for mapped dataflow.
+- **Cadence:** every PR.
+
+### 5.4 Observation is not authority
+
+- **Owner:** `state-transition-and-dataflow-semantics.md` §"Observation is not
+  authority"; `technical-spec.md`; `persistence-schema-freeze-requirements.md`.
+- **Evidence:** `crates/giwri-exec/src/observation_authority_conformance.rs` (the
+  cross-cutting fixture, backlog item 22); and the per-domain evidence it
+  composes rather than replaces —
+  `crates/giwri-exec/src/slot_observation.rs`
+  (`an_unreadable_declared_path_is_infrastructure_rather_than_a_contract_outcome`),
+  `crates/giwri-exec/src/waking.rs`
+  (`a_real_unreadable_slot_after_a_real_process_is_unobserved_not_invented`,
+  `a_real_unreadable_harvest_candidate_after_a_real_process_is_unobserved_not_invented`),
+  `crates/giwri-exec/src/harvest.rs` (`scratch_contributes_nothing_however_much_is_written_to_it`),
+  `crates/giwri-exec/src/instance_recovery.rs`
+  (`a_terminal_disposition_without_a_resolution_has_no_semantic_value`,
+  `an_acknowledged_value_that_disappeared_fails_closed`,
+  `a_waking_result_that_only_projects_is_refused_rather_than_recovered`),
+  `crates/giwri-exec/src/capture.rs` and `crates/giwri-exec/src/publish.rs`
+  (`an_interrupted_capture_leaves_residue_rather_than_unsupported_authority`,
+  `an_interrupted_publish_leaves_residue_rather_than_unsupported_authority`).
+- **Class:** behavioral execution fixture + restart/recovery fixture.
+- **Layer:** direct.
+- **Environment:** Linux.
+- **Challenge:** every entry is a negative: preserved bytes are placed in the
+  store and the fixture then requires that no authority follows from them.
+- **Gap:** telemetry has no durable family in V1, so the telemetry clause of the
+  law is vacuous rather than proven; and resource-limit cause awaits
+  `EffectiveResourceCeilings` (5.16).
+- **Status:** executable-conforming for preserved bytes, candidate observations,
+  and boundary residue; specified for telemetry.
+- **Cadence:** every PR.
+
+### 5.5 Launch-phase taxonomy
+
+- **Owner:** `control-execution-semantics.md` §"Launch-phase taxonomy" and
+  §"Known non-launch, and why it is not a spawn failure".
+- **Evidence:** `crates/giwri-exec/src/launch_taxonomy_conformance.rs` (the
+  canonical four-state fixture, backlog item 21); and the per-state evidence it
+  composes — `crates/giwri-exec/src/waking.rs`
+  (`no_user_process_is_started_when_the_waking_cannot_be_made_authoritative`,
+  `a_view_that_cannot_be_staged_produces_no_waking_and_no_process`,
+  `an_unresolvable_secret_is_a_known_never_launched_result_with_no_invented_evidence`,
+  `a_waking_the_engine_cannot_observe_is_left_ambiguous_rather_than_failed`,
+  `every_terminal_class_is_reached_through_a_real_process`),
+  `crates/giwri-exec/src/instance_recovery.rs`
+  (`an_activation_with_no_waking_and_no_disposition_has_authorized_no_attempt`,
+  `a_waking_with_no_result_is_ambiguous_rather_than_failed`),
+  `crates/giwri-exec/src/terminal.rs`
+  (`a_pre_launch_secret_refusal_records_only_its_closed_reason`).
+- **Class:** behavioral execution fixture + restart/recovery fixture.
+- **Layer:** direct.
+- **Environment:** Linux.
+- **Challenge:** the fixture asserts the three states a given case is *not*, so a
+  collapse of any two spellings fails it.
+- **Gap:** none known for the command-Summon path.
+- **Status:** executable-conforming.
+- **Cadence:** every PR.
+
+### 5.6 Summon / Activation / Waking separation; retry is not revenance
+
+- **Owner:** `control-execution-semantics.md`; `execution-identity-and-environment.md`.
+- **Evidence:** `crates/giwri-exec/src/activation.rs` —
+  `each_attempt_mints_its_own_durable_identity`,
+  `attempt_coordinates_record_the_relationship_rather_than_a_budget`,
+  `a_plan_derives_its_envelope_from_the_pinned_summon`;
+  `crates/giwri-exec/src/waking.rs` —
+  `two_wakings_of_one_instance_may_name_different_strong_realization_results`,
+  `every_attempt_names_the_runtime_resolution_result_it_actually_used`;
+  `crates/giwri-exec/src/ambiguous.rs` — `the_successor_follows_the_recorded_attempt_ordinal`;
+  `crates/giwri-exec/src/input_resolution.rs` —
+  `a_retry_executes_against_the_recorded_set_not_a_fresh_resolution`.
+- **Class:** behavioral execution fixture.
+- **Layer:** direct for the retry half.
+- **Environment:** Linux.
+- **Challenge:** identity-collision negatives in `crates/giwri-core/src/observation.rs`
+  (`independent_generation_never_collides`).
+- **Gap:** revenance itself is unimplemented — no recurrence construct exists in
+  the authored surface or the executor — so "retry is not revenance" is proven
+  only from the retry side. Freeze fixture 11 depends on it.
+- **Status:** executable-partial.
+- **Cadence:** every PR for the retry half; the revenance half is an open gap, not a cadence question.
+
+### 5.7 Exact reuse is substitution, not retry
+
+- **Owner:** `control-execution-semantics.md` (reuse planning);
+  `state-transition-and-dataflow-semantics.md`.
+- **Evidence:** `crates/giwri-exec/src/activation.rs` —
+  `reuse_planning_is_reached_and_always_misses`;
+  `crates/giwri-definition/src/ritual/tests.rs` —
+  `an_explicit_never_reuse_is_preserved_rather_than_collapsed`,
+  `a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation`.
+- **Class:** behavioral execution fixture (negative) + authored-surface conformance.
+- **Layer:** proxy. The reuse *lookup* is reached on every Activation and is
+  wired to miss; nothing yet substitutes a prior result.
+- **Environment:** Linux.
+- **Challenge:** the always-misses test is itself the guard that the call site
+  has not been removed.
+- **Gap:** the whole claim. No fixture demonstrates that an exact reuse produces
+  a substitution record distinct from a retry record, because no substitution
+  exists to record. Freeze fixtures 8, 9, and 10 depend on it.
+- **Status:** representable; open-gap on execution.
+- **Cadence:** not applicable until implemented.
+
+### 5.8 Preserve-before-Record
+
+- **Owner:** `crash-and-power-loss-durability-contract.md`;
+  `storage-and-execution-view-semantics.md`.
+- **Evidence:** `crates/giwri-store/src/durability.rs` —
+  `boundaries_are_ordered_and_named`, `an_unobserved_store_proceeds_through_every_boundary`,
+  `barriers_report_the_place_they_could_not_make_durable`;
+  `crates/giwri-store/src/crash_conformance.rs` —
+  `every_named_boundary_leaves_a_state_the_contract_permits`,
+  `the_matrix_covers_every_boundary_the_contract_names`;
+  `crates/giwri-store/tests/process_death.rs` —
+  `an_insertion_killed_at_any_boundary_recovers_into_a_valid_state`,
+  `a_transaction_killed_at_any_boundary_recovers_whole_or_not_at_all`,
+  `a_group_killed_after_its_barrier_survives_and_a_retry_converges`;
+  `crates/giwri-store/src/conformance.rs` (the adapter suite and its own
+  anti-vacuity cases).
+- **Class:** restart/recovery/failpoint fixture + cross-adapter conformance.
+- **Layer:** direct for process death; proxy for power loss.
+- **Environment:** Linux; the process-death suite re-executes itself as a child
+  process and kills it at a named boundary.
+- **Challenge:** `crates/giwri-store/src/crash_conformance.rs`'s
+  `a_case_that_recovers_the_wrong_state_is_reported_as_a_failure` and
+  `crates/giwri-store/src/conformance.rs`'s
+  `an_adapter_that_forgets_what_it_acknowledged_fails_the_durability_case` and
+  `an_adapter_that_claims_what_it_does_not_do_fails_every_case_it_broke` are
+  defect injections against the harness itself.
+- **Gap:** device-level power-loss validation. Process termination does not
+  exercise the device write cache, and this document does not treat it as if it did.
+- **Status:** executable-partial; the device tier is open-gap.
+- **Cadence:** every PR for process death; dedicated hardware for power loss.
+
+### 5.9 Runtime provider neutrality
+
+- **Owner:** `runtime-environment-and-secret-semantics.md`.
+- **Evidence:** `crates/giwri-exec/src/provider_neutrality_conformance.rs` — all
+  four laws, driven through one generic `drive` monomorphized over both adapters;
+  `crates/giwri-exec/src/hermetic_conformance.rs` and
+  `crates/giwri-exec/src/hermetic_store_conformance.rs` (the two ecosystems'
+  own realization suites); `crates/giwri-exec/src/runtime_realization.rs`
+  (identifier scans).
+- **Class:** cross-adapter/provider conformance + static repository rule.
+- **Layer:** direct.
+- **Environment:** Linux; both suites run against in-repository hermetic
+  fixtures rather than a network registry or a real store daemon.
+- **Challenge:** the generic driver contains no provider branch, so a divergence
+  between the two shapes makes it fail to compile rather than fail an assertion;
+  `the_two_providers_differ_in_exactly_the_provider_native_facts` is the negative.
+- **Gap:** two providers is not "any provider". The claim is established against
+  the two materially unlike shapes that exist.
+- **Status:** environment-qualified executable-conforming.
+- **Cadence:** every PR.
+
+### 5.10 Sandbox authority and isolation
+
+- **Owner:** `execution-sandbox-isolation.md`; `waking-host-filesystem-boundary.md`.
+- **Evidence:** `crates/giwri-sandbox/tests/kernel_isolation.rs` — criteria 1
+  through 10 plus the projection specimens;
+  `crates/giwri-sandbox/tests/least_authority_conformance.rs`;
+  `crates/giwri-sandbox/tests/network_conformance.rs`;
+  `crates/giwri-sandbox/tests/packaged_helper.rs` —
+  `a_packaged_installation_isolates_a_real_payload`.
+- **Class:** real-kernel/mechanism specimen + external-system validation.
+- **Layer:** direct.
+- **Environment:** Linux with unprivileged user namespaces, Landlock, and
+  seccomp. Criteria that need a kernel probe the host first and print a skip.
+- **Challenge:** `kernel_isolation.rs`'s
+  `criterion_2_unavailability_is_refusal_rather_than_degradation` and
+  `network_conformance.rs`'s
+  `denied_networking_cannot_reach_the_endpoint_granted_networking_reached`
+  are paired positive/negative specimens; the network suite asserts the
+  conformance authority is not trusted by the host, so a leak of host trust fails it.
+- **Gap:** SHI-S2 — the real-helper pathname/symlink TOCTOU measurement and its
+  descriptor-anchored regression. See backlog item 23. Separately, the skip path
+  means an unsupported host reports green for the kernel criteria; section 7
+  states why that is a reporting defect rather than evidence.
+- **Status:** environment-qualified executable-conforming, with one open hardening gap.
+- **Cadence:** every PR on a capable runner; the packaged-helper specimen needs a clean host.
+
+### 5.11 Mapped membership authoritative before children; Gather completeness
+
+- **Owner:** `control-execution-semantics.md`;
+  `gather-population-record-encoding.md`;
+  `gather-projection-and-materialization-semantics.md`.
+- **Evidence:** `crates/giwri-definition/src/graph_structural.rs` —
+  `an_expansion_maps_a_declared_summon_over_a_declared_collection`,
+  `a_gather_names_its_expansion_and_a_slot_of_that_expansions_template`,
+  `a_template_is_activated_by_expansion_membership_only`,
+  `expansion_wiring_participates_in_cycle_detection`;
+  `crates/giwri-definition/src/ritual/tests.rs` —
+  `gather_slots_are_constrained_to_the_v0_0_1_population_shape`;
+  `crates/giwri-exec/src/scheduler.rs` — `an_expansion_template_is_not_visited`,
+  `a_gather_is_a_producer_this_traversal_cannot_route_through`.
+- **Class:** pure/encoding conformance + behavioral execution fixture (refusal only).
+- **Layer:** proxy. The authored surface and the population encoding are proven;
+  the executor deliberately refuses to route through expansion at all.
+- **Environment:** portable for the surface; Linux for the scheduler refusals.
+- **Challenge:** the scheduler refusals are the anti-vacuity evidence that no
+  half-implemented expansion path is silently reachable.
+- **Gap:** every runtime claim — membership authority before child eligibility,
+  restart reconstructing the same finite population, zero and partial
+  populations, interrupted expansion. Freeze fixtures 1 through 7 depend on it.
+- **Status:** representable; open-gap on execution.
+- **Cadence:** not applicable until implemented.
+
+### 5.12 Ambiguous external effect recovery
+
+- **Owner:** `effect-ambiguity-and-retry-semantics.md`; `effect-authority-semantics.md`.
+- **Evidence:** `crates/giwri-exec/src/instance_recovery.rs` — `ar_01` through
+  `ar_06`, `the_effective_policy_is_the_recorded_one_and_not_a_recomputed_one`,
+  `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor`,
+  `provider_ambiguity_is_recovered_separately_from_waking_ambiguity`;
+  `crates/giwri-exec/src/ambiguous.rs` —
+  `safe_fences_the_ambiguous_attempt_and_names_it_from_the_successor`,
+  `unsafe_blocks_automatic_replay_and_says_why`.
+- **Class:** restart/recovery fixture + behavioral execution fixture.
+- **Layer:** direct.
+- **Environment:** Linux.
+- **Challenge:** `instance_recovery.rs`'s
+  `ar_06_a_missing_result_is_never_converted_into_a_known_failure`
+  is the load-bearing negative; the effective-policy test defeats a recomputation
+  that would let a definition change rewrite an old attempt's policy.
+- **Gap:** no fixture performs a genuinely irreversible external effect, so the
+  policy is proven and the consequence is modeled. Freeze fixtures 12 and 13
+  additionally need an authored idempotency key, which V1 does not have.
+- **Status:** executable-conforming for the policy and recovery layer.
+- **Cadence:** every PR.
+
+### 5.13 Divergent continuation; copied versus independent observation identity
+
+- **Owner:** `execution-identity-and-environment.md`; `decentralized-project-state.md`;
+  `causal-history-and-convergence-semantics.md`.
+- **Evidence:** `crates/giwri-exec/src/instance_recovery.rs` —
+  `concurrent_resumes_of_one_frontier_create_sibling_continuations`,
+  `truthful_partial_completion_is_preserved_rather_than_rolled_back`;
+  `crates/giwri-core/src/observation.rs` —
+  `copied_observations_retain_identity_exactly`,
+  `independent_generation_never_collides`,
+  `every_reserved_observation_namespace_generates_version_7`;
+  `crates/giwri-store/src/record_registry.rs` —
+  `identical_bodies_never_merge_two_independently_created_observations`.
+- **Class:** replica/history divergence fixture + pure conformance.
+- **Layer:** direct.
+- **Environment:** Linux for the continuation fixture; portable for identity.
+- **Challenge:** the registry test is the negative — two independently created
+  observations with byte-identical bodies must stay two facts.
+- **Gap:** freeze fixture 17's second half (an *independent comparable execution*
+  compared against a copy) has no executable form, because comparison tooling
+  across observations does not exist yet.
+- **Status:** executable-conforming for the identity law; executable-partial for
+  the comparison story.
+- **Cadence:** every PR.
+
+### 5.14 Causal partial order and compatible-history convergence
+
+- **Owner:** `causal-history-and-convergence-semantics.md`.
+- **Evidence:** `crates/giwri-history/src/history_validation.rs` —
+  `one_identity_converges_with_its_own_body_and_refuses_another`,
+  `assembly_defers_referents_rather_than_requiring_dependency_order`,
+  `advancement_is_ancestry_monotonic_relative_to_its_observed_frontier`,
+  `composed_tether_ancestry_stays_acyclic`,
+  `direct_authoring_refuses_what_convergence_must_still_represent`;
+  `crates/giwri-history/src/history_query.rs` —
+  `effective_parents_compose_every_tether_by_set_union`,
+  `rival_advances_are_reported_as_claimants_rather_than_collapsed`;
+  `crates/giwri-lore/src/lore_store.rs` —
+  `records_reconverge_by_identity_and_refuse_a_divergent_body`;
+  `crates/giwri-lore/src/legacy_import.rs` —
+  `two_replicas_importing_one_retired_layout_converge`,
+  `importing_one_retired_layout_twice_reconverges_rather_than_duplicating`.
+- **Class:** replica/history divergence fixture + pure conformance.
+- **Layer:** direct for each named property.
+- **Environment:** portable.
+- **Challenge:** the same-identity/different-body refusals are the integrity
+  negative the semantics require.
+- **Gap:** the properties are proven one at a time. No fixture constructs three
+  independently advancing replicas and requires the same authoritative closure
+  under *every* merge order and grouping, nor perturbs timestamps and identifier
+  ordering to show causality does not move. That is backlog item 24.
+- **Status:** executable-partial.
+- **Cadence:** every PR for the existing properties.
+
+### 5.15 STDIO crosses graph boundaries only through immutable values
+
+- **Owner:** `state-transition-and-dataflow-semantics.md` §3.1;
+  `control-execution-semantics.md`.
+- **Evidence:** owned by the STDIO immutable-value plan
+  (`agent-plans/2026-09-05-stdio-immutable-value-adapters.md`), which is
+  implementing this row concurrently with this audit.
+- **Class:** behavioral execution fixture + restart/recovery fixture.
+- **Layer:** direct.
+- **Environment:** Linux.
+- **Challenge:** backlog item 18's negative architecture fixture — no live
+  inter-Waking pipe or channel edge exists.
+- **Gap:** tracked by that plan, not by this one.
+- **Status:** open-gap at the time of this audit; see backlog item 18.
+- **Cadence:** every PR once implemented.
+
+### 5.16 Every Waking is bounded work
+
+- **Owner:** `waking-resource-ceiling-semantics.md`; `control-execution-semantics.md`.
+- **Evidence:** `crates/giwri-exec/src/activation.rs` —
+  `an_undeclared_runtime_leaves_a_recorded_effective_ceiling_rather_than_none`
+  (the finite default) and `a_plan_derives_its_envelope_from_the_pinned_summon`;
+  `crates/giwri-sandbox/src/supervision.rs` —
+  `a_ceiling_kills_the_whole_process_group_including_what_it_forked_away`,
+  `a_child_that_starts_but_never_reads_is_bounded_by_its_ceiling`,
+  `a_ceiling_preserves_whatever_was_captured_before_it`;
+  `crates/giwri-sandbox/src/spec.rs` — `a_ceiling_that_cannot_be_enforced_is_refused`;
+  `crates/giwri-sandbox/tests/kernel_isolation.rs` —
+  `criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal`.
+- **Class:** real-kernel/mechanism specimen + behavioral execution fixture.
+- **Layer:** direct for wall clock only.
+- **Environment:** Linux.
+- **Challenge:** `spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` is
+  the fail-closed negative; the process-group test defeats an implementation that
+  bounds only the direct child.
+- **Gap:** `EffectiveResourceCeilings` does not exist as a type yet — the
+  resolved ceiling is one `Duration`. Aggregate writable-storage growth and
+  engine-owned STDIO capture are unbounded. Section 6.3 records the A5 review of
+  the plan that closes this.
+- **Status:** executable-partial.
+- **Cadence:** every PR for wall clock.
+
+### 5.17 Boundary Capture/Publish operations do not mint Wakings
+
+- **Owner:** `boundary-summon-semantics.md`;
+  `boundary-summon-expansion-template-decision.md`.
+- **Evidence:** `crates/giwri-exec/src/capture.rs` (23 cases, including
+  `a_standalone_capture_preserves_its_content_and_records_one_observation`,
+  `an_interrupted_capture_leaves_residue_rather_than_unsupported_authority`,
+  `a_refined_capture_whose_root_pathname_was_swapped_is_refused_rather_than_recorded`);
+  `crates/giwri-exec/src/publish.rs` (the safe, displacing, merge, and settlement
+  families, including `only_an_invoked_publish_creates_a_publish_attempt`,
+  `a_refusal_after_the_first_creation_is_a_truthful_partial`,
+  `force_preserves_the_whole_destination_before_it_replaces_anything`);
+  `crates/giwri-exec/src/boundary_failure.rs` (the recorded-crossing vocabulary
+  and its refusals); `crates/giwri-exec/src/instance_recovery.rs` —
+  `a_completed_boundary_capture_is_resolved_by_its_own_observation`,
+  `every_unresolved_boundary_terminal_round_trips_without_a_waking`,
+  `a_capture_with_no_boundary_cause_belongs_to_no_activation`; and the
+  end-to-end `crates/giwri-cli/tests/boundary_summon_execution.rs` —
+  `the_boundary_example_runs_admission_capture_reobserve_vigil_and_publish`.
+- **Class:** behavioral execution fixture + restart/recovery fixture.
+- **Layer:** direct.
+- **Environment:** Linux; the publish family exercises real filesystem races
+  and ownership, and skips the cases the host cannot stage.
+- **Challenge:** the pathname-swap and descent-race cases are adversarial
+  injections; `instance_recovery.rs`'s
+  `every_unresolved_boundary_terminal_round_trips_without_a_waking`
+  is the no-Waking negative.
+- **Gap:** an ambiguous Publish that the host leaves genuinely undecidable is
+  modeled through the recorded residue rather than produced by a real
+  power interruption.
+- **Status:** executable-conforming. This supersedes the first version's
+  "representable / planned" label, which predated the boundary execution work landing.
+- **Cadence:** every PR.
+
+---
+
+## 6. Reference Ritual fixture reconciliation
+
+The architecture-freeze synthesis named 17 fixtures. This section is the A1
+reconciliation: the original numbering is preserved as provenance, each fixture
+is mapped to the normative document that now owns its expected outcome, and each
+is marked as already-satisfied under another name, genuinely missing, or
+superseded by a later normative decision. The freeze artifact itself is left
+alone; nothing here rewrites it.
+
+### 6.1 The 17 freeze fixtures
+
+| # | Fixture | Owner today | Reconciliation |
 | --- | --- | --- | --- |
-| semantic opacity of node purpose | `technical-spec.md`, control semantics | static/API boundary checks + behavioral generic workflows | **executable-partial** — generic APIs and boundary tests exist; a complete architecture-test inventory is not centralized |
-| immutable-value graph dataflow | `state-transition-and-dataflow-semantics.md`, control semantics | behavioral routing + conflict + restart fixtures | **executable-partial** — implementation tests exist across activation/input-resolution work; Reference Ritual cross-feature audit remains |
-| observation is not authority | state/dataflow semantics, control semantics | negative fixtures proving preserved/captured/telemetry evidence cannot manufacture authoritative success, output resolution, resource-limit cause, or effect outcome | **specified / executable-partial** — Preserve/Record and ambiguous-attempt tests cover pieces; the cross-cutting law is not yet centrally exercised |
-| launch-phase taxonomy | control semantics | four-way lifecycle fixture: pre-Waking refusal; Waking + known `never_launched`; Waking with no result as potentially executed; Waking + terminal result | **executable-partial** — provider refusal, secret non-launch, and ambiguity tests exist separately; one canonical taxonomy fixture remains |
-| Summon / Activation / Waking separation; retry != revenance | control semantics | multi-attempt provenance behavior + recurrence fixture | **specified / executable-partial** — core execution tests exist; the composite Reference Ritual case remains to be centrally audited |
-| exact reuse is substitution, not retry | control semantics | behavioral reuse + provenance + retry-negative fixture | **executable-partial** — reuse machinery is implemented, but this assessment has not yet traced one canonical conformance fixture |
-| Preserve-before-Record | `crash-and-power-loss-durability-contract.md` | failpoint + process-death/reopen + real power-loss-capable validation | **executable-partial** — structural/failpoint/process-death evidence exists; device-level power-loss validation remains explicitly open |
-| Runtime provider neutrality | `runtime-environment-and-secret-semantics.md` | generic API boundary + cross-provider behavior | **environment-qualified / strong partial** — OCI and Nix exercise materially different realization shapes; source-scan evidence remains supporting evidence, not the whole proof |
-| sandbox authority/isolation | `execution-sandbox-isolation.md` | real-kernel specimens + fail-closed unsupported-host behavior + adversarial path-race specimen for scope binding | **environment-qualified / open hardening gap** — kernel criteria exist on supported/available hosts; SHI-S2 now requires an exploit-first real-helper TOCTOU measurement followed by a deterministic forced-race regression and descriptor-anchored fix |
-| mapped membership authoritative before children; Gather completeness | control semantics, gather encoding | interruption/restart + zero/partial population + mapped reuse | **specified / executable-partial** — implementation and encoding tests exist; the 17-fixture Reference Ritual audit remains open |
-| ambiguous external effect recovery | effect ambiguity/retry semantics | launch/result crash matrix + safe/unsafe retry policy fixtures | **specified / executable-partial** — dedicated semantics/tests exist; composite Reference Ritual cases remain part of the current audit |
-| divergent continuation and copied-vs-independent observation identity | execution identity / decentralized state | replica/history divergence scenarios | **specified / audit-open** — architecture owns the distinction; central executable-evidence inventory is not yet complete |
-| causal partial order and compatible-history convergence | `causal-history-and-convergence-semantics.md` | property/model tests over merge permutations + replica divergence fixtures | **specified / executable-partial** — identity-preserving union, rival-claim behavior, and order-independence exist in domain tests; one canonical whole-model algebra fixture remains |
-| STDIO crosses graph boundaries only through immutable values | state-transition/dataflow + control semantics | success/failure finalization + ambiguous interruption + stdin-from-immutable-value + finite capture/overflow end-to-end | **open-gap on this branch** — semantics are explicit; semantic overflow must fail as `stdio_capture_limit_exceeded`, diagnostic truncation must remain explicitly incomplete evidence, and live-stream/nonresume conformance must be implemented |
-| every Waking is bounded work | `waking-resource-ceiling-semantics.md` | resolved `EffectiveResourceCeilings` inside the existing Waking envelope + real mechanism specimens + end-to-end recorded-ceilings match/refusal | **executable-partial** — finite wall clock is real; R0 must also close aggregate writable-storage and enabled-STDIO-capture bounds; execution-machine concurrent admission is outside this claim |
-| Capture/Publish boundary operations do not mint Wakings and preserve authority/ambiguity semantics | `boundary-summon-semantics.md` | behavioral boundary execution + recovery + provenance + ambiguity fixture | **representable / planned** — implementation plans exist; execution conformance is not yet complete |
+| 1 | adaptive finite map from runtime collection | `control-execution-semantics.md`, `gather-projection-and-materialization-semantics.md` | **missing** — expansion has no executor path (5.11) |
+| 2 | stable-key map with reorder and duplicate content | `gather-population-record-encoding.md` | **partly satisfied** — the population slot's frozen shape is proven by `crates/giwri-definition/src/ritual/tests.rs`'s `gather_slots_are_constrained_to_the_v0_0_1_population_shape` and `a_gather_names_engine_produced_population_slots`; the runtime reorder and duplicate-content cases are missing |
+| 3 | hybrid semantic + deterministic decomposition | `control-execution-semantics.md` | **missing** — depends on 1 |
+| 4 | scoped visibility miss | `state-transition-and-dataflow-semantics.md`, `waking-host-filesystem-boundary.md` | **satisfied under another name** — `crates/giwri-exec/src/harvest.rs`'s `a_nested_read_subpath_is_not_observed_as_a_product` and `crates/giwri-sandbox/tests/kernel_isolation.rs`'s `criterion_3_the_payload_sees_only_its_execution_view` |
+| 5 | partial mapped contract failure | `control-execution-semantics.md` | **missing** — the single-Summon half is satisfied by `crates/giwri-exec/src/waking.rs`'s `a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own`; the mapped half depends on 1 |
+| 6 | map + interruption + resume | `control-execution-semantics.md` | **missing** — the unmapped half is satisfied by `crates/giwri-exec/src/instance_recovery.rs`'s `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor` |
+| 7 | expansion crash matrix around collection and membership record | `control-execution-semantics.md`, `gather-population-record-encoding.md` | **missing** — depends on 1 |
+| 8 | deterministic collection producer exact reuse | `control-execution-semantics.md` | **missing** — no substitution exists (5.7) |
+| 9 | stochastic collection producer fresh rerun | `control-execution-semantics.md` | **missing** — depends on 8 |
+| 10 | mixed per-item child reuse | `control-execution-semantics.md` | **missing** — depends on 1 and 8 |
+| 11 | map inside bounded recurrence | `control-execution-semantics.md` | **missing** — recurrence is unimplemented and unauthored (5.6) |
+| 12 | ambiguous external effect with automatic retry forbidden | `effect-ambiguity-and-retry-semantics.md` | **satisfied under another name** — `crates/giwri-exec/src/instance_recovery.rs`'s `ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay` and `ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects` |
+| 13 | explicit idempotency key permitting effect retry | `effect-ambiguity-and-retry-semantics.md` | **premise superseded in part** — the authored surface has no idempotency key; the same permission is expressed by an explicit `safe` declaration, proven by `ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded`. The keyed form remains a later authored-surface question rather than an unmet obligation of the current surface |
+| 14 | activation publication crash after CAS durability but before authoritative metadata record | `crash-and-power-loss-durability-contract.md` | **satisfied under another name** — `crates/giwri-store/tests/process_death.rs`'s `a_group_killed_after_its_barrier_survives_and_a_retry_converges` and `crates/giwri-store/src/crash_conformance.rs`'s `every_named_boundary_leaves_a_state_the_contract_permits`; the device tier stays open (5.8) |
+| 15 | definition migration with partially completed expansion | `definition-revision-store.md`, `workflow-definition-lineage.md` | **missing** — the migration half is satisfied by `crates/giwri-lore/src/legacy_import.rs`; the expansion half depends on 1 |
+| 16 | divergent continuation from the same unfinished graph frontier | `execution-identity-and-environment.md`, `decentralized-project-state.md` | **satisfied under another name** — `crates/giwri-exec/src/instance_recovery.rs`'s `concurrent_resumes_of_one_frontier_create_sibling_continuations` |
+| 17 | copied observation identity versus independent comparable execution | `execution-identity-and-environment.md` | **partly satisfied** — `crates/giwri-core/src/observation.rs`'s `copied_observations_retain_identity_exactly` and `crates/giwri-store/src/record_registry.rs`'s `identical_bodies_never_merge_two_independently_created_observations` own the identity half; the comparison half has no executable form (5.13) |
 
-A later audit should add or split rows rather than forcing unrelated invariants into one line.
+Eleven of the seventeen are blocked on mapped expansion, reuse substitution, or
+recurrence — three unimplemented constructs, not three untested ones. Recording
+that concentration is more useful than seventeen separate open items.
+
+### 6.2 Post-freeze obligations
+
+These stand beside the seventeen rather than renumbering them.
+
+18. **STDIO immutable-value boundary:** successful complete capture becomes a
+    declared immutable value; semantic capture overflow terminalizes as
+    `execution_failed/stdio_capture_limit_exceeded` rather than truncating into
+    success; diagnostic-only overflow may retain explicitly truncated evidence;
+    interruption leaves partial bytes non-authoritative; a later retry restarts
+    from immutable inputs rather than stream or process state; and a negative
+    architecture fixture shows no live inter-Waking pipe edge exists.
+    *Owned by `agent-plans/2026-09-05-stdio-immutable-value-adapters.md`.*
+    **[Partly discharged 2026-09-05.]** The boundary is implemented in both
+    directions — a `stdin` declaration materializing one immutable file value,
+    and stream slots adapting `stdout`/`stderr` into declared values — with
+    per-layer tests covering the authored surface, the enforced-ceiling
+    transport, empty and overflowing captures, the derived diagnostic-retention
+    policy, and the diagnostic-only `StdioFragment` an unobserved Waking
+    records. What the Reference Ritual fixture still owes is the *composed*
+    specimen: one Ritual carrying all of it through a real crash-and-restart,
+    proving in one history that partial bytes were never authoritative and that
+    the retry started from immutable inputs.
+19. **Bounded Waking resource ceilings:** every launched Waking has finite
+    recorded `EffectiveResourceCeilings` as part of its existing effective
+    execution envelope; retry preserves them; a real mechanism enforces each
+    claimed dimension or launch refuses; aggregate writable filesystem growth
+    and enabled engine-owned STDIO capture are demonstrably finite. This fixture
+    does not test or define execution-machine concurrent admission.
+    *Owned by `agent-plans/2026-09-03-waking-resource-ceiling-plan.md`; reviewed in 6.3.*
+    **[STDIO clause discharged 2026-09-05.]** Engine-owned STDIO capture is now
+    finite by mechanism rather than by promise: the engine creates the endpoint,
+    holds the read end, and drains it with a reader bounded at `limit + 1`
+    bytes, so the ceiling is enforced while the payload runs; a transport that
+    cannot be established refuses before launch with `capture_unenforceable`;
+    and each stream's effective ceiling is recorded on the Waking's envelope and
+    preserved across retry. The aggregate writable-filesystem clause is
+    untouched and remains open.
+20. **Boundary Capture/Publish execution:** a boundary Activation performs the
+    trusted operation without minting a Waking, records authority and
+    provenance, and recovery preserves resolved, failed, and ambiguous outcomes
+    without replaying an ambiguous Publish. **Satisfied** — see 5.17.
+21. **Launch-phase taxonomy:** separately exercise pre-Waking refusal,
+    authorized known-never-launched, authorized/no-result ambiguity, and
+    authorized terminal-result history; no fixture may infer process launch
+    merely from missing or present incidental observations. **Satisfied** by
+    `crates/giwri-exec/src/launch_taxonomy_conformance.rs` — see 5.5.
+22. **Observation is not authority:** preserve capture candidate bytes,
+    telemetry, and other observations without the owning authority record and
+    prove they cannot become semantic outputs, successful results,
+    resource-limit causes, or effect conclusions. **Satisfied for the three
+    families that exist** by
+    `crates/giwri-exec/src/observation_authority_conformance.rs`; the telemetry
+    clause has no durable family to exercise — see 5.4.
+23. **Sandbox scope-binding TOCTOU:** first measure the unmodified helper
+    against a real-kernel pathname/symlink race and retain the exploit witness
+    or environment-qualified negative result; then force the
+    inspect/swap/bind interleaving deterministically and require
+    descriptor-anchored hardening to fail closed. The synthetic challenge does
+    not substitute for the real-helper measurement. *Owned by
+    `agent-plans/2026-09-03-sandbox-scope-toctou-exploit-and-hardening-plan.md`.*
+24. **Causal history and convergence algebra:** construct three independently
+    advancing replicas containing copied observations, distinct concurrent
+    observations, causal descendants, and rival lineage claims; merge every
+    order and grouping and require the same authoritative fact closure,
+    idempotent duplicate import, preserved concurrency, deterministic
+    projections for the same closure, and no causal change from timestamp,
+    identifier, or order perturbation. A same-identity/different-body specimen
+    must fail as integrity error rather than become a rival fact. **Open** — see 5.14.
+
+### 6.3 A5 review: the bounded-Waking resource plan's specified tests
+
+This plan reviews the resource plan rather than duplicating its implementation.
+`agent-plans/2026-09-03-waking-resource-ceiling-plan.md` is Not Started at the
+time of this review, so the review is of its specified test obligations.
+
+| A5 obligation | Review finding |
+| --- | --- |
+| R0 specimens exercise real kernel/process behavior | **satisfied by design** — the plan's first step truth-tests the existing `setrlimit` mechanisms before freezing public resource names, which is the right order: naming a dimension the kernel does not enforce is the defect this obligation exists to prevent |
+| every authorized Waking has fully resolved finite ceilings | **satisfied by design** — the plan generalizes the existing finite wall-clock default rather than adding an optional field, so "unresolved" has no representation |
+| retry preserves identical ceilings across one Activation's Wakings | **specified, and worth an explicit fixture** — the plan states retention of exact effective-ceiling provenance; a multi-Waking equality assertion should be named as its own test rather than inferred from provenance retention |
+| recorded ceilings equal enforced ceilings end to end | **satisfied by design** — the plan requires provable limit-hit evidence, which is the only form of this obligation that is not self-confirming |
+| unsupported enforcement refuses before launch | **already true for wall clock** — `crates/giwri-sandbox/src/spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` is the existing precedent the generalization must preserve per dimension |
+| resource-limit cause is typed only where backend evidence establishes it | **specified** — this is the observation-is-not-authority law (5.4) applied to a dimension that does not exist yet; the fixture belongs with the ceiling work |
+| aggregate writable-storage specimens | **open** — this is one of the two bounds the assessment names as unclosed; many individually legal files must not bypass the finite bound |
+| enabled STDIO capture is finitely bounded | **open, and cross-plan** — the bound is a ceiling obligation, the terminal spelling `stdio_capture_limit_exceeded` is a STDIO obligation, and the two plans must agree on which owns the refusal |
+| no machine-concurrency assertions | **respected** — the plan's non-goals exclude admission, scheduling, and aggregate capacity explicitly |
 
 ---
 
-## 6. Reference Ritual architecture-test backlog
+## 7. Environment-qualified evidence
 
-The architecture-freeze synthesis already names 17 fixtures. They remain historical obligations unless a newer normative document explicitly supersedes the expected behavior:
+Some evidence cannot honestly be universal. For each family below the
+distinction is the same: an unsupported host must produce an explicit skip,
+refusal, or qualification; a host that was never measured is an open gap; and a
+result measured on a named environment is evidence about that environment.
 
-1. adaptive finite map from runtime collection;
-2. stable-key map with reorder and duplicate content;
-3. hybrid semantic + deterministic decomposition;
-4. scoped visibility miss;
-5. partial mapped contract failure;
-6. map + interruption + resume;
-7. expansion crash matrix around collection and membership record;
-8. deterministic collection producer exact reuse;
-9. stochastic collection producer fresh rerun;
-10. mixed per-item child reuse;
-11. map inside bounded recurrence;
-12. ambiguous external effect with automatic retry forbidden;
-13. explicit idempotency key permitting effect retry;
-14. activation publication crash after CAS durability but before authoritative metadata record;
-15. definition migration with partially completed expansion;
-16. divergent continuation from the same unfinished graph frontier;
-17. copied observation identity versus independent comparable execution.
+> **"Could not run here" is never "passed."**
 
-This assessment does **not** rewrite those historical fixtures. It adds post-freeze obligations beside them:
+| Family | Evidence | Qualification | Present handling |
+| --- | --- | --- | --- |
+| Linux namespace/Landlock isolation | `crates/giwri-sandbox/tests/kernel_isolation.rs` | unprivileged user namespaces, Landlock, seccomp | probes the host and prints a skip; `criterion_2_availability_is_established_by_launching_a_real_sandbox` always asserts, so the suite cannot be entirely vacuous — but see the reporting defect below |
+| provider-specific realization | `crates/giwri-exec/src/hermetic_conformance.rs`, `crates/giwri-exec/src/hermetic_store_conformance.rs` | Linux, in-repository hermetic fixtures | the cases outside the measured library suite are `#[ignore]`d and print why |
+| packaging and host integration | `crates/giwri-sandbox/tests/packaged_helper.rs` | a clean host with the installed profile | needs an ephemeral runner; a developer host cannot establish it |
+| durability at the device tier | none | reset- or power-loss-capable storage | **open gap.** Process death is not power loss and this document does not let it stand in |
+| cgroup-v2 enforcement and accounting | none | a host with a delegated cgroup tree | **open gap**, and a prerequisite for several `EffectiveResourceCeilings` dimensions |
 
-18. **STDIO immutable-value boundary:** successful complete capture becomes a declared immutable value; semantic capture overflow terminalizes as `execution_failed/stdio_capture_limit_exceeded` rather than truncating into success; diagnostic-only overflow may retain explicitly truncated evidence; interruption leaves partial bytes non-authoritative; a later retry restarts from immutable inputs rather than stream/process state. **[Partly discharged 2026-09-05.]** The boundary is implemented in both directions — a `stdin` declaration materializing one immutable file value, and stream slots adapting `stdout`/`stderr` into declared values — with per-layer tests covering the authored surface, the enforced-ceiling transport, empty and overflowing captures, the derived diagnostic-retention policy, and the diagnostic-only `StdioFragment` an unobserved Waking records. What the Reference Ritual fixture still owes is the *composed* specimen: one Ritual carrying all of it through a real crash-and-restart, proving in one history that partial bytes were never authoritative and that the retry started from immutable inputs.
-19. **Bounded Waking resource ceilings:** every launched Waking has finite recorded `EffectiveResourceCeilings` as part of its existing effective execution envelope; retry preserves them; a real mechanism enforces each claimed resource dimension or launch refuses; aggregate writable filesystem growth and enabled engine-owned STDIO capture are demonstrably finite. This fixture does not test or define execution-machine concurrent admission. **[STDIO clause discharged 2026-09-05.]** Engine-owned STDIO capture is now finite by mechanism rather than by promise: the engine creates the endpoint, holds the read end, and drains it with a reader bounded at `limit + 1` bytes, so the ceiling is enforced while the payload runs; a transport that cannot be established refuses before launch with `capture_unenforceable`; and each stream's effective ceiling is recorded on the Waking's envelope and preserved across retry. The aggregate writable-filesystem clause is untouched and remains open.
-20. **Boundary Capture/Publish execution:** a boundary Activation performs the trusted operation without minting a Waking, records authority/provenance, and recovery preserves resolved/failed/ambiguous outcomes without replaying an ambiguous Publish.
-21. **Launch-phase taxonomy:** separately exercise pre-Waking refusal, authorized known-never-launched, authorized/no-result ambiguity, and authorized terminal-result history; no fixture may infer process launch merely from missing or present incidental observations.
-22. **Observation is not authority:** preserve/capture candidate bytes, telemetry, and other observations without the owning authority record and prove they cannot become semantic outputs, successful results, resource-limit causes, or effect conclusions.
-23. **Sandbox scope-binding TOCTOU:** first measure the unmodified helper against a real-kernel pathname/symlink race and retain the exploit witness or environment-qualified negative result; then force the inspect→swap→bind interleaving deterministically and require descriptor-anchored hardening to fail closed. The synthetic challenge does not substitute for the real-helper measurement.
-24. **Causal history and convergence algebra:** construct three independently advancing replicas containing copied observations, distinct concurrent observations, causal descendants, and rival lineage claims; merge every order/grouping and require the same authoritative fact closure, idempotent duplicate import, preserved concurrency, deterministic projections for the same closure, and no causal change from timestamp/UUID/order perturbation. A same-identity/different-body specimen must fail as integrity error rather than become a rival fact.
-
-These are additions to the architecture-test backlog, not changes to the specialist documents that define their behavior.
-
+**Reporting defect, recorded rather than fixed here.** A host without the
+required kernel features runs the sandbox suite to a green result with skip
+messages that only `--nocapture` shows. The suite is honest in its own output
+and dishonest in its exit status. Fixing that means a summary that fails, or at
+least reports, when a named criterion was not measured — a tooling change this
+audit deliberately does not smuggle in. It is recorded in `DEFERRED.md`.
 ---
 
-## 7. Merge gating is separate from required architecture evidence
+## 8. Merge gating is separate from required architecture evidence
 
 A required architecture proof is not automatically required on every PR.
 
-Some evidence is cheap and deterministic enough to merge-gate continuously: pure semantics, canonical encodings, ordinary execution behavior, repository rules.
+Some evidence is cheap and deterministic enough to gate merges continuously:
+pure semantics, canonical encodings, ordinary execution behavior, repository
+rules. Other evidence is host- or mechanism-qualified: kernel namespace
+behavior, provider availability, packaging validation, reset/power-loss storage
+validation. Those can be periodic, environment-qualified, or run on dedicated
+infrastructure.
 
-Other evidence may be host- or mechanism-qualified: kernel namespace behavior, Nix availability, AppArmor packaging, reset/power-loss storage validation. Those can be periodic, environment-qualified, or run on dedicated infrastructure.
+> **If required evidence cannot run in the ordinary merge gate, the
+> qualification remains explicit; it does not become green by omission.**
 
-> **If required evidence cannot run in the ordinary merge gate, the qualification remains explicit; it does not become green by omission.**
+### 8.1 Cadence assignments
 
-This document therefore tracks **proof obligation** separately from **CI cadence**.
+Cadence follows cost and environment, not naming. The `Cadence` field of each
+section 5 entry is the assignment; this is the summary and the policy behind it.
+
+| Cadence | Obligations | Why |
+| --- | --- | --- |
+| every PR | 5.2, 5.3, 5.4, 5.5, 5.6 (retry half), 5.8 (process-death tier), 5.9, 5.12, 5.13, 5.14, 5.16 (wall clock), 5.17 | deterministic, in-process or in-repository, and cheap enough that a regression should never reach a second change |
+| every PR on a capable runner | 5.10 kernel criteria | the mechanism is the evidence, so a runner without the kernel features produces a qualification rather than a result |
+| dedicated or clean host | 5.10 packaged-helper specimen | an installed profile cannot be established on a shared developer host |
+| dedicated hardware | 5.8 device-level power loss | needs storage that can be cut, not a process that can be killed |
+| not applicable yet | 5.7, 5.11, 5.6 (revenance half), and backlog items 1, 3, 5, 6, 7, 8, 9, 10, 11, 15 | the construct does not exist; a cadence for an absent implementation would be a false reassurance |
+
+Nothing in the third, fourth, or fifth row may be read as satisfied. Absence
+from the ordinary CI matrix is recorded in section 5 as a gap, in `DEFERRED.md`
+where it has a prerequisite, and nowhere as a pass.
 
 ---
 
-## 8. No universal architecture-test harness is frozen
+## 9. No universal architecture-test harness is frozen
 
-The assessment deliberately does not require one `architecture-tests/` directory, one runner, or one test framework.
+The assessment deliberately does not require one `architecture-tests/`
+directory, one runner, or one test framework.
 
-Forcing canonical-byte tests, process-death fixtures, kernel isolation specimens, provider conformance, and external durability validation through one abstraction would erase useful differences in what those tests prove.
-
-A later developer-facing command may aggregate or report architecture evidence, but execution machinery should remain appropriate to the claim.
+Forcing canonical-byte tests, process-death fixtures, kernel isolation
+specimens, provider conformance, and external durability validation through one
+abstraction would erase useful differences in what those tests prove.
 
 ```text
 repository/source rules
@@ -176,28 +729,60 @@ architecture contracts
         -> behavior/restart/kernel/provider/history/external conformance
 ```
 
+### 9.1 Tooling decisions from this audit
+
+- `giwri-dev rules check`, `rules challenge`, and `rules report` stay scoped to
+  repository rules and their witness ledger. The audit found no reason to widen them.
+- `giwri-dev check` should keep running the merge-gated subset without
+  announcing itself as architecture-conformance coverage. What it runs is
+  whatever CI runs; what CI runs is section 8's first two rows, and the rest of
+  the inventory is not reachable from a developer laptop by definition.
+- **No architecture-evidence report command is added.** The inventory is
+  sixteen entries maintained by hand beside the documents that own the claims. A
+  command that read it back would either duplicate the file or need a
+  machine-readable form of it, and section 5.1 states why that trade is not
+  worth taking at this size. If the inventory outgrows hand maintenance, the
+  surface to add is a distinct one — not a widening of `rules`.
+- CI step naming is already correct: the workflow's rules step is named
+  "Repository rules", and "architecture conformance" is reserved for behavioral
+  proof. `docs/developer-tooling.md` states the same separation.
+
 ---
 
-## 9. Anti-vacuity requirements for architecture tests
+## 10. Anti-vacuity requirements for architecture tests
 
-Architecture tests should preserve evidence that they can fail for the architecture defect they claim to detect.
+Architecture tests should preserve evidence that they can fail for the
+architecture defect they claim to detect.
 
 At minimum:
 
 - state the normative claim and source document;
 - identify the layer exercised;
 - establish relevant preconditions before asserting an absence;
-- prefer a defect injection, negative fixture, alternate implementation shape, or mechanism challenge where practical;
+- prefer a defect injection, negative fixture, alternate implementation shape,
+  or mechanism challenge where practical;
 - distinguish synthetic challenge evidence from field failures;
-- do not allow one mock/stub to restate the same assumption the test claims to verify;
-- record environment qualifications where the result depends on kernel/provider/backend behavior.
+- do not allow one mock or stub to restate the same assumption the test claims
+  to verify;
+- record environment qualifications where the result depends on kernel,
+  provider, or backend behavior.
 
-Rule Witness Analysis applies directly to repository rules. The same anti-vacuity principle applies more broadly to architecture tests even when the mechanism is not a repository rule.
+Rule Witness Analysis applies directly to repository rules. The same
+anti-vacuity principle applies more broadly to architecture tests even when the
+mechanism is not a repository rule. Every section 5 entry carries a
+**Challenge** field for this reason, and an entry that cannot fill it honestly
+should say so rather than leave the field decorative.
 
 ---
 
-## 10. Next work
+## 11. Next work
 
-The executable audit and gap-closing sequence is tracked in [`../agent-plans/2026-09-03-architecture-test-contract-plan.md`](../agent-plans/2026-09-03-architecture-test-contract-plan.md).
+The audit and gap-closing sequence is tracked in
+[`../agent-plans/2026-09-03-architecture-test-contract-plan.md`](../agent-plans/2026-09-03-architecture-test-contract-plan.md).
 
-The first task is evidence inventory, not new harness construction: trace current tests to the claims above, promote only evidence that exercises the right layer, and leave every remaining gap explicit.
+What remains after this audit is implementation, not inventory: mapped
+expansion, reuse substitution, and recurrence unblock eleven of the seventeen
+freeze fixtures between them; the device-durability and cgroup tiers need
+environments the project does not yet have; and backlog items 18, 19, 23, and 24
+have named owners. Section 5 is the maintained index — an entry that stops
+matching its evidence is a defect in this document.

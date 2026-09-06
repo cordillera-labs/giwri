@@ -353,7 +353,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Cast-escape-hatch justification-audit lint (2026-08-30)
 - **Deferred from:** `agent-plans/2026-08-30-supply-chain-and-lint-expansion-plan.md`; the residue of PR #40 finding CDD-F2.
-- **What:** A lint (dylint or an architecture-check grep) flagging every `#[expect(clippy::cast_possible_truncation)]` / `#[allow(clippy::cast_*)]` for mandatory human justification, because CDD-F2 was a cast whose `#[expect]` rationale was correct for the encoder path and wrong for the parse path.
+- **What:** A lint (dylint or a repository-rule grep) flagging every `#[expect(clippy::cast_possible_truncation)]` / `#[allow(clippy::cast_*)]` for mandatory human justification, because CDD-F2 was a cast whose `#[expect]` rationale was correct for the encoder path and wrong for the parse path.
 - **Why deferred:** after the CDD-F2 fix there are **zero** such escape hatches in the tree, so the lint would guard against a future recurrence with nothing to catch today — it would be a tripwire, not a finding. The engineering rule that a check must name a concrete failure mode argues for building it only when a cast-escape-hatch actually reappears.
 - **Prerequisite:** a `#[expect(clippy::cast_*)]` or `#[allow(clippy::cast_*)]` being reintroduced. At that point the rule earns its place: it forces the reintroduction to carry a justification a reviewer reads, the way the `dylint_lib` allow idiom already does for the storage lints.
 - **Status:** Pending
@@ -548,4 +548,49 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The fault engine is post-V1 (`docs/technical-spec.md`).
 - **Until then:** The seam is a type rather than a comment: eligibility is a total function over a one-inhabitant `FaultPresence`, so a second variant makes every decision site a compile error rather than a place to remember to look.
 - **Prerequisite:** The V1 fault engine.
+- **Status:** Pending
+
+## STDIO immutable-value conformance evidence (2026-09-05)
+- **Deferred from:** The architecture-test contract plan's A4, in favor of the concurrent `agent-plans/2026-09-05-stdio-immutable-value-adapters.md`.
+- **What was decided:** The architecture-test audit does not implement or evidence assessment row 5.15 and backlog item 18. Both plans were authorized on the same day and the STDIO plan owns the implementation, the `docs/state-transition-and-dataflow-semantics.md` §3.1 clauses, and every test that could prove them; an audit branch adding fixtures for behavior another branch is landing would produce two answers to one question and a merge that has to choose.
+- **What remains:** The eight A4 obligations, which the assessment now carries as backlog item 18: known-success finalization before downstream binding, known-failure captures surviving as evidence without resolving semantic slots, ambiguous interruption establishing nothing, retry restarting from immutable inputs rather than a pipe, stdin materialization, semantic overflow terminalizing as `stdio_capture_limit_exceeded`, diagnostic overflow staying explicitly incomplete, and the negative fixture that no live inter-Waking pipe edge exists.
+- **Why deferred:** Ownership, not difficulty. The row is marked `open-gap` in the assessment with its owner named, so it is visible rather than green by omission.
+- **Prerequisite:** That plan landing.
+- **Until then:** Assessment 5.15 states the gap and names the owner; the cadence table places it in the every-PR row only once implemented.
+- **Status:** Pending
+
+## Architecture fixtures blocked on unimplemented graph constructs (2026-09-05)
+- **Deferred from:** The architecture-test contract plan's A3 bullets on exact substitution, mapped membership, and Gather populations; full context in `agent-plans/2026-09-03-architecture-test-contract-plan.md` and §6.1 of `docs/architecture-test-contract-assessment.md`.
+- **What was decided:** Ten of the freeze synthesis's seventeen Reference Ritual fixtures — 1, 3, 5, 6, 7, 8, 9, 10, 11 and 15 — are left unwritten rather than approximated. The audit found they are blocked on three constructs that do not exist rather than on ten missing tests: mapped expansion has no executor path at all (`crates/giwri-exec/src/scheduler.rs` refuses to route through one, deliberately), reuse planning is reached on every Activation and wired to always miss (`crates/giwri-exec/src/activation.rs`), and recurrence appears in neither the authored surface nor the executor.
+- **What remains:** Those ten fixtures, written against the constructs once they exist; and, with them, the runtime half of assessment rows 5.7 and 5.11 — membership authoritative before child eligibility, restart reconstructing the same finite population, zero and partial populations, an interrupted expansion, and a substitution record that is provably not a retry record.
+- **Why deferred:** A conformance test for an absent construct is either a compile error or an assertion about a refusal, and the refusals that exist are already asserted. Writing the ten now would mean either testing the refusal ten times or building a model of behavior the engine has not settled on, and the second is exactly what this plan's non-goals exclude.
+- **Prerequisite:** Mapped expansion execution, reuse substitution, and bounded recurrence, in roughly that order — 8 unblocks 9 and 10, 1 unblocks 3, 5, 7, 10 and 15, and 11 needs both.
+- **Until then:** The scheduler's refusals are the anti-vacuity evidence that no half-implemented expansion path is silently reachable, and §6.1 records the dependency rather than listing ten independent gaps.
+- **Status:** Pending
+
+## Whole-model causal convergence algebra fixture (2026-09-05)
+- **Deferred from:** The architecture-test contract plan's A3 divergence bullet; backlog item 24 in `docs/architecture-test-contract-assessment.md`.
+- **What was decided:** The convergence properties stay proven one at a time. `crates/giwri-history/src/history_validation.rs` proves identity-preserving convergence and order-independent assembly, `crates/giwri-history/src/history_query.rs` proves tether ancestry by set union and rival claims held rather than collapsed, and `crates/giwri-lore/src/legacy_import.rs` proves two replicas importing one layout converge and that a second import reconverges. What none of them does is put three independently advancing replicas together and require the same authoritative closure under every merge order and grouping.
+- **What remains:** The item 24 fixture: three replicas carrying copied observations, distinct concurrent observations, causal descendants and rival lineage claims; every merge order and grouping; one authoritative fact closure; idempotent duplicate import; preserved concurrency; deterministic projections for one closure; no causal change from timestamp, identifier or ordering perturbation; and a same-identity/different-body specimen that fails as an integrity error rather than becoming a rival fact.
+- **Why deferred:** It is the one remaining A3 item that is a genuine construction rather than a composition of existing specimens, and it spans two crates' assembly surfaces. Landing it inside an audit branch alongside the inventory it is meant to be indexed by would make the branch hard to review as either one thing or the other, and the property it proves is order-independence — which is exactly the kind of test that deserves its own red-green sequence against a deliberately perturbed permutation.
+- **Prerequisite:** None. Every primitive it needs exists; `assembly_defers_referents_rather_than_requiring_dependency_order` is the entry point.
+- **Until then:** Assessment 5.14 records the status as executable-partial with the missing property named, rather than reading the nine existing properties as the algebra.
+- **Status:** Pending
+
+## A kernel-specimen suite that reports its unmeasured criteria (2026-09-05)
+- **Deferred from:** The architecture-test contract plan's A6; §7 of `docs/architecture-test-contract-assessment.md`.
+- **What was decided:** `crates/giwri-sandbox/tests/kernel_isolation.rs` keeps its present skip behavior. Criteria that need a kernel probe the host, print `SKIPPED <criterion>: this host provides no sandbox to measure — <reason>`, and return. On a host without unprivileged user namespaces, Landlock or seccomp the suite therefore exits green while having measured almost nothing, and the explanation is visible only under `--nocapture`. The suite is honest in its output and misleading in its exit status, which is precisely the failure mode the assessment's own rule forbids: **"could not run here" is never "passed."**
+- **What remains:** A reporting mechanism that makes an unmeasured criterion visible without `--nocapture` — a summary that names which criteria were skipped and why, and a switch under which a skip is a failure, so the runner that is *supposed* to have the kernel features cannot lose them quietly.
+- **Why deferred:** This is test-harness tooling, and the audit that found it deliberately does not smuggle a mechanism change into an evidence inventory. `criterion_2_availability_is_established_by_launching_a_real_sandbox` already always asserts, so the suite cannot be entirely vacuous, and the CI runner that matters does have the features — the exposure is a developer host or a future runner silently losing them.
+- **Prerequisite:** None.
+- **Until then:** §7 of the assessment records the defect by name in the same table that qualifies the evidence, so a reader of the qualification sees the reporting hole beside it.
+- **Status:** Pending
+
+## Comparison of a copied observation against an independent execution (2026-09-05)
+- **Deferred from:** The architecture-test contract plan's A3 divergence bullet; freeze fixture 17, reconciled in §6.1 of `docs/architecture-test-contract-assessment.md`.
+- **What was decided:** Freeze fixture 17's identity half is satisfied — `crates/giwri-core/src/observation.rs` proves a copied observation retains its identity exactly and that independent generation never collides, and `crates/giwri-store/src/record_registry.rs` proves two independently created observations with byte-identical bodies stay two facts. Its comparison half is left open.
+- **What remains:** An executable form of "a copy versus an independent comparable execution": running the same graph twice under distinct observation identities and comparing the two histories as an operator would, which is what makes the distinction operationally meaningful rather than merely representable.
+- **Why deferred:** There is no comparison surface to run it through. GIWRI can tell the two apart in its records today; nothing yet renders that difference as an answer, and inventing a comparison inside a test would be a fixture asserting against its own helper.
+- **Prerequisite:** An execution-history comparison surface, which is adjacent to the history-domain `why` questions already deferred in this file.
+- **Until then:** Assessment 5.13 is executable-conforming for the identity law and executable-partial for the comparison story, stated separately rather than averaged.
 - **Status:** Pending
