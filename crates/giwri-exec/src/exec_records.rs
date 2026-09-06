@@ -5686,6 +5686,56 @@ mod tests {
         assert!(format!("{:?}", StreamEnvelope::Uncaptured).contains("Uncaptured"));
     }
 
+    /// The envelope's member names are a closed set, asserted rather than
+    /// inferred from a rendering.
+    ///
+    /// The reuse key digests this encoder's output wholesale, so anything that
+    /// joined the envelope would join the key unnoticed — retention policy, an
+    /// observation, a second spelling of a ceiling. Five members and no others:
+    /// the ceilings as one value, the network authority, the visible scopes,
+    /// and each stream's mode. `ceiling_ms` and the per-stream `limit_bytes`
+    /// were absorbed into `ceilings` rather than kept beside it, which is what
+    /// makes "one value, one encoder" true rather than aspirational.
+    #[test]
+    fn the_envelopes_member_names_are_a_closed_set() {
+        let envelope = EnvelopeSummary::new(
+            vec![EnvelopeScope::new(view_path("/dist"), BindingKind::Create)],
+            NetworkAuthority::Granted,
+            EffectiveResourceCeilings::resolved(
+                Duration::from_secs(5),
+                Some(4_096),
+                Some(4_096),
+                giwri_sandbox::SandboxKind::Unsandboxed,
+            ),
+        );
+        let encoded = envelope.to_canonical_value();
+        let members = encoded.members().expect("an envelope encodes as an object");
+        assert_eq!(
+            members
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ceilings", "network", "scope", "stderr", "stdout"]
+        );
+        for stream in ["stderr", "stdout"] {
+            let member = members
+                .iter()
+                .find(|(name, _)| name == stream)
+                .map(|(_, value)| value)
+                .expect("both streams are stated");
+            assert_eq!(
+                member
+                    .members()
+                    .expect("a stream encodes as an object")
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["mode"],
+                "a stream states its mode and no ceiling of its own"
+            );
+        }
+    }
+
     /// Both stream members of the envelope read back, and a mode this build
     /// never wrote is refused rather than read as one it did.
     #[test]
