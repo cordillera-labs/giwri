@@ -549,47 +549,85 @@ mod tests {
         assert_eq!(resolved.scratch().bytes(), DEFAULT_SCRATCH_BYTES);
         assert_eq!(resolved.scratch().entries(), DEFAULT_SCRATCH_ENTRIES);
         assert!(!resolved.scratch().is_unbounded());
-        for dimension in [
-            ResourceDimension::ScratchBytes,
-            ResourceDimension::ScratchEntries,
-        ] {
-            assert!(
-                resolved.value(dimension).is_some_and(|value| value > 0),
-                "{} is a real bound rather than a stated zero",
-                dimension.keyword()
-            );
-        }
+        // Both halves are real bounds rather than stated zeros, which is what
+        // an inactive dimension would look like.
+        assert_eq!(
+            [
+                resolved.value(ResourceDimension::ScratchBytes),
+                resolved.value(ResourceDimension::ScratchEntries),
+            ],
+            [Some(DEFAULT_SCRATCH_BYTES), Some(DEFAULT_SCRATCH_ENTRIES)]
+        );
     }
 
     #[test]
     fn every_dimension_has_a_mechanism_and_states_whether_it_is_engine_policy() {
         // The whole-set test §4 asks for: a dimension cannot join the
-        // vocabulary without an answer to what bounds it.
-        for dimension in ResourceDimension::ALL {
-            let mechanism = dimension.mechanism();
-            assert_eq!(
-                dimension.engine_policy(),
-                matches!(
-                    mechanism,
-                    CeilingMechanism::Rlimit(_) | CeilingMechanism::ScratchMount
+        // vocabulary without an answer to what bounds it. Stated as one table
+        // rather than as a loop, so a failure names the dimension that moved
+        // instead of relying on a message nobody reads until it fires.
+        let resolved = ceilings();
+        let stated: Vec<(&str, CeilingMechanism, bool, bool, bool)> = ResourceDimension::ALL
+            .into_iter()
+            .map(|dimension| {
+                (
+                    dimension.keyword(),
+                    dimension.mechanism(),
+                    dimension.engine_policy(),
+                    resolved.status(dimension).is_some(),
+                    resolved.value(dimension).is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            stated,
+            vec![
+                (
+                    "wall_clock_ms",
+                    CeilingMechanism::WakingSupervisor,
+                    false,
+                    false,
+                    true
                 ),
-                "{} is engine policy exactly when the engine, not the author, sets it",
-                dimension.keyword()
-            );
-            let resolved = ceilings();
-            assert_eq!(
-                resolved.status(dimension).is_some(),
-                dimension.engine_policy(),
-                "{} carries a status exactly when it is engine policy",
-                dimension.keyword()
-            );
-            assert!(
-                resolved.value(dimension).is_some(),
-                "{} resolves to a finite value",
-                dimension.keyword()
-            );
-        }
-        assert_eq!(ResourceDimension::ALL.len(), 6);
+                (
+                    "stdout_bytes",
+                    CeilingMechanism::BoundedReader,
+                    false,
+                    false,
+                    true
+                ),
+                (
+                    "stderr_bytes",
+                    CeilingMechanism::BoundedReader,
+                    false,
+                    false,
+                    true
+                ),
+                (
+                    "core_file_bytes",
+                    CeilingMechanism::Rlimit(ResourceCeiling::CoreFileBytes),
+                    true,
+                    true,
+                    true
+                ),
+                (
+                    "scratch_bytes",
+                    CeilingMechanism::ScratchMount,
+                    true,
+                    true,
+                    true
+                ),
+                (
+                    "scratch_entries",
+                    CeilingMechanism::ScratchMount,
+                    true,
+                    true,
+                    true
+                ),
+            ],
+            "each dimension names what bounds it, carries a status exactly when the engine \
+             rather than the author sets it, and resolves to a finite value"
+        );
     }
 
     #[test]

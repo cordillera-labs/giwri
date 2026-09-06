@@ -1458,13 +1458,12 @@ mod tests {
             ScratchBound::new(1_048_576, 0),
         ] {
             let spec = full_spec().scratch_bounded_by(unbounded);
-            let SandboxError::Refused(detail) =
-                encode_request(&spec, SetupStage::NamespaceCreation)
-                    .expect_err("an unbounded scratch surface is refused")
-            else {
-                panic!("a specification refusal, not an unavailability");
-            };
-            assert!(detail.contains("writable-scratch footprint"), "{detail}");
+            let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
+                .expect_err("an unbounded scratch surface is refused");
+            assert!(matches!(
+                &refusal,
+                SandboxError::Refused(detail) if detail.contains("writable-scratch footprint")
+            ));
         }
     }
 
