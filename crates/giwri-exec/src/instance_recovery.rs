@@ -213,6 +213,18 @@ pub enum FrontierState {
         /// The attempt whose values resolved it.
         basis: giwri_core::WakingId,
     },
+    /// The Activation is resolved by exact substitution: no attempt was made,
+    /// and its values are the values a prior resolution already stated.
+    ///
+    /// Its own row rather than a widening of [`FrontierState::Resolved`], for
+    /// exactly the reason [`FrontierState::BoundaryResolved`] is its own: that
+    /// row's `basis` is a non-optional attempt identity, and a substituted
+    /// Activation has none. Naming the source instead keeps `Resolved`
+    /// meaning what it has always meant.
+    SubstitutionResolved {
+        /// The prior resolution its values were substituted from.
+        source: RecordId,
+    },
     /// The Activation is terminal without a semantic result value.
     TerminalWithoutValue {
         /// The terminal disposition it reached.
@@ -242,6 +254,7 @@ impl FrontierState {
             Self::Ambiguous(_) => "ambiguous",
             Self::AttemptObserved { .. } => "attempt_observed",
             Self::Resolved { .. } => "resolved",
+            Self::SubstitutionResolved { .. } => "substitution_resolved",
             Self::TerminalWithoutValue { .. } => "terminal_without_value",
             Self::BoundaryResolved { .. } => "boundary_resolved",
         }
@@ -254,6 +267,7 @@ impl FrontierState {
             self,
             Self::InputConflicted { .. }
                 | Self::Resolved { .. }
+                | Self::SubstitutionResolved { .. }
                 | Self::TerminalWithoutValue { .. }
                 | Self::BoundaryResolved { .. }
         )
@@ -280,6 +294,7 @@ impl FrontierState {
             Self::Ambiguous(decision) => decision.replays(),
             Self::InputConflicted { .. }
             | Self::Resolved { .. }
+            | Self::SubstitutionResolved { .. }
             | Self::TerminalWithoutValue { .. }
             | Self::BoundaryResolved { .. } => false,
         }
@@ -304,6 +319,9 @@ impl fmt::Display for FrontierState {
                 disposition.key()
             ),
             Self::Resolved { basis } => write!(f, "resolved by {basis}"),
+            Self::SubstitutionResolved { source } => {
+                write!(f, "resolved by exact substitution from {source}")
+            }
             Self::TerminalWithoutValue { disposition } => write!(
                 f,
                 "terminal as '{}' without a semantic result value",
@@ -875,8 +893,9 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
         .iter()
         .find(|resolution| resolution.activation() == activation)
     {
-        return Ok(FrontierState::Resolved {
-            basis: resolution.basis(),
+        return Ok(match resolution.basis() {
+            crate::Basis::Waking(basis) => FrontierState::Resolved { basis },
+            crate::Basis::Substitution(source) => FrontierState::SubstitutionResolved { source },
         });
     }
     // A boundary Capture's own observation is its resolution fact: the
@@ -1023,6 +1042,7 @@ mod tests {
             )
             .clocked(ClockQuality::Synchronized)
             .execute(plan, crate::runtime_fixture::any_effective_runtime())
+            .map(crate::waking::ActivationOutcome::expect_attempted)
         }
 
         /// Runs one attempt with nobody watching.
@@ -1506,6 +1526,91 @@ mod tests {
         assert!(!state.authorizes_attempt());
         assert!(state.to_string().contains("resolved by"));
         assert_eq!(frontier.unresolved().count(), 0);
+    }
+
+    /// Row five's sibling. An Activation resolved by exact substitution is
+    /// resolved for downstream dataflow with no attempt behind it at all — its
+    /// own row, because `Resolved`'s `basis` is a non-optional attempt
+    /// identity and a substituted Activation has none.
+    ///
+    /// `is_terminal` is a non-exhaustive `matches!`, so it would silently
+    /// answer `false` for this row and make every substituted Activation look
+    /// unresolved to the scheduler. It is asserted here rather than trusted.
+    #[test]
+    fn a_substituted_activation_is_resolved_without_any_attempt() {
+        let project = Project::new();
+        let plan = shell("exit 0", "");
+        let attempt = project.run(&plan).expect("the source attempt completed");
+        let source = attempt
+            .fate()
+            .and_then(crate::exec_records::ActivationFate::resolution)
+            .expect("the source resolved")
+            .clone();
+
+        // The substituted Activation is a second one: its values are the
+        // source's, and its identity is its own.
+        let substituted = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            plan.continuation(),
+            plan.summon().clone(),
+            &crate::runtime_fixture::shared_graph().ritual().summons
+                [&crate::runtime_fixture::name("only")],
+            crate::runtime_fixture::shared_graph()
+                .runtime(&crate::runtime_fixture::name("only"))
+                .expect("one Runtime"),
+            None,
+            plan.resolved_inputs(),
+            crate::view_assembly::ViewSpec::new([]),
+        );
+        let resolution = crate::exec_records::ActivationResolution::of_substitution(
+            RecordId::generate(RecordKind::ActivationResolution),
+            substituted.activation(),
+            source.id(),
+            source.slots().to_vec(),
+        );
+        let decision = crate::reuse_decision::ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            substituted.activation(),
+            None,
+            crate::reuse_decision::ReuseAnswer::Hit {
+                source: source.id(),
+                witnesses: 1,
+            },
+        );
+        project.with(|open| {
+            crate::reuse_decision::record_substitution(
+                open.content(),
+                open.registry(),
+                &decision,
+                &resolution,
+            )
+            .expect("the substitution group records");
+        });
+
+        let frontier = project.frontier();
+        let state = frontier.of(substituted.activation());
+        assert_eq!(
+            state,
+            &FrontierState::SubstitutionResolved {
+                source: source.id()
+            }
+        );
+        assert_eq!(state.keyword(), "substitution_resolved");
+        assert!(
+            state.is_terminal(),
+            "a substituted Activation has reached a semantic fate nothing may reopen"
+        );
+        assert!(
+            !state.authorizes_attempt(),
+            "and nothing may attempt it again"
+        );
+        assert!(state.to_string().contains("exact substitution from"));
+        assert_eq!(
+            frontier.unresolved().count(),
+            0,
+            "the scheduler must not see a substituted Activation as work"
+        );
+        assert!(format!("{state:?}").contains("SubstitutionResolved"));
     }
 
     /// Row six. A terminal disposition with no resolution beside it is terminal

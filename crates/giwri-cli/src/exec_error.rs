@@ -72,8 +72,15 @@ pub enum ExecErrorKind {
     /// The bootstrap Runtime an unsandboxed attempt would run under (R3)
     /// could not be durably resolved.
     ExecutionRuntimeUnavailable(String),
+    /// The recorded histories could not be read, so exact-reuse planning
+    /// reached no answer. Deliberately not a miss: no Waking was authorized
+    /// and nothing was recorded about a search that did not happen.
+    ExecutionReuseLookup(String),
     /// A Waking could not be made authoritative.
     ExecutionAuthorization(String),
+    /// A substitution group could not be made authoritative. Nothing ran and
+    /// the Activation is exactly as unresolved as it was.
+    ExecutionSubstitution(String),
     /// An authorized Waking's outcome could not be observed.
     ExecutionUnobserved(String),
     /// The `--events` stream could not be written. The stream is a machine
@@ -322,7 +329,9 @@ impl fmt::Display for ExecErrorKind {
             // location prefix, so one rendering serves all of them.
             Self::ExecutionStaging(message)
             | Self::ExecutionRuntimeUnavailable(message)
+            | Self::ExecutionReuseLookup(message)
             | Self::ExecutionAuthorization(message)
+            | Self::ExecutionSubstitution(message)
             | Self::ExecutionUnobserved(message)
             | Self::CaptureRefinement(message)
             | Self::CaptureObservation(message)
@@ -525,8 +534,13 @@ mod tests {
                 ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
                 "bad",
             ),
+            (ExecErrorKind::ExecutionReuseLookup("bad".to_owned()), "bad"),
             (
                 ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
+                "bad",
+            ),
+            (
+                ExecErrorKind::ExecutionSubstitution("bad".to_owned()),
                 "bad",
             ),
             (ExecErrorKind::ExecutionUnobserved("bad".to_owned()), "bad"),
@@ -744,7 +758,9 @@ mod tests {
             ExecErrorKind::BoundaryTerminal("bad".to_owned()),
             ExecErrorKind::ExecutionStaging("bad".to_owned()),
             ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
+            ExecErrorKind::ExecutionReuseLookup("bad".to_owned()),
             ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
+            ExecErrorKind::ExecutionSubstitution("bad".to_owned()),
             ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
             ExecErrorKind::EventStream("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),

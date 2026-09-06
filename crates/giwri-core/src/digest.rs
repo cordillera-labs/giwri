@@ -112,10 +112,23 @@ pub enum DigestDomain {
     /// Canonical `StdioFragment` record bodies: whatever a Waking's own streams
     /// had said when the engine lost the ability to observe its outcome.
     StdioFragment,
+    /// Canonical exact-reuse key bodies: the process-visible execution
+    /// contract of one Activation, and nothing else. Not a record family —
+    /// the digest is a claim about a program, carried on the `Waking` that
+    /// computed it, so a later Activation can ask whether it is about to run
+    /// the same program against the same inputs.
+    ReuseKey,
+    /// Canonical `ReuseDecision` record bodies: what exact-reuse planning
+    /// decided for one Activation, and why. Distinct from [`Self::ReuseKey`],
+    /// which is the contract the decision was reached *against* — one is the
+    /// question, the other the recorded answer, and a domain shared between
+    /// them would let a key's bytes and a decision's bytes be confused for one
+    /// another.
+    ReuseDecision,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -145,6 +158,8 @@ impl DigestDomain {
         Self::PublishAttempt,
         Self::BoundaryFailure,
         Self::StdioFragment,
+        Self::ReuseKey,
+        Self::ReuseDecision,
     ];
 
     #[must_use]
@@ -179,6 +194,8 @@ impl DigestDomain {
             Self::PublishAttempt => "publish-attempt",
             Self::BoundaryFailure => "boundary-failure",
             Self::StdioFragment => "stdio-fragment",
+            Self::ReuseKey => "reuse-key",
+            Self::ReuseDecision => "reuse-decision",
         }
     }
 
@@ -219,6 +236,8 @@ impl DigestDomain {
             Self::PublishAttempt => "giwri:v1:publish-attempt",
             Self::BoundaryFailure => "giwri:v1:boundary-failure",
             Self::StdioFragment => "giwri:v1:stdio-fragment",
+            Self::ReuseKey => "giwri:v1:reuse-key",
+            Self::ReuseDecision => "giwri:v1:reuse-decision",
         }
     }
 }
@@ -579,6 +598,8 @@ mod tests {
             (DigestDomain::PublishAttempt, "publish-attempt"),
             (DigestDomain::BoundaryFailure, "boundary-failure"),
             (DigestDomain::StdioFragment, "stdio-fragment"),
+            (DigestDomain::ReuseKey, "reuse-key"),
+            (DigestDomain::ReuseDecision, "reuse-decision"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

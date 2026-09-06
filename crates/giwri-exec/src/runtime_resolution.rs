@@ -546,6 +546,26 @@ pub struct ObtainedRuntime<Z> {
 }
 
 impl<Z> ObtainedRuntime<Z> {
+    /// The realization `realization`, obtained for `definition` under the
+    /// successful result `result`.
+    ///
+    /// `pub(crate)`, used by [`resolve_runtime`] and by the tests of the
+    /// stages *after* it. Everything a Waking does once a provider has
+    /// answered is generic over the realization, and stating one directly is
+    /// how that half is measured without a provider ecosystem's tooling
+    /// standing behind every case.
+    pub(crate) const fn obtained(
+        result: RecordId,
+        definition: ContentDigest,
+        realization: Z,
+    ) -> Self {
+        Self {
+            result,
+            definition,
+            realization,
+        }
+    }
+
     /// The successful result whose realization this is. Every Waking that runs
     /// under it records exactly this identity.
     #[must_use]
@@ -614,11 +634,11 @@ where
                 observed_at,
             );
             record_runtime_resolution_result(content, registry, &result)?;
-            Ok(ObtainedRuntime {
-                result: result.id(),
-                definition: resolution.runtime_definition(),
+            Ok(ObtainedRuntime::obtained(
+                result.id(),
+                resolution.runtime_definition(),
                 realization,
-            })
+            ))
         }
         Err(refusal) => {
             let result =

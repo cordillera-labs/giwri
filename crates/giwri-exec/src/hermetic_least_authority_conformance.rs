@@ -257,8 +257,9 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
 
     let waking_id = RecordId::generate(RecordKind::Waking);
     let authority = authorized_waking(content, registry, waking_id);
-    let resolved = resolve_runtime_secrets(&authority, runtime, secrets)
-        .expect("the vault answers every reference this Runtime declares");
+    let resolved =
+        resolve_runtime_secrets(&authority, runtime, &runtime.definition().secrets, secrets)
+            .expect("the vault answers every reference this Runtime declares");
     let delivered = deliver_secrets_into_sandbox(resolved)
         .expect("every declared file name has an in-sandbox spelling");
     let environment = environment.telling_secret_paths(

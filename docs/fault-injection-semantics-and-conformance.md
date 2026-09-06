@@ -89,6 +89,10 @@ If a future campaign intentionally needs to force physical execution despite an 
 
 V1 does not require such a reuse-bypass fault feature merely to implement ordinary Waking fault injection.
 
+**[Stated 2026-09-05] Reuse planning is fault-blind on both sides.** The current side is required to be: planning never asks whether this Activation is fault-targeted, which is exactly the circularity above. The source side is fault-blind too, and today vacuously — nothing in this tree records an intervention on a Waking, so "no fault is active on the source" has no history that could make it false. The eligibility rule is nevertheless written as a total function over a fault-presence seam with one inhabitant, so that when interventions become recordable every decision site is a compile error rather than a place somebody has to remember to look. No `source_faulted` miss reason is minted until then: a reason no history can hold would be a spelling frozen before anything could mean it.
+
+A substituted Activation evaluates no Waking-scoped fault decision at all, because there is no Waking. That is the ordering above, unchanged.
+
 ---
 
 ## 3. V1 fault scope

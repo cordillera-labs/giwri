@@ -576,7 +576,23 @@ The eventual shell-action contract is:
 
 GIWRI hashes what the workflow can name and records what it can observe. It does not claim the declared state exhausts reality.
 
-Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared.
+Reuse policy distinguishes exact substitution from never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared. Evidence-based substitution is deliberately not in the first durable schema.
+
+### Exact reuse
+
+`reuse = "exact"` is the **author's determinism assertion**: this Summon's result is a function of its process-visible execution contract and of nothing else. There is no second flag. `never` remains the settled default.
+
+The **reuse key** is one canonical digest over that contract and over nothing else: the pinned argument vector; the selected Runtime's authored name→value environment; the resolved input set, per input its content identity, target path, and access; the declared standard-input value when one is declared; the declared result contract, per slot its adapter and kind; the Runtime's secret **requirements** — reference, delivery form, destination, never a value; the effective envelope's composed visibility scopes, network authority, wall-clock ceiling, and per-stream semantic ceilings; and the provider's own strong identity for the userspace realized.
+
+Everything else is out, and each exclusion is load-bearing. Secret **values** never enter: a digest over a credential is an oracle for it. Mechanism never enters: no host path, no materialization strategy, no realization record identity, so moving where the engine materialized a value cannot perturb reuse identity. Metadata, principal, timestamps, retention policy, `diagnostic_capture`, `ambiguous_retry`, attempt coordinates and fault-locus coordinates are all outside it. So is `reuse` itself, which is not process-visible; source eligibility filters on the declared policy every Waking separately records.
+
+A key exists only for a **strong** realization identity. A provider that cannot say which userspace it realized yields no key and therefore no substitution, because the engine never strengthens a provider's claim.
+
+**Source eligibility.** A prior result may be substituted only when its `Waking` recorded an equal key, declared `reuse = "exact"` itself, ran under kernel-enforced isolation, resolved its Activation, and every slot value it exposes is still present in this store. A retry never substitutes, whatever the store holds.
+
+**Distinct bodies under one key are evidence, not an integrity failure.** A key is a claim about a program rather than a record identity, so the same-identity/different-body law does not apply to it. When eligible sources hold different values, the engine keeps every one of those facts, selects the source whose record identity spells lowest in the one canonical `kind:uuid` spelling — an arbitrary deterministic total order, explicitly not a chronology — and records how many *distinct* slot-value vectors it chose among. A witness count above one is recorded evidence that an `exact` assertion was false.
+
+A hit resolves the Activation with a current-run `ActivationResolution` whose `basis` names the source resolution rather than an attempt. A `ReuseDecision` records what was decided and why, minted exactly where no other family can state it: every hit, and every `exact` miss. `reuse = "exact"` on a Summon whose resolved Runtime grants external-effect authority is a located validation error, because substituting would silently withhold an effect the author asked for.
 
 Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no Waking external-effect authority is granted and `unsafe` when any is granted. Today that authority is the effect-capable capability set of the resolved Runtime; future typed Waking-effect interfaces join the same set. Filesystem bindings do not participate. See [`effect-authority-semantics.md`](effect-authority-semantics.md) and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 

@@ -222,8 +222,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** `agent-plans/2026-09-05-stdio-immutable-value-adapters.md`, Phase 7's coverage gate.
 - **What is deferred:** `scripts/coverage.sh` exits 1 on `--fail-under-functions 100`. The workspace stands at **7,424 of 7,427 functions (99.96%)**, with **zero uncovered lines** in the lcov export (the strict line gate passes) and **99.23% regions** against the documented ≥99% threshold. All three uncovered functions are in `crates/giwri-exec/src/waking.rs`.
 - **Why:** they are *instantiation-level* functions rather than source-level ones — closures inside the sandbox-generic `Executor`'s methods, which LLVM instantiates once per sandbox implementation and which the file-level summary reports without naming. Two rounds of work removed the ones that could be identified: the read end is now moved to its reader rather than duplicated (no refused `dup` to test), a spilled capture's resident bytes go through the same write as everything after them (one refusal site rather than two), `diagnose`, `preserve_streams` and `kept` became free functions generic only over the store and registry rather than over the sandbox, and the transport refusal became one named function instead of a closure per call site. Each round required a full instrumented rebuild — roughly thirty-five minutes on the shared host — and the remaining three resisted identification through `llvm-cov --show-functions`, whose per-object output cannot be merged the way the summary merges it.
-- **What remains:** identify the three by name (a per-file HTML report, or `cargo llvm-cov --html`, will show them), then either exercise them or remove the per-instantiation closure the way the four already removed were removed. Nothing about the *behaviour* is untested: every new path has a specimen, and the line gate — which is the one that catches genuinely unexecuted code — passes at zero.
-- **Status:** Pending
+- **What remains:** Nothing.
+- **Completion:** Closed by `df79515` on the exact-reuse branch, which is stacked on the STDIO branch. The maintainer chose (2026-09-05) to leave the STDIO branch's gate red on this one count rather than cherry-pick, since the fix arrives with the next branch in the stack. The remaining closures were removed structurally rather than exercised per instantiation: `resolved_inputs` answers in `LookupFailure` directly instead of constructing `ExecutionFailure` through a closure at each step, and the two conversions it and the source projection needed became the named, non-generic free functions `unreadable_histories` and `unrecorded_substitution`. With no sandbox-generic closures left in the module, the function count no longer depends on which sandbox instantiations the suite runs, and `scripts/coverage.sh` passes all three gates. Four test assertions were rewritten alongside it to drop closures no launch-free timeline could run; that rewrite lost entry boundaries, and the one named `launched` helper every launch assertion now shares restores them without bringing a per-site closure back.
+- **Status:** Completed
 
 ## Operator reconciliation surface for unsafe-blocked Activations (2026-08-27)
 - **Deferred from:** M2 slice S15; plan in `agent-plans/2026-08-27-recovery-and-effective-ambiguous-retry.md`.
@@ -505,4 +506,40 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** It is a test-suite gap with no production reach — `test_item` is `#[cfg(test)]`-only, and every production path already routes through `of_record`, `of_record_schema` or the closure helpers that close. Moving nine specimens across two record families is a pass of its own, and doing it beside a fix wave would mix a suite-wide change into a wave about something else; the change is also the kind that should be landed with the unclaimed-member assertion actually failing first for at least one of them, which is a slice with its own red-green sequence.
 - **Prerequisite:** None.
 - **Until then:** The law itself is enforced where it matters: every production decode closes, and the record families' own round-trip specimens exercise that path.
+- **Status:** Pending
+
+## An authored way to declare an effect idempotent (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, ratified decision R5.
+- **What was decided:** `reuse = "exact"` on a Summon whose resolved Runtime grants external-effect authority is a located validation error naming both. The two declarations contradict each other: substituting is a decision not to run the command, and an effectful command's running is part of what it means.
+- **What remains:** A vocabulary for saying *this effect is idempotent* — performing it twice is indistinguishable from performing it once — so that `exact` and effect authority could coexist for the effects where it is true. It needs its own authored surface, its own provenance, and its own conformance story about what an author is entitled to assert on an adapter's behalf.
+- **Why deferred:** None of that is settled, and inferring idempotency from a capability name would be exactly the domain claim `docs/effect-authority-semantics.md` §3 keeps out of the kernel. Refusing the pair is the conservative answer and is reversible; admitting it on a guess is not.
+- **Prerequisite:** A settled typed effect-interface surface, which graduated network authority is the nearest approach to.
+- **Until then:** The conservative composition is available and is the one to reach for: the effectful step in its own `reuse = "never"` Summon, with the deterministic computation around it asserting `exact`.
+- **Status:** Pending
+
+## Substitution as a retention reference (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, ratified decision R4.
+- **What was decided:** Source eligibility checks that every slot value of a candidate resolution is *present* at lookup time, and nothing more. Residency is checked, not held: a substituted resolution creates no retention claim on the source's payloads.
+- **What remains:** Deciding whether a substitution should count as a retention *reference* to the values it copied — the current-run resolution names the same immutable values, so reclamation reasoning already reaches them through the new record, but nothing states that relationship as an obligation.
+- **Why deferred:** It is a retention-policy question rather than an execution one, and `docs/retention-residency-and-archive-semantics.md` owns it; deciding it inside a substitution slice would settle a reclamation rule from the wrong end.
+- **Prerequisite:** None.
+- **Until then:** A reclamation between the lookup and the admission is refused at admission — the whole group or none of it — so no resolution ever names content the store cannot provide.
+- **Status:** Pending
+
+## Hydrate-on-hit for an archived substitution source (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, maintainer decision D3.
+- **What was decided:** Under the V1 collapse of operational availability to present-or-absent (`docs/retention-residency-and-archive-semantics.md` §15), a source whose payloads are archived-with-provider is a **miss**, recorded with the reason `source_absent`, rather than a hit that hydrates first.
+- **What remains:** Hydrating an eligible source's values on a hit, once availability stops being a two-valued question, as §9's compose-automatically law does for an Activation that has decided to execute.
+- **Why deferred:** There is no remote object store, no promised payload, and no automatic Hydration in V1, so there is nothing to hydrate *from*; the reason spelling exists so that a later build changes behaviour rather than vocabulary.
+- **Prerequisite:** Provider-aware physical resolution, per §15's reserved abstraction boundaries.
+- **Until then:** The refusal is honest rather than silent: `why` names `source_absent`, which is a different fact from `no_source`.
+- **Status:** Pending
+
+## A `source_faulted` reuse-miss reason (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-exact-reuse-substitution.md`, ratified decision R4.
+- **What was decided:** No `source_faulted` miss reason is minted. Nothing in this tree records a fault intervention on a Waking — `crates/giwri-fault/src/lib.rs` is three lines with no dependents — so "no fault is active on the source" is vacuously true, and a reason no history can hold would be a spelling frozen before anything could mean it.
+- **What remains:** The reason itself, and the eligibility test that reaches it, once interventions are recordable.
+- **Why deferred:** The fault engine is post-V1 (`docs/technical-spec.md`).
+- **Until then:** The seam is a type rather than a comment: eligibility is a total function over a one-inhabitant `FaultPresence`, so a second variant makes every decision site a compile error rather than a place to remember to look.
+- **Prerequisite:** The V1 fault engine.
 - **Status:** Pending

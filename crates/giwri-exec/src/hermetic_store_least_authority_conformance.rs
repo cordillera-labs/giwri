@@ -230,8 +230,13 @@ fn spec_of<P: PhysicalObjectStore, R: RecordRegistry>(
     let environment =
         EffectiveEnvironment::compose(&provider_default(&realization), &runtime.definition().env);
     let delivered = deliver_secrets_into_sandbox(
-        resolve_runtime_secrets(&authorized_waking(content, registry), runtime, vault)
-            .expect("the vault answers every reference this Runtime declares"),
+        resolve_runtime_secrets(
+            &authorized_waking(content, registry),
+            runtime,
+            &runtime.definition().secrets,
+            vault,
+        )
+        .expect("the vault answers every reference this Runtime declares"),
     )
     .expect("every declared file name has an in-sandbox spelling");
     let environment = environment.telling_secret_paths(

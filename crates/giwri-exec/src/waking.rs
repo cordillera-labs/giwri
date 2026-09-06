@@ -13,12 +13,16 @@
 //!         |
 //!         +-- coherent ResolvedInputSet
 //!                     |
-//!              reuse miss / physical execution required
-//!                     |
 //!              select the pinned Runtime definition
 //!                     |
 //!              obtain a successful RuntimeResolutionResult      <- R2/R3
 //!                     |     (provider refusal stops here, before any Waking)
+//!                     |
+//!              compute the exact-reuse key and plan reuse
+//!                     |
+//!                     +-- hit -> ActivationResolution by substitution, no Waking
+//!                     |
+//!              reuse miss / physical execution required
 //!                     |
 //!              prepare and materialize private execution view
 //!                     |
@@ -96,7 +100,7 @@
 //! algebra's answer about writability, the Summon's declared capabilities, and
 //! the effective ceiling all already are.
 
-use crate::activation::{ActivationPlan, plan_reuse};
+use crate::activation::{ActivationPlan, ReuseOutcome, plan_reuse};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
@@ -106,10 +110,16 @@ use crate::exec_records::{
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
 use crate::input_conflict::TerminalDisposition;
+use crate::input_resolution::ResolvedInputSet;
 use crate::materialization_cache::MaterializationCache;
 use crate::process_environment::EffectiveEnvironment;
-use crate::runtime_realization::RuntimeRealization;
-use crate::runtime_resolution::{ResolutionRequest, RuntimeResolutionError, resolve_runtime};
+use crate::reuse_decision::{ReuseDecision, SubstitutionError, record_substitution};
+use crate::reuse_key::{KeyedInput, ReuseKeyBody};
+use crate::reuse_lookup::{LookupFailure, Substitution, find_substitution};
+use crate::runtime_realization::{RealizationIdentity, RuntimeRealization};
+use crate::runtime_resolution::{
+    ObtainedRuntime, ResolutionRequest, RuntimeResolutionError, resolve_runtime,
+};
 use crate::secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,
 };
@@ -127,7 +137,7 @@ use crate::terminal::{
     AttemptOutcome, DispositionDetail, PreLaunchFailure, SecretUnavailable, TerminalClassification,
     classify,
 };
-use crate::view_assembly::{AssemblyError, assemble};
+use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
 use giwri_core::{
     ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
     RecordId, RecordKind, WakingId,
@@ -532,15 +542,20 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         &self,
         plan: &ActivationPlan,
         runtime: EffectiveRuntime<'_>,
-    ) -> Result<Attempt, ExecutionFailure> {
-        // Reuse planning, before anything is staged: a cache decision must
-        // never be reached after a view has been built for it to invalidate.
-        let reuse = plan_reuse(plan.reuse());
-
+    ) -> Result<ActivationOutcome, ExecutionFailure> {
         // The provider operation comes first, before anything is staged: it is
         // externally observable work under its own durable authority, and a
         // refusal here must stop before a Waking exists rather than after an
         // execution view has been built for one that will not happen.
+        //
+        // It also comes before the reuse decision, and that ordering is forced
+        // rather than chosen: the exact-reuse key names the provider's own
+        // strong identity for the userspace, so it cannot exist until the
+        // provider has answered. A hit therefore still pays for realization
+        // and still records honest `RuntimeResolution` facts, and a store
+        // holding a perfectly good prior result cannot substitute while the
+        // provider is unreachable. The frozen ordering law is untouched: the
+        // decision still precedes any staged view.
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
         let provider = select_provider(
             runtime.definition(),
@@ -549,6 +564,53 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
                 .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
+        self.realized(plan, runtime, &obtained)
+    }
+
+    /// Everything a Waking does once a provider has answered.
+    ///
+    /// Split from [`Self::execute`] at exactly the provider boundary, because
+    /// that is where this crate's own genericity already is: nothing below
+    /// this line knows which ecosystem realized the userspace, only what the
+    /// realization says about itself. It is also the seam that lets the reuse
+    /// decision — which reads the realization's *strong identity* — be
+    /// measured against a stated realization rather than against whichever
+    /// provider tooling a host happens to have.
+    fn realized<Z: RuntimeRealization>(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+        obtained: &ObtainedRuntime<Z>,
+    ) -> Result<ActivationOutcome, ExecutionFailure> {
+        // The envelope of the *declared* contract, composed without building
+        // anything: the key must be computable before a view exists, and the
+        // composition it reads is the same one assembly performs.
+        let envelope = Self::declared_envelope(plan)?;
+        let key = self
+            .contract(plan, &envelope, obtained.realization().identity())?
+            .map(|contract| contract.key());
+
+        let mut substitution = None;
+        let answer = plan_reuse(plan.reuse(), plan.coordinates(), key, |key| {
+            let (answer, found) = find_substitution(self.content, self.registry, key)?;
+            substitution = found;
+            Ok::<_, LookupFailure>(answer)
+        })
+        .map_err(unreadable_histories)?;
+
+        let decision = answer.map(|answer| {
+            ReuseDecision::new(
+                plan.mint_record(RecordKind::ReuseDecision),
+                plan.activation(),
+                key,
+                answer,
+            )
+        });
+        if let Some(found) = substitution {
+            let decision = decision.expect("a substitution is only found through a decision");
+            return self.substitute(plan, &decision, &found);
+        }
+        let reuse = ReuseOutcome::Miss;
 
         let attempt_root = self.workspace.join(plan.activation().to_string());
         let view_root = attempt_root.join("view");
@@ -565,15 +627,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
         let projections = runtime_projections(obtained.realization());
-        let envelope = EnvelopeSummary::of_view(
-            &view,
-            NetworkAuthority::of_capabilities(plan.capabilities()),
-            plan.effective_ceiling(),
-        )
-        .capturing(
-            stream_envelope(plan.capture_mode(StreamName::Stdout)),
-            stream_envelope(plan.capture_mode(StreamName::Stderr)),
-        );
 
         let waking_id = plan.mint_waking();
         let waking = Waking::new(
@@ -581,6 +634,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             waking_id,
             plan,
             reuse,
+            key,
             &ObtainedRuntimeReference::new(obtained.result(), &environment),
             envelope,
             self.sandbox.kind(),
@@ -590,7 +644,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         // The launch-authorization boundary. Everything above this line is
         // engine staging; nothing below it may happen if this does not return.
-        let admitted = match record_waking(self.content, self.registry, &self.admissions, &waking) {
+        // The `exact` miss that explains this attempt is admitted in the same
+        // transaction, because a miss is only true of the attempt it
+        // authorized.
+        let admitted = match record_waking(
+            self.content,
+            self.registry,
+            &self.admissions,
+            &waking,
+            decision.as_ref(),
+        ) {
             Ok(admitted) => admitted,
             Err(cause) => {
                 drop(view.discard());
@@ -622,9 +685,122 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             elapsed,
             observed_at,
         )
+        .map(|attempt| ActivationOutcome::Attempted(Box::new(attempt)))
         .map_err(|cause| ExecutionFailure::Unobserved {
             waking: waking_id,
             cause: Box::new(cause),
+        })
+    }
+
+    /// The effective envelope this Activation's *declared* contract describes,
+    /// composed without staging anything.
+    ///
+    /// It is the same value the Waking records, built from the same composition
+    /// [`crate::assemble`] performs — one implementation, called twice — so the
+    /// key and the record can never describe different contracts. A composition
+    /// that cannot succeed is an ordinary staging failure and mints no reuse
+    /// decision: nothing was decided, because there was no coherent contract to
+    /// decide about.
+    fn declared_envelope(plan: &ActivationPlan) -> Result<EnvelopeSummary, ExecutionFailure> {
+        let scopes = composed_envelope_scopes(plan.view())
+            .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
+        Ok(EnvelopeSummary::new(
+            scopes,
+            NetworkAuthority::of_capabilities(plan.capabilities()),
+            plan.effective_ceiling(),
+        )
+        .capturing(
+            stream_envelope(plan.capture_mode(StreamName::Stdout)),
+            stream_envelope(plan.capture_mode(StreamName::Stderr)),
+        ))
+    }
+
+    /// The process-visible execution contract of this Activation.
+    ///
+    /// The resolved input set is read back out of the record that states it
+    /// rather than reconstructed: §4.1 makes that record the authority on what
+    /// an Activation executes against, and a key computed from anything else
+    /// would be a key for a program nobody planned.
+    fn contract(
+        &self,
+        plan: &ActivationPlan,
+        envelope: &EnvelopeSummary,
+        identity: &RealizationIdentity,
+    ) -> Result<Option<ReuseKeyBody>, ExecutionFailure> {
+        // A provider that cannot say which userspace it realized has nothing
+        // to compare, so there is nothing to compute. The engine never
+        // strengthens a provider's claim.
+        let RealizationIdentity::Strong(identity) = identity else {
+            return Ok(None);
+        };
+        let inputs = self.resolved_inputs(plan).map_err(unreadable_histories)?;
+        Ok(Some(ReuseKeyBody::new(
+            plan.command().to_vec(),
+            plan.environment().clone(),
+            inputs
+                .inputs()
+                .iter()
+                .map(|input| {
+                    KeyedInput::new(
+                        input.target().as_node(),
+                        input.access(),
+                        input.value().content(),
+                    )
+                })
+                .collect(),
+            plan.stdin_value(),
+            plan.slots().clone(),
+            plan.secrets().to_vec(),
+            envelope.clone(),
+            identity.as_str(),
+        )))
+    }
+
+    /// The recorded input set this attempt executes against.
+    fn resolved_inputs(&self, plan: &ActivationPlan) -> Result<ResolvedInputSet, LookupFailure> {
+        let record = plan.resolved_inputs();
+        let registered = self
+            .registry
+            .lookup(record)?
+            .ok_or(LookupFailure::Absent { record })?;
+        let bytes = self.content.load(&registered.digest())?;
+        ResolvedInputSet::decode(&bytes)
+            .map_err(|cause| LookupFailure::Unreadable { record, cause })
+    }
+
+    /// Resolves this Activation by substitution, recording the whole of the
+    /// substitution's history in one transaction.
+    ///
+    /// The slot *kinds* come from this Activation's own declared contract
+    /// rather than from the source's body: a recorded resolution states each
+    /// slot's value and not its kind, and key equality has already established
+    /// that the source declared exactly these names and kinds.
+    fn substitute(
+        &self,
+        plan: &ActivationPlan,
+        decision: &ReuseDecision,
+        found: &Substitution,
+    ) -> Result<ActivationOutcome, ExecutionFailure> {
+        let slots = found
+            .values()
+            .iter()
+            .filter_map(|(name, value)| {
+                plan.slots()
+                    .get(name)
+                    .map(|slot| SlotCandidate::new(name.clone(), slot.kind, *value))
+            })
+            .collect();
+        let resolution = ActivationResolution::of_substitution(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            found.source(),
+            slots,
+        );
+        record_substitution(self.content, self.registry, decision, &resolution)
+            .map_err(unrecorded_substitution)?;
+        Ok(ActivationOutcome::Substituted {
+            decision: decision.clone(),
+            resolution,
         })
     }
 
@@ -656,6 +832,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let resolved = match resolve_runtime_secrets(
             &authority,
             runtime,
+            plan.secrets(),
             self.secrets.unwrap_or(&NO_SECRET_SOURCE),
         ) {
             Ok(resolved) => resolved,
@@ -1391,6 +1568,23 @@ fn kept<P: PhysicalObjectStore>(
         .digest())
 }
 
+/// The one refusal for every way the recorded histories could not be read.
+///
+/// A named function rather than a closure at each site, and for the reason the
+/// distinction matters here: reuse planning reads history in two places — the
+/// input set the contract is computed from, and the `Waking` family the source
+/// projection scans — and both mean the same thing. Neither is a *miss*: a
+/// search that could not be performed has established nothing, and recording
+/// `no_source` for it would put a fabricated search into history.
+fn unreadable_histories(error: LookupFailure) -> ExecutionFailure {
+    ExecutionFailure::Lookup(Box::new(error))
+}
+
+/// The refusal a substitution group the store would not accept becomes.
+fn unrecorded_substitution(error: SubstitutionError) -> ExecutionFailure {
+    ExecutionFailure::Substitution(Box::new(error))
+}
+
 /// One reason the capture transport could not be established, as the engine's
 /// own words.
 ///
@@ -1641,6 +1835,119 @@ impl Attempt {
     }
 }
 
+/// What planning an Activation came to.
+///
+/// `execute` used to answer with an [`Attempt`], which holds a non-optional
+/// `Waking` and `WakingResult` — neither of which exists when the Activation is
+/// resolved by substitution. Widening `Attempt` with optionals would have made
+/// every reader of an ordinary attempt handle an absence that cannot occur, so
+/// the two answers are two rows instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationOutcome {
+    /// A physical attempt was authorized and observed.
+    ///
+    /// Boxed: an [`Attempt`] carries a whole `Waking` and a whole
+    /// `WakingResult`, and a substitution carries two much smaller records, so
+    /// an unboxed pair would make every caller of the common answer pay for
+    /// the rarer one.
+    Attempted(Box<Attempt>),
+    /// An eligible prior resolution was substituted. No process ran, no Waking
+    /// exists, and no fault decision was evaluated.
+    Substituted {
+        /// The decision that reached the substitution.
+        decision: ReuseDecision,
+        /// The current-run resolution it produced.
+        resolution: ActivationResolution,
+    },
+}
+
+impl ActivationOutcome {
+    /// The Activation's semantic fate, when this outcome settled it.
+    #[must_use]
+    pub fn resolution(&self) -> Option<&ActivationResolution> {
+        match self {
+            Self::Attempted(attempt) => attempt.fate().and_then(ActivationFate::resolution),
+            Self::Substituted { resolution, .. } => Some(resolution),
+        }
+    }
+
+    /// The decision that reached a substitution, absent for an attempt.
+    ///
+    /// An attempt's *own* reuse decision, when it had one, is recorded beside
+    /// the Waking it authorized rather than carried here: this answers only
+    /// "was this outcome a substitution, and which one".
+    #[must_use]
+    pub const fn decision(&self) -> Option<&ReuseDecision> {
+        match self {
+            Self::Substituted { decision, .. } => Some(decision),
+            Self::Attempted(_) => None,
+        }
+    }
+
+    /// The disposition this outcome reached.
+    ///
+    /// A substitution is `resolved` by construction: the whole of what a hit
+    /// decides is that this Activation's values are a prior resolution's, and
+    /// there is no other class it could have reached.
+    #[must_use]
+    pub fn disposition(&self) -> Disposition {
+        match self {
+            Self::Attempted(attempt) => attempt.disposition(),
+            Self::Substituted { .. } => Disposition::Resolved,
+        }
+    }
+
+    /// The attempt this outcome authorized, absent for a substitution.
+    ///
+    /// Asked rather than matched on, so a caller that only needs to *name* the
+    /// attempt does not have to know there is a second row at all.
+    #[must_use]
+    pub fn waking(&self) -> Option<WakingId> {
+        match self {
+            Self::Attempted(attempt) => Some(attempt.waking().waking()),
+            Self::Substituted { .. } => None,
+        }
+    }
+
+    /// The engine's own account of a *known* non-launch, when that is what
+    /// happened.
+    ///
+    /// The durable record keeps the registered detail code; this prose is
+    /// live-only, and a caller wanting to show an operator why nothing ran has
+    /// this one chance at it. A substitution has none: nothing was launched
+    /// and nothing failed to launch either.
+    #[must_use]
+    pub fn undelivered_launch(&self) -> Option<String> {
+        match self {
+            Self::Attempted(attempt) => match attempt.result().outcome() {
+                AttemptOutcome::NeverLaunched(failure) => Some(failure.to_string()),
+                AttemptOutcome::Ended(_) => None,
+            },
+            Self::Substituted { .. } => None,
+        }
+    }
+
+    /// The physical attempt this outcome is.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the Activation was substituted. Deliberately a panic rather
+    /// than an accessor answering `None`: a caller that arranged a physical
+    /// attempt and was handed a substitution has had its premise falsified, and
+    /// quietly answering an absence would let it go on asserting about nothing.
+    /// Production code matches on the outcome instead — the substituted arm is
+    /// a resolution to push downstream, not an error.
+    #[must_use]
+    pub fn expect_attempted(self) -> Attempt {
+        match self {
+            Self::Attempted(attempt) => *attempt,
+            Self::Substituted { .. } => {
+                panic!("this Activation was resolved by substitution, not attempted")
+            }
+        }
+    }
+}
+
 /// The engine could not observe what became of an authorized attempt.
 #[derive(Debug)]
 enum ObservationFailure {
@@ -1709,9 +2016,18 @@ pub enum ExecutionFailure {
     /// durably resolve a realization. No Waking exists: this is checked
     /// before authorization, exactly as a staging failure is.
     RuntimeUnavailable(Box<RuntimeResolutionError>),
+    /// The recorded histories this store holds could not be read, so reuse
+    /// planning reached no answer. Deliberately not a miss: a search that could
+    /// not be performed has not established that no source exists, and
+    /// recording `no_source` for it would put a fabricated search into history.
+    /// No Waking exists.
+    Lookup(Box<LookupFailure>),
     /// The Waking could not be made authoritative. No process was started,
     /// because nothing authorized one.
     Authorization(Box<ExecutionRecordError>),
+    /// The substitution group could not be made authoritative. Nothing ran and
+    /// nothing was recorded: the Activation is exactly as unresolved as it was.
+    Substitution(Box<SubstitutionError>),
     /// A Waking is authoritative and the engine could not observe what became
     /// of it. The attempt **may have executed**; no terminal fact is recorded,
     /// and none may be inferred.
@@ -1731,7 +2047,11 @@ impl ExecutionFailure {
     #[must_use]
     pub const fn ambiguous_waking(&self) -> Option<WakingId> {
         match self {
-            Self::Staging(_) | Self::RuntimeUnavailable(_) | Self::Authorization(_) => None,
+            Self::Staging(_)
+            | Self::RuntimeUnavailable(_)
+            | Self::Lookup(_)
+            | Self::Authorization(_)
+            | Self::Substitution(_) => None,
             Self::Unobserved { waking, .. } => Some(*waking),
         }
     }
@@ -1757,9 +2077,19 @@ impl fmt::Display for ExecutionFailure {
                 "the Runtime could not be durably resolved, so no Waking was \
                  authorized: {error}"
             ),
+            Self::Lookup(error) => write!(
+                f,
+                "the recorded histories could not be read, so reuse planning reached no answer \
+                 and no Waking was authorized: {error}"
+            ),
             Self::Authorization(error) => write!(
                 f,
                 "the Waking could not be made authoritative, so no process was started: {error}"
+            ),
+            Self::Substitution(error) => write!(
+                f,
+                "the substitution could not be made authoritative, so the Activation is \
+                 unresolved: {error}"
             ),
             Self::Unobserved { waking, cause } => write!(
                 f,
@@ -1775,7 +2105,9 @@ impl std::error::Error for ExecutionFailure {
         match self {
             Self::Staging(error) => Some(error),
             Self::RuntimeUnavailable(error) => Some(error),
+            Self::Lookup(error) => Some(error),
             Self::Authorization(error) => Some(error),
+            Self::Substitution(error) => Some(error),
             Self::Unobserved { cause, .. } => Some(cause.as_ref()),
         }
     }
@@ -1800,6 +2132,7 @@ mod tests {
     use crate::activation::ReuseOutcome;
     use crate::activation::{AttemptCoordinates, DEFAULT_CEILING};
     use crate::materialization_cache::CopyMechanism;
+    use crate::reuse_decision::{MissReason, ReuseAnswer};
     use crate::runtime_fixture::any_effective_runtime;
     use crate::scheduler::{ActivationDecider, traverse};
     use crate::terminal::{AttemptAuthority, DetailCode, DispositionDetail};
@@ -1813,6 +2146,7 @@ mod tests {
     };
     use giwri_sandbox::{SandboxError, SandboxSpec, Unsandboxed};
     use giwri_store::AssumedDurable;
+    use giwri_store::RecordTransaction as _;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
         MemoryRecordRegistry, RegistryFailPoint,
@@ -1874,6 +2208,19 @@ mod tests {
             .lock()
             .expect("the timeline is not poisoned")
             .clone()
+    }
+
+    /// Whether the timeline records that a payload was launched.
+    ///
+    /// One named helper rather than the same closure written at every site:
+    /// the question is one invariant, asked the same way whether it is being
+    /// asserted or denied, and a closure spelled once per assertion is one
+    /// uncovered function for every test whose timeline holds no launch to
+    /// run it against.
+    fn launched(timeline: &Timeline) -> bool {
+        entries(timeline)
+            .iter()
+            .any(|entry| entry.starts_with("launch:"))
     }
 
     /// Writes every registry boundary it crosses into the timeline, and may
@@ -2234,13 +2581,14 @@ mod tests {
             engine.workspace().join("second"),
             ExecutorInstanceId::generate(),
         );
-        reached
-            .execute(&plan, any_effective_runtime())
-            .expect("the attempt completed");
+        drop(
+            reached
+                .execute(&plan, any_effective_runtime())
+                .expect("the attempt completed")
+                .expect_attempted(),
+        );
         assert!(
-            entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
+            launched(&timeline),
             "the same sandbox is reached the moment authorization finalizes"
         );
     }
@@ -2386,9 +2734,12 @@ mod tests {
             ExecutorInstanceId::generate(),
         );
 
-        executor
-            .execute(&shell("exit 0", ""), any_effective_runtime())
-            .expect("the attempt completed");
+        drop(
+            executor
+                .execute(&shell("exit 0", ""), any_effective_runtime())
+                .expect("the attempt completed")
+                .expect_attempted(),
+        );
 
         let observed = entries(&timeline);
         let launch = observed
@@ -2438,9 +2789,12 @@ mod tests {
             ExecutorInstanceId::generate(),
         );
 
-        executor
-            .execute(&shell("exit 0", ""), any_effective_runtime())
-            .expect("the attempt completed");
+        drop(
+            executor
+                .execute(&shell("exit 0", ""), any_effective_runtime())
+                .expect("the attempt completed")
+                .expect_attempted(),
+        );
 
         assert_eq!(
             registry
@@ -2473,9 +2827,12 @@ mod tests {
         // A second, independent attempt (a fresh Activation, as every call to
         // `shell` mints) performs its own operation: the first's weak
         // realization is never treated as available for another Waking.
-        executor
-            .execute(&shell("exit 0", ""), any_effective_runtime())
-            .expect("the second attempt completed");
+        drop(
+            executor
+                .execute(&shell("exit 0", ""), any_effective_runtime())
+                .expect("the second attempt completed")
+                .expect_attempted(),
+        );
         assert_eq!(
             registry
                 .enumerate(Some(RecordKind::RuntimeResolution))
@@ -2515,7 +2872,8 @@ mod tests {
 
         let attempt = executor
             .execute(&shell("exit 0", ""), any_effective_runtime())
-            .expect("a refused launch is still a known, recorded outcome");
+            .expect("a refused launch is still a known, recorded outcome")
+            .expect_attempted();
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
 
         // R6 makes the provider step every path's, not the bootstrap path's:
@@ -2657,7 +3015,8 @@ mod tests {
             let ran = format!("{:?}", plan.command());
             let attempt = executor
                 .execute(&plan, any_effective_runtime())
-                .expect("the attempt completed");
+                .expect("the attempt completed")
+                .expect_attempted();
             assert_eq!(attempt.disposition(), disposition, "for {ran}");
             assert_eq!(
                 attempt
@@ -2712,7 +3071,8 @@ mod tests {
                 ),
                 any_effective_runtime(),
             )
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
 
         assert_eq!(partial.disposition(), Disposition::ContractFailed);
         assert_eq!(
@@ -2751,14 +3111,18 @@ mod tests {
                 ),
                 any_effective_runtime(),
             )
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
         assert_eq!(whole.disposition(), Disposition::Resolved);
         let resolution = whole
             .fate()
             .and_then(ActivationFate::resolution)
             .expect("a resolved attempt resolves its Activation");
         assert_eq!(resolution.slots().len(), 2);
-        assert_eq!(resolution.basis(), whole.waking().waking());
+        assert_eq!(
+            resolution.basis(),
+            crate::exec_records::Basis::Waking(whole.waking().waking())
+        );
     }
 
     /// R4: the payload's process environment is exactly the selected
@@ -2825,7 +3189,8 @@ mod tests {
 
         let attempt = executor
             .execute(&plan, any_effective_runtime())
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
         assert_eq!(attempt.disposition(), Disposition::Resolved);
 
         let report = observed_slots(&attempt)
@@ -2880,7 +3245,8 @@ mod tests {
         );
         let attempt = executor
             .execute(&plan, any_effective_runtime())
-            .expect("the refusal is a recorded attempt");
+            .expect("the refusal is a recorded attempt")
+            .expect_attempted();
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
 
         let told = sandbox.last();
@@ -2946,7 +3312,8 @@ mod tests {
 
             let attempt = executor
                 .execute(&plan, any_effective_runtime())
-                .expect("the refusal is a recorded attempt");
+                .expect("the refusal is a recorded attempt")
+                .expect_attempted();
             assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
             // A debug-rendered discriminant rather than `matches!`: the
             // macro's untaken arm is an untaken branch this always-matching
@@ -2984,7 +3351,8 @@ mod tests {
         let plan = shell("exit 1", "").authorizing(AttemptAuthority::AnotherPermitted);
         let first = executor
             .execute(&plan, any_effective_runtime())
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
 
         assert_eq!(first.disposition(), Disposition::ExecutionFailed);
         assert!(first.left_activation_unresolved());
@@ -3010,7 +3378,8 @@ mod tests {
             .authorizing(AttemptAuthority::Final);
         let second = executor
             .execute(&retry, any_effective_runtime())
-            .expect("the retry completed");
+            .expect("the retry completed")
+            .expect_attempted();
 
         assert!(!second.left_activation_unresolved());
         assert!(matches!(second.fate(), Some(ActivationFate::Terminal(_))));
@@ -3052,7 +3421,8 @@ mod tests {
         );
         let attempt = executor
             .execute(&plan, any_effective_runtime())
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
 
         assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
         assert!(
@@ -3105,7 +3475,8 @@ mod tests {
         .retaining(EvidenceRetention::OnlyWhenResolved);
         let discarded = frugal
             .execute(&shell(script, ""), any_effective_runtime())
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
         assert_eq!(discarded.disposition(), Disposition::ExecutionFailed);
         assert!(
             retained_evidence(&discarded).is_empty(),
@@ -3123,7 +3494,8 @@ mod tests {
         .retaining(EvidenceRetention::Always);
         let kept = keeping
             .execute(&shell(script, ""), any_effective_runtime())
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
         assert_eq!(kept.disposition(), Disposition::ExecutionFailed);
         assert!(
             !retained_evidence(&kept).is_empty(),
@@ -3190,11 +3562,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(launched(&timeline));
         assert_eq!(waking.as_uuid().get_version_num(), 7);
     }
 
@@ -3258,12 +3626,7 @@ mod tests {
                 .is_empty(),
             "a permission-denied read invents neither a resolved nor a failed slot"
         );
-        assert!(
-            entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
-            "the payload really was launched"
-        );
+        assert!(launched(&timeline), "the payload really was launched");
     }
 
     /// The sibling of the real slot-observation failure above: the declared
@@ -3363,7 +3726,8 @@ mod tests {
         let plan = shell("exit 0", "runtime = \"net\"\ntimeout = \"2m\"\n");
         let attempt = executor
             .execute(&plan, any_effective_runtime())
-            .expect("the attempt completed");
+            .expect("the attempt completed")
+            .expect_attempted();
         let waking = attempt.waking();
 
         assert_eq!(waking.activation(), plan.activation());
@@ -3550,7 +3914,8 @@ mod tests {
             let attempt = self
                 .executor
                 .execute(&plan, runtime)
-                .map_err(|failure| failure.to_string())?;
+                .map_err(|failure| failure.to_string())?
+                .expect_attempted();
             let disposition = attempt.disposition();
             self.attempts.push(attempt);
             Ok(disposition)
@@ -3968,7 +4333,10 @@ mod tests {
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
-        let attempt = executor.execute(&plan, runtime).expect("the attempt ran");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("the attempt ran")
+            .expect_attempted();
         assert_eq!(attempt.disposition(), Disposition::Resolved);
 
         let observed = entries(&timeline);
@@ -4056,7 +4424,8 @@ mod tests {
 
         let attempt = executor
             .execute(&plan, runtime)
-            .expect("a known non-launch is a recorded outcome, not an error");
+            .expect("a known non-launch is a recorded outcome, not an error")
+            .expect_attempted();
 
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
         assert_eq!(
@@ -4075,12 +4444,7 @@ mod tests {
             "the record names the requirement and the non-secret reason, and \
              spells neither as a sandbox refusal nor as an exit status"
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
-            "the sandbox was never reached"
-        );
+        assert!(!launched(&timeline), "the sandbox was never reached");
 
         // §8.3: the record explains the requirement and carries nothing of it.
         let provenance = attempt.result().secrets();
@@ -4129,7 +4493,8 @@ mod tests {
         let permitted = secret_plan(&graph).authorizing(AttemptAuthority::AnotherPermitted);
         let attempt = executor
             .execute(&permitted, runtime)
-            .expect("a known outcome");
+            .expect("a known outcome")
+            .expect_attempted();
         assert_eq!(attempt.waking().ambiguous_retry(), AmbiguousRetry::Unsafe);
         assert!(
             attempt.left_activation_unresolved(),
@@ -4141,7 +4506,8 @@ mod tests {
         // which is what consulting `ambiguous_retry` would have produced.
         let final_attempt = executor
             .execute(&secret_plan(&graph), runtime)
-            .expect("a known outcome");
+            .expect("a known outcome")
+            .expect_attempted();
         let fate = final_attempt
             .fate()
             .expect("a final known failure settles the Activation");
@@ -4190,7 +4556,10 @@ mod tests {
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
-        let attempt = executor.execute(&plan, runtime).expect("the attempt ran");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("the attempt ran")
+            .expect_attempted();
         assert_eq!(attempt.disposition(), Disposition::Resolved);
 
         let received = retained_evidence(&attempt)
@@ -4293,6 +4662,7 @@ mod tests {
                 plan.mint_waking(),
                 &plan,
                 ReuseOutcome::Miss,
+                None,
                 &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
                 EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
                 SandboxKind::Unsandboxed,
@@ -4352,7 +4722,10 @@ mod tests {
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
-        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("a known outcome")
+            .expect_attempted();
         let spec = sandbox.last();
 
         assert_eq!(
@@ -4419,17 +4792,16 @@ mod tests {
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
-        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("a known outcome")
+            .expect_attempted();
         assert_eq!(
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::SecretUnresolved
         );
         assert!(!attempt.result().outcome().ran());
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(!launched(&timeline));
     }
 
     /// §8.0's placement law is checked against the directory that was actually
@@ -4464,7 +4836,10 @@ mod tests {
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
-        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("a known outcome")
+            .expect_attempted();
         assert_eq!(
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::SecretUnresolved
@@ -4474,11 +4849,7 @@ mod tests {
             Some(&CleanupOutcome::Removed),
             "a refused placement is removed before the refusal, so nothing remains"
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(!launched(&timeline));
     }
 
     /// The provider-default half of R4's composition: a realization that
@@ -4594,7 +4965,10 @@ mod tests {
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
-        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("a known outcome")
+            .expect_attempted();
         assert_eq!(
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::SecretUnresolved
@@ -4604,12 +4978,7 @@ mod tests {
             Some(&CleanupOutcome::Removed),
             "what had already been written is gone, and the record says so"
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
-            "the payload never started"
-        );
+        assert!(!launched(&timeline), "the payload never started");
     }
 
     // -----------------------------------------------------------------------
@@ -4632,6 +5001,7 @@ mod tests {
         .retaining(EvidenceRetention::Always)
         .execute(plan, any_effective_runtime())
         .expect("a known outcome")
+        .expect_attempted()
     }
 
     /// What one recorded stream fact's content actually is.
@@ -4789,7 +5159,10 @@ mod tests {
         let plan = secret_plan(&graph);
         let runtime =
             giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
-        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("a known outcome")
+            .expect_attempted();
 
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
         assert_eq!(
@@ -4830,11 +5203,7 @@ mod tests {
         assert_eq!(said.retained_bytes(), 17, "one byte past the ceiling");
         assert_eq!(said.limit_bytes(), 16);
         assert!(
-            attempt
-                .result()
-                .candidates()
-                .iter()
-                .all(|observed| observed.slot() != &name("said")),
+            attempt.result().candidates().is_empty(),
             "a breached capture is no value, so it is no candidate"
         );
     }
@@ -4990,7 +5359,8 @@ mod tests {
         let plan = shell("printf ran", "");
         let attempt = executor
             .execute(&plan, any_effective_runtime())
-            .expect("a known outcome");
+            .expect("a known outcome")
+            .expect_attempted();
 
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
         assert_eq!(
@@ -4999,9 +5369,7 @@ mod tests {
             "not `spawn_failed`, which would assert a spawn was attempted"
         );
         assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
+            !launched(&timeline),
             "and no payload ran, which is what the code asserts"
         );
     }
@@ -5075,17 +5443,14 @@ mod tests {
         let plan = shell("cat", "").reading(absent);
         let attempt = executor
             .execute(&plan, any_effective_runtime())
-            .expect("a known outcome");
+            .expect("a known outcome")
+            .expect_attempted();
 
         assert_eq!(
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::CaptureUnenforceable
         );
-        assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch:"))
-        );
+        assert!(!launched(&timeline));
     }
 
     /// A Waking whose outcome the engine could not observe records a
@@ -5184,7 +5549,8 @@ mod tests {
 
         let attempt = executor
             .execute(&shell("printf ran", ""), any_effective_runtime())
-            .expect("a known outcome");
+            .expect("a known outcome")
+            .expect_attempted();
         assert_eq!(
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::CaptureUnenforceable
@@ -5278,6 +5644,7 @@ mod tests {
             plan.mint_waking(),
             &plan,
             crate::activation::ReuseOutcome::Miss,
+            None,
             &ObtainedRuntimeReference::new(
                 RecordId::generate(RecordKind::RuntimeResolutionResult),
                 &composed(&plan),
@@ -5381,5 +5748,771 @@ mod tests {
             matches!(&refused, SlotObservationError::Unreadable { path, .. } if path == &absent),
             "{refused}"
         );
+    }
+
+    // ---------------------------------------------------------------- reuse
+
+    /// A realization the provider can identify exactly, so that the half of
+    /// the lifecycle that runs *after* the provider has answered can be
+    /// measured without a provider ecosystem's tooling standing behind it.
+    fn realized(
+        identity: &str,
+    ) -> crate::runtime_resolution::ObtainedRuntime<crate::runtime_fixture::WholeTreeRuntime> {
+        crate::runtime_resolution::ObtainedRuntime::obtained(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            giwri_core::ContentDigest::compute(
+                DigestDomain::RuntimeDefinition,
+                b"the pinned Runtime",
+            ),
+            crate::runtime_fixture::WholeTreeRuntime::exactly(identity, "/executor/local/base"),
+        )
+    }
+
+    /// A realization the provider cannot identify at all, which is what the
+    /// bootstrap host userspace is.
+    fn unidentified()
+    -> crate::runtime_resolution::ObtainedRuntime<crate::runtime_fixture::ScatteredPathsRuntime>
+    {
+        crate::runtime_resolution::ObtainedRuntime::obtained(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            giwri_core::ContentDigest::compute(
+                DigestDomain::RuntimeDefinition,
+                b"the pinned Runtime",
+            ),
+            crate::runtime_fixture::ScatteredPathsRuntime::weakly_from(&["/usr"]),
+        )
+    }
+
+    /// The plan's own resolved input set, made durable — which §4.1 requires
+    /// before the attempt that names it, and which the reuse key reads back
+    /// rather than reconstructing.
+    fn resolving(store: &Store, registry: &MemoryRecordRegistry, body: &str) -> ActivationPlan {
+        let activation = ActivationId::generate();
+        // One declared input, because the contract keys each resolved input's
+        // value, target and access: a set with none would leave that member
+        // stated but never exercised.
+        let value = crate::projection::ImmutableValue::file(
+            store
+                .preserve(DigestDomain::FileContent, b"the source")
+                .expect("the value preserves")
+                .digest(),
+        )
+        .expect("a file value");
+        let routed = crate::dataflow_fixture::routed("out", "/in/source.txt", value);
+        let set = crate::dataflow_fixture::coherent_at(store, activation, &[routed])
+            .expect("one input never contradicts itself");
+        crate::input_resolution::record_resolved_inputs(store, registry, &set)
+            .expect("the set becomes durable");
+        ActivationPlan::of_summon(
+            activation,
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon(body),
+            &runtime_of(body),
+            None,
+            set.id(),
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        )
+    }
+
+    /// A Summon declaring `exact` and one declared output slot, so a
+    /// substituted Activation has a contract to receive the source's value
+    /// into.
+    const EXACT: &str = concat!(
+        "command = [\"/bin/sh\", \"-c\", \"printf answer > /dist/report.txt\"]\n",
+        "reuse = \"exact\"\n",
+        "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+    );
+
+    /// One plan whose Summon declares `reuse`, with its input set durable.
+    fn exact_plan(store: &Store, registry: &MemoryRecordRegistry) -> ActivationPlan {
+        resolving(store, registry, EXACT)
+    }
+
+    /// The one recorded decision this history holds, when it holds one.
+    fn decisions(store: &Store, registry: &MemoryRecordRegistry) -> Vec<ReuseDecision> {
+        crate::instance_recovery::recorded_family(
+            store,
+            registry,
+            RecordKind::ReuseDecision,
+            ReuseDecision::decode,
+        )
+        .expect("recorded decisions read")
+    }
+
+    fn wakings(store: &Store, registry: &MemoryRecordRegistry) -> Vec<Waking> {
+        crate::instance_recovery::recorded_family(
+            store,
+            registry,
+            RecordKind::Waking,
+            Waking::decode,
+        )
+        .expect("recorded attempts read")
+    }
+
+    /// A Waking that ran under kernel-enforced isolation, declared `exact`,
+    /// resolved, and still has its value — the four things source eligibility
+    /// asks — written straight into history because the fixture executor
+    /// cannot claim confinement it does not provide.
+    fn source_of(
+        store: &Store,
+        registry: &MemoryRecordRegistry,
+        plan: &ActivationPlan,
+        key: crate::reuse_key::ReuseKey,
+        value: &[u8],
+    ) -> RecordId {
+        let source_plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            plan.continuation(),
+            plan.summon().clone(),
+            &summon(EXACT),
+            &runtime_of(EXACT),
+            None,
+            plan.resolved_inputs(),
+            plan.view().clone(),
+        );
+        let waking = Waking::new(
+            source_plan.mint_record(RecordKind::Waking),
+            WakingId::generate(),
+            &source_plan,
+            ReuseOutcome::Miss,
+            Some(key),
+            &crate::runtime_fixture::any_obtained_runtime(),
+            EnvelopeSummary::new(
+                Vec::new(),
+                NetworkAuthority::Denied,
+                std::time::Duration::from_secs(1),
+            ),
+            SandboxKind::LinuxNamespaces,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        );
+        record_waking(store, registry, &WakingAdmissions::new(), &waking, None)
+            .expect("the source attempt is authorized");
+        let held = store
+            .preserve(DigestDomain::FileContent, value)
+            .expect("the value preserves")
+            .digest();
+        let resolution = ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            source_plan.activation(),
+            crate::exec_records::Basis::Waking(waking.waking()),
+            vec![SlotCandidate::new(
+                name("report"),
+                giwri_definition::SlotKind::File,
+                held,
+            )],
+        );
+        let body = store
+            .preserve(
+                ActivationResolution::DOMAIN,
+                &resolution.to_canonical_bytes(),
+            )
+            .expect("the body preserves");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(resolution.id(), body)
+            .expect("the resolution admits");
+        transaction.finalize().expect("the group finalizes");
+        resolution.id()
+    }
+
+    /// Every attempt whose realization the provider could identify records the
+    /// contract it ran under — whatever the declared policy, so a Summon later
+    /// switched to `exact` is answerable from facts — and a `never` Summon
+    /// mints no decision, because the resolved keyword and that absence are
+    /// together the whole explanation.
+    #[test]
+    fn a_strong_realization_records_its_contract_and_a_never_summon_explains_itself() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let plan = resolving(
+            &engine.store,
+            &registry,
+            "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n",
+        );
+        assert_eq!(plan.reuse(), giwri_definition::ReusePolicy::Never);
+
+        let attempt = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the attempt reached a known outcome")
+            .expect_attempted();
+        assert!(
+            attempt.waking().reuse_key().is_some(),
+            "a strong realization identifies the contract this attempt ran under"
+        );
+        assert_eq!(
+            attempt.waking().policy(),
+            giwri_definition::ReusePolicy::Never
+        );
+        assert_eq!(attempt.waking().reuse(), ReuseOutcome::Miss);
+        assert!(
+            decisions(&engine.store, &registry).is_empty(),
+            "a declared `never` is explained by the keyword and this absence"
+        );
+    }
+
+    /// One accessor answers where an Activation's values are, however it
+    /// reached them — so a caller pushing a resolution downstream never has to
+    /// know whether a process ran.
+    #[test]
+    fn one_accessor_answers_where_an_activations_values_are() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let outcome = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized)
+        .execute(&shell("exit 0", ""), any_effective_runtime())
+        .expect("the attempt reached a known outcome");
+        assert!(
+            outcome.resolution().is_some(),
+            "an attempt that resolved carries the values it resolved"
+        );
+        assert_eq!(
+            outcome.expect_attempted().disposition(),
+            Disposition::Resolved
+        );
+    }
+
+    /// A provider that cannot say which userspace it realized has nothing to
+    /// compare, so an `exact` Summon under one misses before any lookup and
+    /// its attempt records no contract at all.
+    #[test]
+    fn a_weak_realization_yields_no_contract_and_a_named_miss() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let plan = exact_plan(&engine.store, &registry);
+        let attempt = executor
+            .realized(&plan, any_effective_runtime(), &unidentified())
+            .expect("the attempt reached a known outcome")
+            .expect_attempted();
+        assert_eq!(attempt.waking().reuse_key(), None);
+        assert_eq!(
+            attempt.waking().policy(),
+            giwri_definition::ReusePolicy::Exact
+        );
+
+        let recorded = decisions(&engine.store, &registry);
+        assert_eq!(recorded.len(), 1, "an exact miss says why, and once");
+        assert_eq!(recorded[0].activation(), plan.activation());
+        assert_eq!(recorded[0].key(), None);
+        assert_eq!(
+            recorded[0].answer(),
+            ReuseAnswer::Miss {
+                reason: MissReason::WeakRuntimeIdentity
+            }
+        );
+    }
+
+    /// An `exact` Activation whose contract no eligible source shares runs,
+    /// and the miss becomes durable in the same transaction that authorized
+    /// the attempt it explains.
+    #[test]
+    fn an_exact_miss_is_recorded_beside_the_attempt_it_authorized() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let plan = exact_plan(&engine.store, &registry);
+        let attempt = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the attempt reached a known outcome")
+            .expect_attempted();
+        let key = attempt
+            .waking()
+            .reuse_key()
+            .expect("a strong realization identifies the contract");
+
+        let recorded = decisions(&engine.store, &registry);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].key(), Some(key));
+        assert_eq!(
+            recorded[0].answer(),
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            }
+        );
+    }
+
+    /// The whole of a hit: no Waking, no `WakingResult`, no fault decision,
+    /// and a current-run resolution carrying the source's values under a basis
+    /// that names where they came from.
+    #[test]
+    fn an_eligible_source_resolves_the_activation_without_any_attempt() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        // The contract this Activation would run under, learned by running it
+        // once rather than by recomputing it here.
+        let first = exact_plan(&engine.store, &registry);
+        let key = executor
+            .realized(&first, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the first attempt reached a known outcome")
+            .expect_attempted()
+            .waking()
+            .reuse_key()
+            .expect("a strong realization identifies the contract");
+        let source = source_of(&engine.store, &registry, &first, key, b"the prior answer");
+        let attempts_before = wakings(&engine.store, &registry).len();
+        let results_before = registry
+            .enumerate(Some(RecordKind::WakingResult))
+            .expect("an enumeration")
+            .len();
+
+        let plan = exact_plan(&engine.store, &registry);
+        let outcome = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the Activation is resolved");
+        let decision = outcome
+            .decision()
+            .expect("an eligible source resolves the Activation by substitution")
+            .clone();
+        let resolution = outcome
+            .resolution()
+            .expect("and hands it the values it was resolved with")
+            .clone();
+
+        assert_eq!(
+            wakings(&engine.store, &registry).len(),
+            attempts_before,
+            "no process ran, so no attempt was authorized"
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .expect("an enumeration")
+                .len(),
+            results_before,
+            "and there is no terminal attempt fact either"
+        );
+        assert_eq!(
+            decision.answer(),
+            ReuseAnswer::Hit {
+                source,
+                witnesses: 1
+            }
+        );
+        assert_eq!(decision.key(), Some(key));
+        assert_eq!(resolution.activation(), plan.activation());
+        assert_eq!(
+            resolution.basis(),
+            crate::exec_records::Basis::Substitution(source)
+        );
+        assert_eq!(
+            resolution.value(&name("report")),
+            Some(giwri_core::ContentDigest::compute(
+                DigestDomain::FileContent,
+                b"the prior answer"
+            )),
+            "the values are the resolution, so they are this Activation's now"
+        );
+        assert!(registry.lookup(decision.id()).expect("a lookup").is_some());
+        assert!(
+            registry
+                .lookup(resolution.id())
+                .expect("a lookup")
+                .is_some()
+        );
+
+        // A retry never substitutes, whatever the store holds: the attempt
+        // exists because the Activation is being tried again.
+        let retried = plan.at(AttemptCoordinates::after(1, WakingId::generate()));
+        let attempt = executor
+            .realized(&retried, any_effective_runtime(), &realized("sha256:one"))
+            .expect("a retry runs")
+            .expect_attempted();
+        assert_eq!(
+            attempt.waking().reuse_key(),
+            Some(key),
+            "a retry still records the contract, so a later source may be one"
+        );
+        let retry_miss = decisions(&engine.store, &registry)
+            .into_iter()
+            .find(|decision| {
+                decision.answer()
+                    == ReuseAnswer::Miss {
+                        reason: MissReason::RetryAttempt,
+                    }
+            })
+            .expect("a retry records why it did not substitute");
+        assert_eq!(retry_miss.key(), Some(key));
+    }
+
+    /// A contract that cannot compose decides nothing about reuse: no view was
+    /// staged, no attempt was authorized, and no decision was minted about a
+    /// program that could never have run.
+    #[test]
+    fn a_contract_that_cannot_compose_is_a_staging_failure_and_mints_no_decision() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let coherent = exact_plan(&engine.store, &registry);
+        let plan = ActivationPlan::of_summon(
+            coherent.activation(),
+            coherent.continuation(),
+            coherent.summon().clone(),
+            &summon(EXACT),
+            &runtime_of(EXACT),
+            None,
+            coherent.resolved_inputs(),
+            ViewSpec::new([
+                BoundScope::fresh(BindingKind::Create, view_path("/dist")),
+                BoundScope::fresh(BindingKind::Scratch, view_path("/dist")),
+            ]),
+        );
+
+        let failure = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect_err("two kinds at one node are not one contract");
+        assert!(matches!(failure, ExecutionFailure::Staging(_)));
+        assert!(!failure.may_have_executed());
+        assert!(
+            decisions(&engine.store, &registry).is_empty(),
+            "nothing was decided, because there was no contract to decide about"
+        );
+        assert!(
+            wakings(&engine.store, &registry).is_empty(),
+            "and no attempt was authorized"
+        );
+    }
+
+    /// The input set §4.1 makes authoritative is read back rather than
+    /// reconstructed, so a history that cannot supply it stops before any
+    /// decision is reached — deliberately not as a miss.
+    #[test]
+    fn a_contract_that_cannot_be_read_stops_before_any_decision() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        // No record states these inputs at all.
+        let orphaned = plan_of(EXACT);
+        let failure = executor
+            .realized(&orphaned, any_effective_runtime(), &realized("sha256:one"))
+            .expect_err("no admitted record states these inputs");
+        assert!(matches!(failure, ExecutionFailure::Lookup(_)));
+        assert!(
+            failure
+                .to_string()
+                .contains("reuse planning reached no answer")
+        );
+        assert!(std::error::Error::source(&failure).is_some());
+        assert!(!failure.may_have_executed());
+        assert_eq!(failure.ambiguous_waking(), None);
+
+        // A record states them and this build cannot read what it says.
+        let body = engine
+            .store
+            .preserve(crate::input_resolution::ResolvedInputSet::DOMAIN, b"{}")
+            .expect("bytes preserve");
+        let id = RecordId::generate(RecordKind::ResolvedInputSet);
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction.admit(id, body).expect("it admits");
+        transaction.finalize().expect("it finalizes");
+        let unreadable = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon(EXACT),
+            &runtime_of(EXACT),
+            None,
+            id,
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        );
+        let failure = executor
+            .realized(
+                &unreadable,
+                any_effective_runtime(),
+                &realized("sha256:one"),
+            )
+            .expect_err("that is not an input set this build can read");
+        assert!(matches!(failure, ExecutionFailure::Lookup(_)));
+        assert!(
+            decisions(&engine.store, &registry).is_empty(),
+            "a search that could not be performed is not a miss"
+        );
+    }
+
+    /// A history whose own `Waking` family this build cannot read has
+    /// established nothing about whether a source exists, so planning stops
+    /// rather than recording a search it never performed.
+    #[test]
+    fn a_source_projection_that_cannot_be_read_stops_before_any_decision() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let plan = exact_plan(&engine.store, &registry);
+        let body = engine
+            .store
+            .preserve(Waking::DOMAIN, b"{\"schema\":4}")
+            .expect("bytes preserve");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(RecordId::generate(RecordKind::Waking), body)
+            .expect("it admits");
+        transaction.finalize().expect("it finalizes");
+
+        let failure = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect_err("this build cannot read that attempt");
+        assert!(matches!(failure, ExecutionFailure::Lookup(_)));
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::ReuseDecision))
+                .expect("an enumeration")
+                .is_empty(),
+            "a search that could not be performed is not a miss"
+        );
+    }
+
+    /// A substitution group the store will not accept leaves the Activation
+    /// exactly as unresolved as it was: nothing ran, and nothing was recorded.
+    #[test]
+    fn a_substitution_the_store_refuses_leaves_the_activation_unresolved() {
+        let engine = engine();
+        let armed = Arc::new(AtomicBool::new(false));
+        let timeline: Timeline = Arc::default();
+        let store = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            DurabilityObservation::by(Watching::refusing_after(&timeline, &armed)),
+        );
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let first = exact_plan(&store, &registry);
+        let key = executor
+            .realized(&first, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the first attempt reached a known outcome")
+            .expect_attempted()
+            .waking()
+            .reuse_key()
+            .expect("a strong realization identifies the contract");
+        source_of(&store, &registry, &first, key, b"the prior answer");
+
+        let plan = exact_plan(&store, &registry);
+        // Everything preserved from here is refused, so the substitution's own
+        // bodies never become durable.
+        armed.store(true, Ordering::SeqCst);
+        let failure = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect_err("the group could not be made authoritative");
+        assert!(matches!(failure, ExecutionFailure::Substitution(_)));
+        assert!(failure.to_string().contains("the Activation is"));
+        assert!(std::error::Error::source(&failure).is_some());
+        assert!(
+            !failure.may_have_executed(),
+            "nothing ran, so nothing can have run"
+        );
+        assert_eq!(failure.ambiguous_waking(), None);
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::ActivationResolution))
+                .expect("an enumeration")
+                .len()
+                == 1,
+            "only the source stands; the refused group recorded nothing"
+        );
+    }
+
+    /// One outcome answers the four questions a caller has, for both rows —
+    /// which is what lets a caller push a resolution downstream without
+    /// knowing whether a process ran.
+    #[test]
+    fn an_outcome_answers_the_same_questions_however_it_was_reached() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+
+        let attempted = executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("the attempt reached a known outcome");
+        assert_eq!(attempted.disposition(), Disposition::Resolved);
+        assert!(attempted.waking().is_some());
+        assert_eq!(
+            attempted.undelivered_launch(),
+            None,
+            "a payload that ended has no non-launch to explain"
+        );
+        assert!(attempted.resolution().is_some());
+
+        // A realization the development sandbox refuses: the Waking is
+        // authorized, the engine observes that nothing started, and the prose
+        // reaches the caller once.
+        let refused = executor
+            .realized(
+                &shell("exit 0", ""),
+                any_effective_runtime(),
+                &unidentified(),
+            )
+            .expect("a known non-launch is a known outcome");
+        assert_eq!(refused.disposition(), Disposition::ExecutionFailed);
+        assert!(
+            refused
+                .undelivered_launch()
+                .is_some_and(|failure| failure.contains("private mount namespace")),
+            "the engine's own account of why nothing started"
+        );
+        assert!(refused.resolution().is_none());
+
+        let substituted = ActivationOutcome::Substituted {
+            decision: ReuseDecision::new(
+                RecordId::generate(RecordKind::ReuseDecision),
+                ActivationId::generate(),
+                None,
+                ReuseAnswer::Hit {
+                    source: RecordId::generate(RecordKind::ActivationResolution),
+                    witnesses: 1,
+                },
+            ),
+            resolution: ActivationResolution::of_substitution(
+                RecordId::generate(RecordKind::ActivationResolution),
+                ActivationId::generate(),
+                RecordId::generate(RecordKind::ActivationResolution),
+                Vec::new(),
+            ),
+        };
+        assert_eq!(
+            substituted.disposition(),
+            Disposition::Resolved,
+            "a hit decides only that this Activation's values are a prior resolution's"
+        );
+        assert_eq!(substituted.waking(), None, "no process ran");
+        assert!(substituted.decision().is_some());
+        assert!(
+            attempted.decision().is_none(),
+            "an attempt's own decision is recorded beside the Waking it authorized"
+        );
+        assert_eq!(
+            substituted.undelivered_launch(),
+            None,
+            "nothing was launched and nothing failed to launch either"
+        );
+        assert!(substituted.resolution().is_some());
+        assert!(format!("{substituted:?}").contains("Substituted"));
+        assert_eq!(substituted, substituted.clone());
+    }
+
+    /// A caller that arranged a physical attempt and was handed a
+    /// substitution has had its premise falsified, and answering an absence
+    /// would let it go on asserting about nothing.
+    #[test]
+    #[should_panic(expected = "resolved by substitution")]
+    fn expecting_an_attempt_of_a_substituted_activation_is_a_falsified_premise() {
+        let decision = ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            ActivationId::generate(),
+            None,
+            ReuseAnswer::Hit {
+                source: RecordId::generate(RecordKind::ActivationResolution),
+                witnesses: 1,
+            },
+        );
+        let resolution = ActivationResolution::of_substitution(
+            RecordId::generate(RecordKind::ActivationResolution),
+            ActivationId::generate(),
+            RecordId::generate(RecordKind::ActivationResolution),
+            Vec::new(),
+        );
+        let substituted = ActivationOutcome::Substituted {
+            decision,
+            resolution,
+        };
+        assert!(substituted.resolution().is_some());
+        drop(substituted.expect_attempted());
     }
 }

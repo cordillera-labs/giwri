@@ -96,6 +96,20 @@ pub enum RecordDecodeError {
         /// What it said.
         value: String,
     },
+    /// A member is there, is a string, is a value this build knows, and is a
+    /// value this family never writes *here*.
+    ///
+    /// Distinct from [`Self::UnreadableValue`], which names a spelling nothing
+    /// admits. This one names a spelling that is admitted elsewhere and is a
+    /// contradiction in this body: a `Waking` recording a reuse *hit* would be
+    /// an attempt that both ran and was substituted for, and reading it as
+    /// either would be inventing history.
+    ValueNotRecordedHere {
+        /// The member that disagreed.
+        member: String,
+        /// The value it stated.
+        value: String,
+    },
     /// The body states a member the family that owns it never asked for.
     ///
     /// A decoder that discards what it does not recognize will read a record
@@ -123,6 +137,10 @@ impl fmt::Display for RecordDecodeError {
             Self::UnreadableValue { member, value } => {
                 write!(f, "'{member}' does not name anything: {value}")
             }
+            Self::ValueNotRecordedHere { member, value } => write!(
+                f,
+                "'{member}' states '{value}', which this record family never records"
+            ),
             Self::UnclaimedMember(member) => write!(
                 f,
                 "the record body states '{member}', which this build does not read"

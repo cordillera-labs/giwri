@@ -540,6 +540,8 @@ It must not include physical details such as:
 
 Changing physical mechanism must not perturb reuse identity or deterministic fault assignment when the process-visible execution contract remains unchanged.
 
+**[Stated 2026-09-05]** That is now enforceable rather than aspirational: the envelope is a **member of the exact-reuse key**, and the key is computed from the same composed scope list view assembly derives — one implementation, called by both, so two spec orderings that compose to one envelope cannot reach two keys. Because nothing on the exclusion list above can reach the envelope, nothing on it can reach the key either. The composition is performed *before* anything is staged, which is what lets the substitution decision precede any materialization; a contract that cannot compose is a staging failure and decides nothing about reuse.
+
 The exact immutable values selected for an Activation are governed by [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
 
 ---

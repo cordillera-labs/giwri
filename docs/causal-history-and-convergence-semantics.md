@@ -287,6 +287,7 @@ GIWRI should name the consistency property it actually needs rather than implyin
 | Mutable project filesystem | external mutable projection crossed explicitly through Capture/Publish; not replicated historical truth |
 | Provider caches and physical residency | executor/store-local physical state unless a separate retention/placement contract says otherwise |
 | Analytical statistics and indexes | derived, versioned where meaning matters, invalidatable and rebuildable from authoritative evidence |
+| Exact-reuse key→source lookup | a projection over the fact graph; never stored, never merged, never authority — losing it costs a scan and never an answer |
 
 This vocabulary intentionally avoids claiming stronger properties than the system needs. In particular, "local transactional admission" is not a statement that all distributed GIWRI operations are serializable or linearizable.
 
@@ -391,6 +392,18 @@ Given the same authoritative fact closure and the same projection/schema version
 - `--why`, runnable-frontier reconstruction, lineage claimants, and other deterministic historical projections produce the same answer independent of ingestion order;
 - newly learned concurrent facts may make a projection divergent/ambiguous, but cannot erase the underlying earlier fact;
 - explicit reconciliation converges to the same projection on replicas once the reconciliation fact itself has converged.
+
+### 12.5 Exact-reuse substitution, and why it is not an identity conflict
+
+**[Stated 2026-09-05]** An exact-reuse key is a digest over an Activation's process-visible execution contract. It is a **claim about a program**, not a record identity, and the distinction decides how two disagreeing sources are treated.
+
+The same-identity/different-body law says one durable identity may never name two bodies, because that is a rival account of one fact. It does **not** apply here. Two Wakings recording one key are two independently created facts with two `UUIDv7` identities, each naming exactly one body. If the resolutions they support hold different values, nothing has been forged: an author asserted determinism, the world disagreed, and both observations are true. So the engine keeps every one of them. It records `witnesses: N` — the number of **distinct slot-value vectors** among eligible sources, with record identity, Activation and basis excluded from the comparison because each of those is per-Activation-unique — and `--why` renders the count. A count above one is recorded evidence that an `exact` assertion was false.
+
+Selecting one of them is a **substitution projection**, not a lineage selection claim. Section 6's preserve-rival-claims rule governs which lineage or state a project *is on*, and substitution decides nothing of the kind: it decides only whether one Activation must run. The selection therefore needs no explicit reconciliation authority, and it creates no new claim about ancestry.
+
+The selection rule satisfies §12.3 determinism directly: the source whose record identity spells lowest in the one canonical `kind:uuid` spelling wins. That is the same lexicographic order the registry already enumerates in, so no second ordering notion enters the model. It is arbitrary and deterministic and is explicitly **not** a chronology — record identity derives no order, and §5's rejection of wall-clock ordering is untouched. Consequently the answer is independent of ingestion order, of which replica's history arrived first, and of insertion order within a store.
+
+The lookup itself is likewise a projection in the §7 sense: it is computed by scanning the recorded fact families the local store holds, is never written down, and is rebuilt identically from any identity-compatible history that contains the same facts. Whichever histories a store holds is a policy of that store; the key names no project.
 
 ### 12.4 Refinement path toward formal verification
 

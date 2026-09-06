@@ -214,6 +214,9 @@ mod projection;
 mod publish;
 mod publish_mutation;
 mod record_encoding;
+mod reuse_decision;
+mod reuse_key;
+mod reuse_lookup;
 mod runtime_realization;
 mod runtime_resolution;
 mod scheduler;
@@ -331,12 +334,12 @@ pub use capture_walk::{
     preserve_root, preserve_subtree, preserve_subtree_at,
 };
 pub use exec_records::{
-    ActivationFate, ActivationResolution, ActivationResolutionFacts, CaptureRetention,
+    ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
     HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot,
-    StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, Waking, WakingAdmissions,
-    WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence, record_terminal,
-    record_waking,
+    StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking,
+    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
+    record_terminal, record_waking, recorded_slot_values,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
@@ -370,6 +373,13 @@ pub use publish::{
 pub use publish_mutation::MergeConflict;
 
 pub use record_encoding::RecordDecodeError;
+
+pub use reuse_decision::{
+    MissReason, ReuseAnswer, ReuseDecision, SubstitutionError, SubstitutionGroupError,
+    record_substitution,
+};
+pub use reuse_key::{KeyedInput, REUSE_KEY_LAYOUT, ReuseKey, ReuseKeyBody};
+pub use reuse_lookup::{FaultPresence, LookupFailure, Substitution, find_substitution};
 
 pub use runtime_realization::{
     EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
@@ -424,12 +434,12 @@ pub use terminal::{
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
-    assemble,
+    assemble, composed_envelope_scopes,
 };
 
 #[cfg(target_os = "linux")]
 pub use stdio_fragment::{StdioFragment, record_stdio_fragment};
 pub use waking::{
-    Attempt, ExecutionFailure, Executor, StreamRouting, observed_slots, retained_evidence,
-    sandbox_spec, scope_grant,
+    ActivationOutcome, Attempt, ExecutionFailure, Executor, StreamRouting, observed_slots,
+    retained_evidence, sandbox_spec, scope_grant,
 };

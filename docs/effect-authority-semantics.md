@@ -166,6 +166,18 @@ This is separate from engine-side Publish or RuntimeResolution ambiguity. Those 
 
 ---
 
+## 6.1 Effect authority and `reuse = "exact"` cannot be declared together
+
+**[Stated 2026-09-05]** A Summon declaring `reuse = "exact"` whose resolved Runtime grants any effect-capable authority is a **located validation error**, raised where the Runtime reference is resolved, naming both the Summon and the Runtime.
+
+The two declarations contradict each other. `exact` asserts that this Summon's result is a function of its process-visible execution contract, and acting on it is precisely a decision **not to run the command**. A command that may change the world outside its private view is one whose *effect* is part of what running it means. Honouring `exact` would silently withhold an effect the author asked for; honouring the effect would make `exact` a word with no consequence. There is no defensible third reading, so the graph is refused rather than reconciled at run time.
+
+This is a refusal, not a permanent exclusion. What is missing is an authored way to say **this effect is idempotent** — that performing it twice is indistinguishable from performing it once, so declining to perform it again is safe. Such a declaration would need its own vocabulary, its own provenance, and its own conformance story about what an author is entitled to assert on an adapter's behalf; none of that is settled, and inferring idempotency from a capability name would be exactly the domain claim §3 keeps out of the kernel. The follow-up is recorded in `DEFERRED.md`.
+
+Until then the conservative composition is available and is the one to reach for: put the effectful step in its own `reuse = "never"` Summon and let the deterministic computation around it assert `exact`.
+
+---
+
 ## 7. Provenance records semantic authority
 
 A Waking's durable envelope should retain the non-secret semantic authority that could have affected its behavior, not incidental POSIX representation details.

@@ -47,9 +47,9 @@ use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_sour
 use giwri_exec::{
     ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
-    RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, RuntimeResolution,
-    RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking, WakingResultEvidence,
-    reconstruct, recorded_family, relation_keyword,
+    RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, ReuseDecision,
+    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
+    WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
@@ -398,7 +398,44 @@ pub struct WhyAttempt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyResolution {
     pub record: String,
+    /// Whether `basis` names the attempt whose values these are
+    /// (`"waking"`) or the prior resolution they were substituted from
+    /// (`"substitution"`).
+    ///
+    /// Its own member rather than something a reader infers from the spelling
+    /// of `basis`: a consumer routing on which kind of basis this is should
+    /// read a field that says so, not parse an identity.
+    pub basis_kind: String,
     pub basis: String,
+}
+
+/// What exact-reuse planning decided for one Activation.
+///
+/// Present exactly when a decision was recorded, which is exactly when no
+/// other record could state the answer. A Summon declaring `reuse = "never"`
+/// has none: the resolved keyword says the decision was made by declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyReuse {
+    pub record: String,
+    /// `"hit"` or `"miss"`.
+    pub outcome: String,
+    /// The execution contract the decision was reached against, absent when
+    /// the provider could not identify the userspace it realized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The prior resolution substituted, present exactly for a hit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// How many distinct slot-value vectors the eligible sources held, present
+    /// exactly for a hit. More than one is recorded evidence that the `exact`
+    /// assertion was false; every one of those facts is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witnesses: Option<u32>,
+    /// Which eligibility test refused, present exactly for a miss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The engine's own account of the decision.
+    pub statement: String,
 }
 
 /// The answer to `why activation <activation-id>`.
@@ -415,6 +452,10 @@ pub struct WhyActivation {
     pub attempts: Vec<WhyAttempt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<WhyResolution>,
+    /// What exact-reuse planning decided, absent when no decision was recorded
+    /// — which is what a `reuse = "never"` Summon looks like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse: Option<WhyReuse>,
     /// The contradiction that terminalized it, present only for an
     /// `input_conflicted` Activation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -592,6 +633,11 @@ pub struct Recorded {
     /// case — a Waking lost to the engine's own death leaves no reader behind
     /// to write one.
     fragments: Vec<StdioFragment>,
+    /// What exact-reuse planning decided, for every Activation whose decision
+    /// no other family could state: every substitution, and every `exact`
+    /// miss. A Summon declaring `never` has none, and its absence beside the
+    /// resolved keyword is the explanation rather than a gap.
+    reuse_decisions: Vec<ReuseDecision>,
     frontier: ExecutionFrontier,
 }
 
@@ -708,6 +754,7 @@ impl Recorded {
         let boundary_failures =
             reads.family(RecordKind::BoundaryFailure, BoundaryFailure::decode)?;
         let fragments = reads.family(RecordKind::StdioFragment, StdioFragment::decode)?;
+        let reuse_decisions = reads.family(RecordKind::ReuseDecision, ReuseDecision::decode)?;
         Ok(Self {
             wakings,
             evidence,
@@ -721,6 +768,7 @@ impl Recorded {
             terminals,
             boundary_failures,
             fragments,
+            reuse_decisions,
             frontier,
         })
     }
@@ -1403,10 +1451,33 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .find(|resolution| resolution.activation() == id)
             .map(|resolution| WhyResolution {
                 record: resolution.id().to_string(),
+                basis_kind: resolution.basis().keyword().to_owned(),
                 basis: resolution.basis().to_string(),
             }),
+        reuse: recorded
+            .reuse_decisions
+            .iter()
+            .find(|decision| decision.activation() == id)
+            .map(why_reuse),
         conflict: conflict_summary(recorded, id),
     })
+}
+
+/// One recorded exact-reuse decision, rendered.
+fn why_reuse(decision: &ReuseDecision) -> WhyReuse {
+    let answer = decision.answer();
+    WhyReuse {
+        record: decision.id().to_string(),
+        outcome: answer.outcome().keyword().to_owned(),
+        key: decision.key().map(|key| key.to_string()),
+        source: answer.source().map(|source| source.to_string()),
+        witnesses: match answer {
+            giwri_exec::ReuseAnswer::Hit { witnesses, .. } => Some(witnesses),
+            giwri_exec::ReuseAnswer::Miss { .. } => None,
+        },
+        reason: answer.reason().map(|reason| reason.keyword().to_owned()),
+        statement: answer.to_string(),
+    }
 }
 
 /// The Activation one boundary-caused record names, when a boundary
@@ -1979,9 +2050,21 @@ pub fn render_activation(answer: &WhyActivation) -> String {
         }
     }
     if let Some(resolution) = &answer.resolution {
+        lines.push(match resolution.basis_kind.as_str() {
+            "substitution" => format!(
+                "  resolved by exact substitution from {}, recorded as {}",
+                resolution.basis, resolution.record
+            ),
+            _ => format!(
+                "  resolved by waking {}, recorded as {}",
+                resolution.basis, resolution.record
+            ),
+        });
+    }
+    if let Some(reuse) = &answer.reuse {
         lines.push(format!(
-            "  resolved by waking {}, recorded as {}",
-            resolution.basis, resolution.record
+            "  exact reuse: {}, recorded as {}",
+            reuse.statement, reuse.record
         ));
     }
     if let Some(conflict) = &answer.conflict {
@@ -2342,6 +2425,7 @@ mod tests {
             attempt,
             &plan,
             ReuseOutcome::Miss,
+            None,
             &giwri_exec::ObtainedRuntimeReference::new(
                 RecordId::generate(RecordKind::RuntimeResolutionResult),
                 &giwri_exec::EffectiveEnvironment::default(),
@@ -2356,6 +2440,7 @@ mod tests {
             &registry,
             &WakingAdmissions::new(),
             &waking,
+            None,
         )
         .expect("the Waking becomes durable");
         attempt
@@ -2397,6 +2482,7 @@ mod tests {
             attempt,
             &plan,
             ReuseOutcome::Miss,
+            None,
             &giwri_exec::ObtainedRuntimeReference::new(
                 runtime_resolution_result,
                 &giwri_exec::EffectiveEnvironment::default(),
@@ -2411,6 +2497,7 @@ mod tests {
             &registry,
             &WakingAdmissions::new(),
             &waking,
+            None,
         )
         .expect("the Waking becomes durable");
         attempt
@@ -4393,7 +4480,15 @@ mod tests {
         assert_eq!(answer.attempts[0].disposition, Some("resolved".to_owned()));
         let resolution = answer.resolution.as_ref().expect("a settled Activation");
         assert_eq!(resolution.basis, answer.attempts[0].waking);
+        assert_eq!(
+            resolution.basis_kind, "waking",
+            "a reader routing on which kind of basis this is reads a field that says so"
+        );
         assert!(answer.conflict.is_none());
+        assert!(
+            answer.reuse.is_none(),
+            "a `never` Summon records no decision, and that absence is the explanation"
+        );
 
         let rendered = render_activation(&answer);
         assert!(
@@ -4408,6 +4503,142 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&json).unwrap(),
             answer
+        );
+    }
+
+    /// An Activation resolved by exact substitution reports the row, the
+    /// decision, and where its values came from — and reports no attempt,
+    /// because there was none.
+    #[test]
+    fn a_substituted_activation_reports_its_decision_and_its_source() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let source = recorded
+            .resolutions
+            .iter()
+            .find(|resolution| resolution.basis().waking().is_some())
+            .expect("the run resolved something")
+            .id();
+
+        let activation = ActivationId::generate();
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let key = giwri_exec::ReuseKey::of_recorded(
+            &giwri_core::ContentDigest::compute(giwri_core::DigestDomain::ReuseKey, b"a contract")
+                .to_string(),
+        )
+        .expect("a contract digest is a key");
+        let decision = ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            Some(key),
+            giwri_exec::ReuseAnswer::Hit {
+                source,
+                witnesses: 2,
+            },
+        );
+        let resolution = giwri_exec::ActivationResolution::of_substitution(
+            RecordId::generate(RecordKind::ActivationResolution),
+            activation,
+            source,
+            Vec::new(),
+        );
+        giwri_exec::record_substitution(content.as_ref(), &registry, &decision, &resolution)
+            .expect("the substitution group records");
+        drop(registry);
+
+        let recorded = reopen(root.path());
+        let answer = explain_activation(&recorded, &activation.to_string()).unwrap();
+        assert_eq!(answer.state, "substitution_resolved");
+        assert!(answer.terminal);
+        assert!(!answer.authorizes_attempt);
+        assert!(
+            answer.attempts.is_empty(),
+            "no process ran, so no attempt was authorized"
+        );
+        let settled = answer.resolution.as_ref().expect("a settled Activation");
+        assert_eq!(settled.basis_kind, "substitution");
+        assert_eq!(settled.basis, source.to_string());
+
+        let reuse = answer.reuse.as_ref().expect("a recorded decision");
+        assert_eq!(reuse.outcome, "hit");
+        assert_eq!(reuse.source, Some(source.to_string()));
+        assert_eq!(reuse.witnesses, Some(2));
+        assert_eq!(reuse.reason, None);
+        assert_eq!(reuse.key, Some(key.to_string()));
+        assert!(reuse.statement.contains("2 distinct witnesses"));
+
+        let rendered = render_activation(&answer);
+        assert!(
+            rendered.contains("frontier state 'substitution_resolved': terminal"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("resolved by exact substitution from"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("exact reuse: substituted from"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("no Waking was ever authorized for it"),
+            "{rendered}"
+        );
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WhyActivation>(&json).unwrap(),
+            answer
+        );
+    }
+
+    /// An `exact` miss is explained by the reason its decision recorded, in a
+    /// closed vocabulary an operator can act on.
+    #[test]
+    fn an_exact_miss_reports_which_eligibility_test_refused() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let activation = activation_on(&recorded, "resolved");
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let decision = ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            None,
+            giwri_exec::ReuseAnswer::Miss {
+                reason: giwri_exec::MissReason::SourceUnconfined,
+            },
+        );
+        let body = content
+            .preserve(ReuseDecision::DOMAIN, &decision.to_canonical_bytes())
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(decision.id(), body).unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+
+        let recorded = reopen(root.path());
+        let answer = explain_activation(&recorded, &activation.to_string()).unwrap();
+        let reuse = answer.reuse.as_ref().expect("a recorded decision");
+        assert_eq!(reuse.outcome, "miss");
+        assert_eq!(reuse.reason, Some("source_unconfined".to_owned()));
+        assert_eq!(reuse.source, None);
+        assert_eq!(reuse.witnesses, None);
+        assert!(
+            render_activation(&answer).contains("source_unconfined"),
+            "the reason reaches the operator"
         );
     }
 
@@ -5722,6 +5953,7 @@ mod tests {
                 WakingId::generate(),
                 &plan,
                 ReuseOutcome::Miss,
+                None,
                 &giwri_exec::ObtainedRuntimeReference::new(
                     RecordId::generate(RecordKind::RuntimeResolutionResult),
                     &giwri_exec::EffectiveEnvironment::default(),

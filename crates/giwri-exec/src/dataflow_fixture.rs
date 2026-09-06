@@ -166,8 +166,28 @@ pub(crate) fn reading<P: PhysicalObjectStore>(
     routed: &[RoutedInput],
     stdin: Option<crate::input_resolution::ResolvedStdin>,
 ) -> Option<ResolvedInputSet> {
-    match resolve_inputs(store, ActivationId::generate(), routed, stdin).expect("the store answers")
-    {
+    reading_at(store, ActivationId::generate(), routed, stdin)
+}
+
+/// The set a named Activation's resolution produces, for a caller that has to
+/// name the Activation because a later record will name it too.
+pub(crate) fn coherent_at<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    activation: ActivationId,
+    routed: &[RoutedInput],
+) -> Option<ResolvedInputSet> {
+    reading_at(store, activation, routed, None)
+}
+
+/// The one place a resolution's two answers are turned into an option, so no
+/// caller states the coherent-or-not distinction a second time.
+pub(crate) fn reading_at<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    activation: ActivationId,
+    routed: &[RoutedInput],
+    stdin: Option<crate::input_resolution::ResolvedStdin>,
+) -> Option<ResolvedInputSet> {
+    match resolve_inputs(store, activation, routed, stdin).expect("the store answers") {
         Resolution::Coherent(set) => Some(set),
         Resolution::Conflicted(_) => None,
     }

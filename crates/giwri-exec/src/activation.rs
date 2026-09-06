@@ -36,6 +36,8 @@
 //! exists, is taken, and is recorded on the Waking, so a later slice replaces
 //! an answer rather than inserting a stage.
 
+use crate::reuse_decision::{MissReason, ReuseAnswer};
+use crate::reuse_key::ReuseKey;
 use crate::terminal::AttemptAuthority;
 use crate::view_assembly::ViewSpec;
 use giwri_core::{
@@ -43,7 +45,7 @@ use giwri_core::{
 };
 use giwri_definition::{
     AmbiguousRetry, AuthoredDuration, Capability, DiagnosticCapture, Name, ReusePolicy,
-    RuntimeDefinition, SlotRef, StreamName, Summon, SummonSlot,
+    RuntimeDefinition, SecretRequirement, SlotRef, StreamName, Summon, SummonSlot,
 };
 use giwri_sandbox::CaptureMode;
 use std::collections::BTreeMap;
@@ -79,28 +81,39 @@ pub const DEFAULT_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// What reuse planning decided for one Activation.
 ///
-/// The vocabulary is deliberately wider than M2's one answer: `Miss` is not the
-/// absence of a decision, it is the decision, and a recorded miss is what makes
-/// the step auditable before substitution exists to be audited.
+/// `Miss` is not the absence of a decision, it is the decision, and a recorded
+/// miss is what makes the step auditable. `Hit` is the other answer, and it is
+/// deliberately one a `Waking` can never carry: a substituted Activation runs
+/// no process, so there is no attempt for the decision to be recorded on. The
+/// [`crate::ReuseDecision`] family carries it instead, and the `Waking`
+/// decoder refuses the spelling by name rather than reading it as an attempt
+/// that both ran and did not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ReuseOutcome {
     /// No prior result was substituted; a physical attempt is required.
     Miss,
+    /// An eligible prior resolved result was substituted; no attempt exists.
+    Hit,
 }
 
 impl ReuseOutcome {
-    /// The stable spelling every Waking records this decision as.
+    /// Every decision reuse planning can reach, in the order the vocabulary is
+    /// stated.
+    pub const ALL: [Self; 2] = [Self::Miss, Self::Hit];
+
+    /// The stable spelling this decision is recorded as.
     #[must_use]
     pub const fn keyword(self) -> &'static str {
         match self {
             Self::Miss => "miss",
+            Self::Hit => "hit",
         }
     }
 
     /// The decision a recorded spelling names, or `None` when it names none.
     #[must_use]
     pub fn from_keyword(value: &str) -> Option<Self> {
-        [Self::Miss]
+        Self::ALL
             .into_iter()
             .find(|outcome| outcome.keyword() == value)
     }
@@ -112,18 +125,52 @@ impl fmt::Display for ReuseOutcome {
     }
 }
 
-/// Applies the Summon's reuse policy to this Activation.
+/// Applies the Summon's reuse policy to this Activation, consulting `lookup`
+/// only when the current side of the decision permits it.
 ///
-/// Always a miss. `ReusePolicy::Never` is the settled default and misses by
-/// declaration; `ReusePolicy::Exact` misses because exact substitution is not
-/// implemented, and answering it any other way would be claiming a prior result
-/// this build never looked for. Both are recorded as the same decision, because
-/// a miss is a miss whatever produced it — *why* it missed is the policy, which
-/// the pinned definition already carries.
-#[must_use]
-pub const fn plan_reuse(policy: ReusePolicy) -> ReuseOutcome {
+/// `None` is the answer for `ReusePolicy::Never`: the author declared this
+/// result is not a function of its contract, so nothing is looked up and no
+/// [`crate::ReuseDecision`] is minted — the resolved keyword and the absence
+/// of a decision are together the whole explanation.
+///
+/// The two current-side refusals are answered *before* `lookup` is reached,
+/// because each of them means there is nothing to look up. A retry never
+/// substitutes: the attempt exists because the Activation is being tried
+/// again, and answering it from a prior result would be declining to retry.
+/// A `Weak` realization identity yields no key at all, and a lookup without a
+/// key would be a comparison the provider said it could not support.
+///
+/// This is where the frozen ordering lives. `docs/state-transition-and-
+/// dataflow-semantics.md` §5 puts the substitution decision after the coherent
+/// input set and the effective envelope and before any physical execution, and
+/// every caller reaches it here, once.
+///
+/// # Errors
+///
+/// Returns whatever `lookup` returns. A projection that cannot be read is not
+/// a miss: answering "no source" because the store could not be enumerated
+/// would be claiming a search that never happened.
+pub fn plan_reuse<E>(
+    policy: ReusePolicy,
+    coordinates: AttemptCoordinates,
+    key: Option<ReuseKey>,
+    lookup: impl FnOnce(ReuseKey) -> Result<ReuseAnswer, E>,
+) -> Result<Option<ReuseAnswer>, E> {
     match policy {
-        ReusePolicy::Never | ReusePolicy::Exact => ReuseOutcome::Miss,
+        ReusePolicy::Never => Ok(None),
+        ReusePolicy::Exact => {
+            if coordinates.ordinal() != 0 {
+                return Ok(Some(ReuseAnswer::Miss {
+                    reason: MissReason::RetryAttempt,
+                }));
+            }
+            let Some(key) = key else {
+                return Ok(Some(ReuseAnswer::Miss {
+                    reason: MissReason::WeakRuntimeIdentity,
+                }));
+            };
+            lookup(key).map(Some)
+        }
     }
 }
 
@@ -206,6 +253,7 @@ pub struct ActivationPlan {
     slots: BTreeMap<Name, SummonSlot>,
     capabilities: Vec<Capability>,
     environment: BTreeMap<String, String>,
+    secrets: Vec<SecretRequirement>,
     ambiguous_retry: AmbiguousRetry,
     diagnostic_capture: DiagnosticCapture,
     stdin: Option<SlotRef>,
@@ -260,6 +308,7 @@ impl ActivationPlan {
             slots: summon.slots.clone(),
             capabilities: runtime.capabilities.clone(),
             environment: runtime.env.clone(),
+            secrets: runtime.secrets.clone(),
             ambiguous_retry: summon.effective_ambiguous_retry(runtime),
             diagnostic_capture: summon.effective_diagnostic_capture(ritual_capture, runtime),
             stdin: summon.stdin.clone(),
@@ -341,6 +390,18 @@ impl ActivationPlan {
     #[must_use]
     pub const fn environment(&self) -> &BTreeMap<String, String> {
         &self.environment
+    }
+
+    /// The selected Runtime's declared payload-secret requirements.
+    ///
+    /// Requirements, never values: which secret the engine must resolve, how it
+    /// is delivered, and to what name. Read from the plan by
+    /// [`crate::resolve_runtime_secrets`] and keyed by
+    /// [`crate::ReuseKeyBody`], so the requirement set has one source rather
+    /// than two that could disagree about what this attempt asked for.
+    #[must_use]
+    pub fn secrets(&self) -> &[SecretRequirement] {
+        &self.secrets
     }
 
     /// The effective replay policy for an attempt that never reports.
@@ -523,8 +584,10 @@ mod tests {
     /// than re-derived, which is what keeps one answer in the workspace.
     #[test]
     fn a_plan_derives_its_envelope_from_the_pinned_summon() {
+        // `net` grants external effect authority, so this fixture declares
+        // the default `never`: an `exact` Summon under an effectful Runtime is
+        // a located validation error and never reaches a plan at all.
         let declared = plan(concat!(
-            "reuse = \"exact\"\n",
             "runtime = \"net\"\n",
             "timeout = \"15m\"\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
@@ -532,8 +595,13 @@ mod tests {
 
         assert_eq!(declared.command(), ["make"]);
         assert_eq!(declared.summon().as_str(), "build");
-        assert_eq!(declared.reuse(), ReusePolicy::Exact);
+        assert_eq!(declared.reuse(), ReusePolicy::Never);
         assert_eq!(declared.capabilities(), [Capability::Network]);
+        assert_eq!(
+            plan("reuse = \"exact\"\n").reuse(),
+            ReusePolicy::Exact,
+            "a Summon under the private Runtime may assert determinism"
+        );
         assert_eq!(
             declared.environment(),
             &BTreeMap::from([("GIWRI_AGENT".to_owned(), "one".to_owned())]),
@@ -609,16 +677,100 @@ mod tests {
         );
     }
 
-    /// The step is taken and answered, so a later slice replaces the answer
-    /// rather than inserting a stage the frozen ordering puts before the Waking.
+    /// The step is taken in the frozen order, and the two current-side
+    /// refusals are answered before anything is looked up.
     #[test]
-    fn reuse_planning_is_reached_and_always_misses() {
-        for policy in [ReusePolicy::Never, ReusePolicy::Exact] {
-            assert_eq!(plan_reuse(policy), ReuseOutcome::Miss, "for {policy:?}");
+    fn reuse_planning_answers_the_current_side_before_it_looks_anything_up() {
+        let key = any_key();
+        // The answer a lookup *would* have given, so a current-side refusal
+        // that leaked through would be visible as this reason rather than as
+        // its own. A panicking closure would state the same law and would
+        // leave a line no run ever reaches.
+        let refuse = |_| -> Result<ReuseAnswer, ()> {
+            Ok(ReuseAnswer::Miss {
+                reason: MissReason::NoSource,
+            })
+        };
+
+        assert_eq!(
+            plan_reuse(ReusePolicy::Never, AttemptCoordinates::first(), key, refuse),
+            Ok(None),
+            "a declared `never` decides by declaration and mints no decision"
+        );
+        assert_eq!(
+            plan_reuse(
+                ReusePolicy::Exact,
+                AttemptCoordinates::after(1, WakingId::generate()),
+                key,
+                refuse,
+            ),
+            Ok(Some(ReuseAnswer::Miss {
+                reason: MissReason::RetryAttempt
+            })),
+        );
+        assert_eq!(
+            plan_reuse(
+                ReusePolicy::Exact,
+                AttemptCoordinates::first(),
+                None,
+                refuse,
+            ),
+            Ok(Some(ReuseAnswer::Miss {
+                reason: MissReason::WeakRuntimeIdentity
+            })),
+        );
+        assert_eq!(
+            plan_reuse(ReusePolicy::Exact, AttemptCoordinates::first(), key, refuse),
+            Ok(Some(ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            })),
+            "and where the current side permits it, the lookup's own answer is the answer"
+        );
+
+        let source = RecordId::generate(RecordKind::ActivationResolution);
+        assert_eq!(
+            plan_reuse(
+                ReusePolicy::Exact,
+                AttemptCoordinates::first(),
+                key,
+                |asked| {
+                    assert_eq!(Some(asked), key, "the lookup is asked about this contract");
+                    Ok::<_, ()>(ReuseAnswer::Hit {
+                        source,
+                        witnesses: 1,
+                    })
+                },
+            ),
+            Ok(Some(ReuseAnswer::Hit {
+                source,
+                witnesses: 1
+            })),
+        );
+        assert_eq!(
+            plan_reuse(ReusePolicy::Exact, AttemptCoordinates::first(), key, |_| {
+                Err("the histories could not be read")
+            },),
+            Err("the histories could not be read"),
+            "a search that could not be performed is not a miss"
+        );
+
+        for outcome in ReuseOutcome::ALL {
+            assert_eq!(ReuseOutcome::from_keyword(outcome.keyword()), Some(outcome));
+            assert_eq!(outcome.to_string(), outcome.keyword());
         }
         assert_eq!(ReuseOutcome::Miss.keyword(), "miss");
-        assert_eq!(ReuseOutcome::Miss.to_string(), "miss");
+        assert_eq!(ReuseOutcome::Hit.keyword(), "hit");
+        assert_eq!(ReuseOutcome::from_keyword("substituted"), None);
         assert!(format!("{:?}", ReuseOutcome::Miss).contains("Miss"));
+    }
+
+    /// Any key at all: this test is about the ordering, not about what a
+    /// contract digests to.
+    fn any_key() -> Option<crate::reuse_key::ReuseKey> {
+        crate::reuse_key::ReuseKey::of_recorded(
+            &giwri_core::ContentDigest::compute(giwri_core::DigestDomain::ReuseKey, b"a contract")
+                .to_string(),
+        )
     }
 
     /// Every attempt is an independently created historical fact and receives

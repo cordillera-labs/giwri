@@ -129,6 +129,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
 fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
     for extra in [
         "reuse = \"never\"",
+        "reuse = \"exact\"",
         "ambiguous_retry = \"safe\"",
         "runtime = \"local\"",
         "timeout = \"1s\"",
@@ -157,6 +158,18 @@ fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
         kind("publish = { from = \"build.artifacts\", destination = \"dist/\", mode = \"safe\" }"),
         DefinitionErrorKind::UnknownKey("mode".to_owned())
     );
+
+    // A boundary Summon has no reuse key at all, so it can never be a
+    // substitution source or a substituted consumer. The refusal names the
+    // field rather than leaving an author to guess which of the listed ones
+    // was theirs.
+    let refusal = DefinitionErrorKind::CommandFieldOnBoundarySummon.to_string();
+    for named in ["reuse", "ambiguous-retry"] {
+        assert!(
+            refusal.contains(named),
+            "the refusal names every command-only field it refuses: {named}"
+        );
+    }
 }
 
 #[test]
