@@ -1,19 +1,23 @@
 # Plan: finite `EffectiveResourceCeilings` for every Waking
 
-**Date:** 2026-09-03
+**Date:** 2026-09-03 (revised 2026-09-05 after review against the landed STDIO and exact-reuse slices)
 **Status:** Not Started
 **Scope:** Generalize GIWRI's already-mandatory finite wall-clock ceiling into `EffectiveResourceCeilings`, the generic machine-resource-ceiling sub-component of the already-established effective Waking execution envelope; truth-test the existing `setrlimit` mechanisms before freezing public resource names; pin finite execution-policy defaults; add authored command-Summon ceilings; enforce them on every Waking path; retain exact effective-ceiling provenance and provable limit-hit evidence. Execution-machine concurrent-admission limits and Servitor scheduling are a distinct later design and are not specified here.
-**Consumes:** [`docs/architecture-test-contract-assessment.md`](../docs/architecture-test-contract-assessment.md); [`docs/waking-resource-ceiling-semantics.md`](../docs/waking-resource-ceiling-semantics.md); [`docs/control-execution-semantics.md`](../docs/control-execution-semantics.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); `crates/giwri-exec/src/{activation.rs,waking.rs,exec_records.rs,terminal.rs}`; `crates/giwri-sandbox/src/{spec.rs,protocol.rs,supervision.rs,unsandboxed.rs,linux_namespaces.rs,bin/giwri-sandbox-helper.rs}`.
+**Consumes:** [`docs/architecture-test-contract-assessment.md`](../docs/architecture-test-contract-assessment.md); [`docs/waking-resource-ceiling-semantics.md`](../docs/waking-resource-ceiling-semantics.md); [`docs/control-execution-semantics.md`](../docs/control-execution-semantics.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); `crates/giwri-exec/src/{activation.rs,waking.rs,exec_records.rs,terminal.rs,reuse_key.rs}`; `crates/giwri-definition/src/{byte_limit.rs,authored_duration.rs}`; `crates/giwri-sandbox/src/{spec.rs,protocol.rs,supervision.rs,unsandboxed.rs,linux_namespaces.rs,bin/giwri-sandbox-helper.rs}`.
 **Unblocks:** the V1 per-Waking resource-ceiling commitment; truthful per-Waking resource provenance; stronger cgroup-v2 enforcement/accounting without changing GIWRI's resource ontology; only after this plan is complete, a separate design pass for execution-machine admission and Servitor scheduling.
 **Does not implement:** execution-machine concurrent-admission limits or their Servitor/scheduler model; worker pools, scheduler packing, reservations, resource requests, aggregate capacity, queue limits, or mapped-work throttling; LLM/API token, request, turn, tool-call, credit, or dollar budgets; service-specific quota/rate-limit accounting; a dedicated API/agent harness; aggregate graph budgets; GPU-specific accounting; cgroup-v2 deployment itself; arbitrary resource adaptation between retries.
 
 ## 1. Verified starting facts
 
-- `crates/giwri-exec/src/activation.rs` defines a finite one-hour `DEFAULT_CEILING` when the Summon authors no `timeout` and states that an unbounded Waking is unacceptable. `ActivationPlan::effective_ceiling` resolves authored-or-default wall time.
+- `crates/giwri-exec/src/activation.rs` defines a finite one-hour `DEFAULT_CEILING` when the Summon authors no `timeout` and states that an unbounded Waking is unacceptable. `ActivationPlan::effective_ceiling` resolves authored-or-default wall time. Since 2026-09-05 there is a **second** resolver and a second build constant: `ActivationPlan::capture_mode` resolves each stream's effective byte ceiling against `DEFAULT_CAPTURE_LIMIT` (64 MiB). `docs/waking-resource-ceiling-semantics.md` §4 names the two constants as "the whole of the debt".
 - `docs/authored-surface-schema.md` already defines `timeout` as one attempt's wall-clock ceiling and keeps it on the command Summon rather than the Runtime.
 - `SandboxSpec` already carries a `BTreeMap<ResourceCeiling, u64>` with mechanism-level slots for CPU seconds, address-space bytes, file-size bytes, open files, processes, and core-file bytes.
 - the namespace helper applies every supplied `setrlimit` ceiling, but `docs/execution-sandbox-isolation.md` records that the executor currently supplies none; wall-clock timeout is the only populated product-path ceiling.
-- the explicitly weak/unsandboxed implementation does not currently apply the `setrlimit` ceilings, so "every Waking" is not satisfied by wiring only the namespace sandbox.
+- the explicitly weak/unsandboxed implementation does not currently apply the `setrlimit` ceilings, so "every Waking" is not satisfied by wiring only the namespace sandbox. It does already enforce one `EffectiveResourceCeilings` dimension in full: STDIO capture is engine-side and backend-independent, and `crates/giwri-sandbox/src/unsandboxed.rs` opens the engine's FIFO rather than creating a file precisely so no record claims an unenforced capture. That is the worked precedent for "the mechanism enforces, it does not observe".
+- the STDIO slice (`giwri_schema = "0.3.1"`, 2026-09-05) landed per-stream capture ceilings enforced by a bounded reader in `crates/giwri-exec/src/waking.rs`, the `stdio_capture_limit_exceeded` and `capture_unenforceable` terminal details in `crates/giwri-exec/src/terminal.rs`, per-stream envelope members on the Waking body, and the frozen byte grammar `giwri_definition::ByteLimit`. Items below that this discharged are struck rather than deleted.
+- exact reuse substitution landed on 2026-09-05. `crates/giwri-exec/src/reuse_key.rs` digests the whole `EnvelopeSummary` under `REUSE_KEY_LAYOUT = 1`, so the effective wall-clock and per-stream ceilings are already in the key, and **any** widening of the envelope changes every key unless the layout integer advances in the same change.
+- `WAKING_RECORD_SCHEMA` is 4 (`crates/giwri-exec/src/exec_records.rs`), advanced most recently for the per-stream envelope members; a superseded development layout is refused, not migrated.
+- the sandbox helper's tmpfs mounts for the private root and `/tmp` (`crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs`) carry only `mode=` — no `size=` or `nr_inodes=` — so each defaults to half of host RAM and a host-wide inode share, and tmpfs pages are host memory not charged to the payload's `RLIMIT_AS`.
 - `DEFERRED.md` already tracks cgroup v2 as a future source of tighter CPU/memory/IO limits and accounting, with deployment/delegation unresolved.
 - the existing effective Waking execution envelope is already an established architecture concept. This plan fills only its generic resource-ceiling sub-component; it does not introduce a second peer envelope.
 - execution-machine concurrent-admission limits and Servitor scheduling are intentionally not designed here. That work starts only after the single-Waking ceiling model is fully defined, implemented, and conformance-tested.
@@ -39,7 +43,9 @@ These facts mean the work is an extension and truth-hardening of existing seams,
 
 **Goal:** determine exactly what each existing mechanism can honestly mean at Waking scope.
 
-This slice follows the architecture-test contract: the proof must exercise the layer at which the claim is made. Encoding a ceiling or passing it into `SandboxSpec` is not evidence that the kernel actually bounded the launched Waking; the real mechanism specimen and end-to-end recorded-envelope check are separate obligations.
+This slice follows the architecture-test contract: the proof must exercise the layer at which the claim is made. Encoding a ceiling or passing it into `SandboxSpec` is not evidence that the kernel actually bounded the launched Waking; the real mechanism specimen and end-to-end recorded-envelope check are separate obligations. The landed capture transport is the repository's own precedent: the engine holds the read end and reads at most `limit + 1` bytes, so the ceiling is enforced by the mechanism rather than observed after the fact.
+
+Every kernel specimen in this slice runs in a suite whose skipped criteria exit green (`docs/architecture-test-contract-assessment.md` §7 records the reporting defect). A dimension that was never measured on any host must not be able to pass silently: each specimen states its host qualification, and the §7 table gains a row per dimension recording where it was actually measured.
 
 Write focused kernel/process fixtures before adding authored resource keys.
 
@@ -48,14 +54,18 @@ Write focused kernel/process fixtures before adding authored resource keys.
 - [ ] Address-space limit: allocation and mapping cases; record exactly what the mechanism bounds and refuse any "memory" label stronger than measured semantics.
 - [ ] File-size limit: multiple writes and multiple files; establish that the claim is per-file if that is all the mechanism proves.
 - [ ] Whole-Waking writable-storage footprint: demonstrate that per-file `RLIMIT_FSIZE` does not bound aggregate growth; spike truthful mechanisms for total writable bytes across declared writable scopes, scratch, and `/tmp`, plus file/entry proliferation. Do not mark bounded-work complete while a payload can exhaust machine storage by creating many individually legal files.
-- [ ] Engine-owned stdout/stderr capture: establish finite per-stream byte ceilings when capture is enabled; prove semantic capture overflow cannot be surfaced as a complete semantic value and diagnostic-only overflow is explicitly marked truncated/incomplete.
+- [ ] Evaluate `size=` and `nr_inodes=` on the engine-owned tmpfs mounts first — the private root and `/tmp` in `giwri-sandbox-helper.rs` currently carry only `mode=`. Treat host-backed writable scopes (bind mounts onto real filesystems) as a separate case that may take a different mechanism or a stated refusal.
+- [ ] Record that tmpfs pages are host memory not charged to `RLIMIT_AS`: a "memory" claim built on `RLIMIT_AS` alone is defeated by writing to `/tmp`, which is exactly the mislabeling `docs/waking-resource-ceiling-semantics.md` §8 forbids.
+- [x] ~~Engine-owned stdout/stderr capture: establish finite per-stream byte ceilings when capture is enabled; prove semantic capture overflow cannot be surfaced as a complete semantic value and diagnostic-only overflow is explicitly marked truncated/incomplete.~~ **[Discharged 2026-09-05 by the STDIO slice.]** Every capture has a finite effective ceiling enforced by a bounded reader (`waking.rs`), resolved by `ActivationPlan::capture_mode`, defaulted by `DEFAULT_CAPTURE_LIMIT`. R0 treats it as the worked precedent, not as open work.
 - [ ] Open-files limit: descriptor exhaustion and inherited descriptors.
 - [ ] Process-count limit: forks and threads under the actual nested-user-namespace identity; determine whether the mechanism is sufficiently Waking-local to expose as a public ceiling or must remain defense-in-depth.
-- [ ] Core-file limit: crash specimen with zero ceiling; decide whether V1 fixes this at zero as engine policy rather than authoring it.
+- [ ] Core-file limit: crash specimen with zero ceiling. `docs/waking-resource-ceiling-semantics.md` §8 already leans to "fixed at zero as engine hardening rather than workflow-authored"; the spike confirms or overturns that default rather than reopening it neutrally.
+- [ ] Classify each retained dimension as **in-key** or **out-of-key** for exact reuse, with the reason, against `reuse_key.rs`'s "process-visible contract and nothing else" law: a `getrlimit`-visible, behavior-changing ceiling is in; an engine-hardening constant (core-file zero) is out on the same reasoning that keeps `uid`/`gid` out.
 - [ ] Descendant inheritance for every retained candidate.
 - [ ] Repeat semantic-envelope tests against the explicitly weak/unsandboxed execution path; if a path cannot enforce a retained candidate, prove fail-closed behavior instead.
 - [ ] Add a measured table to `docs/execution-sandbox-isolation.md`: semantic candidate, actual kernel mechanism, measured scope, terminal behavior, portability caveat.
 - [ ] Amend `docs/waking-resource-ceiling-semantics.md` §8 from candidate vocabulary to the closed first V1 vocabulary.
+- [ ] Update `docs/architecture-test-contract-assessment.md` row 19 and its §5.16 Gap paragraph (which still reads "`EffectiveResourceCeilings` does not exist as a type yet"); add a §7 environment-qualification row per `setrlimit`-backed dimension and update the existing cgroup-v2 row, stating the qualification per dimension.
 - [ ] No authored schema change lands before this table is reviewed.
 
 **Stop condition:** if a current `setrlimit` variant cannot support an honest Waking-scoped public meaning, do not expose it merely because the backend enum already exists.
@@ -64,7 +74,9 @@ Write focused kernel/process fixtures before adding authored resource keys.
 
 - [ ] Create `EffectiveResourceCeilings` in `giwri-exec` containing wall time plus the R0-approved closed dimensions, and integrate it into the existing durable/effective Waking-envelope representation rather than creating another peer envelope.
 - [ ] Make active fields finite/nonzero where zero would mean "no work"; use explicit policy values where zero is meaningful.
+- [ ] Tests first: the resolver yields the authored value when authored and the pinned default when not, for wall time and for each stream ceiling; a dimension with no enforcement mapping and no refusal path fails the whole-set test; a historical Waking body decodes without consulting either build constant.
 - [ ] Move `ActivationPlan::effective_ceiling` into/behind `EffectiveResourceCeilings` while preserving current timeout behavior.
+- [ ] Absorb `ActivationPlan::capture_mode`'s per-stream ceiling resolution into the same resolver, so one code path resolves every effective ceiling. Two resolvers reading two build constants is the duplicated-invariant pattern CLAUDE.md's canonical-implementation rule forbids.
 - [ ] Keep `giwri-sandbox::ResourceCeiling` as an enforcement adapter; add one exhaustive conversion from semantic dimensions to backend mechanisms.
 - [ ] Add whole-set tests so a semantic dimension cannot be added without either an enforcement mapping or explicit unsupported/refusal path.
 - [ ] Ensure `EffectiveResourceCeilings` participates in the existing effective Waking execution envelope and fault locus.
@@ -73,7 +85,8 @@ Write focused kernel/process fixtures before adding authored resource keys.
 
 - [ ] Choose the narrowest existing non-secret execution-configuration surface that can pin per-graph-instance resource defaults; do not put defaults on Runtime definitions.
 - [ ] Define one finite default for every R0-approved active dimension.
-- [ ] Preserve the current one-hour wall-time default unless evidence motivates an explicit policy change.
+- [ ] Tests first: a pinned policy round-trips through admission and resume on a second executor byte-identically; a host maximum below the resolved ceiling refuses before launch and never clamps; `why` distinguishes authored, policy-default, and effective values.
+- [ ] Absorb **both** current build constants into the pinned policy: `DEFAULT_CEILING` (one hour) and `DEFAULT_CAPTURE_LIMIT` (64 MiB). A policy surface that pins only the first leaves `docs/waking-resource-ceiling-semantics.md` §4 unmet. Preserve both current values unless evidence motivates a change.
 - [ ] Record/pin the normalized effective resource policy at graph-instance admission.
 - [ ] Resume on another executor must reconstruct the pinned defaults rather than consult that host's current local defaults.
 - [ ] A host/operator hard maximum may refuse a single Waking whose resolved ceilings it cannot enforce; do not turn that fact into a scheduler-capacity or concurrency model, and never clamp the Waking's contract.
@@ -85,19 +98,23 @@ This slice may require a project/config schema change depending on the selected 
 
 Only after R0/R2 have settled vocabulary and defaults:
 
+- [ ] Tests first: located validation for each new key (accepted, malformed quantity, boundary Summon rejection), and normalized-identity tests proving authored spelling is preserved.
 - [ ] Add optional command-Summon resource declarations to `giwri-definition`.
 - [ ] Keep `timeout` as the existing wall-time spelling unless there is a compelling migration reason; do not duplicate it inside a new resource table.
-- [ ] Freeze canonical quantity grammars for byte/count/time fields. No executor-side parsing.
-- [ ] Boundary Summons reject per-Waking resource-ceiling authoring because they create no Waking, just as they reject `timeout` today.
+- [ ] Reuse the already-frozen grammars — `ByteLimit` (`crates/giwri-definition/src/byte_limit.rs`) and `AuthoredDuration` (`authored_duration.rs`) — for every byte and time field; add a count grammar only if a retained dimension needs one. Parsing stays in `giwri-definition`; the executor sees resolved values.
+- [ ] Boundary Summons reject per-Waking resource-ceiling authoring because they create no Waking, just as they reject `timeout`, `stdin`, and `diagnostic-capture` today — an edit to the existing rejection list in `crates/giwri-definition/src/error.rs`, not new machinery.
 - [ ] Normalized Ritual identity preserves authored spelling; elaborated/effective execution state carries resolved semantic values.
 - [ ] Bump the Ritual-domain schema additively and extend worked examples/located validation tests.
 - [ ] Do not add API/model/provider-specific fields.
 
 ## 7. R4 — Waking authorization and durable provenance
 
+- [ ] Tests first: a Waking body under the new layout round-trips canonically; a body under the previous layout is refused, not migrated; a widened envelope cannot produce a layout-1 reuse key.
 - [ ] Resolve the complete `EffectiveResourceCeilings` sub-component before Waking authorization.
 - [ ] Add `EffectiveResourceCeilings` to the durable Waking body or the minimal existing execution-envelope representation that already owns these facts; do not introduce a second Waking-envelope authority.
 - [ ] Preserve enough source information to explain authored versus defaulted values without making default origin alter numeric enforcement semantics.
+- [ ] Advance `WAKING_RECORD_SCHEMA` from 4 to 5 in the same change that widens the envelope, and update the layout-advancement test in `exec_records.rs`. A pre-bump body is **refused, not migrated**; that is acceptable only because this work precedes schema freeze, which is why this plan is freeze-blocking by construction.
+- [ ] Advance `REUSE_KEY_LAYOUT` in the same change: the key digests `EnvelopeSummary` wholesale, so a build computing layout-1 keys over a widened envelope would substitute across contracts it never compared.
 - [ ] Update decoders, canonical encodings, whole-set tests, recovery readers, `why waking`, and machine JSON.
 - [ ] A historical Waking must remain explainable without consulting the current binary's default constants.
 
@@ -105,14 +122,16 @@ Only after R0/R2 have settled vocabulary and defaults:
 
 ### Sandboxed namespace path
 
+- [ ] Tests first: for every retained dimension, a negative fixture on the model of `spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` — the backend refuses **before** payload launch and the refusal is distinguishable from a payload failure, on `capture_unenforceable`'s reasoning; and a positive end-to-end fixture that the recorded ceiling equals the enforced one for at least one non-wall-clock dimension.
 - [ ] Populate `SandboxSpec.ceilings` from `EffectiveResourceCeilings`.
 - [ ] Assert the helper receives every mapped ceiling.
+- [ ] Decide whether extending the `ResourceCeiling` keyword vocabulary requires `PROTOCOL_VERSION` 6 (`crates/giwri-sandbox/src/protocol.rs`). An old helper fails closed on an unknown keyword, but a new helper reading an old request reads absent ceilings as "none requested" — the silent-ignore failure the version exists to prevent.
 - [ ] Keep wall-clock supervisor and process-tree kill as the outer lifetime bound.
 - [ ] Add integration specimens for each retained R0 dimension through the packaged helper path where host support permits.
 
 ### Explicit weak/unsandboxed path
 
-Today this path documents that resource ceilings are not applied.
+Today this path applies no `setrlimit` ceiling (`unsandboxed.rs`), but it already enforces one `EffectiveResourceCeilings` dimension in full: the capture transport is engine-side and backend-independent, and this path opens the engine's FIFO rather than creating a file precisely so a record never claims an unenforced capture. That is the pattern each remaining dimension must either match or refuse.
 
 - [ ] Either route launch through a safe bounded helper that can establish the same approved ceilings before payload `exec`, or make the backend reject any envelope it cannot enforce.
 - [ ] Do not describe weak realization or weaker filesystem isolation as permission for best-effort resource enforcement.
@@ -121,7 +140,8 @@ Today this path documents that resource ceilings are not applied.
 ## 9. R6 — terminal classification and observed usage
 
 - [ ] Add a closed typed resource-limit detail only for mechanisms whose cause can be established by the executor/backend.
-- [ ] When semantic STDIO capture lands, add the reserved `execution_failed/stdio_capture_limit_exceeded` terminal detail and per-stream capture facts. Diagnostic truncation alone remains evidence metadata and does not replace the payload's real disposition.
+- [ ] Tests first: a provable limit hit carries the typed detail; an unprovable one keeps ordinary signal/exit classification; stdout/stderr prose never changes classification; observed use and configured ceiling are separate fields.
+- [x] ~~When semantic STDIO capture lands, add the reserved `execution_failed/stdio_capture_limit_exceeded` terminal detail and per-stream capture facts.~~ **[Landed 2026-09-05.]** `stdio_capture_limit_exceeded` and `capture_unenforceable` are registered in `terminal.rs`; per-stream facts are on the `WakingResult`. R6 adds only the non-STDIO dimensions. Diagnostic truncation alone remains evidence metadata and does not replace the payload's real disposition.
 - [ ] Do not infer complete-stream length from a truncated diagnostic fragment unless the capture mechanism actually continued counting discarded bytes.
 - [ ] Preserve ordinary signal/exit/infrastructure classification when the backend cannot prove a configured resource ceiling caused it.
 - [ ] Never classify from stdout/stderr prose.
@@ -133,10 +153,10 @@ A cgroup-v2 follow-on can later add stronger group-level observations without re
 
 ## 10. R7 — retry, reuse, recovery, and explanation conformance
 
-- [ ] Retry of one Activation has byte-identical `EffectiveResourceCeilings`.
+- [ ] A named multi-Waking fixture asserting two Wakings of one Activation carry byte-identical `EffectiveResourceCeilings` — an explicit equality assertion, not an inference from provenance retention (`docs/architecture-test-contract-assessment.md` §6.3).
 - [ ] Recovery reconstructs those ceilings from pinned/recorded state and never re-defaults from a newer binary or host.
 - [ ] Changing `EffectiveResourceCeilings` is represented as changed execution context, never an unnoticed retry mutation.
-- [ ] Exact substitution compatibility includes `EffectiveResourceCeilings` according to the frozen reuse/fault-locus rules.
+- [ ] Exact substitution compatibility includes exactly the R0 in-key dimensions and excludes the out-of-key ones; a fixture asserts each classification rather than restating "according to the frozen rules".
 - [ ] `why waking` renders authored/default/effective ceilings and enforcement backend.
 - [ ] Historical analysis can compare effective resource-ceiling values without log scraping.
 - [ ] A Waking refused for unsupported resource enforcement is visibly different from a payload execution failure.
@@ -176,6 +196,16 @@ This plan is complete when:
 9. the authored surface contains only generic system-resource ceilings;
 10. execution-machine admission limits and Servitor scheduling remain undesigned by this plan and are deferred to a joint architecture pass after this acceptance gate;
 11. API/agent economic budgets have not entered the generic command ontology;
-12. enabled semantic STDIO capture is finitely bounded and fails typed on overflow rather than truncating into success;
+12. ~~enabled semantic STDIO capture is finitely bounded and fails typed on overflow rather than truncating into success~~ **[Discharged 2026-09-05]**;
 13. whole-Waking writable-storage growth has a truthful finite bound or explicit refusal path beyond per-file `RLIMIT_FSIZE`;
-14. workspace quality gates and real-kernel conformance fixtures pass on the supported host configuration.
+14. the validation section below is complete, including a real-kernel conformance run whose host qualification is recorded.
+
+This gate is an acceptance statement, not an implementation step; the checklist items live in the slices above and in §14.
+
+## 14. Validation
+
+- [ ] `scripts/check.sh` (alias-check and rules-check with their fixtures, duplication ratchet, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `scripts/coverage.sh` — 100% function coverage, zero uncovered lines in the LCOV export, the documented ≥99% region threshold)
+- [ ] `scripts/dylint.sh` and `scripts/portable-check.sh`
+- [ ] real-kernel conformance run on a named host, with its qualification recorded in `docs/architecture-test-contract-assessment.md` §7
+- [ ] `docs/roadmap.md`, `DEFERRED.md` ("Waking resource-ceiling enforcement"), and `docs/persistence-schema-freeze-requirements.md` updated when the vocabulary closes
+- [ ] `cargo clean` in the worktree before reporting completion
