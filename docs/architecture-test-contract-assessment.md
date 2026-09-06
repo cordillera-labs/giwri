@@ -485,6 +485,26 @@ reference, and a rename that orphans an entry here is a documentation defect.
   descendant reach, including
   `the_unsandboxed_backend_ignores_every_ceiling_it_is_given` and
   `wall_clock_on_the_group_backend_does_not_reach_a_session_escapee`.
+  **[Added 2026-09-06]** `crates/giwri-exec/src/resource_ceilings.rs` — the
+  closed vocabulary as one value with one encoder, its whole-set test, its
+  closed member-name assertion, and the backend conversion carrying exactly the
+  one admitted `setrlimit` slot; `crates/giwri-exec/src/waking.rs` —
+  `two_wakings_of_one_activation_carry_byte_identical_effective_ceilings`
+  (retry, and reconstruction from the record rather than from this build's
+  constants), `the_specification_carries_exactly_the_ceilings_the_envelope_records`
+  and `a_configured_ceiling_an_observed_use_and_the_payloads_prose_stay_three_things`;
+  `crates/giwri-exec/src/reuse_key.rs` — `every_envelope_member_moves_the_key`,
+  per dimension, and `a_constant_engine_ceiling_costs_no_substitution`;
+  `crates/giwri-exec/src/reuse_lookup.rs` —
+  `an_unsandboxed_consumer_shares_no_contract_with_a_sandboxed_source`;
+  `crates/giwri-exec/src/terminal.rs` —
+  `a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause`
+  and `a_refusal_to_establish_a_ceiling_is_not_a_payload_failure`;
+  `crates/giwri-definition/src/ritual/tests.rs` —
+  `the_authored_surface_admits_no_resource_table_beyond_timeout_and_the_slot_limit`;
+  and `crates/giwri-sandbox/tests/kernel_isolation.rs` —
+  `criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries`
+  and `criterion_4_the_engine_policy_hardening_is_what_the_payload_observes`.
 - **Class:** real-kernel/mechanism specimen + behavioral execution fixture.
 - **Layer:** direct for wall clock, for engine-owned STDIO capture, and for the
   R0 mechanism measurements.
@@ -494,15 +514,21 @@ reference, and a rename that orphans an entry here is a documentation defect.
   bounds only the direct child; and the R0 suite is adversarial by construction —
   each case is written to defeat the *stronger* claim its dimension invites, so a
   per-process mechanism cannot pass as a per-Waking one.
-- **Gap:** `EffectiveResourceCeilings` does not exist as a type yet — the
-  resolved ceilings are one `Duration` and two per-stream byte limits, recorded
-  on the envelope separately. Aggregate writable-storage growth is still
-  unbounded; its mechanism for the engine-provided scratch surface is measured
-  (section 7) and not yet implemented. Section 6.3 records the A5 review of the plan that
-  closes this.
+- **Gap:** **[Narrowed 2026-09-06]** `EffectiveResourceCeilings` now exists as
+  one value with one encoder on the Waking's envelope, carrying the whole closed
+  vocabulary; the engine-provided scratch surface is bounded by mount options
+  the helper verifies and refuses on. Two writable surfaces remain unbounded and
+  are named rather than counted as discharged: a host-backed writable scope is a
+  bind mount onto a real filesystem and takes no mount option, and the
+  engine-owned capture spill is bounded per Waking only by the two stream
+  ceilings, whose `ByteLimit` has no upper bound until an operator maximum
+  exists. Whether a footprint breach is attributable to the ceiling is
+  unmeasured, so it carries no typed detail. Section 6.3 records the A5 review.
 - **Status:** executable-partial.
-- **Cadence:** every PR for wall clock, engine-owned STDIO capture, and the R0
-  mechanism suite's unprivileged cases.
+- **Cadence:** every PR for wall clock, engine-owned STDIO capture, the recorded
+  ceilings and their reuse-key consequences, and the R0 mechanism suite's
+  unprivileged cases; the bounded-scratch and `/dev`-narrowing specimens on a
+  host that grants namespaces (section 7).
 
 ### 5.17 Boundary Capture/Publish operations do not mint Wakings
 
@@ -610,8 +636,15 @@ These stand beside the seventeen rather than renumbering them.
     bytes, so the ceiling is enforced while the payload runs; a transport that
     cannot be established refuses before launch with `capture_unenforceable`;
     and each stream's effective ceiling is recorded on the Waking's envelope and
-    preserved across retry. The aggregate writable-filesystem clause is
-    untouched and remains open.
+    preserved across retry. **[2026-09-06]** The remaining clauses are
+    discharged for the vocabulary R0 closed: `EffectiveResourceCeilings` is one
+    recorded value on the envelope, retry preserves it byte-identically, each
+    admitted dimension has a measured mechanism or a pre-launch refusal, and the
+    explicitly unsandboxed backend records its two engine-policy dimensions as
+    not established rather than claiming them. What the Reference Ritual still
+    owes under this item is the aggregate writable-filesystem clause for the two
+    surfaces this work does not bound: host-backed writable scopes, and
+    engine-owned spill under an author-chosen `ByteLimit`.
 20. **Boundary Capture/Publish execution:** a boundary Activation performs the
     trusted operation without minting a Waking, records authority and
     provenance, and recovery preserves resolved, failed, and ambiguous outcomes
@@ -647,18 +680,20 @@ These stand beside the seventeen rather than renumbering them.
 ### 6.3 A5 review: the bounded-Waking resource plan's specified tests
 
 This plan reviews the resource plan rather than duplicating its implementation.
-`agent-plans/2026-09-03-waking-resource-ceiling-plan.md` is Not Started at the
-time of this review, so the review is of its specified test obligations.
+`agent-plans/2026-09-03-waking-resource-ceiling-plan.md` was Not Started at the
+time of this review, so the review was of its specified test obligations. The
+findings below carry a **[2026-09-06]** note where the plan's R1-R7 have since
+discharged them.
 
 | A5 obligation | Review finding |
 | --- | --- |
 | R0 specimens exercise real kernel/process behavior | **satisfied, and executed 2026-09-05** — the plan's first step truth-tested the existing `setrlimit` mechanisms before freezing public resource names, which was the right order and the right answer: five of the six bound one process rather than one Waking, and the vocabulary closed without them (`waking-resource-ceiling-semantics.md` §8). Naming a dimension the kernel does not enforce at the claimed scope is the defect this obligation exists to prevent, and populating the enum would have been that defect |
 | every authorized Waking has fully resolved finite ceilings | **satisfied by design** — the plan generalizes the existing finite wall-clock default rather than adding an optional field, so "unresolved" has no representation |
-| retry preserves identical ceilings across one Activation's Wakings | **specified, and the fixture is now planned** — the plan states retention of exact effective-ceiling provenance, and R7's first item names the multi-Waking byte-identity assertion as its own fixture rather than leaving it inferred from provenance retention. Still unwritten: R7 has not run |
+| retry preserves identical ceilings across one Activation's Wakings | **[2026-09-06] discharged** — `two_wakings_of_one_activation_carry_byte_identical_effective_ceilings` asserts the equality over the canonical envelope bytes rather than inferring it from provenance retention, and reconstructs the authored 90s and 4KiB from the record to show a reader that had re-defaulted would say something else |
 | recorded ceilings equal enforced ceilings end to end | **satisfied by design** — the plan requires provable limit-hit evidence, which is the only form of this obligation that is not self-confirming |
 | unsupported enforcement refuses before launch | **already true for wall clock** — `crates/giwri-sandbox/src/spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` is the existing precedent the generalization must preserve per dimension |
-| resource-limit cause is typed only where backend evidence establishes it | **specified** — this is the observation-is-not-authority law (5.4) applied to a dimension that does not exist yet; the fixture belongs with the ceiling work |
-| aggregate writable-storage specimens | **open, and now measured as open** — R0's `file_size_bounds_one_file_and_not_the_footprint` demonstrates the bypass rather than asserting it: 512 individually legal files under a per-file ceiling. The candidate mechanism is named (`size=`/`nr_inodes=` on the helper's tmpfs mounts, a narrowed `/dev` grant, and a stated answer for host-backed writable scopes) and was measured on zebes on 2026-09-06 — section 7 |
+| resource-limit cause is typed only where backend evidence establishes it | **[2026-09-06] discharged, by adding no code** — `a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause` pins that the registry's only resource-caused codes are the engine's own bounded reader's, and that no footprint, CPU or memory code exists. A footprint breach's attributability is unmeasured, so it keeps ordinary signal and exit classification |
+| aggregate writable-storage specimens | **[2026-09-06] partly discharged, and the remainder named** — R0's `file_size_bounds_one_file_and_not_the_footprint` demonstrated the bypass: 512 individually legal files under a per-file ceiling. R5 built the answer for the engine-provided scratch surface, and `criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries` measures it on a host that grants namespaces — the byte half held at exactly the mount's bound and the entry half stopped a payload no per-file ceiling could. A host-backed writable scope takes no mount option and stays open; so does the engine-owned spill, bounded by author choice alone until an operator maximum exists |
 | enabled STDIO capture is finitely bounded | **closed 2026-09-05** — the STDIO slice landed the bound as an engine-side reader that stops at `limit + 1` bytes, so the ceiling is enforced by the transport rather than measured afterwards; the terminal spelling `stdio_capture_limit_exceeded` and the pre-launch `capture_unenforceable` refusal are both registered in `crates/giwri-exec/src/terminal.rs`, and the two plans agreed on the ceiling plan owning the refusal |
 | no machine-concurrency assertions | **respected** — the plan's non-goals exclude admission, scheduling, and aggregate capacity explicitly |
 
@@ -684,6 +719,8 @@ result measured on a named environment is evidence about that environment.
 | per-Waking ceiling mechanisms — Landlock rule anchored on a node | same suite, `a_landlock_rule_on_a_node_narrows_rather_than_degrades` | `landlock` present in `/sys/kernel/security/lsm` | **measured** on the same host, at kernel 6.8 against the ABI V5 the helper asks for — where even the present directory rule reports `PartiallyEnforced`. The result on a kernel at or above the asked-for ABI is a separate, unmeasured environment |
 | per-Waking ceiling mechanisms — whole-Waking writable footprint (`size=`, `nr_inodes=`) | same suite, `a_tmpfs_size_bound_needs_mount_authority` | mount authority: root, or `CAP_SYS_ADMIN` in a user namespace the host permits | **measured** 2026-09-06 on zebes (x86-64, kernel 7.0.0-29-generic, unprivileged user namespaces permitted): `size=1m,nr_inodes=16` accepted 1 048 576 bytes then `ENOSPC`, 14 further names then `ENOSPC`, no signal either time. The R0 host still skips with its sysctl printed; the case asserts on any host that grants the namespace |
 | per-Waking ceiling mechanisms — the namespace backend's wall-clock reach over a session escapee | same suite, `wall_clock_on_the_namespace_backend_reaches_a_session_escapee` | a host that will build the sandbox | **measured** 2026-09-06 on zebes: the namespace backend's ceiling reached a `setsid` descendant (its file stopped growing at 18 bytes). The group backend's half of that pair is measured as unenforced: the same descendant outlived the ceiling |
+| bounded writable-scratch surface, end to end through the helper | `crates/giwri-sandbox/tests/kernel_isolation.rs`, `criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries` | a host that grants unprivileged user namespaces, so the helper can build a mount namespace and mount `/tmp` | **measured 2026-09-06 on zebes** (x86-64, kernel 7.0.0-29-generic, `kernel.apparmor_restrict_unprivileged_userns=0`): under `size=1MiB,nr_inodes=32` a payload's `dd` held exactly 1 048 576 bytes and its name loop stopped at 30 further entries, both `ENOSPC` and neither a signal, so the payload exited zero of its own accord. The developer host refuses namespaces and the case skips with the probe's own diagnosis printed |
+| engine-policy hardening as the payload observes it — `RLIMIT_CORE` at zero, and the per-node `/dev` grant | same suite, `criterion_4_the_engine_policy_hardening_is_what_the_payload_observes` | the same host qualification | **measured 2026-09-06 on zebes**: the payload read `ulimit -c` as `0`, wrote through a bound device node, and was denied creating a sibling beside it — which is what keeps the fixed root-tmpfs bound from being spent through `/dev`. Skips with a printed reason elsewhere |
 
 **Reporting defect, recorded rather than fixed here.** A host without the
 required kernel features runs the sandbox suite to a green result with skip

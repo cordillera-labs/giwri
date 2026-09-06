@@ -311,6 +311,9 @@ fn wall_clock_on_the_namespace_backend_reaches_a_session_escapee() {
         ],
         Duration::from_millis(800),
     )
+    // The engine always states one, and the namespace backend refuses a
+    // specification that does not.
+    .scratch_bounded_by(giwri_sandbox::ScratchBound::new(1024 * 1024, 64))
     .granting(scopes)
     .routing(OutputRouting::Discard, OutputRouting::Discard);
 

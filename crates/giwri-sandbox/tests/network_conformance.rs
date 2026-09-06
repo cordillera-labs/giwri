@@ -852,6 +852,7 @@ impl Fixture {
             ],
             Duration::from_secs(60),
         )
+        .scratch_bounded_by(TEST_SCRATCH)
         .projecting(vec![RuntimeProjection::new(
             realization.root().to_path_buf(),
             PathBuf::from("/"),
