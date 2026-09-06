@@ -16,6 +16,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** Nice to have, not required for the allowlist to be correct or livable: the unmapped-path report already tells an author what has no disposition, and adding those nodes to `exclude` is the same edit the import would make. It is also deliberately *not* admission-time consultation of `.gitignore` — that is rejected outright in the plan because glob semantics differ from the path-scope algebra and an unversioned file must never influence captured identity.
 - **Status:** Pending
 
+## `ETXTBSY` hardening at Waking payload launch (2026-09-05)
+- **Deferred from:** the `giwri-exec` tool-transport fix that retries a Nix tool launch whose executable was momentarily busy (`crates/giwri-exec/src/hermetic_store_tooling.rs`, `spawn_through_busy`), which closed a CI flake but only on the engine's own tool transport.
+- **What remains:** The same mechanism reaches the payload launch. View assembly writes `ExecutableFile` entries into a Waking's private view through `MaterializationCache::transfer` (`crates/giwri-exec/src/view_assembly.rs`, `crates/giwri-exec/src/materialization_cache.rs`), and a write descriptor one engine thread holds is inherited by a child another thread forks until that child execs — so a payload whose executable was still being placed for a *different* Waking at the moment the sandbox helper forked can fail exec with `ETXTBSY`. Confirm that this failure classifies as a launch-stage failure (the payload never ran, so no effect authority was exercised and the outcome is retriable without ambiguity), and consider a bounded retry of the exec in the sandbox helper matching the transport's `BUSY_GRACE`.
+- **Why deferred:** The window is the width of a fork-to-exec interval — microseconds — against placements that take longer than that only for large files, and the worst consequence is a retriable launch failure, not an integrity fault: the executable's identity, the view, and the recorded history are all unaffected. It is a hardening of an already-safe path and belongs with the launch-taxonomy conformance work rather than in the transport fix.
+- **Status:** Pending
+
 ## Bounded transport for provider tool stdout (2026-09-03)
 - **Deferred from:** PR #65 EPR-S1, `hermetic_store_tooling.rs`.
 - **What remains:** Nothing.
