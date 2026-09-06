@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Seed Capture excludes from `.gitignore` at `giwri init` (2026-09-05)
+- **Deferred from:** `agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, which flips the project Capture default to an explicit allowlist and reports unmapped paths.
+- **What remains:** A one-shot import in `giwri init` that reads the project's existing `.gitignore` and proposes `[capture] exclude` entries for its *literal directory and file entries* (`target/`, `node_modules/`, `.env`), skipping anything that is a glob, a negation, or otherwise not expressible in the path-scope algebra, and saying which lines were skipped and why. The result is written into `giwri.toml` as ordinary tracked configuration and is reviewable like any other edit; it is a convenience for the first mapping, not a live dependency.
+- **Why deferred:** Nice to have, not required for the allowlist to be correct or livable: the unmapped-path report already tells an author what has no disposition, and adding those nodes to `exclude` is the same edit the import would make. It is also deliberately *not* admission-time consultation of `.gitignore` — that is rejected outright in the plan because glob semantics differ from the path-scope algebra and an unversioned file must never influence captured identity.
+- **Status:** Pending
+
 ## Bounded transport for provider tool stdout (2026-09-03)
 - **Deferred from:** PR #65 EPR-S1, `hermetic_store_tooling.rs`.
 - **What remains:** Nothing.
