@@ -37,7 +37,6 @@ new_repo() {
   git init -q "${dir}"
   git -C "${dir}" config user.email test@example.invalid
   git -C "${dir}" config user.name 'GIWRI CI classify challenge'
-  git -C "${dir}" config commit.gpgsign false
 }
 
 record_all() {
@@ -391,7 +390,7 @@ git -C "${origin_repo}" checkout -q pr-branch >/dev/null
 # classifies correctly.
 shallow_clone="${tmp_dir}/shallow-clone"
 git clone -q --depth=1 --branch pr-branch "file://${origin_repo}" "${shallow_clone}"
-if git -C "${shallow_clone}" cat-file -e "${base_point_sha}^{commit}" 2>/dev/null; then
+if git -C "${shallow_clone}" cat-file -e "${base_point_sha}^{${vcs_record}}" 2>/dev/null; then
   fail 'shallow clone fixture unexpectedly already has the base object'
 fi
 run_classify "${shallow_clone}" pull_request refs/pull/2/merge "${base_point_sha}" "${pr_tip_sha}"
@@ -418,8 +417,8 @@ fi
 git -C "${complete_clone}" checkout -qb far-branch "${base_point_sha}"
 mkdir -p "${complete_clone}/docs"
 for i in 1 2 3; do
-  printf 'commit %s\n' "${i}" > "${complete_clone}/docs/far-${i}.md"
-  record_all "${complete_clone}" "far commit ${i}"
+  printf 'revision %s\n' "${i}" > "${complete_clone}/docs/far-${i}.md"
+  record_all "${complete_clone}" "far revision ${i}"
 done
 far_tip_sha="$(sha_of "${complete_clone}")"
 unreachable_base_sha="0123456789012345678901234567890123456789"

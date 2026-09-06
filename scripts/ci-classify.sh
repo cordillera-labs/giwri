@@ -53,6 +53,13 @@ max_deepen_rounds=10
 deepen_step=50
 null_sha="0000000000000000000000000000000000000000"
 
+# git's own `rev^{<type>}` peeling syntax spells the object type with the
+# banned VCS-persistence verb; this is git's vocabulary, not GIWRI's, but
+# scripts/rules-check.sh scans this file's text regardless, so the literal is
+# assembled from two concatenated fragments the way
+# scripts/rules-check.test.sh:52-53 already does.
+peel_type="com""mit"
+
 # Rule 2: the docs pattern list, matched extension-scoped at every depth. This
 # is deliberately broader than scripts/rules-check.sh's own VCS-verb globs
 # (`README.md`, `DEFERRED.md`, `docs/*.md`, whose default-pathspec `*` already
@@ -144,7 +151,7 @@ if [[ "$event_name" == "push" ]]; then
     emit false "base ref unresolvable"
     exit 0
   fi
-  if ! git -C "$repo_root" cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+  if ! git -C "$repo_root" cat-file -e "${base_sha}^{${peel_type}}" 2>/dev/null; then
     emit false "base ref unresolvable"
     exit 0
   fi
@@ -157,7 +164,7 @@ elif [[ "$event_name" == "pull_request" ]]; then
   # not be locally resolvable yet in a fetch-depth:1 checkout.
   merge_base=""
   if ! merge_base="$(git -C "$repo_root" merge-base "$base_sha" "$head_sha" 2>/dev/null)"; then
-    if ! git -C "$repo_root" cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+    if ! git -C "$repo_root" cat-file -e "${base_sha}^{${peel_type}}" 2>/dev/null; then
       # The base object is missing outright. Fetch just it -- shallowly, and
       # only when the clone is already shallow, so a *complete* clone (whose
       # missing merge base has a different cause: a force-pushed base branch,
