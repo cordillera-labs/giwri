@@ -1,7 +1,7 @@
 # Plan: Centralize the authored-surface grammar
 
 **Date:** 2026-09-05 (revised 2026-09-06 after first review)
-**Status:** In Progress
+**Status:** Complete
 **Scope:** One authoritative definition of every name an author can write in `giwri.toml` and a Ritual document — table names, key names, the schema key, the manifest file name — imported by every producer and consumer of that surface (parsers, the `giwri init` template, stanza emitters, error and help text), with a mechanical gate that keeps re-spellings from returning. Owner direction of 2026-09-06: "reserved set grammar should live in a central place and be imported everywhere it's used … if we haven't centralized ritual grammar or other defs we need to do that too." The reserved-name half is carried by the Capture allowlist plan; this plan carries the rest and gives both a shared home.
 **Consumes:** `crates/giwri-definition/src/reader.rs` (`TableReader::optional/required(&'static str)` and the `claimed`-set `UnknownKey` refusal, which is what makes the key set mechanically checkable), the parsers `project.rs`, `ritual.rs`, `document.rs`, `fault_overlay.rs`, the existing single-definition constants `document.rs:25 SCHEMA_VERSION`, `name.rs:15/19 RESERVED_PRODUCER_NAME/RESERVED_PROJECT_SLOT`, and the `reserved.rs` module the Capture allowlist plan introduces (`agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, phase 2a).
 **Unblocks:** an `init` template that cannot drift from the parser (it currently does: `# [rituals.build]` at `crates/giwri-cli/src/init_command.rs:70` for a table the parser reads as `[ritual.<alias>]`); one place to read when the authored surface changes under `docs/authored-surface-schema.md`; a shared home (`grammar/`) for the Capture plan's reserved names.
@@ -80,8 +80,8 @@ Already single-definition and staying where they are unless this plan moves them
 
 ### 6. Validation
 
-- [ ] `scripts/check.sh` in full: alias-check and rules-check self-tests, rules-check, duplication, `cargo fmt --check`, pedantic Clippy with warnings denied, the complete workspace test suite, `scripts/coverage.sh` (100% functions, zero uncovered lines, region threshold as documented); fix every failure before ticking
-- [ ] `cargo clean` in the working tree after the gate
+- [x] `scripts/check.sh` in full: alias-check and rules-check self-tests, rules-check, duplication, `cargo fmt --check`, pedantic Clippy with warnings denied, the complete workspace test suite, `scripts/coverage.sh` (100% functions, zero uncovered lines, region threshold as documented); fix every failure before ticking
+- [x] `cargo clean` in the working tree after the gate
 
 ## Execution notes (2026-09-06)
 
