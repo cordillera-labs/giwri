@@ -500,6 +500,9 @@ impl CaptureEndpoint {
     /// this side is the reader. Both ends are close-on-exec: the helper is
     /// launched while the engine holds them, and a payload that inherited the
     /// read end could read its own stream out from under the bounded reader.
+    /// The write end gets that from [`OpenOptions`], which opens every file
+    /// close-on-exec; the read end is opened raw for its `O_NONBLOCK` and so
+    /// asks for it by name.
     ///
     /// # Errors
     ///
@@ -1312,9 +1315,12 @@ mod tests {
                 .args(["-c", &format!("readlink /proc/self/fd/{end}")])
                 .output()
                 .expect("a shell to look from");
+            // The child's table is the parent's minus what was close-on-exec,
+            // so the number either names this FIFO there or nothing at all.
             let seen = String::from_utf8_lossy(&looked.stdout);
-            assert!(
-                !seen.contains("out"),
+            assert_ne!(
+                seen.trim(),
+                held.path().to_string_lossy(),
                 "an exec'd child found the engine's end: {seen}"
             );
         }
