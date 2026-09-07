@@ -15,6 +15,10 @@
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
+use crate::grammar::ritual_document::{
+    binding, capture_summon, expansion, gather, gather_slot, input, item_binding, publish_summon,
+    ritual, runtime, runtime_source as source_tag, secret, stdin, summon, summon_slot,
+};
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
@@ -303,7 +307,7 @@ impl RuntimeDefinition {
 
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let capabilities = match reader.optional("capabilities") {
+        let capabilities = match reader.optional(runtime::CAPABILITIES) {
             Some(entry) => entry
                 .array()?
                 .iter()
@@ -311,7 +315,7 @@ impl RuntimeDefinition {
                 .collect::<Result<Vec<_>>>()?,
             None => Vec::new(),
         };
-        let env = match reader.optional("env") {
+        let env = match reader.optional(runtime::ENV) {
             Some(entry) => {
                 let table = entry.table()?;
                 let mut env = BTreeMap::new();
@@ -335,7 +339,7 @@ impl RuntimeDefinition {
             }
             None => BTreeMap::new(),
         };
-        let secrets = match reader.optional("secrets") {
+        let secrets = match reader.optional(runtime::SECRETS) {
             Some(entry) => {
                 let declared = entry
                     .array()?
@@ -399,7 +403,7 @@ impl RuntimeDefinition {
             }
             None => Vec::new(),
         };
-        let source = match reader.optional("source") {
+        let source = match reader.optional(runtime::SOURCE) {
             Some(entry) => Some(parse_runtime_source(&entry)?),
             None => None,
         };
@@ -438,9 +442,9 @@ impl RuntimeDefinition {
 /// name.
 fn parse_secret_requirement(value: &ValueReader<'_>) -> Result<SecretRequirement> {
     let mut reader = value.table()?;
-    let reference = reader.required("ref")?.name()?;
-    let environment = reader.optional("env");
-    let file = reader.optional("file");
+    let reference = reader.required(secret::REFERENCE)?.name()?;
+    let environment = reader.optional(secret::ENV);
+    let file = reader.optional(secret::FILE);
     let delivery = match (environment, file) {
         (Some(_), Some(_)) => {
             return Err(value.error(DefinitionErrorKind::ConflictingSecretDelivery));
@@ -480,8 +484,8 @@ fn parse_secret_requirement(value: &ValueReader<'_>) -> Result<SecretRequirement
 /// when it wrote the first arm and Milestone 2.3 N1 is the first to test.
 fn parse_runtime_source(value: &ValueReader<'_>) -> Result<RuntimeSource> {
     let mut reader = value.table()?;
-    let oci = reader.optional("oci");
-    let nix = reader.optional("nix");
+    let oci = reader.optional(source_tag::OCI);
+    let nix = reader.optional(source_tag::NIX);
     reader.finish()?;
     match (oci, nix) {
         (Some(_), Some(_)) => Err(value.error(DefinitionErrorKind::ConflictingRuntimeSources)),
@@ -595,8 +599,8 @@ pub struct Binding {
 impl Binding {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let kind = reader.required("kind")?.keyword()?;
-        let path = reader.required("path")?.view_path()?;
+        let kind = reader.required(binding::KIND)?.keyword()?;
+        let path = reader.required(binding::PATH)?.view_path()?;
         reader.finish()?;
         Ok(Self { kind, path })
     }
@@ -771,9 +775,9 @@ impl SummonSlot {
 
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let path = reader.optional("path");
-        let stream = reader.optional("stream");
-        let limit = reader.optional("limit");
+        let path = reader.optional(summon_slot::PATH);
+        let stream = reader.optional(summon_slot::STREAM);
+        let limit = reader.optional(summon_slot::LIMIT);
         // Both adapters claimed before either is read, so declaring two is one
         // refusal naming the pair rather than whichever happened to parse
         // first.
@@ -806,7 +810,7 @@ impl SummonSlot {
                 None
             }
         };
-        let kind = reader.required("kind")?.keyword()?;
+        let kind = reader.required(summon_slot::KIND)?.keyword()?;
         // A stream is a sequence of bytes. `file` says those bytes are the
         // value and `collection` says they are one JSON array; there is no
         // sequence of bytes that is a directory, and a `tree` here would be a
@@ -829,10 +833,10 @@ pub struct GatherSlot {
 impl GatherSlot {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        if reader.optional("path").is_some() {
+        if reader.optional(gather_slot::PATH).is_some() {
             return Err(value.error(DefinitionErrorKind::UnexpectedSlotPath));
         }
-        let kind = reader.required("kind")?.keyword()?;
+        let kind = reader.required(gather_slot::KIND)?.keyword()?;
         reader.finish()?;
         Ok(Self { kind })
     }
@@ -875,8 +879,8 @@ pub struct InputEntry {
 impl InputEntry {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let from = reader.optional("from");
-        let evidence_from = reader.optional("evidence-from");
+        let from = reader.optional(input::FROM);
+        let evidence_from = reader.optional(input::EVIDENCE_FROM);
         let source = match (from, evidence_from) {
             (Some(_), Some(_)) => {
                 return Err(value.error(DefinitionErrorKind::ConflictingInputSource));
@@ -885,8 +889,8 @@ impl InputEntry {
             (None, Some(entry)) => InputSource::Evidence(entry.slot_ref()?),
             (None, None) => return Err(value.error(DefinitionErrorKind::MissingInputSource)),
         };
-        let target = reader.required("target")?.view_path()?;
-        let access = reader.required("access")?.keyword()?;
+        let target = reader.required(input::TARGET)?.view_path()?;
+        let access = reader.required(input::ACCESS)?.keyword()?;
         reader.finish()?;
         Ok(Self {
             source,
@@ -905,10 +909,10 @@ impl InputEntry {
 /// stdin form rather than that `evidence-from` is not a key.
 fn parse_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
     let mut reader = value.table()?;
-    if let Some(entry) = reader.optional("evidence-from") {
+    if let Some(entry) = reader.optional(stdin::EVIDENCE_FROM) {
         return Err(entry.error(DefinitionErrorKind::StdinEvidenceSource));
     }
-    let from = reader.required("from")?.slot_ref()?;
+    let from = reader.required(stdin::FROM)?.slot_ref()?;
     reader.finish()?;
     Ok(from)
 }
@@ -1003,15 +1007,15 @@ pub struct CaptureSummon {
 impl CaptureSummon {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let source = reader.required("source")?.capture_pattern()?;
+        let source = reader.required(capture_summon::SOURCE)?.capture_pattern()?;
         let mut include = Vec::new();
-        if let Some(entry) = reader.optional("include") {
+        if let Some(entry) = reader.optional(capture_summon::INCLUDE) {
             for pattern in entry.array()? {
                 include.push(pattern.capture_pattern()?);
             }
         }
         let mut exclude = Vec::new();
-        if let Some(entry) = reader.optional("exclude") {
+        if let Some(entry) = reader.optional(capture_summon::EXCLUDE) {
             for pattern in entry.array()? {
                 exclude.push(pattern.capture_pattern()?);
             }
@@ -1035,8 +1039,10 @@ pub struct PublishSummon {
 impl PublishSummon {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let from = reader.required("from")?.slot_ref()?;
-        let destination = reader.required("destination")?.capture_pattern()?;
+        let from = reader.required(publish_summon::FROM)?.slot_ref()?;
+        let destination = reader
+            .required(publish_summon::DESTINATION)?
+            .capture_pattern()?;
         reader.finish()?;
         Ok(Self { from, destination })
     }
@@ -1133,9 +1139,9 @@ impl Summon {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
 
-        let command_entry = reader.optional("command");
-        let capture_entry = reader.optional("capture");
-        let publish_entry = reader.optional("publish");
+        let command_entry = reader.optional(summon::COMMAND);
+        let capture_entry = reader.optional(summon::CAPTURE);
+        let publish_entry = reader.optional(summon::PUBLISH);
         let kinds = usize::from(command_entry.is_some())
             + usize::from(capture_entry.is_some())
             + usize::from(publish_entry.is_some());
@@ -1165,30 +1171,30 @@ impl Summon {
             )
         };
 
-        let reuse = match reader.optional("reuse") {
+        let reuse = match reader.optional(summon::REUSE) {
             Some(entry) => Some(entry.keyword()?),
             None => None,
         };
-        let ambiguous_retry = match reader.optional("ambiguous_retry") {
+        let ambiguous_retry = match reader.optional(summon::AMBIGUOUS_RETRY) {
             Some(entry) => Some(entry.keyword()?),
             None => None,
         };
-        let runtime = match reader.optional("runtime") {
+        let runtime = match reader.optional(summon::RUNTIME) {
             Some(entry) => Some(entry.name()?),
             None => None,
         };
-        let timeout = match reader.optional("timeout") {
+        let timeout = match reader.optional(summon::TIMEOUT) {
             Some(entry) => Some(
                 AuthoredDuration::parse(entry.string()?)
                     .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
             ),
             None => None,
         };
-        let stdin = match reader.optional("stdin") {
+        let stdin = match reader.optional(summon::STDIN) {
             Some(entry) => Some(parse_stdin(&entry)?),
             None => None,
         };
-        let diagnostic_capture = match reader.optional("diagnostic_capture") {
+        let diagnostic_capture = match reader.optional(summon::DIAGNOSTIC_CAPTURE) {
             Some(entry) => Some(entry.keyword()?),
             None => None,
         };
@@ -1196,39 +1202,39 @@ impl Summon {
         // because the interesting authoring mistake is not a typo: it is
         // declaring authority in a second place. Capabilities live exclusively
         // on the named Runtime definition a Summon selects.
-        if let Some(entry) = reader.optional("capabilities") {
+        if let Some(entry) = reader.optional(summon::CAPABILITIES) {
             return Err(entry.error(DefinitionErrorKind::CapabilitiesOnSummon));
         }
 
         let mut inputs = Vec::new();
-        if let Some(entry) = reader.optional("input") {
+        if let Some(entry) = reader.optional(summon::INPUT) {
             for input in entry.array()? {
                 inputs.push(InputEntry::parse(&input)?);
             }
         }
 
         let mut bindings = Vec::new();
-        if let Some(entry) = reader.optional("binding") {
+        if let Some(entry) = reader.optional(summon::BINDING) {
             for binding in entry.array()? {
                 bindings.push(Binding::parse(&binding)?);
             }
         }
 
         let mut slots = BTreeMap::new();
-        if let Some(entry) = reader.optional("slots") {
+        if let Some(entry) = reader.optional(summon::SLOTS) {
             for (name, slot) in entry.table()?.entries() {
                 let name = declared_key(name, &slot)?;
                 slots.insert(name, SummonSlot::parse(&slot)?);
             }
         }
 
-        let policy = match reader.optional("policy") {
+        let policy = match reader.optional(summon::POLICY) {
             Some(entry) => Some(OutputPolicy::parse(&entry)?),
             None => None,
         };
 
         let mut after = Vec::new();
-        if let Some(entry) = reader.optional("after") {
+        if let Some(entry) = reader.optional(summon::AFTER) {
             for producer in entry.array()? {
                 after.push(producer.name()?);
             }
@@ -1415,8 +1421,8 @@ pub struct ItemBinding {
 impl ItemBinding {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let target = reader.required("target")?.view_path()?;
-        let access = reader.required("access")?.keyword()?;
+        let target = reader.required(item_binding::TARGET)?.view_path()?;
+        let access = reader.required(item_binding::ACCESS)?.keyword()?;
         reader.finish()?;
         Ok(Self { target, access })
     }
@@ -1434,10 +1440,10 @@ pub struct Expansion {
 impl Expansion {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let template = reader.required("template")?.name()?;
-        let collection = reader.required("collection")?.slot_ref()?;
-        let key = reader.required("key")?.name()?;
-        let item = ItemBinding::parse(&reader.required("item")?)?;
+        let template = reader.required(expansion::TEMPLATE)?.name()?;
+        let collection = reader.required(expansion::COLLECTION)?.slot_ref()?;
+        let key = reader.required(expansion::KEY)?.name()?;
+        let item = ItemBinding::parse(&reader.required(expansion::ITEM)?)?;
         reader.finish()?;
         Ok(Self {
             template,
@@ -1463,8 +1469,8 @@ pub struct Gather {
 impl Gather {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let expansion = reader.required("expansion")?.name()?;
-        let member_slot = reader.required("member-slot")?.name()?;
+        let expansion = reader.required(gather::EXPANSION)?.name()?;
+        let member_slot = reader.required(gather::MEMBER_SLOT)?.name()?;
 
         // V0.0.1 defines exactly one Gather output: a `population` slot of
         // kind `collection`. The map stays keyed rather than collapsing to a
@@ -1473,7 +1479,7 @@ impl Gather {
         // widen it (see docs/gather-projection-and-materialization-semantics.md
         // "V0.0.1 authored Gather surface").
         let mut slots = BTreeMap::new();
-        for (name, slot) in reader.required("slots")?.table()?.entries() {
+        for (name, slot) in reader.required(gather::SLOTS)?.table()?.entries() {
             let name = declared_key(name, &slot)?;
             if name.as_str() != POPULATION_SLOT {
                 return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlot(name)));
@@ -1529,19 +1535,19 @@ pub struct Ritual {
 impl Ritual {
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let name = reader.required("name")?.name()?;
+        let name = reader.required(ritual::NAME)?.name()?;
 
         let mut entries = Vec::new();
-        for entry in reader.required("entries")?.non_empty_array()? {
+        for entry in reader.required(ritual::ENTRIES)?.non_empty_array()? {
             entries.push(entry.name()?);
         }
 
-        let default_runtime = match reader.optional("default-runtime") {
+        let default_runtime = match reader.optional(ritual::DEFAULT_RUNTIME) {
             Some(entry) => Some(entry.name()?),
             None => None,
         };
 
-        let diagnostic_capture = match reader.optional("diagnostic_capture") {
+        let diagnostic_capture = match reader.optional(ritual::DIAGNOSTIC_CAPTURE) {
             Some(entry) => Some(entry.keyword()?),
             None => None,
         };
@@ -1550,7 +1556,7 @@ impl Ritual {
         // a Runtime is an environment a Summon selects, not a node the graph
         // activates, so it never stands at either end of a derived edge.
         let mut runtimes = BTreeMap::new();
-        if let Some(entry) = reader.optional("runtime") {
+        if let Some(entry) = reader.optional(ritual::RUNTIME) {
             for (key, definition) in entry.table()?.entries() {
                 let name = declared_key(key, &definition)?;
                 runtimes.insert(name, RuntimeDefinition::parse(&definition)?);
@@ -1558,9 +1564,14 @@ impl Ritual {
         }
 
         let mut claimed = BTreeSet::new();
-        let summons = read_constructs(&mut reader, "summon", &mut claimed, Summon::parse)?;
-        let expansions = read_constructs(&mut reader, "expansion", &mut claimed, Expansion::parse)?;
-        let gathers = read_constructs(&mut reader, "gather", &mut claimed, Gather::parse)?;
+        let summons = read_constructs(&mut reader, ritual::SUMMON, &mut claimed, Summon::parse)?;
+        let expansions = read_constructs(
+            &mut reader,
+            ritual::EXPANSION,
+            &mut claimed,
+            Expansion::parse,
+        )?;
+        let gathers = read_constructs(&mut reader, ritual::GATHER, &mut claimed, Gather::parse)?;
 
         reader.finish()?;
         Ok(Self {

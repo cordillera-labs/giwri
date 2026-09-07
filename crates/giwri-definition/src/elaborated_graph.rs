@@ -97,6 +97,7 @@ use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
 use crate::name::Name;
+use crate::record_members;
 use crate::ritual::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
 
@@ -118,7 +119,7 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
 
     push_keyed_constructs(
         &mut members,
-        "runtime",
+        record_members::RUNTIME,
         &ritual.runtimes,
         runtime_definition_record,
     );
@@ -146,7 +147,7 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
         })
         .collect();
     members.push(member(
-        "summon",
+        record_members::SUMMON,
         CanonicalJson::object_of_distinct_members(summons),
     ));
 
@@ -199,7 +200,7 @@ fn elaborated_summon_record(
             let (runtime, definition) =
                 selection.expect("validation gives every command Summon an effective Runtime");
             let mut members = vec![member(
-                "command",
+                record_members::COMMAND,
                 CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
             )];
             members.push(member(
@@ -221,7 +222,10 @@ fn elaborated_summon_record(
             // whose derivation consumed it, so that policy stays explainable
             // from the record without re-resolving a name whose meaning may
             // since have changed.
-            members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+            members.push(member(
+                record_members::RUNTIME,
+                CanonicalJson::string(runtime.as_str()),
+            ));
 
             // Recorded always, declared or derived, for the reason
             // `ambiguous_retry` is: the elaborated graph is what an instance
@@ -239,7 +243,7 @@ fn elaborated_summon_record(
             ));
             if let Some(timeout) = &summon.timeout {
                 members.push(member(
-                    "timeout",
+                    record_members::TIMEOUT,
                     CanonicalJson::string(timeout.to_string()),
                 ));
             }
