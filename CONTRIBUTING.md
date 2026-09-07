@@ -68,6 +68,18 @@ Repository rules and architecture tests are different obligations. A rule reject
 
 Not every required architecture proof must run on every PR. Host-specific kernel or external durability evidence may be environment-qualified or periodic, but the gap must remain explicit rather than being represented as a green merge gate. The current assessment is [`docs/architecture-test-contract-assessment.md`](docs/architecture-test-contract-assessment.md).
 
+## Reviewed implementation plans
+
+An implementation plan under `agent-plans/` that a change claims as reviewed carries its review history beside it, as immutable round files in `agent-plans/<plan>.review/`, produced under [`workflows/plan-review/PROCESS.md`](workflows/plan-review/PROCESS.md). The claim is checked mechanically: the review directory's final state must pass the trusted verifier's equivalent of
+
+```bash
+scripts/verify-plan-review.sh --require-converged --require-ci-verifiable --require-current-plan agent-plans/<plan>.md
+```
+
+which is what the `plan-review` workflow runs (as `--all`) from the base branch over every review directory in a pull request. A line whose latest round is not `converged` is not a claim and only has to verify structurally; a plan that changed substantively after its converged round fails the freshness check and needs another round. Round files are never edited or reformatted: each is named by the SHA-256 of its exact bytes.
+
+**A person can perform the whole process without any agent tooling.** The reviewer reads the plan and the snapshot, writes a candidate body by hand to `workflows/plan-review/round.schema.json`, and finalizes it with `scripts/plan-review-add-round.sh --plan <plan> --candidate <body.json> --git-revision <full 40-hex id>`; the verifier needs only bash, `jq`, `awk`, `git`, and `sha256sum`. Nothing in the contract depends on which reviewer — human, agent, or service — produced a round, and `reviewer.kind` records which it was.
+
 ## Contributions and license
 
 Unless explicitly stated otherwise, intentionally submitted contributions are provided under the repository's Apache-2.0 license, consistent with Section 5 of that license.
