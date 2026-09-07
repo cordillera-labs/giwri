@@ -633,3 +633,11 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Prerequisite:** The sandbox freeze; backlog item 23 landed.
 - **Status:** Pending
 
+## Network filesystems beneath the local store (2026-09-06)
+- **Deferred from:** `docs/storage-and-execution-view-semantics.md` §2.4, which requires a backend to be validated against the properties its role needs, and names a network-filesystem mount at the store path as an unvalidated backend.
+- **What was decided:** The V1 store takes atomic create-if-absent, no-overwrite, durability after acknowledgement, and concurrent-writer safety from local POSIX primitives. No code establishes that the filesystem beneath the store is local; a store placed on NFS, SMB, sshfs, or a FUSE client silently inherits whichever subset of those guarantees that implementation kept, and a lost write there becomes a mutable-state database with none of the contract's ordering.
+- **What remains:** A mount probe at store open — `statfs` type, an exclusive-creation and rename-atomicity check, and an `fsync`-honesty check where measurable — that refuses non-local filesystems for the authority store by default and records the qualification when an operator overrides it. The external POSIX suites named in the private-root conformance entry (pjdfstest above all) are the way to measure a given mount's actual subset if the refusal is ever relaxed per filesystem.
+- **Why deferred:** The durability contract's own device-tier validation is an open gap, and the probe's refusal shape belongs with that work rather than ahead of it; today no user has reported a store on a network mount.
+- **Prerequisite:** The device-tier durability validation environment; see the section-7 row in `docs/architecture-test-contract-assessment.md`.
+- **Status:** Pending
+
