@@ -59,6 +59,7 @@ The assessment uses evidence classes rather than forcing every claim into one te
 | **cross-adapter/provider conformance** | a generic contract is not secretly one implementation's shape | shared suite over multiple adapters/providers |
 | **replica/history divergence fixture** | mergeable/decentralized history semantics survive independent actors | copied histories, sibling continuations, merge/reconciliation scenarios |
 | **external-system/durability validation** | a claim depends on reality outside one process/kernel abstraction | reset/power-loss-capable storage, clean-host packaging/security validation |
+| **external conformance oracle** | an engine-constructed surface behaves as the standard it claims to present, judged by a suite this repository did not write | POSIX filesystem suites (pjdfstest, fsstress, fsx) run by a payload inside a real Waking |
 | **representability-only obligation** | not-yet-implemented architecture can express the required outcome without contradiction | executable model/spec fixture where possible; otherwise explicit tracked obligation |
 
 An architecture claim may require more than one class.
@@ -342,8 +343,12 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Gap:** SHI-S2 — the real-helper pathname/symlink TOCTOU measurement and its
   descriptor-anchored regression. See backlog item 23. Separately, the skip path
   means an unsupported host reports green for the kernel criteria; section 7
-  states why that is a reporting defect rather than evidence.
-- **Status:** environment-qualified executable-conforming, with one open hardening gap.
+  states why that is a reporting defect rather than evidence. The private
+  root's *POSIX* behaviour — what a payload observes of `rename`, `link`,
+  `open` flags, and errnos across the tmpfs, read-only, and read-write binds
+  under Landlock — has no external conformance oracle; the repository's own
+  specimens assert the composition, not the standard. Backlog item 25.
+- **Status:** environment-qualified executable-conforming, with one open hardening gap and one unmeasured conformance surface.
 - **Cadence:** every PR on a capable runner; the packaged-helper specimen needs a clean host.
 
 ### 5.11 Mapped membership authoritative before children; Gather completeness
@@ -630,6 +635,16 @@ These stand beside the seventeen rather than renumbering them.
     projections for the same closure, and no causal change from timestamp,
     identifier, or order perturbation. A same-identity/different-body specimen
     must fail as integrity error rather than become a rival fact. **Open** — see 5.14.
+25. **POSIX conformance of the Waking's private root:** run pjdfstest as a
+    payload inside a real Waking against the scratch surface and a read-write
+    output bind, and fsstress/fsx against the bounded scratch tmpfs up to and
+    across its byte and entry ceilings. Retain the skip list as the recorded
+    delta between POSIX and what a Waking is given — every skip must name the
+    sandbox rule that forbids it (`chown`, setuid bits, device nodes) or is a
+    defect — and require the ceiling breach to surface as `ENOSPC` with a
+    truthful ceiling record rather than a partial write or a wedged mount.
+    Privileged validation lane, not the quality gate. **Open** — see 5.10 and
+    `DEFERRED.md`.
 
 ### 6.3 A5 review: the bounded-Waking resource plan's specified tests
 
@@ -667,6 +682,7 @@ result measured on a named environment is evidence about that environment.
 | packaging and host integration | `crates/giwri-sandbox/tests/packaged_helper.rs` | a clean host with the installed profile | needs an ephemeral runner; a developer host cannot establish it |
 | durability at the device tier | none | reset- or power-loss-capable storage | **open gap.** Process death is not power loss and this document does not let it stand in |
 | cgroup-v2 enforcement and accounting | none | a host with a delegated cgroup tree | **open gap**, and a prerequisite for several `EffectiveResourceCeilings` dimensions |
+| POSIX conformance of the private root | none | a capable Linux host with the sandbox helper and a C toolchain for the suites | **open gap**; backlog item 25 |
 
 **Reporting defect, recorded rather than fixed here.** A host without the
 required kernel features runs the sandbox suite to a green result with skip
@@ -783,6 +799,6 @@ The audit and gap-closing sequence is tracked in
 What remains after this audit is implementation, not inventory: mapped
 expansion, reuse substitution, and recurrence unblock eleven of the seventeen
 freeze fixtures between them; the device-durability and cgroup tiers need
-environments the project does not yet have; and backlog items 18, 19, 23, and 24
-have named owners. Section 5 is the maintained index — an entry that stops
+environments the project does not yet have; backlog items 18, 19, 23, and 24
+have named owners; and item 25 waits on the sandbox freeze. Section 5 is the maintained index — an entry that stops
 matching its evidence is a defect in this document.
