@@ -419,6 +419,7 @@ pub(crate) fn spec_delivering(
     sandbox_spec(
         &ExecutionView::new(root.to_path_buf(), Vec::new(), Vec::new()),
         &plan,
+        giwri_sandbox::SandboxKind::LinuxNamespaces,
         root.join("sandbox"),
         runtime_projections(realization),
         environment,

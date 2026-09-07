@@ -1,0 +1,743 @@
+//! `EffectiveResourceCeilings`: the resource-ceiling sub-component of the
+//! effective Waking execution envelope.
+//!
+//! `docs/waking-resource-ceiling-semantics.md` §1 states one law and §8 closes
+//! one vocabulary on measurement. This module is both of them as a value: the
+//! wall clock, the two stream capture ceilings, core-file bytes fixed at zero,
+//! and the engine-provided writable-scratch footprint — and nothing else, not
+//! because five further `setrlimit` slots are unavailable but because R0
+//! measured each of them and none bounds *the Waking* (`§8`, "Measured and
+//! deliberately not admitted").
+//!
+//! # One value, one encoder
+//!
+//! Every dimension lives here and only here. The wall clock is not also a
+//! member of [`crate::EnvelopeSummary`]; a stream's ceiling is not also a
+//! member of its [`crate::StreamEnvelope`]. Two encodings of one contract can
+//! drift, and the exact-reuse key digests the envelope wholesale, so a ceiling
+//! stated twice would let two conforming encoders disagree about the program a
+//! recorded key was computed for.
+//!
+//! # Why the engine-policy dimensions carry a status
+//!
+//! Core-file bytes and the scratch footprint are engine policy: no author sets
+//! them. Choice 13 of the ceilings plan — owner direction, 2026-09-05 — gives
+//! the explicitly selected unsandboxed backend a third legitimate outcome
+//! beside enforce and refuse for those two, which is to record them as **not
+//! established**. That is a recorded fact rather than a best-effort claim, and
+//! it is required to sit inside this value rather than beside it by the reuse
+//! key's own law: `RLIMIT_CORE = 0` and a bounded scratch filesystem are
+//! `getrlimit`-visible and write-visible respectively, `crate::ReuseKeyBody`
+//! carries the process-visible contract and nothing else, and `SandboxKind` is
+//! not a key member. Without the status an unsandboxed consumer could take a
+//! sandboxed source's result under an identical key.
+//!
+//! Authored dimensions carry no status, because every backend enforces them at
+//! the scope the record states: the wall clock bounds the payload's process
+//! group on both backends, and whether that group is the whole Waking is a
+//! property of the recorded `SandboxKind` rather than of the ceiling.
+
+use crate::record_encoding::{BodyReader, RecordDecodeError, member};
+use giwri_definition::{AuthoredDuration, ByteLimit, CanonicalJson};
+use giwri_sandbox::{ResourceCeiling, SandboxKind, ScratchBound};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// The wall-clock ceiling a Waking runs under when its Summon authors none.
+///
+/// A ceiling is not optional: the sandbox refuses a specification without one,
+/// and an unbounded Waking is one an interruption can never distinguish from a
+/// slow one. The value is stated here rather than left implicit, and the
+/// *effective* ceiling — authored or this — is recorded on every Waking, so a
+/// history never has to be read against a build's private assumption.
+pub const DEFAULT_CEILING: Duration = Duration::from_secs(3_600);
+
+/// The byte ceiling a stream capture is enforced under when its slot authors
+/// none.
+///
+/// A ceiling is not optional here either: an unbounded capture is a promise to
+/// consume whatever a payload chooses to produce, and a value assembled from
+/// one is not a value. The number is generous — a command whose *semantic
+/// output* is 64 MiB of bytes on a stream is unusual, and one that exceeds it
+/// by accident has almost certainly gone wrong rather than been
+/// under-budgeted.
+pub const DEFAULT_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// The byte footprint the engine-provided writable scratch surface is bounded
+/// at, which no V1 Summon may author.
+///
+/// One gibibyte is generous for the surface it governs — a payload's `/tmp`,
+/// which holds intermediate work rather than results, and whose results leave
+/// through a declared writable scope instead. It is also a *tightening*: an
+/// unbounded tmpfs defaults to half of host memory, and tmpfs pages are host
+/// memory that no `RLIMIT_AS` charges to the payload (§8).
+pub const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// The number of filesystem entries the engine-provided writable scratch
+/// surface admits.
+///
+/// Bytes alone are not the footprint: R0 measured `RLIMIT_FSIZE` permitting 512
+/// individually legal files, and a payload can exhaust a filesystem's inodes
+/// while writing almost nothing. Both halves are therefore recorded, and both
+/// are mounted.
+pub const DEFAULT_SCRATCH_ENTRIES: u64 = 65_536;
+
+/// The core-file ceiling every Waking runs under.
+///
+/// Fixed at zero and never authored. R0 confirmed the leaning §8 already had:
+/// at zero the dump is suppressed before `core_pattern` is consulted, the crash
+/// signal is unchanged, and no value a workflow could choose changes anything
+/// the Waking can observe. It is hardening with no authoring surface, and it is
+/// recorded because it is `getrlimit`-visible and therefore part of the
+/// process-visible contract the reuse key compares.
+pub const CORE_FILE_BYTES: u64 = 0;
+
+/// Whether a backend actually established an engine-policy dimension.
+///
+/// Two values and no third. There is deliberately no "partial" or "best
+/// effort": `docs/waking-resource-ceiling-semantics.md` §9 forbids claiming a
+/// ceiling held when it did not, and the answer to a backend that cannot
+/// establish one is either a refusal — for every authored ceiling — or this
+/// recorded fact, for the two dimensions no author can set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EnforcementStatus {
+    /// The backend established the dimension and the payload ran under it.
+    Enforced,
+    /// The backend has no mechanism for the dimension and none was applied.
+    /// Only the explicitly selected unsandboxed backend records this, and only
+    /// for an engine-policy dimension.
+    NotEstablished,
+}
+
+impl EnforcementStatus {
+    /// Every status, in the order they are documented.
+    pub const ALL: [Self; 2] = [Self::Enforced, Self::NotEstablished];
+
+    /// The stable spelling this status is recorded as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Enforced => "enforced",
+            Self::NotEstablished => "not_established",
+        }
+    }
+
+    /// The status a recorded spelling names, or `None` when it names none.
+    #[must_use]
+    pub fn from_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.keyword() == value)
+    }
+
+    /// What `sandbox` can establish for an engine-policy dimension.
+    ///
+    /// The one place the backend decides a status, so a second backend cannot
+    /// arrive with a third opinion. Both engine-policy dimensions take the same
+    /// answer from the same kind: the namespace helper mounts a bounded scratch
+    /// and applies `RLIMIT_CORE`, and the development path does neither.
+    #[must_use]
+    pub const fn of_backend(sandbox: SandboxKind) -> Self {
+        match sandbox {
+            SandboxKind::LinuxNamespaces => Self::Enforced,
+            SandboxKind::Unsandboxed => Self::NotEstablished,
+        }
+    }
+}
+
+/// The mechanism one semantic dimension is enforced by.
+///
+/// A closed set, exhaustively matched, so a dimension cannot join the
+/// vocabulary without an answer to "what actually bounds this?". §2 of the
+/// semantics makes an enforceable-or-truthfully-refusable mechanism a
+/// membership condition, and this type is where that condition is checkable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CeilingMechanism {
+    /// The Waking supervisor's deadline and process-tree kill.
+    WakingSupervisor,
+    /// The engine-side bounded reader that drains the stream endpoint.
+    BoundedReader,
+    /// One `setrlimit` slot applied by the sandbox helper.
+    Rlimit(ResourceCeiling),
+    /// The `size=`/`nr_inodes=` bound on the helper's scratch tmpfs mount.
+    ScratchMount,
+}
+
+/// One dimension of the closed V1 resource vocabulary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ResourceDimension {
+    /// Wall-clock time, authored as `timeout`.
+    WallClock,
+    /// Standard-output capture bytes, authored as the claiming slot's `limit`.
+    StdoutBytes,
+    /// Standard-error capture bytes, authored the same way.
+    StderrBytes,
+    /// Core-file bytes, engine policy, fixed at zero.
+    CoreFileBytes,
+    /// The scratch surface's byte footprint, engine policy.
+    ScratchBytes,
+    /// The scratch surface's entry count, engine policy.
+    ScratchEntries,
+}
+
+impl ResourceDimension {
+    /// Every dimension the V1 vocabulary admits, in the order §8 tabulates
+    /// them.
+    pub const ALL: [Self; 6] = [
+        Self::WallClock,
+        Self::StdoutBytes,
+        Self::StderrBytes,
+        Self::CoreFileBytes,
+        Self::ScratchBytes,
+        Self::ScratchEntries,
+    ];
+
+    /// The stable name this dimension is explained under.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::WallClock => "wall_clock_ms",
+            Self::StdoutBytes => "stdout_bytes",
+            Self::StderrBytes => "stderr_bytes",
+            Self::CoreFileBytes => "core_file_bytes",
+            Self::ScratchBytes => "scratch_bytes",
+            Self::ScratchEntries => "scratch_entries",
+        }
+    }
+
+    /// What actually bounds this dimension.
+    #[must_use]
+    pub const fn mechanism(self) -> CeilingMechanism {
+        match self {
+            Self::WallClock => CeilingMechanism::WakingSupervisor,
+            Self::StdoutBytes | Self::StderrBytes => CeilingMechanism::BoundedReader,
+            Self::CoreFileBytes => CeilingMechanism::Rlimit(ResourceCeiling::CoreFileBytes),
+            Self::ScratchBytes | Self::ScratchEntries => CeilingMechanism::ScratchMount,
+        }
+    }
+
+    /// Whether this dimension is engine policy rather than an authored
+    /// contract, and therefore carries an enforcement status.
+    #[must_use]
+    pub const fn engine_policy(self) -> bool {
+        match self {
+            Self::WallClock | Self::StdoutBytes | Self::StderrBytes => false,
+            Self::CoreFileBytes | Self::ScratchBytes | Self::ScratchEntries => true,
+        }
+    }
+}
+
+/// The resolved finite ceilings one Waking is authorized and enforced under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectiveResourceCeilings {
+    wall_clock: Duration,
+    stdout_bytes: Option<u64>,
+    stderr_bytes: Option<u64>,
+    core_file_bytes: u64,
+    core_file: EnforcementStatus,
+    scratch: ScratchBound,
+    scratch_status: EnforcementStatus,
+}
+
+impl EffectiveResourceCeilings {
+    /// The wall-clock ceiling `authored` resolves to.
+    ///
+    /// The one resolver for this dimension. `ActivationPlan::effective_ceiling`
+    /// calls it rather than restating the default, so the policy seam a pinned
+    /// execution policy will later occupy is one place rather than two
+    /// (`agent-plans/2026-09-06-pinned-execution-resource-policy.md`).
+    #[must_use]
+    pub fn wall_clock_of(authored: Option<AuthoredDuration>) -> Duration {
+        authored.map_or(DEFAULT_CEILING, AuthoredDuration::to_duration)
+    }
+
+    /// The stream capture ceiling `authored` resolves to.
+    ///
+    /// The same seam for the other authored dimension. Only the *semantic*
+    /// capture arm resolves here: a diagnostic fragment's bound is a retention
+    /// decision, which §5 places outside the reuse contract, and admitting it
+    /// would put a retention setting in the envelope.
+    #[must_use]
+    pub fn stream_bytes_of(authored: Option<ByteLimit>) -> u64 {
+        authored.map_or(DEFAULT_CAPTURE_LIMIT, ByteLimit::bytes)
+    }
+
+    /// The ceilings a Waking of `sandbox` runs under, whose streams are
+    /// captured under the stated effective ceilings.
+    ///
+    /// `None` for a stream is the dimension being *inactive* rather than
+    /// unbounded: no declared slot claimed it, so nothing was captured and
+    /// there is no ceiling for history to explain. Every active dimension is
+    /// finite here, which is §1's second law.
+    #[must_use]
+    pub const fn resolved(
+        wall_clock: Duration,
+        stdout_bytes: Option<u64>,
+        stderr_bytes: Option<u64>,
+        sandbox: SandboxKind,
+    ) -> Self {
+        let status = EnforcementStatus::of_backend(sandbox);
+        Self {
+            wall_clock,
+            stdout_bytes,
+            stderr_bytes,
+            core_file_bytes: CORE_FILE_BYTES,
+            core_file: status,
+            scratch: ScratchBound::new(DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES),
+            scratch_status: status,
+        }
+    }
+
+    /// The ceilings of a kernel-confined Waking bounded by `wall_clock` whose
+    /// streams no slot claimed.
+    ///
+    /// The ordinary shape, stated once so a caller that has nothing to say
+    /// about captures does not have to spell two `None`s and a backend to say
+    /// it.
+    #[must_use]
+    pub const fn sandboxed(wall_clock: Duration) -> Self {
+        Self::resolved(wall_clock, None, None, SandboxKind::LinuxNamespaces)
+    }
+
+    /// The wall-clock ceiling this attempt ran under.
+    #[must_use]
+    pub const fn wall_clock(&self) -> Duration {
+        self.wall_clock
+    }
+
+    /// The effective standard-output capture ceiling, absent when no slot
+    /// claimed the stream.
+    #[must_use]
+    pub const fn stdout_bytes(&self) -> Option<u64> {
+        self.stdout_bytes
+    }
+
+    /// The effective standard-error capture ceiling, absent for the same
+    /// reason.
+    #[must_use]
+    pub const fn stderr_bytes(&self) -> Option<u64> {
+        self.stderr_bytes
+    }
+
+    /// The core-file ceiling, always [`CORE_FILE_BYTES`].
+    #[must_use]
+    pub const fn core_file_bytes(&self) -> u64 {
+        self.core_file_bytes
+    }
+
+    /// Whether the backend established the core-file ceiling.
+    #[must_use]
+    pub const fn core_file_status(&self) -> EnforcementStatus {
+        self.core_file
+    }
+
+    /// The engine-provided writable-scratch footprint.
+    #[must_use]
+    pub const fn scratch(&self) -> ScratchBound {
+        self.scratch
+    }
+
+    /// Whether the backend established the scratch footprint.
+    #[must_use]
+    pub const fn scratch_status(&self) -> EnforcementStatus {
+        self.scratch_status
+    }
+
+    /// The value of `dimension`, absent exactly when the dimension is
+    /// inactive.
+    ///
+    /// Total over the vocabulary, so an analysis comparing two Wakings never
+    /// has to know which member of this struct a dimension is spelled in.
+    #[must_use]
+    pub fn value(&self, dimension: ResourceDimension) -> Option<u64> {
+        match dimension {
+            ResourceDimension::WallClock => Some(millisecond_count(self.wall_clock)),
+            ResourceDimension::StdoutBytes => self.stdout_bytes,
+            ResourceDimension::StderrBytes => self.stderr_bytes,
+            ResourceDimension::CoreFileBytes => Some(self.core_file_bytes),
+            ResourceDimension::ScratchBytes => Some(self.scratch.bytes()),
+            ResourceDimension::ScratchEntries => Some(self.scratch.entries()),
+        }
+    }
+
+    /// The status of `dimension`, absent for an authored dimension.
+    #[must_use]
+    pub const fn status(&self, dimension: ResourceDimension) -> Option<EnforcementStatus> {
+        match dimension {
+            ResourceDimension::WallClock
+            | ResourceDimension::StdoutBytes
+            | ResourceDimension::StderrBytes => None,
+            ResourceDimension::CoreFileBytes => Some(self.core_file),
+            ResourceDimension::ScratchBytes | ResourceDimension::ScratchEntries => {
+                Some(self.scratch_status)
+            }
+        }
+    }
+
+    /// The `setrlimit` ceilings a backend applies for these dimensions.
+    ///
+    /// The one conversion from the semantic vocabulary to the enforcement
+    /// adapter, exhaustive over [`ResourceDimension::ALL`], so a dimension
+    /// whose mechanism is an rlimit cannot be admitted without appearing here.
+    /// The five slots §8 measured and did not admit are absent: this plan
+    /// populates none of them, and a later one that wants defence in depth adds
+    /// the constant, its envelope record, and its constancy test together.
+    #[must_use]
+    pub fn backend_ceilings(&self) -> BTreeMap<ResourceCeiling, u64> {
+        let mut ceilings = BTreeMap::new();
+        for dimension in ResourceDimension::ALL {
+            if let CeilingMechanism::Rlimit(slot) = dimension.mechanism()
+                && let Some(value) = self.value(dimension)
+            {
+                ceilings.insert(slot, value);
+            }
+        }
+        ceilings
+    }
+
+    /// The canonical value these ceilings are recorded and keyed as.
+    ///
+    /// `pub(crate)` for the reason [`crate::EnvelopeSummary`]'s own encoder is:
+    /// the reuse key is computed over the same value the Waking records,
+    /// through this encoder rather than through a second spelling of it.
+    pub(crate) fn to_canonical_value(self) -> CanonicalJson {
+        let mut members = vec![
+            member(
+                ResourceDimension::CoreFileBytes.keyword(),
+                CanonicalJson::saturating_integer(i128::from(self.core_file_bytes)),
+            ),
+            member(
+                "core_file_status",
+                CanonicalJson::string(self.core_file.keyword()),
+            ),
+            member(
+                ResourceDimension::ScratchBytes.keyword(),
+                CanonicalJson::saturating_integer(i128::from(self.scratch.bytes())),
+            ),
+            member(
+                ResourceDimension::ScratchEntries.keyword(),
+                CanonicalJson::saturating_integer(i128::from(self.scratch.entries())),
+            ),
+            member(
+                "scratch_status",
+                CanonicalJson::string(self.scratch_status.keyword()),
+            ),
+            member(
+                ResourceDimension::WallClock.keyword(),
+                CanonicalJson::saturating_integer(i128::from(millisecond_count(self.wall_clock))),
+            ),
+        ];
+        // Absent rather than zero: a stream no slot claimed has no capture
+        // ceiling, and stating one would claim a bound on a capture that never
+        // happened.
+        for (dimension, value) in [
+            (ResourceDimension::StderrBytes, self.stderr_bytes),
+            (ResourceDimension::StdoutBytes, self.stdout_bytes),
+        ] {
+            if let Some(value) = value {
+                members.push(member(
+                    dimension.keyword(),
+                    CanonicalJson::saturating_integer(i128::from(value)),
+                ));
+            }
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+
+    /// Reads the ceilings a record states.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        reader.object("ceilings", |ceilings| {
+            Ok(Self {
+                wall_clock: Duration::from_millis(
+                    ceilings.count(ResourceDimension::WallClock.keyword())?,
+                ),
+                stdout_bytes: optional_count(ceilings, ResourceDimension::StdoutBytes.keyword())?,
+                stderr_bytes: optional_count(ceilings, ResourceDimension::StderrBytes.keyword())?,
+                core_file_bytes: ceilings.count(ResourceDimension::CoreFileBytes.keyword())?,
+                core_file: ceilings.named("core_file_status", EnforcementStatus::from_keyword)?,
+                scratch: ScratchBound::new(
+                    ceilings.count(ResourceDimension::ScratchBytes.keyword())?,
+                    ceilings.count(ResourceDimension::ScratchEntries.keyword())?,
+                ),
+                scratch_status: ceilings
+                    .named("scratch_status", EnforcementStatus::from_keyword)?,
+            })
+        })
+    }
+}
+
+/// A ceiling as a millisecond count, saturating rather than refusing for the
+/// reason the record encoder's own millisecond helper does.
+fn millisecond_count(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// A count that is absent rather than zero when the member is not stated.
+fn optional_count(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<Option<u64>, RecordDecodeError> {
+    if reader.optional_member(member).is_some() {
+        reader.count(member).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record_encoding::parsed;
+
+    /// The enclosing object a `ceilings` member is read out of, which is what
+    /// [`crate::EnvelopeSummary`] hands the decoder.
+    fn enclosing(value: &EffectiveResourceCeilings) -> Vec<u8> {
+        CanonicalJson::object_of_distinct_members(vec![member(
+            "ceilings",
+            value.to_canonical_value(),
+        )])
+        .to_canonical_bytes()
+    }
+
+    fn ceilings() -> EffectiveResourceCeilings {
+        EffectiveResourceCeilings::resolved(
+            Duration::from_secs(900),
+            Some(4_096),
+            Some(8_192),
+            SandboxKind::LinuxNamespaces,
+        )
+    }
+
+    fn round_trip(value: &EffectiveResourceCeilings) -> EffectiveResourceCeilings {
+        let bytes = enclosing(value);
+        let parsed = parsed(&bytes).expect("the body parses");
+        BodyReader::item("envelope", &parsed, EffectiveResourceCeilings::decode)
+            .expect("the ceilings decode")
+    }
+
+    #[test]
+    fn a_resolver_yields_the_authored_value_and_otherwise_the_build_constant() {
+        assert_eq!(
+            EffectiveResourceCeilings::wall_clock_of(Some(
+                AuthoredDuration::parse("15m").expect("a duration")
+            )),
+            Duration::from_secs(900)
+        );
+        assert_eq!(
+            EffectiveResourceCeilings::wall_clock_of(None),
+            DEFAULT_CEILING
+        );
+        assert_eq!(
+            EffectiveResourceCeilings::stream_bytes_of(Some(
+                ByteLimit::parse("4KiB").expect("a byte limit")
+            )),
+            4_096
+        );
+        assert_eq!(
+            EffectiveResourceCeilings::stream_bytes_of(None),
+            DEFAULT_CAPTURE_LIMIT
+        );
+    }
+
+    #[test]
+    fn the_footprint_default_is_finite_and_nonzero_in_both_halves() {
+        // A pin rather than a resolver test: V1 admits no authored branch for
+        // this dimension (R3), so what there is to hold is that the pinned
+        // policy is a real bound in both halves. Bytes alone would leave the
+        // inode exhaustion R0 measured wide open.
+        let resolved = EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING);
+        assert_eq!(resolved.scratch().bytes(), DEFAULT_SCRATCH_BYTES);
+        assert_eq!(resolved.scratch().entries(), DEFAULT_SCRATCH_ENTRIES);
+        assert!(!resolved.scratch().is_unbounded());
+        // Both halves are real bounds rather than stated zeros, which is what
+        // an inactive dimension would look like.
+        assert_eq!(
+            [
+                resolved.value(ResourceDimension::ScratchBytes),
+                resolved.value(ResourceDimension::ScratchEntries),
+            ],
+            [Some(DEFAULT_SCRATCH_BYTES), Some(DEFAULT_SCRATCH_ENTRIES)]
+        );
+    }
+
+    #[test]
+    fn every_dimension_has_a_mechanism_and_states_whether_it_is_engine_policy() {
+        // The whole-set test §4 asks for: a dimension cannot join the
+        // vocabulary without an answer to what bounds it. Stated as one table
+        // rather than as a loop, so a failure names the dimension that moved
+        // instead of relying on a message nobody reads until it fires.
+        let resolved = ceilings();
+        let stated: Vec<(&str, CeilingMechanism, bool, bool, bool)> = ResourceDimension::ALL
+            .into_iter()
+            .map(|dimension| {
+                (
+                    dimension.keyword(),
+                    dimension.mechanism(),
+                    dimension.engine_policy(),
+                    resolved.status(dimension).is_some(),
+                    resolved.value(dimension).is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            stated,
+            vec![
+                (
+                    "wall_clock_ms",
+                    CeilingMechanism::WakingSupervisor,
+                    false,
+                    false,
+                    true
+                ),
+                (
+                    "stdout_bytes",
+                    CeilingMechanism::BoundedReader,
+                    false,
+                    false,
+                    true
+                ),
+                (
+                    "stderr_bytes",
+                    CeilingMechanism::BoundedReader,
+                    false,
+                    false,
+                    true
+                ),
+                (
+                    "core_file_bytes",
+                    CeilingMechanism::Rlimit(ResourceCeiling::CoreFileBytes),
+                    true,
+                    true,
+                    true
+                ),
+                (
+                    "scratch_bytes",
+                    CeilingMechanism::ScratchMount,
+                    true,
+                    true,
+                    true
+                ),
+                (
+                    "scratch_entries",
+                    CeilingMechanism::ScratchMount,
+                    true,
+                    true,
+                    true
+                ),
+            ],
+            "each dimension names what bounds it, carries a status exactly when the engine \
+             rather than the author sets it, and resolves to a finite value"
+        );
+    }
+
+    #[test]
+    fn an_inactive_stream_dimension_states_no_ceiling() {
+        let bare = EffectiveResourceCeilings::sandboxed(Duration::from_secs(60));
+        assert_eq!(bare.value(ResourceDimension::StdoutBytes), None);
+        assert_eq!(bare.value(ResourceDimension::StderrBytes), None);
+        assert_eq!(bare.stdout_bytes(), None);
+        assert_eq!(bare.stderr_bytes(), None);
+        assert_eq!(round_trip(&bare), bare);
+    }
+
+    #[test]
+    fn the_recorded_member_set_is_closed() {
+        // The non-regression assertion §4 requires: neither retention policy
+        // nor any other member may join the ceilings — and hence the reuse
+        // key — unnoticed.
+        let encoded = ceilings().to_canonical_value();
+        let members = encoded.members().expect("the ceilings encode as an object");
+        let names: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "core_file_bytes",
+                "core_file_status",
+                "scratch_bytes",
+                "scratch_entries",
+                "scratch_status",
+                "stderr_bytes",
+                "stdout_bytes",
+                "wall_clock_ms",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_backend_conversion_carries_exactly_the_one_admitted_rlimit() {
+        let mapped = ceilings().backend_ceilings();
+        assert_eq!(
+            mapped,
+            BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]),
+            "this plan populates none of the five slots R0 measured and did not admit"
+        );
+    }
+
+    #[test]
+    fn the_backend_decides_each_engine_policy_status() {
+        let sandboxed = EffectiveResourceCeilings::resolved(
+            Duration::from_secs(1),
+            None,
+            None,
+            SandboxKind::LinuxNamespaces,
+        );
+        assert_eq!(sandboxed.core_file_status(), EnforcementStatus::Enforced);
+        assert_eq!(sandboxed.scratch_status(), EnforcementStatus::Enforced);
+
+        let weak = EffectiveResourceCeilings::resolved(
+            Duration::from_secs(1),
+            None,
+            None,
+            SandboxKind::Unsandboxed,
+        );
+        assert_eq!(
+            weak.core_file_status(),
+            EnforcementStatus::NotEstablished,
+            "the development path sets no rlimit and says so"
+        );
+        assert_eq!(weak.scratch_status(), EnforcementStatus::NotEstablished);
+        assert_ne!(sandboxed, weak);
+    }
+
+    #[test]
+    fn recorded_ceilings_round_trip_and_refuse_an_unknown_status() {
+        let value = ceilings();
+        assert_eq!(round_trip(&value), value);
+
+        let text = String::from_utf8(enclosing(&value)).expect("canonical bytes are text");
+        let broken = text.replace(r#""enforced""#, r#""probably""#);
+        let parsed = parsed(broken.as_bytes()).expect("the body still parses");
+        let refused = BodyReader::item("envelope", &parsed, EffectiveResourceCeilings::decode)
+            .expect_err("an unrecorded status is refused");
+        assert!(format!("{refused}").contains("core_file_status"));
+    }
+
+    #[test]
+    fn every_status_and_dimension_spelling_is_stable() {
+        for status in EnforcementStatus::ALL {
+            assert_eq!(
+                EnforcementStatus::from_keyword(status.keyword()),
+                Some(status)
+            );
+        }
+        assert_eq!(EnforcementStatus::from_keyword("partly"), None);
+        for dimension in ResourceDimension::ALL {
+            assert!(!dimension.keyword().is_empty());
+        }
+        assert!(format!("{:?}", ResourceDimension::WallClock).contains("WallClock"));
+        assert!(format!("{:?}", CeilingMechanism::ScratchMount).contains("ScratchMount"));
+        assert!(format!("{:?}", EnforcementStatus::Enforced).contains("Enforced"));
+        assert!(format!("{:?}", ceilings()).contains("EffectiveResourceCeilings"));
+    }
+
+    #[test]
+    fn an_enormous_ceiling_saturates_rather_than_wrapping() {
+        let enormous = EffectiveResourceCeilings::sandboxed(Duration::MAX);
+        assert_eq!(
+            enormous.value(ResourceDimension::WallClock),
+            Some(u64::MAX),
+            "a record that could not say how long an attempt was bounded for would be worse \
+             than one stating a ceiling no real attempt reaches"
+        );
+    }
+}

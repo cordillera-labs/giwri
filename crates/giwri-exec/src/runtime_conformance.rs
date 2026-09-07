@@ -67,7 +67,7 @@
 //! One half of it is already observable here, and asserted below: the exact
 //! secret sets a kernel-isolated launch would carry into the private facility.
 
-use crate::activation::{ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome};
+use crate::activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, EnvelopeSummary, ObtainedRuntimeReference, Waking,
     WakingAdmissions, record_waking,
@@ -75,6 +75,7 @@ use crate::exec_records::{
 use crate::instance_recovery::recorded_family;
 use crate::materialization_cache::{CopyMechanism, MaterializationCache};
 use crate::process_environment::EffectiveEnvironment;
+use crate::resource_ceilings::{DEFAULT_CEILING, EffectiveResourceCeilings};
 use crate::runtime_fixture::{QueuedProvider, WholeTreeRuntime, refusal};
 use crate::runtime_realization::RealizationIdentity;
 use crate::runtime_resolution::{
@@ -1113,7 +1114,11 @@ fn mutable_provider_history(
             ReuseOutcome::Miss,
             None,
             &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
-            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+            EnvelopeSummary::new(
+                Vec::new(),
+                NetworkAuthority::Denied,
+                EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING),
+            ),
             SandboxKind::Unsandboxed,
             executor,
             ObservationTimestamp::observe(ClockQuality::Synchronized),

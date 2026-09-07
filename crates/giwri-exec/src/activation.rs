@@ -36,6 +36,7 @@
 //! exists, is taken, and is recorded on the Waking, so a later slice replaces
 //! an answer rather than inserting a stage.
 
+use crate::resource_ceilings::EffectiveResourceCeilings;
 use crate::reuse_decision::{MissReason, ReuseAnswer};
 use crate::reuse_key::ReuseKey;
 use crate::terminal::AttemptAuthority;
@@ -47,37 +48,26 @@ use giwri_definition::{
     AmbiguousRetry, AuthoredDuration, Capability, DiagnosticCapture, Name, ReusePolicy,
     RuntimeDefinition, SecretRequirement, SlotRef, StreamName, Summon, SummonSlot,
 };
-use giwri_sandbox::CaptureMode;
+use giwri_sandbox::{CaptureMode, SandboxKind};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-/// The wall-clock ceiling a Waking runs under when its Summon authors none.
+/// The effective capture ceiling one stream's mode states, absent when no
+/// declared slot claimed the stream.
 ///
-/// A ceiling is not optional: the sandbox refuses a specification without one,
-/// and an unbounded Waking is one an interruption can never distinguish from a
-/// slow one. The value is stated here rather than left implicit, and the
-/// *effective* ceiling — authored or this — is recorded on every Waking, so a
-/// history never has to be read against a build's private assumption.
-pub const DEFAULT_CEILING: Duration = Duration::from_secs(3_600);
-
-/// The byte ceiling a stream capture is enforced under when its slot authors
-/// none.
-///
-/// A ceiling is not optional here either: an unbounded capture is a promise to
-/// consume whatever a payload chooses to produce, and a value assembled from
-/// one is not a value. The number is generous — a command whose *semantic
-/// output* is 64 MiB of bytes on a stream is unusual, and one that exceeds it
-/// by accident has almost certainly gone wrong rather than been under-budgeted.
-///
-/// It is a build constant for exactly the reason `DEFAULT_CEILING` is, and with
-/// exactly the same exposure and the same answer to it:
-/// `docs/waking-resource-ceiling-semantics.md` §4 asks defaults to come from
-/// pinned execution policy, that surface does not exist yet, and the
-/// *effective* value — this or the authored one — is recorded on every Waking's
-/// envelope, so no later binary's constants are needed to explain a historical
-/// capture.
-pub const DEFAULT_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
+/// A semantic capture is visible to the payload — it decides whether the
+/// payload's output became a value and under what ceiling its writes were cut
+/// off — and the retention policy governing an unclaimed stream is not, because
+/// an unclaimed stream is drained either way. So only the first becomes a
+/// resource dimension; the retention disposition is recorded on the Waking's
+/// result instead.
+const fn capture_ceiling(mode: CaptureMode) -> Option<u64> {
+    match mode {
+        CaptureMode::Semantic { limit } => Some(limit),
+        CaptureMode::Diagnostic | CaptureMode::Discard => None,
+    }
+}
 
 /// What reuse planning decided for one Activation.
 ///
@@ -430,8 +420,23 @@ impl ActivationPlan {
     /// The ceiling this attempt actually runs under.
     #[must_use]
     pub fn effective_ceiling(&self) -> Duration {
-        self.ceiling
-            .map_or(DEFAULT_CEILING, AuthoredDuration::to_duration)
+        EffectiveResourceCeilings::wall_clock_of(self.ceiling)
+    }
+
+    /// Every resource ceiling one attempt of this plan runs under, on
+    /// `sandbox`.
+    ///
+    /// Resolved here, once, before the Waking is authorized: the record and the
+    /// reuse key are both computed from this value, so the contract a history
+    /// explains is the contract the key compared.
+    #[must_use]
+    pub fn effective_ceilings(&self, sandbox: SandboxKind) -> EffectiveResourceCeilings {
+        EffectiveResourceCeilings::resolved(
+            self.effective_ceiling(),
+            capture_ceiling(self.capture_mode(StreamName::Stdout)),
+            capture_ceiling(self.capture_mode(StreamName::Stderr)),
+            sandbox,
+        )
     }
 
     /// The effective retention policy for this Waking's unclaimed streams,
@@ -482,9 +487,7 @@ impl ActivationPlan {
                 && declared.stream == stream
             {
                 return CaptureMode::Semantic {
-                    limit: declared
-                        .limit
-                        .map_or(DEFAULT_CAPTURE_LIMIT, giwri_definition::ByteLimit::bytes),
+                    limit: EffectiveResourceCeilings::stream_bytes_of(declared.limit),
                 };
             }
         }
@@ -634,7 +637,7 @@ mod tests {
         assert_eq!(bare.authored_ceiling(), None);
         assert_eq!(
             bare.effective_ceiling(),
-            DEFAULT_CEILING,
+            crate::resource_ceilings::DEFAULT_CEILING,
             "a Waking always runs under a ceiling, and the effective one is recordable"
         );
         assert!(bare.capabilities().is_empty());

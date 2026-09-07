@@ -214,6 +214,7 @@ mod projection;
 mod publish;
 mod publish_mutation;
 mod record_encoding;
+mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
@@ -320,9 +321,7 @@ mod hermetic_least_authority_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_store_least_authority_conformance;
 
-pub use activation::{
-    ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
-};
+pub use activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome, plan_reuse};
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
 // Only what this crate's own public contract carries: `NodeState` is the
 // vocabulary a recorded collision and a destination pre-state are stated in,
@@ -386,6 +385,12 @@ pub use publish::{
 pub use publish_mutation::MergeConflict;
 
 pub use record_encoding::RecordDecodeError;
+
+pub use resource_ceilings::{
+    CORE_FILE_BYTES, CeilingMechanism, DEFAULT_CAPTURE_LIMIT, DEFAULT_CEILING,
+    DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES, EffectiveResourceCeilings, EnforcementStatus,
+    ResourceDimension,
+};
 
 pub use reuse_decision::{
     MissReason, ReuseAnswer, ReuseDecision, SubstitutionError, SubstitutionGroupError,

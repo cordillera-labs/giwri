@@ -1410,6 +1410,71 @@ mod tests {
         );
     }
 
+    /// Only a mechanism whose cause the backend can establish gets a typed
+    /// resource-limit code, and today exactly two do.
+    ///
+    /// The registry's two resource-caused codes both come from the engine's own
+    /// bounded reader, which knows why it stopped. Nothing else does. R0
+    /// measured that a CPU breach under the helper's soft-equals-hard spelling
+    /// is an uncatchable `SIGKILL` indistinguishable from the supervisor's own
+    /// timeout kill, and CPU is not an admitted dimension anyway; whether a
+    /// writable-scratch breach is attributable is **unmeasured** — a payload
+    /// meeting `ENOSPC` may exit any way it likes, and the engine sees only the
+    /// exit — so the footprint keeps ordinary signal/exit classification and
+    /// gets no code until somebody measures otherwise. This pins that absence:
+    /// registering a footprint code is a deliberate act with a measurement
+    /// behind it, not a tidying-up.
+    #[test]
+    fn a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause() {
+        let resource_caused: Vec<DetailCode> = DetailCode::ALL
+            .into_iter()
+            .filter(|code| code.keyword().contains("capture"))
+            .collect();
+        assert_eq!(
+            resource_caused,
+            vec![
+                DetailCode::StdioCaptureLimitExceeded,
+                DetailCode::CaptureUnenforceable
+            ],
+            "both are the engine's own reader, which is the only mechanism that knows why it \
+             stopped — `retry_limit_exhausted` names a retry budget rather than a machine \
+             resource, and is not one of these"
+        );
+        for absent in [
+            "scratch_footprint_exceeded",
+            "cpu_limit_exceeded",
+            "memory_limit_exceeded",
+            "core_limit_exceeded",
+        ] {
+            assert_eq!(
+                DetailCode::of_keyword(absent),
+                None,
+                "{absent} would claim an attribution nothing has measured"
+            );
+        }
+
+        // And an unprovable end keeps the classification it would have had
+        // under no ceiling at all. `physical_failure` reads the outcome and
+        // nothing else — not the envelope, not the streams — so a payload the
+        // kernel refused an `ENOSPC` to is an ordinary nonzero exit.
+        assert_eq!(
+            physical_failure(&AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 })),
+            Some(DispositionDetail::nonzero_exit(1))
+        );
+        assert_eq!(
+            physical_failure(&AttemptOutcome::Ended(TerminalOutcome::Signalled {
+                signal: 9
+            })),
+            Some(DispositionDetail::signalled(9)),
+            "a kill is a kill: the engine may not read a configured ceiling into a signal it \
+             cannot attribute"
+        );
+        assert_eq!(
+            physical_failure(&AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 })),
+            None
+        );
+    }
+
     /// Every code has exactly one constructor, and each constructor produces
     /// evidence of the shape its code registers. A detail whose evidence
     /// contradicts its code is therefore unrepresentable rather than refused at
@@ -1622,6 +1687,64 @@ mod tests {
         );
         assert!(!never_ran.ran());
         assert!(AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 }).ran());
+    }
+
+    /// A Waking refused because a resource ceiling could not be established is
+    /// visibly a different thing from a payload that ran and failed.
+    ///
+    /// Two refusals, two shapes. The engine's own transport refuses with
+    /// `capture_unenforceable`, which asserts that no payload process ran; a
+    /// helper that could not establish the bounded scratch mount refuses at the
+    /// `scratch-bound` setup step, which reaches `spawn_failed` — the code for
+    /// an authorized attempt under which no payload ran at all — carrying the
+    /// sandbox's own prose so an operator reads which host facility was at
+    /// fault. Neither can be confused with a payload's nonzero exit, which is
+    /// the distinction R7 asks for.
+    #[test]
+    fn a_refusal_to_establish_a_ceiling_is_not_a_payload_failure() {
+        let unbounded = SandboxError::SetupFailed {
+            stage: giwri_sandbox::SetupStage::RootConstruction,
+            step: giwri_sandbox::SetupStep::ScratchBound,
+            detail: "this kernel did not take the bound".to_owned(),
+        };
+        let refused = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(unbounded));
+        let classified = classify(&refused, &[satisfied("report")]);
+        assert_eq!(
+            classified.detail().expect("a refusal is detailed").code(),
+            DetailCode::SpawnFailed
+        );
+        assert!(
+            !refused.ran(),
+            "a ceiling that could not be established is refused before the payload, so there \
+             is no payload disposition to report"
+        );
+        assert!(
+            refused.to_string().contains("scratch-bound"),
+            "the step an operator must act on survives into the record: {refused}"
+        );
+
+        let unenforceable = AttemptOutcome::NeverLaunched(PreLaunchFailure::CaptureUnenforceable {
+            detail: "the endpoint could not be created".to_owned(),
+        });
+        assert_eq!(
+            classify(&unenforceable, &[satisfied("report")])
+                .detail()
+                .expect("a refusal is detailed")
+                .code(),
+            DetailCode::CaptureUnenforceable
+        );
+        assert!(!unenforceable.ran());
+
+        let ran_and_failed = AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 });
+        assert!(ran_and_failed.ran());
+        assert_eq!(
+            classify(&ran_and_failed, &[satisfied("report")])
+                .detail()
+                .expect("a failure is detailed")
+                .code(),
+            DetailCode::NonzeroExit,
+            "a payload that ran and chose a status is none of the above"
+        );
     }
 
     /// The first unsatisfied slot in canonical order decides, and each slot

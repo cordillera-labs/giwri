@@ -94,12 +94,18 @@
 use giwri_definition::Capability;
 use giwri_sandbox::{
     Availability, GIWRI_FACILITIES, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
-    ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, TerminalOutcome, probe,
+    ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, ScratchBound,
+    TerminalOutcome, probe,
 };
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The scratch bound every specimen here runs under: the engine always states
+/// one, and a specification that states none never reaches a helper.
+const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
+
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -565,6 +571,7 @@ fn etc_inside_a_sandbox_can_only_have_come_from_the_projected_realization() {
         vec![WORKLOAD_PATH.to_owned()],
         Duration::from_secs(5),
     )
+    .scratch_bounded_by(TEST_SCRATCH)
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
@@ -845,6 +852,7 @@ impl Fixture {
             ],
             Duration::from_secs(60),
         )
+        .scratch_bounded_by(TEST_SCRATCH)
         .projecting(vec![RuntimeProjection::new(
             realization.root().to_path_buf(),
             PathBuf::from("/"),
@@ -1148,6 +1156,7 @@ impl Fixture {
             realization.command(),
             Duration::from_secs(60),
         )
+        .scratch_bounded_by(TEST_SCRATCH)
         .projecting(realization.projections())
         .reaching(NetworkAuthority::of_capabilities(capabilities))
         .told(StoreRealization::told(authority))

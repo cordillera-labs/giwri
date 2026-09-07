@@ -17,9 +17,24 @@
 //! It enforces nothing else. There is no private filesystem view, so the
 //! declared scopes are not bound and the payload sees the whole host
 //! filesystem; the resource ceilings are not applied, because `setrlimit`
-//! between fork and exec is the one thing this composition avoids; and network
-//! denial is not available without a network namespace. Every one of those is
-//! why [`crate::SandboxKind`] is recorded on the Waking rather than assumed.
+//! between fork and exec is the one thing this composition avoids; there is no
+//! mount namespace, so the writable-scratch footprint has no mount to bound;
+//! and network denial is not available without a network namespace. Every one
+//! of those is why [`crate::SandboxKind`] is recorded on the Waking rather than
+//! assumed.
+//!
+//! The two engine-policy ceilings — core-file bytes and the scratch footprint —
+//! are recorded per dimension as **not established** on the Waking's envelope,
+//! which is `docs/waking-resource-ceiling-semantics.md` §9's third legitimate
+//! outcome beside enforce and refuse, and available to this backend only. That
+//! is a recorded fact rather than a best-effort claim: nothing here is asked to
+//! approximate a ceiling, the specification's numbers are simply not applied,
+//! and the record says so. It has a price, and the price is the point: the
+//! statuses are in the envelope and therefore in the reuse key, so a Waking run
+//! here shares a contract with no kernel-confined one and consumes no
+//! substitution at all. Every *authored* ceiling — the wall clock and the two
+//! stream capture ceilings — is engine-enforced identically on both backends,
+//! so there is none this path must refuse.
 
 use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
 use crate::failure::SandboxError;

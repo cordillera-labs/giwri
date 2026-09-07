@@ -4048,11 +4048,17 @@ mod tests {
         assert_eq!(real.kind(), SandboxKind::LinuxNamespaces);
         let scratch = TempDir::new().unwrap();
         assert!(
-            real.launch(&SandboxSpec::new(
-                scratch.path().to_path_buf(),
-                vec!["true".to_owned()],
-                std::time::Duration::from_secs(1),
-            ))
+            real.launch(
+                &SandboxSpec::new(
+                    scratch.path().to_path_buf(),
+                    vec!["true".to_owned()],
+                    std::time::Duration::from_secs(1),
+                )
+                // Stated so the refusal under test is the missing helper
+                // rather than the specification: an unbounded scratch surface
+                // is refused before the helper is looked for.
+                .scratch_bounded_by(giwri_sandbox::ScratchBound::new(1024 * 1024, 64)),
+            )
             .is_err(),
             "no helper is installed at this path"
         );
