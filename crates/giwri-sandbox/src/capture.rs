@@ -731,6 +731,42 @@ mod tests {
         CaptureEndpoint::create(directory.join(name)).expect("a FIFO the engine owns")
     }
 
+    /// A read end that says how much has been taken through it, so a test
+    /// can wait for a reader to have read rather than assume it was
+    /// scheduled to. Counting is the only addition: reads and the descriptor
+    /// are the pipe's own.
+    struct Witnessed {
+        inner: std::io::PipeReader,
+        taken: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Read for Witnessed {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let read = self.inner.read(buf)?;
+            self.taken.fetch_add(read, Ordering::SeqCst);
+            Ok(read)
+        }
+    }
+
+    impl AsFd for Witnessed {
+        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+            self.inner.as_fd()
+        }
+    }
+
+    /// Waits until a witnessed reader has taken at least `bytes`, within the
+    /// same deadline the other waits here use.
+    fn taken_at_least(taken: &std::sync::atomic::AtomicUsize, bytes: usize, of: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while taken.load(Ordering::SeqCst) < bytes {
+            assert!(
+                Instant::now() < deadline,
+                "the {of} reader never took what was written to it"
+            );
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
     fn captured(capture: &StreamCapture) -> Vec<u8> {
         match capture.head() {
             CapturedBytes::Resident(bytes) => bytes.clone(),
@@ -945,6 +981,11 @@ mod tests {
         let give_up = Arc::new(AtomicBool::new(false));
         let reading = |name: &str, limit: u64| {
             let (reader, writer) = std::io::pipe().expect("a pipe");
+            let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let reader = Witnessed {
+                inner: reader,
+                taken: Arc::clone(&taken),
+            };
             let spill = scratch.path().join(name);
             let (raising, giving_up) = (Arc::clone(&breached), Arc::clone(&give_up));
             let thread = std::thread::spawn(move || {
@@ -957,11 +998,11 @@ mod tests {
                 )
                 .expect("nothing to spill")
             });
-            (thread, writer)
+            (thread, writer, taken)
         };
-        let (overlong, mut overlong_writer) = reading("overlong", 16);
-        let (finished, mut finished_writer) = reading("finished", 1_024);
-        let (cut_short, mut cut_short_writer) = reading("cut-short", 1_024);
+        let (overlong, mut overlong_writer, _) = reading("overlong", 16);
+        let (finished, mut finished_writer, finished_taken) = reading("finished", 1_024);
+        let (cut_short, mut cut_short_writer, cut_short_taken) = reading("cut-short", 1_024);
 
         finished_writer
             .write_all(b"whole")
@@ -969,6 +1010,13 @@ mod tests {
         cut_short_writer
             .write_all(b"so far")
             .expect("a writable pipe");
+        // What the neighbours said is in their records before the group is
+        // brought down. The give-up is consulted before every read, so a
+        // reader the scheduler had not yet run when the breach was raised
+        // would end with nothing — and the test would be asserting scheduling
+        // rather than the ordering it is about.
+        taken_at_least(&finished_taken, b"whole".len(), "finished");
+        taken_at_least(&cut_short_taken, b"so far".len(), "cut-short");
         overlong_writer
             .write_all(&[b'x'; 64])
             .expect("a writable pipe");
