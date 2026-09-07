@@ -419,6 +419,20 @@ pub struct Waking {
 /// tell what that Waking's declared policy was, and inventing one would put a
 /// fabricated authorial declaration into a value the engine treats as
 /// observed, and then let source eligibility filter on it.
+///
+/// Version 5 states every resource dimension once. The envelope's separate
+/// `ceiling_ms` and the per-stream `limit_bytes` are gone; in their place is a
+/// single `ceilings` member carrying the whole `EffectiveResourceCeilings` —
+/// wall clock, the two stream capture ceilings, core-file bytes, and the
+/// writable-scratch footprint — so no ceiling is written in two places and two
+/// conforming encoders of one contract cannot disagree about one. What each
+/// stream retains is only the process-visible captured/uncaptured fact, which
+/// the ceilings already imply, so the decoder claims that agreement too: a body
+/// whose recorded stdout or stderr mode contradicts what its ceilings say is
+/// refused as malformed rather than resolved in favour of either. Unlike 3 and
+/// 4 this is a *narrowing* of the layout, so a pre-bump body is refused rather
+/// than migrated, and `REUSE_KEY_LAYOUT` advanced with it because the key
+/// digests the envelope wholesale.
 pub const WAKING_RECORD_SCHEMA: i32 = 5;
 
 impl Waking {
