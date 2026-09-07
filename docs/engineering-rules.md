@@ -273,7 +273,9 @@ where the job's log begins.
 
 The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the current local aggregate check; the intended long-term contributor interface is `giwri-dev check`. CI independently enforces merge invariants.
 
-Expensive or nonlocal checks should not be incorrectly narrowed merely to make a hook faster. A future duplication check, for example, generally needs both sides of a clone rather than only the staged side.
+The hook is the fast head of the gate, by construction rather than by assertion: `.githooks/pre-commit` runs `scripts/pre-commit.sh` — the repository rules, the duplication check with its witness, and `cargo fmt --all --check` — and `scripts/check.sh` runs that same script first and then everything that needs a build (clippy, tests, coverage). A hook that costs the full gate is a hook nobody installs; this one runs no cargo build. Measured on the workspace at `7247f20` (2026-09-07, four cores): alias witness 1.0 s, rules witness 1.8 s, rules check 2.3 s, duplication witness 13.2 s (it runs the pinned scanner some fifteen times over planted trees, the one place the scanner's own behaviour is pinned), duplication check 4.4 s (scan 0.5 s, judge 3.5 s), `cargo fmt --check` 1.6 s — about 25 s end to end. `check.sh` warns when `core.hooksPath` is not `.githooks` (`scripts/bootstrap-dev.sh` sets it), so a checkout without the seatbelt says so where the gate begins. `--no-verify` remains the documented bypass.
+
+Expensive or nonlocal checks should not be incorrectly narrowed merely to make a hook faster. The duplication check needs both sides of a clone rather than only the staged side, so the hook scans the whole working tree, not the index: a partially staged change is judged against files it does not include, which is the loud direction.
 
 ### A docs-only revision narrows what it is subject to, never what code is subject to
 

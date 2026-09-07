@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-bash ./scripts/alias-check.test.sh
-bash ./scripts/rules-check.test.sh
-bash ./scripts/rules-check.sh
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# The hook is a prefix of this gate by construction: scripts/pre-commit.sh
+# runs first, then everything that needs a build. A checkout without the
+# hook installed says so here, where the gate begins, rather than discovering
+# it at the first blocked pull request; scripts/bootstrap-dev.sh installs it.
+if [ "$(git config --get core.hooksPath || true)" != ".githooks" ]; then
+    echo "WARNING: core.hooksPath is not .githooks, so the pre-commit hook is not installed in this checkout." >&2
+    echo "         Run scripts/bootstrap-dev.sh, or: git config core.hooksPath .githooks" >&2
+fi
+
+bash ./scripts/pre-commit.sh
 bash ./scripts/ci-classify.test.sh
-bash ./scripts/duplication.test.sh
-bash ./scripts/duplication.sh
-cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 bash ./scripts/require-git-floor.sh
 cargo test --workspace --all-features

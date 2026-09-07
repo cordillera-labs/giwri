@@ -1632,7 +1632,9 @@ expect_output '2 production clone occurrences, all marked' 'hook: the marked fix
 if ! grep -q 'exec ./scripts/pre-commit.sh' "${repo_root}/.githooks/pre-commit"; then
     fail 'hook: .githooks/pre-commit does not exec scripts/pre-commit.sh'
 fi
-if [[ "$(grep -v '^#' "${repo_root}/scripts/check.sh" | grep -m1 'scripts/')" != 'bash ./scripts/pre-commit.sh' ]]; then
+# The first stage check.sh runs (a `bash ./scripts/...`, `./scripts/...`, or
+# `cargo ...` line, past the preflight) must be the hook script itself.
+if [[ "$(grep -E -m1 '^(bash |\./|cargo )' "${repo_root}/scripts/check.sh")" != 'bash ./scripts/pre-commit.sh' ]]; then
     fail 'hook: scripts/check.sh does not begin with scripts/pre-commit.sh (the hook must be a prefix of the gate)'
 fi
 if ! grep -q 'scripts/duplication.sh' "${repo_root}/scripts/pre-commit.sh"; then

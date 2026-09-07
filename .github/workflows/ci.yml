@@ -171,15 +171,17 @@ jobs:
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
-      - name: Duplication ratchet (report-only)
-        # Report-only for now, per docs/engineering-rules.md's posture on
-        # heuristics: the check earns blocking authority in a follow-up
-        # carrying the evidence package that section requires. The witness
-        # test runs immediately before the check itself, mirroring the
+      - name: Duplication ratchet
+        # Blocking: a production clone occurrence with no clone-accepted
+        # marker, a stale or empty marker, or a percentage over the ceiling
+        # fails the job. The evidence package that grants a heuristic this
+        # authority (docs/engineering-rules.md, "Rules are maintained
+        # software, not permanent law") is written into that document's
+        # duplication paragraphs under "Future ratchets". The witness test
+        # runs immediately before the check itself, mirroring the
         # rules-check pair above — a check whose witness test does not
         # run in CI can silently stop recognizing its target.
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        continue-on-error: true
         run: |
           bash ./scripts/duplication.test.sh
           bash ./scripts/duplication.sh
