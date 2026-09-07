@@ -65,6 +65,7 @@ A reviewer produces a **candidate body**: `schema`, `process`, `reviewer` (with 
 scripts/verify-plan-review.sh [flags] <agent-plans/plan.md | agent-plans/plan.review/>
 scripts/verify-plan-review.sh [flags] --candidate <label>-<sha256>.json
 scripts/verify-plan-review.sh --assess <plan>
+scripts/verify-plan-review.sh --all
 ```
 
 Dependencies: bash, `jq` (1.7), GNU `awk`, `git`, `sha256sum` (or `shasum`). `GIWRI_REPO_ROOT` names the tree under verification (defaults to the enclosing Git toplevel); the schema and the jq program are always taken from the checkout that holds the script, never from that tree.
@@ -78,6 +79,8 @@ Stages, in order, for a review directory:
 5. **Reconstruction.** Finding state is rebuilt across the whole line: ids are introduced once with the introducing round's prefix, every transition is legal from the current state, each round transitions a finding at most once, and each verdict agrees with the reconstructed state (`PROCESS.md`, "Finding lifecycle").
 6. **Reviewed content.** For each Git-addressable round: the revision is a full 40-hex id reachable in the checkout (CI fetches full history), the plan exists there and both plan hashes re-derive, every `source` citation's line contains its quote, every `doc` citation's section exists and contains its quote, and the plan at that revision passes the layout check.
 7. **Flags.** `--require-converged`: the latest verdict is `converged`. `--require-ci-verifiable`: every round names a `git_revision` (a Capture-only round is valid but not CI-checkable). `--require-current-plan`: the plan as it stands passes the layout check and its `review_content_hash` equals the latest converged round's; there must be a converged round.
+
+`--all` is the CI entry point and the whole contribution policy in one flag: every `agent-plans/*.review/` line under the repository root verifies structurally, and a line whose latest verdict is `converged` is a plan the tree claims as reviewed and must also pass the three `--require-*` checks. Each line is judged by a fresh invocation of the same script, so the per-line checks have one implementation. It takes no target and combines with no other flag.
 
 `--assess` prints one row per round — verdict, new findings, blocking findings, premise failures (`rejected` transitions), open findings after the round — and never fails verification. It is the derivable part of the `PROCESS.md` convergence assessment; the rest is read by hand.
 
@@ -103,7 +106,7 @@ The repository under review is review **data**. It must not be able to redefine 
 - Review verification runs in its own workflow, `.github/workflows/plan-review.yml`, on the `pull_request_target` event, so the workflow definition that runs is the base branch's, not the PR head's. The existing quality job runs on `pull_request` and executes the PR head's workflow file, which is exactly the shape this job must not have.
 - The job checks out the base branch as the trusted tree (`persist-credentials: false`), then checks out the PR head **into a subdirectory as data only** — `persist-credentials: false`, no submodules, no LFS — and runs the **base-branch** verifier over it with `GIWRI_REPO_ROOT` pointing at that subdirectory. Nothing from the PR head is executed: not its scripts, not its workflow, not any cache, artifact, or generated tooling it could influence.
 - `permissions: contents: read`; third-party Actions are pinned to immutable revision ids, never mutable tags; the job runs on a GitHub-hosted runner because it checks out untrusted content.
-- Every checked-in review directory must verify structurally. A plan whose latest round is `converged` is being claimed as reviewed and must additionally pass `--require-converged --require-ci-verifiable --require-current-plan`.
+- Every checked-in review directory must verify structurally. A plan whose latest round is `converged` is being claimed as reviewed and must additionally pass `--require-converged --require-ci-verifiable --require-current-plan`. That is exactly `scripts/verify-plan-review.sh --all`, which the job runs after the verifier's own challenge suite, so a verifier that has stopped recognizing its targets cannot pass anything.
 - **Bootstrap.** A PR that changes `PROCESS.md`, the schema, the verifier, or this workflow is validated under the previously trusted base-branch version. Once merged it becomes the trusted version for later changes. A candidate change therefore cannot lower its own review gate, and a new `schema`/`process` value is refused by the old verifier rather than misread — the pair identifies the contract strongly enough that an old verifier never silently interprets a new one.
 - `push` to `main` runs the same job over the trusted tree itself, so the base branch never carries a review directory it cannot verify.
 

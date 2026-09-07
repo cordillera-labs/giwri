@@ -4,6 +4,7 @@
 #
 #   scripts/verify-plan-review.sh [flags] <plan.md | plan.review/>
 #   scripts/verify-plan-review.sh [flags] --candidate <round.json>
+#   scripts/verify-plan-review.sh --all
 #
 # The review history of agent-plans/<plan>.md is the directory
 # agent-plans/<plan>.review/ holding immutable round files named
@@ -23,6 +24,11 @@
 #                            hash), and must itself pass the layout check
 #   --candidate <file>       verify one unlinked finalized round on its own
 #   --assess                 print a per-round trend table (reporting only)
+#   --all                    the CI entry point: verify every
+#                            agent-plans/*.review/ line under the repository
+#                            root; a line whose latest verdict is converged
+#                            is a plan claimed as reviewed and must also
+#                            pass the three --require-* checks
 #
 # Security posture: every record string is data. There is no eval, no
 # command substitution over record content, and command evidence is never
@@ -58,7 +64,7 @@ peel_kind="com""mit"
 unit_sep=$'\x1f'
 
 usage() {
-  sed -n '2,29p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+  sed -n '2,31p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
 }
 
 die() {
@@ -70,6 +76,7 @@ require_converged=false
 require_ci_verifiable=false
 require_current_plan=false
 assess=false
+all_lines=false
 candidate=""
 target=""
 while (($# > 0)); do
@@ -78,6 +85,7 @@ while (($# > 0)); do
     --require-ci-verifiable) require_ci_verifiable=true ;;
     --require-current-plan) require_current_plan=true ;;
     --assess) assess=true ;;
+    --all) all_lines=true ;;
     --candidate)
       (($# >= 2)) || die '--candidate needs a file argument'
       candidate="$2"
@@ -125,6 +133,53 @@ relativize() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
+
+# ---------------------------------------------------------------------------
+# --all: every review line under the repository root (§3.5, the CI job)
+# ---------------------------------------------------------------------------
+#
+# Each line is verified by a fresh invocation of this same script, so the
+# per-line checks have exactly one implementation. The escalation rule is
+# the contribution rule from §10: a line whose latest verdict is converged
+# is a plan the tree claims as reviewed, and it must then satisfy all three
+# requirements; any other line verifies structurally and is reported with
+# its verdict. Directories are found under GIWRI_REPO_ROOT, which is how
+# the base-branch verifier judges a PR head checked out beside it as data.
+
+if [[ "${all_lines}" == true ]]; then
+  [[ -z "${target}" && -z "${candidate}" ]] || die '--all takes no plan, review directory, or --candidate'
+  [[ "${require_converged}" == false && "${require_ci_verifiable}" == false && "${require_current_plan}" == false && "${assess}" == false ]] \
+    || die '--all decides the requirements per line and combines with no other flag'
+  mapfile -t review_dirs < <(find "${repo_root}/agent-plans" -mindepth 1 -maxdepth 1 -type d -name '*.review' 2> /dev/null | sort)
+  all_failures=0
+  claimed=0
+  for dir in "${review_dirs[@]}"; do
+    rel="${dir#"${repo_root}"/}"
+    if ! line_out="$(GIWRI_REPO_ROOT="${repo_root}" bash "${BASH_SOURCE[0]}" "${rel}" 2>&1)"; then
+      printf '%s\n' "${line_out}" >&2
+      all_failures=$((all_failures + 1))
+      continue
+    fi
+    verdict="${line_out##*latest verdict }"
+    if [[ "${verdict}" == converged ]]; then
+      claimed=$((claimed + 1))
+      if claim_out="$(GIWRI_REPO_ROOT="${repo_root}" bash "${BASH_SOURCE[0]}" \
+          --require-converged --require-ci-verifiable --require-current-plan "${rel}" 2>&1)"; then
+        printf 'verify-plan-review: %s: converged; claimed as reviewed and the claim holds\n' "${rel}"
+      else
+        printf '%s\n' "${claim_out}" >&2
+        all_failures=$((all_failures + 1))
+      fi
+    else
+      printf 'verify-plan-review: %s: verifies; latest verdict %s (open line, not claimed)\n' "${rel}" "${verdict}"
+    fi
+  done
+  if ((all_failures > 0)); then
+    die "--all: ${all_failures} of ${#review_dirs[@]} review line(s) failed"
+  fi
+  printf 'verify-plan-review: --all: %d review line(s) verified, %d claimed as reviewed\n' "${#review_dirs[@]}" "${claimed}"
+  exit 0
+fi
 
 limits_json="$(plan_review_limits_json)"
 

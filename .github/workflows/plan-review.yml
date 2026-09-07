@@ -1,0 +1,89 @@
+name: Plan review
+
+# The trusted review-verification job (workflows/plan-review/README.md,
+# "Trusted verifier in CI"; agent-plans/2026-08-29-plan-review-process-plan.md
+# §3.5). It is deliberately a separate workflow from ci.yml, and deliberately
+# NOT on `pull_request`: that event runs the workflow file from the PR head,
+# so a PR could rewrite the job that checks it. `pull_request_target` runs
+# THIS file from the base branch with the PR head available only as data.
+#
+# The contract, in one place so that no edit can satisfy part of it:
+#   - the trusted tree is the base branch, checked out first;
+#   - the PR head is checked out into a subdirectory as data, never executed:
+#     no script, workflow, action, cache, artifact, or generated tooling from
+#     it enters the job;
+#   - the verifier that runs is the base branch's, over the PR head's review
+#     directories (GIWRI_REPO_ROOT);
+#   - `permissions: contents: read`, `persist-credentials: false` on both
+#     checkouts, no submodules, no LFS;
+#   - Actions pinned to immutable revision ids, never mutable tags.
+# A PR that changes the verifier, the schema, or this workflow is therefore
+# judged by the previously trusted version, and becomes the trusted version
+# only once merged.
+#
+# The same job runs on push to main over the trusted tree itself, so main
+# never carries a review directory it cannot verify.
+
+on:
+  pull_request_target:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan-review-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: plan-review
+    # GitHub-hosted on purpose, unlike every job in ci.yml (self-hosted):
+    # this job checks out untrusted content, and an ephemeral runner is the
+    # one whose state the PR cannot have prepared.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trusted tree (base branch)
+        # Full history: the verifier reaches reviewed revisions with
+        # `git cat-file`, and on push to main this tree is also the one
+        # under verification.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+
+      - name: Reviewed tree as data (PR head)
+        # The head repository and revision are named explicitly: under
+        # pull_request_target the default ref is the base branch, and a
+        # fork's head lives in a different repository. Full history again,
+        # because the rounds cite revisions that may exist only on the PR
+        # branch. Nothing under candidate/ is ever executed.
+        if: ${{ github.event_name == 'pull_request_target' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+
+      - name: Verify every review line with the base-branch verifier
+        # scripts/verify-plan-review.sh --all is the whole policy: every
+        # agent-plans/*.review/ line verifies structurally, and a line whose
+        # latest verdict is converged is a plan the tree claims as reviewed
+        # and must pass --require-converged --require-ci-verifiable
+        # --require-current-plan. The script, its schema, and its jq program
+        # are read from this checkout (the trusted tree); GIWRI_REPO_ROOT
+        # names the tree under verification.
+        env:
+          GIWRI_REPO_ROOT: ${{ github.event_name == 'pull_request_target' && 'candidate' || '.' }}
+        run: |
+          jq --version
+          git --version
+          bash ./scripts/verify-plan-review.test.sh
+          bash ./scripts/verify-plan-review.sh --all
