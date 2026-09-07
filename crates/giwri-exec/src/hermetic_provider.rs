@@ -193,6 +193,7 @@ impl OciRealization {
     }
 }
 
+// clone-accepted: trait-getter boilerplate over the realization facts; one struct per provider keeps OCI's held manifest and Nix's closure beside their own accessor set, and a shared facts struct with one impl would put a provider's identity behind a field of a field
 impl RuntimeRealization for OciRealization {
     fn class(&self) -> &Name {
         &self.class
@@ -509,6 +510,7 @@ fn projected(closure: &[PathBuf]) -> Vec<UserspaceProjection> {
     projections
 }
 
+// clone-accepted: same getter set as OciRealization, kept per provider so each realization's own fields (here the Nix closure) stay next to what the trait exposes
 impl RuntimeRealization for NixRealization {
     fn class(&self) -> &Name {
         &self.class

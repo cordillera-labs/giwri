@@ -904,6 +904,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         reason = "the launch sequence is exactly these facts in exactly this order; \
                   a struct holding them would name the same obligation twice"
     )]
+    // clone-accepted: the NeverLaunched return on a scope-path refusal and the telling_scope_paths environment composition also appear in launch_unsandboxed; the two launches differ in secret delivery and in cleanup on every failure exit, so a shared pre-launch step would have to thread the placement/cleanup difference through it
     fn launch_sandboxed(
         &self,
         plan: &ActivationPlan,
@@ -966,6 +967,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         reason = "the launch sequence is exactly these facts in exactly this order; \
                   a struct holding them would name the same obligation twice"
     )]
+    // clone-accepted: the scope-path refusal exit and environment composition mirror launch_sandboxed, with the ephemeral-directory cleanup this path alone owes on each exit; kept in line so every early return shows its cleanup
     fn launch_unsandboxed(
         &self,
         plan: &ActivationPlan,
@@ -1758,6 +1760,7 @@ static NO_SECRET_SOURCE: InvocationSecretSource = InvocationSecretSource::empty(
 /// concrete realization type each one routes through, which is a known
 /// source-coverage instrumentation gap for cross-crate generics rather than
 /// a difference in what actually runs.
+// clone-accepted: the least-authority conformance module recomputes this map as its oracle on purpose; making this pub(crate) for it would have the test check the seam against itself
 fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
     realization
         .environment()

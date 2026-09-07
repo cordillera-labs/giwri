@@ -130,6 +130,7 @@ impl ConformanceReport {
     }
 }
 
+// clone-accepted: the three-state rendering (passed, skipped with its property, FAILED with its failures, then not-exercised) is the report contract each harness promises; a report type generic over the property enum would merge two public report types for a parameter that tells a reader of either report nothing
 impl fmt::Display for ConformanceReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for case in &self.cases {
@@ -182,6 +183,7 @@ where
     run_cases(&|| Box::new(new_store()) as Adapter)
 }
 
+// clone-accepted: the claim-or-skip loop is the capability contract stated where the cases are listed; a generic runner would take the case signature (case(new_store) here, case(new_registry, bodies) in the registry suite) as a type parameter and hide which factory each suite feeds its cases
 fn run_cases(new_store: NewAdapter<'_>) -> ConformanceReport {
     let cases: [(&'static str, &'static [ObjectStoreProperty], Case); 7] = [
         (
@@ -372,6 +374,7 @@ fn different_bytes_are_refused(new_store: NewAdapter<'_>) -> StoreResult<Vec<Str
     Ok(failures)
 }
 
+// clone-accepted: the spawn/join/died tally is the racing-writer shape; a helper would take the per-writer closure as a parameter and hide that racing put_if_absent is the whole case
 fn racing_identical_writers_converge(new_store: NewAdapter<'_>) -> StoreResult<Vec<String>> {
     let store = new_store();
     let bytes = payload("racing_identical_writers_converge", "a");

@@ -420,6 +420,7 @@ pub enum SubstitutionError {
     Storage(StoreError),
 }
 
+// clone-accepted: mirrors ExecutionRecordError's Display and source by hand; the substitution group error is its own type and the crate writes error impls out rather than generating them
 impl fmt::Display for SubstitutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -429,6 +430,7 @@ impl fmt::Display for SubstitutionError {
     }
 }
 
+// clone-accepted: mirrors ExecutionRecordError's source(); kept literal with the Display above
 impl std::error::Error for SubstitutionError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

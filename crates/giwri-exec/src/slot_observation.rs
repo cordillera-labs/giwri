@@ -429,6 +429,7 @@ fn observe_one<P: PhysicalObjectStore>(
 }
 
 /// A `file` slot resolves to the canonical value of the bytes at its path.
+// clone-accepted: the is_file check and read_declared prelude are repeated in observe_collection so each slot kind reads as one straight function from metadata to value; a shared file-shaped prelude would split file and collection around four lines
 fn observe_file<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     name: &Name,
@@ -469,6 +470,7 @@ fn observe_tree<P: PhysicalObjectStore>(
 
 /// A `collection` slot's path is an adapter input, and the value it resolves to
 /// is the canonical encoding of the one JSON array it holds.
+// clone-accepted: same metadata check and read as observe_file; the collection path diverges immediately into the adapter parse and is kept whole
 fn observe_collection<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     name: &Name,

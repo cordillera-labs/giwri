@@ -159,6 +159,7 @@ impl WholeTreeRuntime {
     }
 }
 
+// clone-accepted: mirrors hermetic_provider.rs::OciRealization's RuntimeRealization impl; a fixture realization stays literal so a test reads the whole trait surface it exercises
 impl RuntimeRealization for WholeTreeRuntime {
     fn class(&self) -> &Name {
         &self.class
@@ -221,6 +222,7 @@ impl ScatteredPathsRuntime {
     }
 }
 
+// clone-accepted: mirrors hermetic_provider.rs::OciRealization's RuntimeRealization impl; kept literal beside WholeTreeRuntime so the weak-identity fixture is read whole
 impl RuntimeRealization for ScatteredPathsRuntime {
     fn class(&self) -> &Name {
         &self.class

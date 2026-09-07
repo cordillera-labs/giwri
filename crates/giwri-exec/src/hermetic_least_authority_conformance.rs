@@ -205,6 +205,7 @@ fn authorized_waking<P: giwri_store::PhysicalObjectStore, R: giwri_store::Record
 /// The provider-default environment contribution one realization states, as a
 /// map — the same shape `crate::hermetic_conformance`'s own O4 tests build,
 /// since `crate::waking::provider_default` is private to that module.
+// clone-accepted: mirrors waking.rs::provider_default; the conformance oracle recomputes the provider-default map on its own so O4 is checked against an independent reading, not against the seam under test
 fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
     realization
         .environment()

@@ -1325,6 +1325,7 @@ impl Apply<'_> {
     /// flag about a directory at all. Whatever else was there is subject to
     /// the same ownership rule as a leaf's destination, because displacing it
     /// is the same displacement.
+    // clone-accepted: the host access-state read and the §2.4 ownership refusal are written at each placement site so the read-before-displace order is visible in that site's own sequence; a helper returning (host state, publisher) would hide the ordering the comments above argue for
     fn place_directory(
         &mut self,
         path: &Path,
@@ -1398,6 +1399,7 @@ impl Apply<'_> {
     ///
     /// `held` says what the leaf holds, whether it is a symbolic link, and
     /// whether the tree records its execute bit.
+    // clone-accepted: same host read and ownership refusal as place_directory, in line so the read-then-reapply sequence the comment describes is one straight function
     fn place_leaf<P: PhysicalObjectStore>(
         &mut self,
         content: &ContentStore<P>,

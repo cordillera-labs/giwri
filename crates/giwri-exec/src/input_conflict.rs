@@ -244,6 +244,7 @@ impl InputConflictFact {
 
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
+    // clone-accepted: the activation/id members open this record body as they open ResolvedInputSet's; each canonical body lists all of its members in one place so a frozen encoding is read whole, and a shared prefix helper would split it across two files
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         body(vec![
             member(

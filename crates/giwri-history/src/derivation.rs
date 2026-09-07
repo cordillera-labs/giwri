@@ -71,6 +71,7 @@ impl GrimoireDerivation {
     }
 
     #[must_use]
+    // clone-accepted: same authority accessor and body opening as Advance and Bloodline; the body is written out whole per record
     pub const fn authority(&self) -> &AuthorityContext {
         &self.authority
     }

@@ -87,6 +87,7 @@ pub struct SecretValue(Zeroizing<Vec<u8>>);
 // volatile clear and compiler fence guarantee.
 impl ZeroizeOnDrop for SecretValue {}
 
+// clone-accepted: owner-decision: the zeroizing string-to-bytes constructor is the same as giwri-sandbox's DeliveredSecret::new; giwri-exec already depends on giwri-sandbox, so the question is whether a resolved secret and a delivered secret should be one type or share a secret-bytes primitive across that boundary
 impl SecretValue {
     /// The value a source resolved.
     #[must_use]
