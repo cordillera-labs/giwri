@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Reconstructed payload-identity review fixture (2026-09-07)
+- **Deferred from:** `agent-plans/2026-08-29-plan-review-process-plan.md`, R0 item "Add a reconstructed fixture from the payload-identity review only to the extent the historical rounds/citations can be represented truthfully."
+- **What remains:** A checked-in review line under `workflows/plan-review/acceptance/` (or a `.review/` directory beside the payload-identity plan) reconstructed from that plan's historical review rounds, labelled reconstructed, and verified by `scripts/verify-plan-review.sh` as an acceptance fixture rather than a synthetic one.
+- **Why deferred:** The historical rounds cannot be represented truthfully under `plan-review-round/1` today. Their finding texts and evidence exist only in chat transcripts and PR bodies, not in any record whose bytes a round could hash; the plan revisions they reviewed predate the `## Review history` layout rule, so every reviewed snapshot would fail the verifier's layout check that the process now requires; and a Git revision would have to be assigned to each round by inference, which is exactly what the process forbids. Fabricating any of those to make a fixture pass would produce process-native-looking evidence for a review that was not run under the process. The verifier and add-round suites carry synthetic multi-round fixtures that exercise every diagnostic; the first review run under `plan-review/1` will produce the first honest acceptance line.
+- **Status:** Pending
+
 ## Seed Capture excludes from `.gitignore` at `giwri init` (2026-09-05)
 - **Deferred from:** `agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, which flips the project Capture default to an explicit allowlist and reports unmapped paths.
 - **What remains:** A one-shot import in `giwri init` that reads the project's existing `.gitignore` and proposes `[capture] exclude` entries for its *literal directory and file entries* (`target/`, `node_modules/`, `.env`), skipping anything that is a glob, a negation, or otherwise not expressible in the path-scope algebra, and saying which lines were skipped and why. The result is written into `giwri.toml` as ordinary tracked configuration and is reviewable like any other edit; it is a convenience for the first mapping, not a live dependency.
