@@ -1,7 +1,7 @@
 # Plan: attribute new production clones and put their triage in the pre-commit loop
 
 **Date:** 2026-09-06
-**Status:** In Progress (phases 1–3 executing 2026-09-07; phase 4 in a parallel branch)
+**Status:** In Progress (phases 1–3 complete 2026-09-07 on `feat/clone-triage-hook`; phase 4 in a parallel branch; phase 5 pending phase 4)
 **Scope:** The duplication ratchet stops being an aggregate number that warns in CI and becomes a per-occurrence obligation: every occurrence of a production clone must carry, in the source beside it, a marker stating why the copy is the better design. Occurrences without one are surfaced, with locations, at commit time and in CI, and the run fails until each is extracted or marked. There is no clone identity, no acceptance store, and no migration mode: the reason lives where the code lives and moves, merges, and dies with it. The pre-commit hook becomes the fast head of `scripts/check.sh` (rules, duplication, fmt) instead of an alias for the full gate nobody runs, and the check earns blocking authority by carrying the full evidence package `docs/engineering-rules.md` requires of any blocking rule.
 **Consumes:** `scripts/duplication.sh`, `scripts/duplication-judge.py`, `scripts/duplication-baseline.json`, `scripts/duplication.test.sh`, `scripts/check.sh`, `.githooks/pre-commit`, `scripts/bootstrap-dev.sh`, `.github/workflows/ci.yml`, `docs/engineering-rules.md` §"Pre-record is a seatbelt; CI is authority", §"Rules are maintained software, not permanent law", §"Future ratchets" (where the duplication paragraphs live), `docs/developer-tooling.md`.
 **Does not implement:** any change to the scan's sensitivity (8 lines / 60 tokens, mild), the ceiling, the production/test classifier, the complexity report, or `giwri-dev check`. The Python-versus-Rust judge trade is decided in §3 (it stays Python) and the judge's own docstring is updated to say so.
@@ -159,9 +159,9 @@ The harness writes hand-authored jscpd reports over planted `.rs` files and neve
 
 ### 3. Hook, CI, and preflight
 
-- [ ] `scripts/precommit.sh` = today's `check.sh` lines 4–9 in order; `check.sh` = `precommit.sh` + clippy + tests + coverage; `.githooks/pre-commit` execs `precommit.sh`; measure the post-change hook end to end (including `cargo fmt --all --check`) and record the total in the doc.
-- [ ] `scripts/check.sh` warns when `core.hooksPath` is not `.githooks`.
-- [ ] `.github/workflows/ci.yml`: remove `continue-on-error: true` (line 63 at `8af3118`), rename the step to "Duplication ratchet", and replace the "earns blocking authority in a follow-up" comment with a pointer to the evidence package.
+- [x] `scripts/precommit.sh` = today's `check.sh` lines 4–9 in order; `check.sh` = `precommit.sh` + clippy + tests + coverage; `.githooks/pre-commit` execs `precommit.sh`; measure the post-change hook end to end (including `cargo fmt --all --check`) and record the total in the doc. _(2026-09-07: spelled `scripts/pre-commit.sh` — the rules check exempts only the hyphenated hook name; ~25 s end to end, recorded in engineering-rules §"Pre-record is a seatbelt")_
+- [x] `scripts/check.sh` warns when `core.hooksPath` is not `.githooks`.
+- [x] `.github/workflows/ci.yml`: remove `continue-on-error: true` (line 63 at `8af3118`), rename the step to "Duplication ratchet", and replace the "earns blocking authority in a follow-up" comment with a pointer to the evidence package.
 
 ### 4. Adoption and docs
 
