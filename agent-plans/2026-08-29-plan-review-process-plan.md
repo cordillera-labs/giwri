@@ -51,7 +51,8 @@ For the first shell/manual implementation, an exact review snapshot may be a ful
 9. State the round verdict:
    - `findings` if any finding remains open or a new/reopened finding exists;
    - `converged` only when no finding remains open and the reviewer found no new defect in the reviewed snapshot.
-10. Append the convergence assessment described below. It is a reading of the whole review line, not a verdict about this round, and it is what tells the maintainer whether another round is the right next step at all.
+10. Check the plan's layout against the separation rule below: strip the `## Review history` section and read what remains as a guided execution plan. Any review residue outside that section — a finding id, a round number, a probe or record name, a "superseded" narrative, a checklist note that points at the history — is a finding like any other, because it is what the eventual Ritual's mechanical strip will leave behind.
+11. Append the convergence assessment described below. It is a reading of the whole review line, not a verdict about this round, and it is what tells the maintainer whether another round is the right next step at all.
 
 ### Between rounds: addressing findings with options, a recommendation, and its reason
 
@@ -72,6 +73,19 @@ The reason for the requirement is empirical: of the six blocking findings in rou
   (b) a separate immutable fold record between rounds, hashed and linked like a round file;
   (c) prose in the plan's own revision note, unverified.
   Recommendation: (a). It keeps one immutable artifact family, makes the responder's reasoning part of the finding's lifecycle rather than a side channel, and the verifier's structural checks extend without a second file format — consistent with §3's "one artifact, hashed as stored bytes" rule. (b) adds a second linked-file family for little gain; (c) is what we have today and is exactly what did not work. Deferred to a schema revision, not done in R0: freezing the response shape before the process has been run with the requirement in prose would repeat the mistake the requirement exists to prevent. Until then the fold reasoning is recorded in the plan's revision note and the PR body, as the round 2–5 series did. -->
+
+### Plan layout: the review history is one strippable section
+
+A reviewed plan has two audiences with different lifetimes. The executor — the agent that eventually runs it, and the Ritual that will run it after that — needs a guided execution plan: design as settled conclusions with the measurements that justify them, non-goals, and a checklist. The maintainer and the next reviewer need the process record: which finding produced which sentence, what was tried and superseded, where the probes and round records live. The second audience's material must not be interleaved with the first's, because the Ritual strips it mechanically and cannot repair prose that leans on it.
+
+The rule, checked at round step 10 and enforced by the verifier:
+
+- The plan's last top-level section is `## Review history`. Everything a reviewer or fold needs to say about *how the plan got here* lives there: round entries, folds, finding transitions, a provenance map from finding to design sentence, the narrative of superseded routes, the location of probes, spike reports, and pre-fold snapshots.
+- Above that section the plan reads as a normal guided execution plan. Design paragraphs state the rule and the measurement that justifies it ("a 3-line limit leaves 4 of 60 uncoverable; with no limit, 0 of 60"), not the round that found it. No finding id, round number, probe label, record path, or "see Review history" appears there.
+- Checklist items are reference-free: a ticked item may carry a short completion note (date, the number it produced, the section that now holds the outcome), never a finding id or a pointer into the history. A deferred item carries `_(deferred)_` and a `DEFERRED.md` entry, as `CLAUDE.md` already requires.
+- A spike that is part of the plan (authorized, run, its results folded) is design, not history: its outcome table stays above the cut; the story of why it was needed and what it overturned goes below.
+
+The separation was arrived at the hard way: the duplication-triage plan's fourth fold left its design sections carrying two thousand words of `rN-fM` archaeology and six sentences that still stated a rule three rounds had replaced, and neither was visible until the history was read out of it. A plan that reads correctly only with its history attached is not converged.
 
 ### Convergence assessment
 
@@ -573,6 +587,16 @@ For a Git-addressable review snapshot:
 
 For a GIWRI-native project-Capture review, the pinned Runtime review harness performs equivalent citation validation directly against the materialized immutable `/repo` tree before emitting its candidate. The finalized record retains `project_capture`. The shell/CI verifier must not pretend it can re-check Capture-backed citations from Git unless trusted Capture/Git correspondence has been recorded.
 
+### Plan layout
+
+For the plan at the reviewed snapshot (and, under `--require-current-plan`, the current plan):
+
+- exactly one `## Review history` H2 exists and it is the last H2 in the file;
+- no line above it matches the review-residue lexicon: a finding id (`\br[0-9]+-f[0-9]+\b`), a question id (`\bq[0-9]+\b` in the `qN` sense used by the round records), `[Rr]ound [0-9]+`, `round-[0-9]+`, a `.review/` or scratchpad record path, or the literal `Review history` outside the heading itself;
+- no checklist item (`- [ ]` / `- [x]`) anywhere in the file matches that lexicon.
+
+Open question for R0 (raised in the triage plan's round 5): whether the check should also resolve intra-plan `§N` references to existing headings, since a section merge left four dangling `§6` references that only a reader caught. The lexicon is a named constant beside the other verifier constants and is deliberately narrow: it catches what the mechanical strip would leave behind, not every stylistic lapse. A plan failing this check fails verification with the offending line, the same as any structural defect; it is not a warning.
+
 ### Convergence, CI-verifiability, and current-plan freshness
 
 These are distinct checks:
@@ -848,7 +872,8 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 
 - [ ] Write failing `scripts/verify-plan-review.test.sh` cases first. Cover at minimum: valid multi-round convergence; filename SHA-256 matching exact stored bytes; changed whitespace changing the raw-file hash without breaking schema interpretation; bad predecessor hash; malformed JSON/schema; wrong/unsupported process version; missing/gapped/duplicate round numbers; unknown vocabularies; duplicate finding ids; impossible/unknown lifecycle transitions; reopened finding that remains outstanding; false `converged` verdict; source quote mismatch; doc heading/quote mismatch; plan `content_hash` mismatch; review-content normalization accepting only status/check/deferred-marker bookkeeping; substantive prose/checklist change invalidating current-plan freshness; Capture-only round accepted structurally/convergently but refused by `--require-ci-verifiable`; a CRLF-mangled round failing with a line-ending diagnostic; a proposed Git revision whose pristine re-capture digest differs being refused attachment; `--candidate` accepting an unlinked finalized round and rejecting one placed in a `.review/` line; malicious path/revision/string inputs; proof that `command` evidence is never executed; and one case per §6 pre-parse resource limit (round-file count, per-file size, total directory size, JSON nesting depth, findings-per-round, evidence-per-finding, string length) each refused with a diagnostic naming the limit before any `jq` parse of the offending content.
 - [ ] Implement the §6 pre-parse resource-limit pass as the verifier's first stage: named, tunable constants at the top of the script; file-count/size checks via `find`/`stat` before any parse; a bounded non-recursive-descent structural pass enforcing nesting depth and string length; a single bounded `jq` query per file enforcing findings/evidence counts before whole-history reconstruction runs; and no round file parsed more than once per invocation.
-- [ ] Write `workflows/plan-review/PROCESS.md` from §2 and pin an explicit process/schema version relationship. Include the between-rounds response-options requirement, the convergence-assessment signal table and its recommendation vocabulary, and the spike branch as prose; state plainly which parts the `plan-review-round/1` schema and verifier do not yet carry (response reasoning, second-order attribution, spike resolution) so a reader does not look for fields that are not there.
+- [ ] Add the §6 plan-layout check to the verifier (`## Review history` last H2; residue lexicon above it; reference-free checklist items) with failing tests first: a plan carrying a finding id in a design paragraph, one carrying `see Review history` in a ticked item, one whose history section is not last, and a compliant plan whose history section is dense with ids.
+- [ ] Write `workflows/plan-review/PROCESS.md` from §2 and pin an explicit process/schema version relationship. Include the plan-layout rule (§2 "Plan layout") and round step 10. Include the between-rounds response-options requirement, the convergence-assessment signal table and its recommendation vocabulary, and the spike branch as prose; state plainly which parts the `plan-review-round/1` schema and verifier do not yet carry (response reasoning, second-order attribution, spike resolution) so a reader does not look for fields that are not there.
 - [ ] Write `workflows/plan-review/round.schema.json` for one round body, including the process-version field and documenting the frozen serialization convention beside it. Do not add a self-hash field or restrict ordinary JSON merely to emulate JCS.
 - [ ] Add `.gitattributes` declaring only immutable review artifacts byte-exact (`agent-plans/*.review/*.json -text` and `workflows/plan-review/acceptance/**/*.json -text`), with a test proving a CRLF-mangled round fails verification with a line-ending diagnostic.
 - [ ] Implement the narrow plan review-content normalization once, with shared tests consumed by verifier/add-round. Keep it explicitly separate from GIWRI canonical semantic encoding.
