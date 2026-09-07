@@ -26,8 +26,8 @@
 #
 # Security posture: every record string is data. There is no eval, no
 # command substitution over record content, and command evidence is never
-# executed. Resource limits are enforced on the directory before any file is
-# parsed. The schema and the jq program are located relative to this script
+# executed. Resource limits (scripts/lib/plan-review-limits.sh) are enforced
+# on the directory before any file is parsed. The schema and the jq program are located relative to this script
 # (the trusted checkout that runs it), never through GIWRI_REPO_ROOT, which
 # only names the tree under verification.
 #
@@ -39,20 +39,11 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/plan-review-content.sh
 source "${script_dir}/lib/plan-review-content.sh"
+# shellcheck source=lib/plan-review-limits.sh
+source "${script_dir}/lib/plan-review-limits.sh"
 
 schema_file="${script_dir}/../workflows/plan-review/round.schema.json"
 round_program="${script_dir}/lib/plan-review-round.jq"
-
-# Resource limits (§6), applied before any parse. Named here, in one place.
-readonly LIMIT_ROUND_FILE_COUNT=500
-readonly LIMIT_PER_FILE_BYTES=1048576        # 1 MiB
-readonly LIMIT_TOTAL_DIRECTORY_BYTES=33554432 # 32 MiB
-readonly LIMIT_JSON_NESTING_DEPTH=32
-readonly LIMIT_STRING_BYTES=8192
-readonly LIMIT_FINDINGS_PER_ROUND=200
-readonly LIMIT_TRANSITIONS_PER_ROUND=200
-readonly LIMIT_QUESTIONS_PER_ROUND=200
-readonly LIMIT_EVIDENCE_PER_FINDING=50
 
 # Plan layout (§6): one strippable history section, and no review residue
 # above it or in any checklist item.
@@ -135,72 +126,7 @@ relativize() {
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
-limits_json="$(printf '{"findings":%d,"transitions":%d,"questions":%d,"evidence":%d}' \
-  "${LIMIT_FINDINGS_PER_ROUND}" "${LIMIT_TRANSITIONS_PER_ROUND}" \
-  "${LIMIT_QUESTIONS_PER_ROUND}" "${LIMIT_EVIDENCE_PER_FINDING}")"
-
-file_size() {
-  if stat -c %s "$1" > /dev/null 2>&1; then
-    stat -c %s "$1"
-  else
-    stat -f %z "$1"
-  fi
-}
-
-# Structural pre-parse walk (§6): maximum bracket nesting depth outside
-# strings and maximum string length in bytes, without parsing JSON. Runs
-# byte-wise (LC_ALL=C); brackets inside strings are not structure, and an
-# escaped quote does not end a string. Prints "<limit-name> <value>" and
-# fails when a bound is exceeded.
-structural_limits() {
-  LC_ALL=C awk -v max_depth="${LIMIT_JSON_NESTING_DEPTH}" -v max_string="${LIMIT_STRING_BYTES}" '
-    function over(name, value) { printf "%s %d\n", name, value; exit 1 }
-    BEGIN { depth = 0; instr = 0; strbytes = 0 }
-    {
-      line = $0
-      if (instr) { strbytes += 1 }
-      while (length(line) > 0) {
-        if (instr) {
-          i = index(line, "\"")
-          if (i == 0) {
-            strbytes += length(line)
-            if (strbytes > max_string) over("string-length", strbytes)
-            line = ""
-            break
-          }
-          seg = substr(line, 1, i - 1)
-          n = 0
-          j = length(seg)
-          while (j > 0 && substr(seg, j, 1) == "\\") { n++; j-- }
-          strbytes += length(seg)
-          line = substr(line, i + 1)
-          if (n % 2 == 0) {
-            if (strbytes > max_string) over("string-length", strbytes)
-            instr = 0
-            strbytes = 0
-          } else {
-            strbytes += 1
-            if (strbytes > max_string) over("string-length", strbytes)
-          }
-        } else {
-          i = index(line, "\"")
-          if (i == 0) { seg = line; line = "" }
-          else { seg = substr(line, 1, i - 1); line = substr(line, i + 1); instr = 1; strbytes = 0 }
-          while (match(seg, /[][{}]/)) {
-            c = substr(seg, RSTART, 1)
-            if (c == "[" || c == "{") {
-              depth++
-              if (depth > max_depth) over("json-nesting-depth", depth)
-            } else if (depth > 0) {
-              depth--
-            }
-            seg = substr(seg, RSTART + 1)
-          }
-        }
-      }
-    }
-  ' "$1"
-}
+limits_json="$(plan_review_limits_json)"
 
 # Repository-relative path law, re-applied in the shell on every path that
 # reaches git so the schema pattern is not the only guard.
@@ -401,11 +327,7 @@ if [[ -n "${candidate}" ]]; then
   [[ "${name}" =~ ^[A-Za-z0-9._-]+-([0-9a-f]{64})\.json$ ]] \
     || die "${label}: not a candidate file name (<label>-<sha256 hex>.json)"
   named_hash="${BASH_REMATCH[1]}"
-  size="$(file_size "${cand_file}")"
-  ((size <= LIMIT_PER_FILE_BYTES)) || die "${label}: limit per-file-size (${LIMIT_PER_FILE_BYTES} bytes) exceeded: ${size} bytes"
-  if ! structural="$(structural_limits "${cand_file}")"; then
-    die "${label}: limit ${structural%% *} (${LIMIT_JSON_NESTING_DEPTH} levels / ${LIMIT_STRING_BYTES} bytes) exceeded: ${structural#* }"
-  fi
+  plan_review_check_file_limits "${cand_file}" "verify-plan-review: ${label}" || exit 1
   check_stored_hash "${cand_file}" "${named_hash}" "${label}"
   records="${work}/candidate.records"
   parse_round "${cand_file}" "${records}" "${label}"
@@ -442,27 +364,24 @@ review_dir="${repo_root}/${review_rel}"
 # Stage A: count and sizes, from directory metadata only.
 mapfile -d '' entries < <(find "${review_dir}" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
 count="${#entries[@]}"
-((count <= LIMIT_ROUND_FILE_COUNT)) \
-  || die "${review_rel}: limit round-file-count (${LIMIT_ROUND_FILE_COUNT}) exceeded: ${count} entries"
+((count <= PLAN_REVIEW_LIMIT_ROUND_FILE_COUNT)) \
+  || die "${review_rel}: limit round-file-count (${PLAN_REVIEW_LIMIT_ROUND_FILE_COUNT}) exceeded: ${count} entries"
 ((count > 0)) || die "${review_rel}: no round files"
 total=0
 for entry in "${entries[@]}"; do
   name="$(basename "${entry}")"
   [[ -f "${entry}" && ! -L "${entry}" ]] || die "${review_rel}/${name}: not a regular file; a review line holds only round files"
-  size="$(file_size "${entry}")"
-  ((size <= LIMIT_PER_FILE_BYTES)) \
-    || die "${review_rel}/${name}: limit per-file-size (${LIMIT_PER_FILE_BYTES} bytes) exceeded: ${size} bytes"
+  size="$(plan_review_file_size "${entry}")"
+  ((size <= PLAN_REVIEW_LIMIT_PER_FILE_BYTES)) \
+    || die "${review_rel}/${name}: limit per-file-size (${PLAN_REVIEW_LIMIT_PER_FILE_BYTES} bytes) exceeded: ${size} bytes"
   total=$((total + size))
-  ((total <= LIMIT_TOTAL_DIRECTORY_BYTES)) \
-    || die "${review_rel}: limit total-directory-size (${LIMIT_TOTAL_DIRECTORY_BYTES} bytes) exceeded at ${name}: ${total} bytes so far"
+  ((total <= PLAN_REVIEW_LIMIT_TOTAL_DIRECTORY_BYTES)) \
+    || die "${review_rel}: limit total-directory-size (${PLAN_REVIEW_LIMIT_TOTAL_DIRECTORY_BYTES} bytes) exceeded at ${name}: ${total} bytes so far"
 done
 
 # Stage B: structural bounds, byte-wise, still without parsing.
 for entry in "${entries[@]}"; do
-  name="$(basename "${entry}")"
-  if ! structural="$(structural_limits "${entry}")"; then
-    die "${review_rel}/${name}: limit ${structural%% *} (${LIMIT_JSON_NESTING_DEPTH} levels / ${LIMIT_STRING_BYTES} bytes) exceeded: ${structural#* }"
-  fi
+  plan_review_check_file_limits "${entry}" "verify-plan-review: ${review_rel}/$(basename "${entry}")" || exit 1
 done
 
 # Stage C: file names and round numbers, still from names only.
