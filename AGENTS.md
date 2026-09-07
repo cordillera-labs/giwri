@@ -83,6 +83,8 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `DEFERRED.md` — explicitly deferred work with context and prerequisites
 - `FUTURE_SCALING_CONCERNS.md` — deliberate current-scale tradeoffs, measurable migration triggers, and invariant-preserving migration paths; consult before scale-driven redesign
 - `agent-plans/` — dated implementation plans (see Planning section below)
+- `workflows/plan-review/` — the plan-review process (`PROCESS.md`, `plan-review/1`), the round record schema (`round.schema.json`, `plan-review-round/1`), and the workflow README covering the verifier, add-round, the trusted-verifier rule for CI, and directions recorded for later milestones (see Plan review section below)
+- `CLAUDE.md` — a tool-compatibility symlink to this file; `scripts/agent-instructions-check.sh` keeps it one
 
 ## Planning
 
@@ -106,6 +108,12 @@ Read the relevant documents below before changing architecture, semantics, termi
 - For Rust changes, the final validation step must include the repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and the repository coverage gate defined by `scripts/coverage.sh`.
 - Plans should state explicit non-goals when adjacent architecture is intentionally excluded. Do not silently broaden a bounded plan into neighboring schema, terminology, storage, or execution work.
 - When a plan is complete, set `**Status:** Complete` only after all non-deferred checklist items and required validation are complete.
+
+## Plan review
+
+- A plan claimed as reviewed carries its review history as immutable round files in `agent-plans/<plan>.review/`, produced under `workflows/plan-review/PROCESS.md` and finalized only by `scripts/plan-review-add-round.sh`. Never edit, reformat, or rewrite a round file: its filename is the SHA-256 of its exact bytes.
+- Reviewers follow `workflows/plan-review/PROCESS.md`; responders follow its between-rounds requirement (verify the premise, enumerate options, recommend one with a reason) before editing the plan.
+- A reviewed plan keeps its review record in one final `## Review history` section; nothing above that section, and no checklist item anywhere, may carry a finding id, round number, or pointer into the history. `scripts/verify-plan-review.sh` enforces this and the plan's freshness against its latest converged round.
 
 ## Agent worktree hygiene
 
