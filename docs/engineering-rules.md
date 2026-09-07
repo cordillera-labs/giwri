@@ -260,7 +260,8 @@ Host requirements are stated up front by the check that has them, not discovered
 by the failures they cause. Node is named by `scripts/bootstrap-dev.sh` and the
 duplication check's preflight; Git is held to a floor (currently 2.43, the
 provenance observer's `ATTRIBUTE_SOURCE_SINCE`) by `scripts/require-git-floor.sh`,
-run by both `bootstrap-dev.sh` and `scripts/coverage.sh` before any build. The
+run by `bootstrap-dev.sh`, `scripts/coverage.sh`, `scripts/check.sh`, and CI's
+`test` and `coverage` jobs before any build. The
 engine records no provenance from an older Git by design, and the provenance
 tests hold the observer to answering about a real repository, so an older host
 fails fourteen tests after a full instrumented build; refusing in seconds with
@@ -273,6 +274,24 @@ where the job's log begins.
 The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the current local aggregate check; the intended long-term contributor interface is `giwri-dev check`. CI independently enforces merge invariants.
 
 Expensive or nonlocal checks should not be incorrectly narrowed merely to make a hook faster. A future duplication check, for example, generally needs both sides of a clone rather than only the staged side.
+
+### A docs-only revision narrows what it is subject to, never what code is subject to
+
+CI's `classify` job runs `scripts/ci-classify.sh` before the Rust jobs and answers `docs_only=true` or `docs_only=false`. The pattern list a change must fall entirely within to answer `true` -- `docs/**/*.md`, `agent-plans/**/*.md`, or a top-level `*.md` -- is declared once, in `scripts/lib/docs-paths.sh`, and not restated here; see it, and the plan behind it (`agent-plans/2026-09-05-ci-docs-only-fast-path-and-job-split.md`, rule 2), for the exact globs. That file is the single home for the question, shared with `scripts/rules-check.sh`, whose prose scan takes its pathspecs from the same place: the two cannot drift on which markdown files are documentation, and the one deliberate difference between them -- `agent-plans/**` is prose to the classifier and deliberately unscanned by the rules -- is stated there rather than inferred from two divergent copies. A change to that file is itself a change to the fast path, so the classifier refuses it rather than classifying it, as it does for its own source and witness. One exclusion is load-bearing enough to name: a docs path that is the argument of an `include_str!`/`include_bytes!` in any tracked `*.rs` file is code, not docs, no matter which pattern its path matches -- the workspace compiles that file in and can fail to build over it. The script derives this exclusion mechanically, by scanning every tracked `*.rs` file for the macro, rather than maintaining a list someone has to remember to update when a new coupling appears.
+
+A change touching both docs and code is a code change; the fast path answers `true` only when *every* changed path is a docs path by the rule above. That is a statement about which checks a docs-only change's inputs can affect, not a narrowing of any check's authority: every gate that inspects code keeps inspecting every code change it always has, on every ref that is not a docs-only revision.
+
+A job skipped by an `if:` guard reports as skipped, which is the visible, distinct-from-passed state this section's opening paragraph asks for -- not silence, and not a lowered bar. The classifier itself fails safe: an unresolvable base revision, an unrecognized event, or a diff the script cannot compute all answer `docs_only=false`, and a `classify` job that fails outright (a bad SHA, a checkout error, a defect in the script) sends every Rust job to the full gate rather than skip it, because a skipped job that ought to have run would satisfy a required check on a revision that was never actually inspected.
+
+A second narrowing is deliberately excluded from this classification: which crates a code change's `test` job actually needs to re-run. Affected-crate incremental testing is a real further reduction of wasted work, but the workspace-wide coverage gate cannot be run over a subset without changing what it asserts, so it is deferred (see `DEFERRED.md`) rather than folded into this classifier.
+
+### A superseded run releases its runner instead of finishing anyway
+
+The workflow's `concurrency` group is keyed by ref *and* event class, so a re-push to a pull-request branch cancels the run it superseded -- a run that no longer describes the tip of the branch is not worth finishing. `main`, a `release/**` branch, a `v*` tag, and a `workflow_dispatch` are exempt from cancellation: each of those runs is either the sole authority for what a ref actually is (`main`) or may be mid-upload of a release artifact, and losing that work to a second push would be a regression, not a speedup. The event class is the second half of that guarantee: GitHub decides cancellation from the arriving run's `cancel-in-progress`, never from the value of the run already holding the group, so a dispatched run is protected from another event only by not sharing a group with it -- `cancel-in-progress` alone cannot say "cancellable by my own kind, not by yours".
+
+### The local aggregate mirrors CI's git-floor preflight
+
+`scripts/check.sh` runs the same `require-git-floor.sh` preflight in front of its `cargo test` invocation that CI's `test` and `coverage` jobs run in front of theirs, for the reason the "Silence is not success" section above already gives: an unsuitable host should be refused legibly in seconds, not discovered through a wall of test failures after a build. CI and the local aggregate must not diverge on which host they refuse.
 
 ## Rules are maintained software, not permanent law
 

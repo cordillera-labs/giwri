@@ -5,6 +5,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="${GIWRI_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 violations=()
 
+# shellcheck source=lib/docs-paths.sh
+source "${script_dir}/lib/docs-paths.sh"
+
 while IFS= read -r -d '' path; do
     in_src=false
     IFS='/' read -r -a components <<< "${path}"
@@ -50,8 +53,15 @@ while IFS= read -r occurrence; do
     [[ -z "${occurrence}" ]] && continue
     violations+=("${occurrence}: deprecated VCS-derived persistence terminology; use Preserve or Record")
 done < <(
+    # Which markdown files are prose is not decided here: the pathspecs come
+    # from scripts/lib/docs-paths.sh, the one definition the CI docs-only
+    # classifier reads too, so neither can widen or narrow without the other
+    # seeing it. That file explains the two spellings (root-level `:(glob)*.md`
+    # versus `docs/*.md`, whose default-pathspec `*` already crosses `/`) and
+    # why agent-plans/** stays out. What stays local to this scan is the two
+    # exemptions below, which are about this rule, not about what a doc is.
     git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
-        'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
+        "${giwri_docs_pathspecs[@]}" 'crates/**/*.rs' \
         'scripts/*.sh' ':!scripts/rules-check.sh' \
         ':!docs/git-interoperability-and-lifecycle-hooks.md' 2>/dev/null \
     | sed -E \
