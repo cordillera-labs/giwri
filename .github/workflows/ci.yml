@@ -12,19 +12,45 @@ permissions:
   contents: read
 
 # A re-push to a pull-request branch cancels the run it supersedes, so a
-# superseded run releases its runner instead of finishing anyway. Grouping by
-# ref means a PR push never cancels a main run and vice versa. Cancellation is
-# switched off for the three ref classes where an interrupted run loses
-# something real: a release/** or v* run is building and uploading the
-# package artifact, and a second push to release/latest (the default channel)
-# must not cancel an in-flight upload; a main push run is the authority for
-# what main actually is, and a second merge cancelling the first would leave a
-# merged tree with no green run of its own; a workflow_dispatch is exempt for
-# the same artifact-safety reason as a release ref, since the classifier
-# forces it onto the full gate precisely because it reaches `package`. On
-# those refs and events, runs queue behind one another instead.
+# superseded run releases its runner instead of finishing anyway. The group
+# key is the ref *and* the event class, and both components are load-bearing.
+#
+# Grouping by ref means a PR push never cancels a main run and vice versa.
+# Grouping by event class means a `workflow_dispatch` never shares a group
+# with an ordinary push on the same ref. That separation is what actually
+# protects a dispatched package build: GitHub decides cancellation from the
+# *arriving* run's `cancel-in-progress`, not from anything about the run
+# already occupying the group, so a `cancel-in-progress: true` push arriving
+# in a shared group would cancel an in-flight dispatch mid-upload no matter
+# what that dispatch's own value said. `cancel-in-progress` cannot express
+# asymmetric protection within one group; a separate group can. The component
+# is the event class rather than `github.run_id` on purpose: a per-run key
+# would let two dispatches on one ref run *concurrently*, and the point of
+# exempting them is that they queue.
+#
+# Within a group, cancellation is switched off for the three ref classes and
+# the one event where an interrupted run loses something real: a release/** or
+# v* run is building and uploading the package artifact, and a second push to
+# release/latest (the default channel) must not cancel an in-flight upload; a
+# main push run is the authority for what main actually is, and a second merge
+# cancelling the first would leave a merged tree with no green run of its own;
+# a workflow_dispatch is exempt for the same artifact-safety reason as a
+# release ref, since the classifier forces it onto the full gate precisely
+# because it reaches `package`.
+#
+# The four cases, exactly:
+#   - push (or pull_request) on a feature branch -> group `...-push`,
+#     cancel-in-progress true: the newest run cancels the one it supersedes.
+#   - push on main, release/**, or a v* tag -> group `...-push`,
+#     cancel-in-progress false: these runs queue behind one another.
+#   - workflow_dispatch on a feature branch -> group `...-dispatch`,
+#     cancel-in-progress false: it is alone with other dispatches on that ref,
+#     so no push can cancel it and a second dispatch queues behind it.
+#   - workflow_dispatch on main (or any exempt ref) -> group `...-dispatch`,
+#     cancel-in-progress false: same, and still separate from that ref's
+#     pushes.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'push' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/heads/release/') && github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
