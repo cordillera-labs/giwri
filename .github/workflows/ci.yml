@@ -166,7 +166,13 @@ jobs:
         # The one check a docs-only change is subject to. Runs alias-check's
         # own witness too (previously run by scripts/check.sh but not by this
         # step), so the witness for a CI-blocking check actually runs in CI.
+        # agent-instructions-check runs first: it is the portability probe
+        # that keeps CLAUDE.md a symlink to AGENTS.md only in environments
+        # that preserve symlinks, so this runner is one of the environments
+        # it must pass on.
         run: |
+          bash ./scripts/agent-instructions-check.test.sh
+          bash ./scripts/agent-instructions-check.sh
           bash ./scripts/alias-check.test.sh
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh

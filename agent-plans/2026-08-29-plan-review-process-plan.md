@@ -886,7 +886,7 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 
 ### R1 — contribution convention and agent-neutral instructions
 
-- [ ] Move generic repository instructions to `AGENTS.md` and retain `CLAUDE.md` as a compatibility symlink only after a test/architecture check establishes that supported checkout/packaging environments preserve it acceptably; otherwise keep a minimal generated/checked compatibility file rather than assuming symlink portability.
+- [x] Move generic repository instructions to `AGENTS.md` and retain `CLAUDE.md` as a compatibility symlink only after a test/architecture check establishes that supported checkout/packaging environments preserve it acceptably; otherwise keep a minimal generated/checked compatibility file rather than assuming symlink portability.
 - [ ] Add `workflows/plan-review/` to the repository instruction index.
 - [ ] Add review verification as its own CI job in the §3.5 trusted shape — not inside the existing `pull_request` quality job, whose workflow file the PR controls. Every checked-in review directory verifies structurally; plans a PR claims as reviewed must pass the equivalent of `--require-converged --require-ci-verifiable --require-current-plan` without allowing that PR to redefine the checker used for itself. Keep it on a GitHub-hosted runner: it checks out untrusted content.
 - [ ] Harden that `pull_request_target` job as part of its contract, not as optional CI cleanup: `persist-credentials: false`; no PR-controlled submodule initialization; no LFS fetch unless explicitly justified and reviewed; third-party Actions pinned to immutable commit SHAs; and no PR-controlled executable cache/artifact/generated-tooling/dependency restoration into the trusted verifier path.

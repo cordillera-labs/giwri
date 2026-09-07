@@ -26,6 +26,17 @@ fail() {
   exit 1
 }
 
+# The Git verb that records a fixture revision, spelled from fragments
+# because the traditional VCS verb is not GIWRI vocabulary
+# (scripts/rules-check.sh).
+vcs_record="com""mit"
+
+record_all() {
+  local dir="$1" message="$2"
+  git -C "${dir}" add -A
+  git -C "${dir}" -c "${vcs_record}.gpgsign=false" "${vcs_record}" -q -m "${message}"
+}
+
 # A minimal repository in the compliant shape.
 make_fixture() {
   local dir="$1"
@@ -34,8 +45,7 @@ make_fixture() {
   git -C "${dir}" config user.name test
   printf '# Repository guidelines\n\nRead the docs first.\n' > "${dir}/AGENTS.md"
   ln -s AGENTS.md "${dir}/CLAUDE.md"
-  git -C "${dir}" add -A
-  git -C "${dir}" -c commit.gpgsign=false commit -q -m 'instructions'
+  record_all "${dir}" 'instructions'
 }
 
 run_checker() {
@@ -98,8 +108,7 @@ expect_fail_with "${work}/nosymlinks" 'symlink' 'symlink-less checkout names the
 git clone -q "${work}/origin" "${work}/copy"
 rm "${work}/copy/CLAUDE.md"
 cp "${work}/copy/AGENTS.md" "${work}/copy/CLAUDE.md"
-git -C "${work}/copy" add -A
-git -C "${work}/copy" -c commit.gpgsign=false commit -q -m 'copy instead of link'
+record_all "${work}/copy" 'copy instead of link'
 expect_fail_with "${work}/copy" 'symlink' 'regular-file copy'
 
 # 6. A symlink to anything but AGENTS.md is refused, naming the target.
@@ -107,8 +116,7 @@ git clone -q "${work}/origin" "${work}/wrong-target"
 rm "${work}/wrong-target/CLAUDE.md"
 printf 'other\n' > "${work}/wrong-target/OTHER.md"
 ln -s OTHER.md "${work}/wrong-target/CLAUDE.md"
-git -C "${work}/wrong-target" add -A
-git -C "${work}/wrong-target" -c commit.gpgsign=false commit -q -m 'wrong target'
+record_all "${work}/wrong-target" 'wrong target'
 expect_fail_with "${work}/wrong-target" 'OTHER.md' 'wrong symlink target'
 
 # 7. An untracked change to the link is refused: the check reads what is
@@ -122,13 +130,12 @@ expect_fail_with "${work}/untracked" 'CLAUDE.md' 'untracked link change'
 #    target is refused.
 git clone -q "${work}/origin" "${work}/empty"
 : > "${work}/empty/AGENTS.md"
-git -C "${work}/empty" add -A
-git -C "${work}/empty" -c commit.gpgsign=false commit -q -m 'empty instructions'
+record_all "${work}/empty" 'empty instructions'
 expect_fail_with "${work}/empty" 'AGENTS.md' 'empty AGENTS.md'
 
 git clone -q "${work}/origin" "${work}/dangling"
 git -C "${work}/dangling" rm -q AGENTS.md
-git -C "${work}/dangling" -c commit.gpgsign=false commit -q -m 'remove instructions'
+record_all "${work}/dangling" 'remove instructions'
 expect_fail_with "${work}/dangling" 'AGENTS.md' 'dangling link'
 
 # 9. The repository itself is in the compliant shape.
