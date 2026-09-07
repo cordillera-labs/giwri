@@ -107,8 +107,9 @@ pub mod summon {
     pub const TIMEOUT: &str = "timeout";
     /// The standard-input declaration.
     pub const STDIN: &str = "stdin";
-    /// The per-Summon diagnostic-capture setting.
-    pub const DIAGNOSTIC_CAPTURE: &str = "diagnostic_capture";
+    /// The per-Summon diagnostic-capture setting: the same reserved word the
+    /// Ritual-wide setting uses, admitted here as the per-Summon override.
+    pub const DIAGNOSTIC_CAPTURE: &str = super::ritual::DIAGNOSTIC_CAPTURE;
     /// Claimed and refused: authority lives on the Runtime, never here.
     pub const CAPABILITIES: &str = "capabilities";
     /// The consumer-side input list.

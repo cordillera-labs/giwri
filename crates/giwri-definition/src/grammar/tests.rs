@@ -111,15 +111,12 @@ fn the_schema_version_constant_has_one_home() {
 }
 
 /// The reserved authored names are `Name` invariants rather than TOML keys, so
-/// they stay on `Name` and are reachable here.
+/// they stay on `Name` and are re-exported — not redeclared — here. Naming
+/// them through the grammar module is the whole check: this compiles only
+/// while the re-export stands, and comparing the two paths would compare a
+/// constant with itself, since they are one symbol.
 #[test]
 fn the_reserved_authored_names_are_reachable_from_the_grammar() {
-    assert_eq!(
-        super::RESERVED_PRODUCER_NAME,
-        crate::name::RESERVED_PRODUCER_NAME
-    );
-    assert_eq!(
-        super::RESERVED_PROJECT_SLOT,
-        crate::name::RESERVED_PROJECT_SLOT
-    );
+    let _: &str = super::RESERVED_PRODUCER_NAME;
+    let _: &str = super::RESERVED_PROJECT_SLOT;
 }
