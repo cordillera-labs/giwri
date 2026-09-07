@@ -120,7 +120,7 @@ ${out}"
 }
 
 round_files() {
-  ls "$1/${review_rel}"/*.json 2> /dev/null | sort
+  ls "$1/${review_rel}"/*.json 2> /dev/null | sort || true
 }
 
 # ---------------------------------------------------------------------------
