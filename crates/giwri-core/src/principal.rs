@@ -12,8 +12,7 @@ use crate::{
     ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
     ObservationTimestamp, PrincipalId, WakingId,
 };
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// The kind of actor whose authority an operation exercises.
@@ -372,15 +371,7 @@ impl fmt::Display for OperationMessage {
     }
 }
 
-impl<'de> Deserialize<'de> for OperationMessage {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::new(value).map_err(D::Error::custom)
-    }
-}
+deserialize_from_string!(OperationMessage, OperationMessage::new);
 
 /// The provenance envelope carried by an independently created authority-bearing
 /// observation.

@@ -1,5 +1,8 @@
 //! Core identities and invariant types for GIWRI.
 
+#[macro_use]
+mod serde_string;
+
 mod authority;
 mod content_ref;
 mod digest;
