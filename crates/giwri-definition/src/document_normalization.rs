@@ -93,6 +93,7 @@ use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::name::SlotRef;
+use crate::record_members;
 use crate::ritual::{
     Adapter, Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
     OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
@@ -103,24 +104,6 @@ use std::fmt;
 /// The canonical record layout version, carried inside every record's digested
 /// bytes.
 pub const CANONICAL_RECORD_SCHEMA: i32 = 1;
-
-/// The canonical record member names this encoder writes that coincide, today,
-/// with an authored key of [`crate::grammar`].
-///
-/// They are deliberately **not** imported from there. A record's layout is
-/// versioned by [`CANONICAL_RECORD_SCHEMA`] and its identity composed from
-/// `DomainSchemas`, never from the authored constant, so an authored-key
-/// rename — a `giwri_schema` change — must never silently alter recorded bytes
-/// (`docs/persistence-schema-freeze-requirements.md`). A test below pins each
-/// pair as equal today; a future inequality is deliberate, reviewed divergence
-/// rather than a bug.
-mod record_members {
-    pub(super) const RUNTIME: &str = "runtime";
-    pub(super) const SUMMON: &str = "summon";
-    pub(super) const INCLUDE: &str = "include";
-    pub(super) const COMMAND: &str = "command";
-    pub(super) const TIMEOUT: &str = "timeout";
-}
 
 /// What could not be normalized into a canonical value.
 #[derive(Debug, Clone, PartialEq)]
@@ -1493,23 +1476,5 @@ mod tests {
         );
         let record = ritual_record(text);
         assert!(record.contains(r#""stdin":{"from":"a.out"}"#), "{record}");
-    }
-
-    /// Record member names and authored keys are versioned separately: the
-    /// record layout moves with `CANONICAL_RECORD_SCHEMA`, the authored keys
-    /// with `giwri_schema`. They coincide today by design, and this pins that
-    /// coincidence so a future divergence is a deliberate, reviewed act rather
-    /// than a silent one. A failure here is not automatically a bug — it is a
-    /// decision to record.
-    #[test]
-    fn every_record_member_name_equals_its_authored_key_today() {
-        use crate::grammar::ritual_document::{capture_summon, ritual, summon};
-
-        assert_eq!(record_members::RUNTIME, ritual::RUNTIME);
-        assert_eq!(record_members::RUNTIME, summon::RUNTIME);
-        assert_eq!(record_members::SUMMON, ritual::SUMMON);
-        assert_eq!(record_members::INCLUDE, capture_summon::INCLUDE);
-        assert_eq!(record_members::COMMAND, summon::COMMAND);
-        assert_eq!(record_members::TIMEOUT, summon::TIMEOUT);
     }
 }

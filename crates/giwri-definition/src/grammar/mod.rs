@@ -23,10 +23,11 @@
 //! layout is versioned by `CANONICAL_RECORD_SCHEMA` and its identity is
 //! composed from `DomainSchemas`, never from the authored constant, and an
 //! authored-key rename — a `giwri_schema` change — must never silently alter
-//! recorded bytes (see `docs/persistence-schema-freeze-requirements.md`). Each
-//! encoder therefore names its own `record_members` constants, and a test in
-//! each module asserts they equal their grammar counterparts *today*, so that a
-//! future divergence is a deliberate, reviewed act rather than a silent one.
+//! recorded bytes (see `docs/persistence-schema-freeze-requirements.md`). Both
+//! encoders therefore read their member names from `crate::record_members` —
+//! one home for the record vocabulary, independent of this one — where a test
+//! asserts they equal their grammar counterparts *today*, so that a future
+//! divergence is a deliberate, reviewed act rather than a silent one.
 
 pub mod documents;
 pub mod fault_overlay;

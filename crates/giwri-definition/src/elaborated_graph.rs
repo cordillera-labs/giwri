@@ -97,26 +97,9 @@ use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
 use crate::name::Name;
+use crate::record_members;
 use crate::ritual::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
-
-/// The canonical record member names this encoder writes that coincide, today,
-/// with an authored key of [`crate::grammar`].
-///
-/// They are deliberately **not** imported from there. A record's layout is
-/// versioned by [`CANONICAL_RECORD_SCHEMA`](crate::CANONICAL_RECORD_SCHEMA)
-/// and its identity composed from `DomainSchemas`, never from the authored
-/// constant, so an authored-key rename — a `giwri_schema` change — must never
-/// silently alter recorded bytes
-/// (`docs/persistence-schema-freeze-requirements.md`). A test below pins each
-/// pair as equal today; a future inequality is deliberate, reviewed divergence
-/// rather than a bug.
-mod record_members {
-    pub(super) const RUNTIME: &str = "runtime";
-    pub(super) const SUMMON: &str = "summon";
-    pub(super) const COMMAND: &str = "command";
-    pub(super) const TIMEOUT: &str = "timeout";
-}
 
 /// The canonical record of the elaborated graph `graph` describes, digested
 /// under [`DigestDomain::ElaboratedGraph`] by [`elaborated_graph_digest`].
@@ -864,21 +847,5 @@ mod tests {
             !rendered(&graph(&with_summon("", ""))).contains("\"stdin\""),
             "and is absent when nothing was declared"
         );
-    }
-
-    /// The elaborated record's member names are pinned to the authored keys
-    /// they coincide with today, for the reason
-    /// `document_normalization`'s pin states: the two vocabularies are
-    /// versioned separately, and a divergence must be a decision rather than
-    /// an accident.
-    #[test]
-    fn every_record_member_name_equals_its_authored_key_today() {
-        use crate::grammar::ritual_document::{ritual, summon};
-
-        assert_eq!(record_members::RUNTIME, ritual::RUNTIME);
-        assert_eq!(record_members::RUNTIME, summon::RUNTIME);
-        assert_eq!(record_members::SUMMON, ritual::SUMMON);
-        assert_eq!(record_members::COMMAND, summon::COMMAND);
-        assert_eq!(record_members::TIMEOUT, summon::TIMEOUT);
     }
 }

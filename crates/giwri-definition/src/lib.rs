@@ -35,6 +35,7 @@ mod name;
 mod path_overlap;
 mod project;
 mod reader;
+mod record_members;
 mod ritual;
 mod runtime_identity;
 mod runtime_source;
