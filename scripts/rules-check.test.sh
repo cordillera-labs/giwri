@@ -168,6 +168,29 @@ if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
     exit 1
 fi
 
+# rustfmt wraps a call whose line would exceed the width limit, putting the
+# key literal on its own line. The read site is the same read site, so the
+# scan must follow the call across the wrap rather than stopping at the
+# physical line.
+printf 'fn parse(r: &mut R) {\n    let _ = r.required(\n        "some-longer-key-name",\n    );\n}\n' \
+    > "${repo}/crates/giwri-definition/src/probe.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a rustfmt-wrapped literal authored key was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/giwri-definition/src/probe.rs:2"* ]]; then
+    echo 'rules-check test failed: the wrapped-key diagnostic did not name the call line' >&2
+    exit 1
+fi
+
+# A wrapped call whose argument is a constant is the correct shape and must
+# stay accepted: the wrap itself is not the violation.
+printf 'fn parse(r: &mut R) {\n    let _ = r.required(\n        grammar::SOME_LONGER_KEY,\n    );\n}\n' \
+    > "${repo}/crates/giwri-definition/src/probe.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 # A file that is nothing but a test module — `tests.rs`, or anything under a
 # `tests/` directory — is test code throughout, because it carries no
 # `#[cfg(test)]` line of its own to cut at.
@@ -202,6 +225,30 @@ fi
 # ...but prose may name it. The manifest is described in doc comments all over
 # the tree, and a rule that forbade that would forbid explaining the surface.
 printf '//! The giwri.toml this writes is the marker.\n/// Reads giwri.toml.\nconst MARKER: &str = PROJECT_MANIFEST;\n' \
+    > "${repo}/crates/demo/src/marker.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# The comment mask must not mistake the `//` of a URL scheme for a comment
+# opener: a manifest name embedded in a string literal is code, and truncating
+# the line at `https:` would hide exactly the re-spelling this rule exists to
+# catch.
+printf 'const DOCS: &str = "https://example.com/giwri.toml";\n' \
+    > "${repo}/crates/demo/src/marker.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a manifest name inside a URL literal was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/demo/src/marker.rs:1"* ]]; then
+    echo 'rules-check test failed: the URL-literal diagnostic did not name the line' >&2
+    exit 1
+fi
+
+# Block comments are prose too. A `/* ... */` mention — on one line or spread
+# across several — is not a re-spelling, and flagging it would fail the build
+# over an explanation.
+printf '/* see giwri.toml for the schema */\nconst MARKER: &str = PROJECT_MANIFEST;\n/*\n * The giwri.toml at the project root.\n */\nfn probe() {}\n' \
     > "${repo}/crates/demo/src/marker.rs"
 git -C "${repo}" add .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
