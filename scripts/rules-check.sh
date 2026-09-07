@@ -75,6 +75,164 @@ done < <(
     || true
 )
 
+# GIWRI's Rust unit tests live in the same file as the code they exercise, and
+# `git grep` has no notion of test code. A rule about production code that also
+# fired inside a test module would be either wrong or unenforceable, so the two
+# rules below read a file's *production region*: every line above its first
+# top-level `#[cfg(test)]`. A file with no test module is production
+# throughout — except one that is nothing but a test module, which by
+# convention is named `tests.rs` or sits under a `tests/` directory.
+#
+# The region is printed as `line:text`, so a violation names its line exactly
+# the way `git grep -n` does.
+is_production_file() {
+    case "$1" in
+        tests.rs | */tests.rs) return 1 ;;
+        */tests/*) return 1 ;;
+    esac
+    return 0
+}
+
+production_region() {
+    [[ -f "$1" ]] || return 0
+    awk 'index($0, "#[cfg(test)]") == 1 { exit } { print NR ":" $0 }' "$1"
+}
+
+# The authored grammar has one home, `crates/giwri-definition/src/grammar/`.
+# A parser that spells an authored key at the read site is a second definition
+# of that key, and the one nobody thinks to update when the surface moves —
+# which is how the `giwri init` template came to offer a `[rituals.build]`
+# table the parser reads as `[ritual.<alias>]`. `TableReader::optional` and
+# `required` therefore take a named constant, never a string literal,
+# everywhere outside the grammar module itself. The manifest's own file name
+# is the same kind of fact with the same kind of home,
+# `grammar::documents::PROJECT_MANIFEST`: project resolution finds a root by
+# it, `init` writes it, and refusals name it.
+#
+# Both rules scan the same file set the same way — every tracked crate source
+# outside the grammar module, production region only — and differ solely in
+# the content filter they apply and the violation they report, so the walk
+# lives here once. A filter reads `line:text` records on standard input and
+# prints the records that violate its rule.
+scan_production_region() {
+    local path_filter="$1" content_filter="$2" message="$3"
+    local path occurrence
+
+    while IFS= read -r -d '' path; do
+        case "${path}" in
+            crates/giwri-definition/src/grammar/*) continue ;;
+        esac
+        "${path_filter}" "${path}" || continue
+        is_production_file "${path}" || continue
+        while IFS= read -r occurrence; do
+            [[ -z "${occurrence}" ]] && continue
+            violations+=("${path}:${occurrence%%:*}: ${message}")
+        done < <(
+            production_region "${repo_root}/${path}" | "${content_filter}" || true
+        )
+    done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/src/**')
+}
+
+# Authored keys are read through `TableReader`, which only the definition
+# crate holds, so that rule's file set is that crate's own sources.
+definition_crate_source() {
+    case "$1" in
+        crates/giwri-definition/src/*.rs | crates/giwri-definition/src/*/*.rs) return 0 ;;
+    esac
+    return 1
+}
+
+# The manifest name can be spelled anywhere, so that rule's file set is every
+# crate source.
+any_crate_source() {
+    case "$1" in
+        *.rs) return 0 ;;
+    esac
+    return 1
+}
+
+# Only the read position is scanned. A bare scan for the key *names* is not
+# attempted: `name`, `path`, and `source` are ordinary words, and such a scan
+# would either miss or drown.
+#
+# `rustfmt` breaks a call whose line would exceed the width limit, leaving
+# `.required(` at end of line and the literal beneath it, so the scan carries
+# an open call forward to the next non-blank line. One line of lookahead is
+# enough: the wrapped shape rustfmt produces puts the first argument there,
+# and a wider window would start guessing at unrelated code.
+authored_key_literals() {
+    awk '
+        {
+            separator = index($0, ":")
+            text = substr($0, separator + 1)
+
+            if (text ~ /\.(optional|required)\("/) {
+                print $0
+                open_call = ""
+                next
+            }
+            if (open_call != "" && text ~ /^[[:space:]]*"/) {
+                print open_call
+                open_call = ""
+                next
+            }
+            if (text ~ /^[[:space:]]*$/) {
+                next
+            }
+            if (text ~ /\.(optional|required)\([[:space:]]*$/) {
+                open_call = $0
+                next
+            }
+            open_call = ""
+        }
+    '
+}
+
+# Prose may name the manifest — it is described in doc comments all over the
+# tree — so comments are masked and only what survives is code. The mask is
+# lexical rather than a Rust tokenizer, but it is not a truncation at the
+# first `//`: that would cut `"https://example.com/giwri.toml"` at the scheme
+# and lose the re-spelling the rule exists to catch. A `//` opens a comment
+# only at line start or after whitespace, `/* ... */` spans are stripped
+# across lines, and neither form is recognized inside the other.
+code_outside_comments_naming() {
+    awk -v name="giwri.toml" '
+        function mask(text,   out, i, n, pair, previous) {
+            out = ""
+            n = length(text)
+            i = 1
+            while (i <= n) {
+                pair = substr(text, i, 2)
+                if (in_block) {
+                    if (pair == "*/") { in_block = 0; i += 2 } else { i += 1 }
+                    continue
+                }
+                if (pair == "/*") { in_block = 1; i += 2; continue }
+                if (pair == "//") {
+                    previous = (i == 1) ? " " : substr(text, i - 1, 1)
+                    if (previous == " " || previous == "\t") { return out }
+                    out = out pair
+                    i += 2
+                    continue
+                }
+                out = out substr(text, i, 1)
+                i += 1
+            }
+            return out
+        }
+        {
+            separator = index($0, ":")
+            if (index(mask(substr($0, separator + 1)), name) > 0) { print $0 }
+        }
+    '
+}
+
+scan_production_region definition_crate_source authored_key_literals \
+    'authored key spelled at the read site; import it from giwri_definition::grammar'
+
+scan_production_region any_crate_source code_outside_comments_naming \
+    'the project manifest name is spelled in code; import giwri_definition::grammar::documents::PROJECT_MANIFEST'
+
 # The platform crate is declared twice in the workspace manifest on purpose:
 # `giwri-exec` is the generic executor and its vocabulary rule keeps its
 # sources clear of every provider ecosystem's physical model, which the
@@ -105,7 +263,7 @@ if (( ${#violations[@]} > 0 )); then
     for violation in "${violations[@]}"; do
         printf '  - %s\n' "${violation}" >&2
     done
-    printf '\nEvery module name must state its responsibility, and GIWRI persistence terminology must distinguish Preserve from Record.\n' >&2
+    printf '\nEvery module name must state its responsibility, GIWRI persistence terminology must distinguish Preserve from Record, and the authored grammar has one home.\n' >&2
     exit 1
 fi
 

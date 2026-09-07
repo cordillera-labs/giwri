@@ -21,6 +21,8 @@
 
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::grammar::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
+use crate::grammar::project_config::{capture, project, ritual_binding};
 use crate::path_overlap::{Containment, capture_containment};
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
@@ -38,7 +40,7 @@ pub struct Project {
 impl Project {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let name = reader.required("name")?.string()?.to_owned();
+        let name = reader.required(project::NAME)?.string()?.to_owned();
         reader.finish()?;
         Ok(Self { name })
     }
@@ -61,8 +63,8 @@ pub struct Capture {
 impl Capture {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let include = read_optional_patterns(&mut reader, "include")?;
-        let exclude = read_optional_patterns(&mut reader, "exclude")?.unwrap_or_default();
+        let include = read_optional_patterns(&mut reader, capture::INCLUDE)?;
+        let exclude = read_optional_patterns(&mut reader, capture::EXCLUDE)?.unwrap_or_default();
         reader.finish()?;
         Ok(Self { include, exclude })
     }
@@ -269,12 +271,12 @@ pub struct RitualBinding {
 impl RitualBinding {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let path = reader.required("path")?.logical_path()?;
+        let path = reader.required(ritual_binding::PATH)?.logical_path()?;
         let grimoire = reader
-            .required("grimoire")?
+            .required(ritual_binding::GRIMOIRE)?
             .record_reference(RecordKind::Grimoire)?;
         let default_bloodline = reader
-            .optional("default_bloodline")
+            .optional(ritual_binding::DEFAULT_BLOODLINE)
             .map(|entry| entry.record_reference(RecordKind::Bloodline))
             .transpose()?;
         reader.finish()?;
@@ -329,15 +331,15 @@ impl ProjectConfig {
     /// well-formed TOML, is unknown, is missing, has the wrong type, or is not
     /// a usable Capture scope.
     pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
-        let document = parse_document("giwri.toml", text)?;
+        let document = parse_document(PROJECT_MANIFEST, text)?;
         let mut reader = TableReader::new("", &document);
-        let (schema_version, schemas) = read_schema_version(&reader.required("giwri_schema")?)?;
-        let project = Project::parse(&reader.required("project")?)?;
-        let capture = match reader.optional("capture") {
+        let (schema_version, schemas) = read_schema_version(&reader.required(SCHEMA_KEY)?)?;
+        let project = Project::parse(&reader.required(project::TABLE)?)?;
+        let capture = match reader.optional(capture::TABLE) {
             Some(entry) => Capture::parse(&entry)?,
             None => Capture::default(),
         };
-        let rituals = match reader.optional("ritual") {
+        let rituals = match reader.optional(ritual_binding::TABLE) {
             Some(entry) => read_bindings(&entry)?,
             None => BTreeMap::new(),
         };
@@ -394,6 +396,136 @@ exclude = [
     "src/generated/",           # narrower exclude refines broader include
 ]
 "#;
+
+    /// Renders one authored table body from an enumerated `(key, value)` list,
+    /// pinning that the list is exactly the key set the grammar declares for
+    /// that table. A key added to the grammar and not to this list — or the
+    /// reverse — fails here rather than silently leaving a key unexercised.
+    fn body(table: &str, declared: &[&str], spelled: &[(&str, &str)]) -> String {
+        let keys: Vec<&str> = spelled.iter().map(|(key, _)| *key).collect();
+        assert_eq!(
+            keys.as_slice(),
+            declared,
+            "{table}: the exercised keys are not the declared grammar"
+        );
+        let mut rendered = String::new();
+        for (key, value) in spelled {
+            rendered.push_str(key);
+            rendered.push_str(" = ");
+            rendered.push_str(value);
+            rendered.push('\n');
+        }
+        rendered
+    }
+
+    const GRIMOIRE_PLACEHOLDER: &str = "\"grimoire:01890000-0000-7000-8000-000000000000\"";
+    const BLOODLINE_PLACEHOLDER: &str = "\"bloodline:01890000-0000-7000-8000-000000000000\"";
+
+    /// A `giwri.toml` spelling every key the grammar declares, in every closed
+    /// table it declares one for.
+    fn every_declared_key() -> String {
+        let top_level = [
+            SCHEMA_KEY,
+            project::TABLE,
+            capture::TABLE,
+            ritual_binding::TABLE,
+        ];
+        assert_eq!(
+            top_level.as_slice(),
+            crate::grammar::project_config::document::KEYS,
+            "the exercised top-level keys are not the declared grammar"
+        );
+        format!(
+            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n{}\n[{}]\n{}\n[{}.build]\n{}",
+            project::TABLE,
+            body("[project]", project::KEYS, &[(project::NAME, "\"demo\"")]),
+            capture::TABLE,
+            body(
+                "[capture]",
+                capture::KEYS,
+                &[
+                    (capture::INCLUDE, "[\"src/\"]"),
+                    (capture::EXCLUDE, "[\"src/generated/\"]"),
+                ],
+            ),
+            ritual_binding::TABLE,
+            body(
+                "[ritual.<alias>]",
+                ritual_binding::KEYS,
+                &[
+                    (ritual_binding::PATH, "\"rituals/ci.toml\""),
+                    (ritual_binding::GRIMOIRE, GRIMOIRE_PLACEHOLDER),
+                    (ritual_binding::DEFAULT_BLOODLINE, BLOODLINE_PLACEHOLDER),
+                ],
+            ),
+        )
+    }
+
+    /// The parser accepts exactly the grammar: every declared key is claimed,
+    /// so a document spelling all of them is admitted.
+    #[test]
+    fn a_manifest_spelling_every_declared_key_parses() {
+        let config = ProjectConfig::parse(&every_declared_key())
+            .expect("every key the grammar declares is one the parser claims");
+        assert_eq!(config.project.name, "demo");
+        assert_eq!(config.capture.include, Some(vec![pattern("src/")]));
+        assert_eq!(config.rituals.len(), 1);
+    }
+
+    /// And the other half: a key the grammar does not declare is refused,
+    /// wherever the closed table it was written into sits.
+    #[test]
+    fn one_undeclared_key_in_any_closed_table_is_refused() {
+        let base = every_declared_key();
+        let cases = [
+            ("top level", format!("{base}\nstray = 1\n"), "stray"),
+            (
+                "[project]",
+                base.replace(
+                    &format!("[{}]\n", project::TABLE),
+                    &format!("[{}]\nstray = 1\n", project::TABLE),
+                ),
+                "stray",
+            ),
+            (
+                "[capture]",
+                base.replace(
+                    &format!("[{}]\n", capture::TABLE),
+                    &format!("[{}]\nstray = 1\n", capture::TABLE),
+                ),
+                "stray",
+            ),
+            (
+                "[ritual.<alias>]",
+                base.replace(
+                    &format!("[{}.build]\n", ritual_binding::TABLE),
+                    &format!("[{}.build]\nstray = 1\n", ritual_binding::TABLE),
+                ),
+                "stray",
+            ),
+        ];
+        for (table, text, key) in cases {
+            let error =
+                ProjectConfig::parse(&text).expect_err("a closed table admitted an undeclared key");
+            assert_eq!(
+                error.kind(),
+                &DefinitionErrorKind::UnknownKey(key.to_owned()),
+                "{table}"
+            );
+        }
+    }
+
+    /// The alias level of `[ritual]` is not a key set: an alias is an authored
+    /// name the grammar deliberately does not enumerate.
+    #[test]
+    fn the_ritual_alias_level_admits_any_authored_alias() {
+        let text = every_declared_key().replace(
+            &format!("[{}.build]", ritual_binding::TABLE),
+            &format!("[{}.an-unenumerated-alias]", ritual_binding::TABLE),
+        );
+        let config = ProjectConfig::parse(&text).expect("an alias is a name, not a declared key");
+        assert!(config.rituals.contains_key("an-unenumerated-alias"));
+    }
 
     fn pattern(value: &str) -> CapturePattern {
         CapturePattern::new(value).unwrap()

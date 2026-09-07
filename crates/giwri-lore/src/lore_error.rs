@@ -18,6 +18,8 @@
 //! kind are carried separately and rendered as `"{location}: {kind}"`.
 
 use giwri_definition::IdentityError;
+use giwri_definition::grammar::documents::PROJECT_MANIFEST;
+use giwri_definition::grammar::project_config::ritual_binding::TABLE as RITUAL_BINDING;
 use giwri_history::HistoryError;
 use giwri_store::StoreError;
 use std::fmt;
@@ -113,7 +115,8 @@ impl fmt::Display for LoreErrorKind {
             }
             Self::RitualNotTracked(path) => write!(
                 f,
-                "no project binding tracks '{path}'; a Grimoire is consumed through a [ritual.<alias>] table in giwri.toml"
+                "no project binding tracks '{path}'; a Grimoire is consumed through a \
+                 [{RITUAL_BINDING}.<alias>] table in {PROJECT_MANIFEST}"
             ),
             Self::NoDefaultBloodline(alias) => write!(
                 f,

@@ -14,6 +14,7 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_definition::SCHEMA_VERSION;
+use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -67,13 +68,13 @@ name = "{name}"
 # prints the exact stanza to declare here. The values below are schematic —
 # the real identities come from that operation's output.
 #
-# [rituals.build]
+# [ritual.build]
 # # The tracked document's project-root-relative path.
 # path = "ritual.toml"
 # # The authoritative Grimoire this alias consumes.
-# grimoire = "grimoire:00000000-0000-0000-0000-000000000000"
+# grimoire = "grimoire:01890000-0000-7000-8000-000000000000"
 # # The Bloodline ordinary operations select through, when one is maintained.
-# default_bloodline = "bloodline:00000000-0000-0000-0000-000000000000"
+# default_bloodline = "bloodline:01890000-0000-7000-8000-000000000000"
 
 # --- What happens next ------------------------------------------------------
 # giwri validate <ritual.toml>   parse and graph-validate a Ritual document
@@ -157,7 +158,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
             CliErrorKind::ProjectRootMissing,
         )));
     }
-    let configuration = project_root.join("giwri.toml");
+    let configuration = project_root.join(PROJECT_MANIFEST);
     let name = implied_name(project_root);
 
     // Create the file atomically: `create_new` fails with `AlreadyExists`
@@ -198,6 +199,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
 mod tests {
     use super::*;
     use giwri_definition::ProjectConfig;
+    use giwri_definition::grammar::project_config::{capture, ritual_binding};
     use std::fs;
     use tempfile::TempDir;
 
@@ -218,35 +220,67 @@ mod tests {
         );
     }
 
-    /// The commented options are real surface, not lore: uncommenting the
-    /// Capture table exactly as shown must yield a configuration the current
-    /// schema accepts.
-    #[test]
-    fn the_commented_capture_options_uncomment_into_a_valid_configuration() {
-        let starter = starter_configuration("fresh");
-        let mut uncommented = String::new();
-        for line in starter.lines() {
-            let candidate = line.strip_prefix("# ").unwrap_or(line);
-            // Only the Capture section's example lines round-trip verbatim;
-            // prose comments stay comments (they begin with another `#` or
-            // ordinary words that are not TOML).
-            if candidate.starts_with("[capture]")
-                || candidate.starts_with("include = ")
-                || candidate.starts_with("exclude = ")
-            {
-                uncommented.push_str(candidate);
-            } else {
-                uncommented.push_str(line);
+    /// The template's commented *stanzas*, uncommented.
+    ///
+    /// A stanza begins at a commented table header and ends at the first blank
+    /// or non-`# ` line; one leading `# ` is stripped from each of its lines,
+    /// so a commented prose line inside a stanza stays a comment. Commented
+    /// prose outside a stanza is never touched.
+    fn uncommented_stanzas(template: &str) -> String {
+        let mut stanzas = String::new();
+        let mut inside = false;
+        for line in template.lines() {
+            let Some(body) = line.strip_prefix("# ") else {
+                inside = false;
+                continue;
+            };
+            if body.starts_with('[') {
+                inside = true;
             }
-            uncommented.push('\n');
+            if inside {
+                stanzas.push_str(body);
+                stanzas.push('\n');
+            }
         }
-        let config = ProjectConfig::parse(&uncommented).unwrap();
+        stanzas
+    }
+
+    /// Every commented option is real surface, not lore: uncommenting the
+    /// template's stanzas exactly as shown must yield a configuration the
+    /// current schema accepts. This is the whole guard on the template, which
+    /// is prose by design and cannot be assembled from the grammar constants
+    /// without becoming unreadable — and it is what caught the template
+    /// naming a `[rituals.build]` table the parser reads as `[ritual.<alias>]`.
+    #[test]
+    fn every_commented_stanza_uncomments_into_a_valid_configuration() {
+        let template = starter_configuration("fresh");
+        let stanzas = uncommented_stanzas(&template);
+        assert!(
+            stanzas.contains(&format!("[{}]", capture::TABLE)),
+            "the Capture stanza was not recognized"
+        );
+        assert!(
+            stanzas.contains(&format!("[{}.build]", ritual_binding::TABLE)),
+            "the tracked-Ritual stanza was not recognized"
+        );
+
+        let config = ProjectConfig::parse(&format!("{template}\n{stanzas}"))
+            .expect("what the template offers, the current schema accepts");
         assert_eq!(
             config.capture.include.as_ref().map(Vec::len),
             Some(2),
             "the example include patterns are accepted as authored"
         );
         assert_eq!(config.capture.exclude.len(), 2);
+        let binding = config
+            .rituals
+            .get("build")
+            .expect("the tracked-Ritual stanza declares its alias");
+        assert_eq!(binding.path.as_str(), "ritual.toml");
+        assert!(
+            binding.default_bloodline.is_some(),
+            "the schematic identities are version-7 shaped, as every durable reference must be"
+        );
     }
 
     #[test]

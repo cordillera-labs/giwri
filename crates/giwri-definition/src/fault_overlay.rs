@@ -15,6 +15,7 @@
 //! and an implied precedence order is a rule GIWRI never states.
 
 use crate::error::DefinitionErrorKind;
+use crate::grammar::fault_overlay::{overlay, rule};
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
 use crate::ritual::Ritual;
@@ -35,7 +36,7 @@ impl FaultRule {
     /// Summon and whether that Summon is still unclaimed.
     fn parse(value: &ValueReader<'_>, ritual: &Ritual, declared: &[Self]) -> Result<Self> {
         let mut reader = value.table()?;
-        let target_entry = reader.required("target")?;
+        let target_entry = reader.required(rule::TARGET)?;
         let target = target_entry.name()?;
         if !ritual.summons.contains_key(&target) {
             return Err(
@@ -47,8 +48,8 @@ impl FaultRule {
                 target_entry.error(DefinitionErrorKind::DuplicateFaultTarget(target.clone()))
             );
         }
-        let family = reader.required("family")?.string()?.to_owned();
-        let probability_entry = reader.required("probability")?;
+        let family = reader.required(rule::FAMILY)?.string()?.to_owned();
+        let probability_entry = reader.required(rule::PROBABILITY)?;
         let probability = probability_entry.float()?;
         if !(0.0..=1.0).contains(&probability) {
             return Err(
@@ -88,11 +89,11 @@ impl FaultOverlay {
     /// Ritual lineage without a second authored constant to keep consistent.
     pub(crate) fn parse(value: &ValueReader<'_>, ritual: &Ritual) -> Result<Self> {
         let mut reader = value.table()?;
-        let root_seed = reader.required("root_seed")?.string()?.to_owned();
-        let derivation = reader.required("derivation")?.string()?.to_owned();
+        let root_seed = reader.required(overlay::ROOT_SEED)?.string()?.to_owned();
+        let derivation = reader.required(overlay::DERIVATION)?.string()?.to_owned();
 
         let mut rules = Vec::new();
-        if let Some(entry) = reader.optional("rule") {
+        if let Some(entry) = reader.optional(overlay::RULE) {
             for rule in entry.array()? {
                 let parsed = FaultRule::parse(&rule, ritual, &rules)?;
                 rules.push(parsed);
@@ -137,6 +138,55 @@ mod tests {
         "root_seed = \"b7f2\"\n",
         "derivation = \"giwri-fault-prng-v1\"\n"
     );
+
+    /// `[fault_overlay]` is closed and versioned: an unknown field requires a
+    /// future schema version rather than being silently accepted. So the
+    /// declared key set and what the parser claims must be the same set.
+    #[test]
+    fn an_overlay_spelling_every_declared_key_parses() {
+        let spelled = [overlay::ROOT_SEED, overlay::DERIVATION, overlay::RULE];
+        assert_eq!(
+            spelled.as_slice(),
+            overlay::KEYS,
+            "the exercised overlay keys are not the declared grammar"
+        );
+        let rule_keys = [rule::TARGET, rule::FAMILY, rule::PROBABILITY];
+        assert_eq!(
+            rule_keys.as_slice(),
+            rule::KEYS,
+            "the exercised rule keys are not the declared grammar"
+        );
+        let parsed = overlay(&format!(
+            "{} = \"b7f2\"\n{} = \"giwri-fault-prng-v1\"\n{} = [{{ {} = \"only\", {} = \"process-exit\", {} = 0.25 }}]\n",
+            overlay::ROOT_SEED,
+            overlay::DERIVATION,
+            overlay::RULE,
+            rule::TARGET,
+            rule::FAMILY,
+            rule::PROBABILITY,
+        ))
+        .expect("every key the grammar declares is one the parser claims");
+        assert_eq!(parsed.rules.len(), 1);
+        assert_eq!(parsed.rules[0].family, "process-exit");
+    }
+
+    #[test]
+    fn one_undeclared_overlay_or_rule_key_is_refused() {
+        let stray = DefinitionErrorKind::UnknownKey("giwri-undeclared-key".to_owned());
+        let error = overlay(&format!("{SEEDED}giwri-undeclared-key = 1\n"))
+            .expect_err("the overlay table is closed");
+        assert_eq!(error.kind(), &stray);
+
+        let error = overlay(&format!(
+            "{SEEDED}{} = [{{ {} = \"only\", {} = \"process-exit\", {} = 0.25, giwri-undeclared-key = 1 }}]\n",
+            overlay::RULE,
+            rule::TARGET,
+            rule::FAMILY,
+            rule::PROBABILITY,
+        ))
+        .expect_err("a fault rule is closed");
+        assert_eq!(error.kind(), &stray);
+    }
 
     #[test]
     fn an_overlay_carries_its_seed_derivation_and_rules() {

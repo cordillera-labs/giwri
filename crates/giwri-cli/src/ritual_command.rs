@@ -45,6 +45,8 @@ use giwri_core::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
     ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, SelectionSource,
 };
+use giwri_definition::grammar::documents::PROJECT_MANIFEST;
+use giwri_definition::grammar::project_config::ritual_binding;
 use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
@@ -104,11 +106,18 @@ fn binding_payload(
         .as_ref()
         .map(|continuation| continuation.bloodline.to_string());
     let mut toml = format!(
-        "[ritual.{alias}]\npath = \"{}\"\ngrimoire = \"{grimoire}\"\n",
-        tracked_path.as_str()
+        "[{table}.{alias}]\n{path} = \"{}\"\n{grimoire_key} = \"{grimoire}\"\n",
+        tracked_path.as_str(),
+        table = ritual_binding::TABLE,
+        path = ritual_binding::PATH,
+        grimoire_key = ritual_binding::GRIMOIRE,
     );
     if let Some(bloodline) = &bloodline {
-        let _ = writeln!(toml, "default_bloodline = \"{bloodline}\"");
+        let _ = writeln!(
+            toml,
+            "{} = \"{bloodline}\"",
+            ritual_binding::DEFAULT_BLOODLINE
+        );
     }
     BindingPayload {
         alias: alias.to_owned(),
@@ -163,14 +172,14 @@ fn track_summary_line(payload: &RitualTrackPayload) -> String {
         None => {
             let _ = write!(
                 rendered,
-                "\n  add this to giwri.toml:\n{}",
+                "\n  add this to {PROJECT_MANIFEST}:\n{}",
                 indented(&payload.binding.toml)
             );
         }
         Some(problem) => {
             let _ = write!(
                 rendered,
-                "\n  no continuation was established: {}: {}\n  add this to giwri.toml:\n{}",
+                "\n  no continuation was established: {}: {}\n  add this to {PROJECT_MANIFEST}:\n{}",
                 problem.code,
                 problem.message,
                 indented(&payload.binding.toml)
@@ -701,7 +710,7 @@ fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriErr
 /// initialized, so the marker is present to read; a project that declares no
 /// `[rituals]` bindings consumes no Grimoire, which is an ordinary state.
 fn project_bindings(project_root: &Path) -> Result<ProjectConfig, GiwriError> {
-    let text = read_text(&project_root.join("giwri.toml"))?;
+    let text = read_text(&project_root.join(PROJECT_MANIFEST))?;
     Ok(ProjectConfig::parse(&text)?)
 }
 
@@ -980,6 +989,9 @@ fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriErro
 mod tests {
     use super::*;
     use crate::execute::execute;
+    use giwri_definition::SCHEMA_VERSION;
+    use giwri_definition::grammar::documents::SCHEMA_KEY;
+    use giwri_definition::grammar::project_config::project as project_grammar;
     use serde_json::Value;
     use tempfile::TempDir;
 
@@ -1091,6 +1103,59 @@ mod tests {
                 &format!("giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
             );
         }
+    }
+
+    /// The stanza `track` prints and the `giwri.toml` parser reads are one
+    /// grammar. The emitter renders every binding key from the same constants
+    /// the parser claims, so the printed stanza round-trips — and its key set
+    /// is exactly the binding grammar, with `default_bloodline` present only
+    /// when a continuation was established.
+    #[test]
+    fn the_emitted_binding_stanza_round_trips_through_the_manifest_parser() {
+        fn stanza_keys(stanza: &str) -> Vec<&str> {
+            stanza
+                .lines()
+                .skip(1)
+                .filter_map(|line| line.split_once(" = "))
+                .map(|(key, _)| key)
+                .collect()
+        }
+
+        let project = Project::new();
+        let tracked = project.track();
+        let stanza = tracked["binding"]["toml"].as_str().unwrap();
+        assert!(stanza.starts_with(&format!("[{}.ci]\n", ritual_binding::TABLE)));
+        assert_eq!(
+            stanza_keys(stanza),
+            vec![
+                ritual_binding::PATH,
+                ritual_binding::GRIMOIRE,
+                ritual_binding::DEFAULT_BLOODLINE,
+            ]
+        );
+
+        let config = ProjectConfig::parse(&format!(
+            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n{} = \"p\"\n\n{stanza}",
+            project_grammar::TABLE,
+            project_grammar::NAME,
+        ))
+        .expect("what the emitter prints, the manifest parser reads");
+        assert!(config.rituals.contains_key("ci"));
+
+        // With no continuation the stanza names no Bloodline at all, so its
+        // key set is the binding grammar minus the optional one.
+        let root = scion_fixture();
+        let registration = RitualRegistration {
+            grimoire: root.grimoire(),
+            root_revision: Box::new(root),
+            continuation: None,
+            incomplete: None,
+        };
+        let bound = binding_payload("ci", &LogicalPath::new("ci.toml").unwrap(), &registration);
+        assert_eq!(
+            stanza_keys(&bound.toml),
+            vec![ritual_binding::PATH, ritual_binding::GRIMOIRE]
+        );
     }
 
     /// `track` establishes the history and *reports* the configuration a
