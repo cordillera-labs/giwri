@@ -877,6 +877,92 @@ round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "${many_evidence}"
 run_verifier "${repo}" "${plan_rel}"
 expect_fail_with 'evidence-per-finding' 'more than 50 evidence entries on one finding'
 
+# ---------------------------------------------------------------------------
+# --all: the CI entry point (§3.5, R1). Every review directory under
+# agent-plans/ verifies structurally; a line whose latest verdict is
+# converged is a plan claimed as reviewed and must also satisfy
+# --require-converged --require-ci-verifiable --require-current-plan.
+# ---------------------------------------------------------------------------
+
+repo="${tmp_dir}/all-empty"
+new_repo "${repo}"
+run_verifier "${repo}" --all
+expect_pass '--all on a repository with no review directories'
+if [[ "${out}" != *"0 review"* ]]; then
+  fail "--all did not report that nothing was verified. Output:
+${out}"
+fi
+
+repo="${tmp_dir}/all"
+new_repo "${repo}"
+converging_line "${repo}"
+# A second plan whose line is still open: structurally valid, not claimed.
+second_plan="agent-plans/2026-01-02-second-plan.md"
+second_review="agent-plans/2026-01-02-second-plan.review"
+cp "${repo}/${plan_rel}" "${repo}/${second_plan}"
+git -C "${repo}" add -A
+git -C "${repo}" "${vcs_record}" -q -m 'second plan'
+saved_plan_rel="${plan_rel}"
+plan_rel="${second_plan}"
+round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "$(source_evidence)")]" '[]' \
+  | write_round "${repo}/${second_review}" 1 > /dev/null
+plan_rel="${saved_plan_rel}"
+run_verifier "${repo}" --all
+expect_pass '--all over one converged and one open line'
+if [[ "${out}" != *"2 review"* ]]; then
+  fail "--all did not count both review directories. Output:
+${out}"
+fi
+if [[ "${out}" != *"${second_review}"*"open"* && "${out}" != *"${second_review}"*"findings"* ]]; then
+  fail "--all did not report the open line's verdict. Output:
+${out}"
+fi
+if [[ "${out}" != *"${review_rel}"*"claimed"* ]]; then
+  fail "--all did not report the converged line as claimed. Output:
+${out}"
+fi
+
+# The converged plan drifts substantively: --all fails through the
+# current-plan requirement, naming the plan, while the open line is
+# untouched.
+sed -i 's/three because/four because/' "${repo}/${plan_rel}"
+run_verifier "${repo}" --all
+expect_fail_with '--require-current-plan' '--all applies current-plan freshness to a converged line'
+expect_fail_with "${plan_rel}" '--all names the stale plan'
+write_plan "${repo}"
+
+# A structural defect in the open line fails --all even though that line
+# claims nothing.
+rm "${repo}/${second_review}"/*.json
+printf '{"schema":"plan-review-round/1"}\n' > "${repo}/${second_review}/0001-$(printf '0%.0s' $(seq 1 64)).json"
+run_verifier "${repo}" --all
+expect_fail_with "${second_review}" '--all fails on a structurally invalid unclaimed line'
+
+# A Capture-only converged line is claimed but not CI-verifiable.
+rm -rf "${repo}/${second_review}"
+plan_rel="${second_plan}"
+round_body "${repo}" 1 "" converged '[]' '[]' capture \
+  | write_round "${repo}/${second_review}" 1 > /dev/null
+plan_rel="${saved_plan_rel}"
+run_verifier "${repo}" --all
+expect_fail_with '--require-ci-verifiable' '--all refuses a claimed Capture-only line'
+rm -rf "${repo}/${second_review}"
+
+# --all takes no target and combines with no other mode.
+run_verifier "${repo}" --all "${plan_rel}"
+expect_fail_with '--all' '--all with a target is refused'
+run_verifier "${repo}" --all --candidate "${plan_rel}"
+expect_fail_with '--all' '--all with --candidate is refused'
+
+# --all resolves review directories under GIWRI_REPO_ROOT, so a verifier
+# in one checkout can judge another tree as data: the schema and program
+# come from the verifier's own checkout, the rounds from the root.
+other="${tmp_dir}/all-other"
+mkdir -p "${other}"
+cp -r "${repo}/." "${other}/"
+run_verifier "${other}" --all
+expect_pass '--all over a tree named by GIWRI_REPO_ROOT'
+
 if (( failures > 0 )); then
   printf 'verify-plan-review tests: %d failure(s).\n' "${failures}" >&2
   exit 1
