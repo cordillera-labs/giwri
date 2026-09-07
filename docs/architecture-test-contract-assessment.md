@@ -523,7 +523,19 @@ reference, and a rename that orphans an entry here is a documentation defect.
   engine-owned capture spill is bounded per Waking only by the two stream
   ceilings, whose `ByteLimit` has no upper bound until an operator maximum
   exists. Whether a footprint breach is attributable to the ceiling is
-  unmeasured, so it carries no typed detail. Section 6.3 records the A5 review.
+  unmeasured, so it carries no typed detail. And layer 2 of
+  `waking-resource-ceiling-semantics.md` §4 — the finite default an omitted
+  authoring resolves from — is still a build constant rather than a pinned
+  execution policy: `DEFAULT_CEILING`, `DEFAULT_CAPTURE_LIMIT`, and the
+  writable-scratch pair `DEFAULT_SCRATCH_BYTES`/`DEFAULT_SCRATCH_ENTRIES`, all
+  behind the one resolver seam in `crates/giwri-exec/src/resource_ceilings.rs`.
+  The effective value each produces is recorded on every envelope, so no later
+  binary's constants are needed to explain a history; what stays open is §11
+  item 3, that the default come from a pinned policy an executor cannot
+  silently re-supply on resume. That is
+  `agent-plans/2026-09-06-pinned-execution-resource-policy.md`, Not Started,
+  split out of the ceilings plan and sequenced behind the instance-level record
+  and resume path it needs. Section 6.3 records the A5 review.
 - **Status:** executable-partial.
 - **Cadence:** every PR for wall clock, engine-owned STDIO capture, the recorded
   ceilings and their reuse-key consequences, and the R0 mechanism suite's
@@ -696,6 +708,15 @@ discharged them.
 | aggregate writable-storage specimens | **[2026-09-06] partly discharged, and the remainder named** — R0's `file_size_bounds_one_file_and_not_the_footprint` demonstrated the bypass: 512 individually legal files under a per-file ceiling. R5 built the answer for the engine-provided scratch surface, and `criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries` measures it on a host that grants namespaces — the byte half held at exactly the mount's bound and the entry half stopped a payload no per-file ceiling could. A host-backed writable scope takes no mount option and stays open; so does the engine-owned spill, bounded by author choice alone until an operator maximum exists |
 | enabled STDIO capture is finitely bounded | **closed 2026-09-05** — the STDIO slice landed the bound as an engine-side reader that stops at `limit + 1` bytes, so the ceiling is enforced by the transport rather than measured afterwards; the terminal spelling `stdio_capture_limit_exceeded` and the pre-launch `capture_unenforceable` refusal are both registered in `crates/giwri-exec/src/terminal.rs`, and the two plans agreed on the ceiling plan owning the refusal |
 | no machine-concurrency assertions | **respected** — the plan's non-goals exclude admission, scheduling, and aggregate capacity explicitly |
+
+**What this table does not review, and why it is still open.** The obligations
+above are the ceilings plan's own R0-R7. Where an omitted authoring's finite
+default *comes from* is not among them: it was R2, and the sixth review split it
+into `agent-plans/2026-09-06-pinned-execution-resource-policy.md` before this
+review ran. So no row here speaks to it, and its absence from the table is a
+scope boundary rather than a discharge. It remains open as
+`waking-resource-ceiling-semantics.md` §11 item 3 — layer 2 is a build constant
+until that plan lands — and 5.16's Gap bullet is where this document carries it.
 
 ---
 
