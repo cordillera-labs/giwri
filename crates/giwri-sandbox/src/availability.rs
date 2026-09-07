@@ -35,7 +35,7 @@
 
 use crate::boundary::{Sandbox, SandboxHandle, TerminalOutcome};
 use crate::failure::{SandboxError, Unavailability, UnavailableReason};
-use crate::spec::SandboxSpec;
+use crate::spec::{SandboxSpec, ScratchBound};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -46,6 +46,15 @@ use std::time::Duration;
 /// The spike measured a sandboxed launch at roughly 10ms. Anything three orders
 /// of magnitude beyond that is a wedged host rather than a slow one.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The scratch bound a probe mounts under.
+///
+/// Nominal rather than policy: a probe runs no payload, so nothing writes here
+/// and the number is not an execution-policy default. It is stated small and
+/// explicitly so the probe answers the question a real Waking asks — will this
+/// kernel take `size=` and `nr_inodes=` on the payload's `/tmp`? — rather than
+/// leaving it for the first Waking to discover.
+const PROBE_SCRATCH: ScratchBound = ScratchBound::new(1024 * 1024, 64);
 
 static PROBED: OnceLock<Availability> = OnceLock::new();
 
@@ -90,7 +99,8 @@ impl fmt::Display for Availability {
 /// Waking's would be.
 #[must_use]
 pub fn probe(sandbox: &dyn Sandbox, sandbox_root: PathBuf) -> Availability {
-    let spec = SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT);
+    let spec =
+        SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT).scratch_bounded_by(PROBE_SCRATCH);
     let image = sandbox.image();
     match sandbox.launch(&spec).and_then(SandboxHandle::wait) {
         Ok(TerminalOutcome::Exited { code: 0 }) => Availability::Available,

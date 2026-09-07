@@ -56,8 +56,8 @@ mod linux {
     use giwri_sandbox::{
         HelperReport, InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
         ResourceCeiling, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxSpec, ScopeGrant,
-        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_payload_started,
-        encode_report, encode_request, projected_entries,
+        ScratchBound, SecretDelivery, SetupStage, SetupStep, Writability, decode_request,
+        encode_payload_started, encode_report, encode_request, projected_entries,
     };
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read as _, Write as _};
@@ -71,6 +71,7 @@ mod linux {
     use nix::sys::prctl::set_pdeathsig;
     use nix::sys::resource::{Resource, setrlimit};
     use nix::sys::signal::{Signal, kill};
+    use nix::sys::statvfs::statvfs;
     use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
     use nix::unistd::{Pid, chdir, getgid, getuid, pivot_root, sethostname};
 
@@ -84,6 +85,22 @@ mod linux {
     /// `/dev` rather than created, since creating them needs `CAP_MKNOD` the
     /// namespace may not carry.
     const DEVICE_NODES: [&str; 5] = ["null", "zero", "full", "random", "urandom"];
+
+    /// The fixed bound on the sandbox's own root tmpfs.
+    ///
+    /// Helper hardening rather than a recorded dimension: it is identical for
+    /// every sandboxed Waking, like the zero core-file ceiling, and no
+    /// envelope states it. What it holds is the root the payload cannot write
+    /// to by any path Landlock grants — nothing but mount points, projected
+    /// symlinks and the facility directories live here, so a small figure is
+    /// ample, and an unbounded root would otherwise default to half of host
+    /// memory behind a `/dev` grant.
+    /// `docs/waking-resource-ceiling-semantics.md` §8 permits a fixed engine
+    /// constant exactly on that condition.
+    const ROOT_TMPFS_BYTES: u64 = 16 * 1024 * 1024;
+
+    /// The entry half of the same fixed bound.
+    const ROOT_TMPFS_ENTRIES: u64 = 8_192;
 
     /// A failure at a named step, which is the whole diagnostic value of this
     /// binary.
@@ -326,15 +343,14 @@ mod linux {
         )?;
 
         let root = spec.sandbox_root();
-        at(
+        mount_bounded_tmpfs(
+            root,
+            "0755",
+            ROOT_TMPFS_BYTES,
+            ROOT_TMPFS_ENTRIES,
+            "root",
             SetupStep::RootTmpfs,
-            mount::<str, Path, str, str>(
-                Some("tmpfs"),
-                root,
-                Some("tmpfs"),
-                MsFlags::empty(),
-                Some("mode=0755"),
-            ),
+            SetupStep::RootTmpfs,
         )?;
 
         // The realization's base userspace first, so that everything below —
@@ -360,18 +376,7 @@ mod linux {
             }
         }
 
-        let scratch = root.join("tmp");
-        at(SetupStep::ScratchTmpfs, fs::create_dir_all(&scratch))?;
-        at(
-            SetupStep::ScratchTmpfs,
-            mount::<str, Path, str, str>(
-                Some("tmpfs"),
-                &scratch,
-                Some("tmpfs"),
-                MsFlags::empty(),
-                Some("mode=1777"),
-            ),
-        )?;
+        mount_scratch(root, spec.scratch())?;
 
         bind_devices(root)?;
         deliver_secrets(root, spec.secrets())?;
@@ -536,6 +541,88 @@ mod linux {
                 None,
             ),
         )
+    }
+
+    /// Mounts the payload's `/tmp` under the byte and entry bound the Waking's
+    /// envelope records, and refuses if the kernel did not take it.
+    fn mount_scratch(root: &Path, bound: ScratchBound) -> Staged<()> {
+        let scratch = root.join("tmp");
+        at(SetupStep::ScratchTmpfs, fs::create_dir_all(&scratch))?;
+        mount_bounded_tmpfs(
+            &scratch,
+            "1777",
+            bound.bytes(),
+            bound.entries(),
+            "scratch",
+            SetupStep::ScratchTmpfs,
+            SetupStep::ScratchBound,
+        )
+    }
+
+    /// Mounts one bounded tmpfs at `target` and refuses if the kernel did not
+    /// take the bound.
+    ///
+    /// Both tmpfs mounts this helper makes are bounded, and both are bounded
+    /// for the same reason, so both go through here. The mount is the
+    /// mechanism: a tmpfs `size=`/`nr_inodes=` bound holds across every process
+    /// the payload starts and needs no `setrlimit` slot, and a payload that
+    /// reaches it is refused with `ENOSPC` and no signal (measured,
+    /// `docs/execution-sandbox-isolation.md`). The verification afterwards is
+    /// not belt-and-braces: a kernel that accepted the mount while ignoring the
+    /// options would leave the filesystem defaulting to half of host memory
+    /// under a record saying the bound was enforced, which is the one thing
+    /// `docs/waking-resource-ceiling-semantics.md` §9 forbids. That is as true
+    /// of the fixed root bound as of the recorded scratch one — the root's own
+    /// rationale names the same unbounded default — so neither is mounted
+    /// without being read back.
+    ///
+    /// `mounting` and `verifying` are the steps a failure of each half is
+    /// attributed to; they are the same step for a mount whose vocabulary has
+    /// no separate name for its bound.
+    fn mount_bounded_tmpfs(
+        target: &Path,
+        mode: &str,
+        bytes: u64,
+        entries: u64,
+        surface: &str,
+        mounting: SetupStep,
+        verifying: SetupStep,
+    ) -> Staged<()> {
+        at(
+            mounting,
+            mount::<str, Path, str, str>(
+                Some("tmpfs"),
+                target,
+                Some("tmpfs"),
+                MsFlags::empty(),
+                Some(&format!("mode={mode},size={bytes},nr_inodes={entries}")),
+            ),
+        )?;
+
+        let observed = at(verifying, statvfs(target))?;
+        // The kernel rounds `size=` up to whole pages and reports the result in
+        // blocks, so the comparison is "no larger than asked for, rounded up"
+        // rather than an equality that a page size would break. A mount that
+        // ignored the option reports half of host memory and fails this by a
+        // wide margin.
+        let blocks = observed.fragment_size().saturating_mul(observed.blocks());
+        let page = nix::unistd::sysconf(nix::unistd::SysconfVar::PAGE_SIZE)
+            .ok()
+            .flatten()
+            .and_then(|size| u64::try_from(size).ok())
+            .unwrap_or(4_096);
+        let admitted = bytes.saturating_add(page);
+        if blocks > admitted || observed.files() != entries {
+            return Err(StepFailure {
+                step: verifying,
+                detail: format!(
+                    "the {surface} tmpfs was asked for {bytes} bytes over {entries} entries and \
+                     reports {blocks} bytes over {} entries; this kernel did not take the bound",
+                    observed.files()
+                ),
+            });
+        }
+        Ok(())
     }
 
     fn bind_devices(root: &Path) -> Staged<()> {
@@ -753,7 +840,7 @@ mod linux {
         )?;
         ruleset = at(SetupStep::Landlock, ruleset.add_rule(readable))?;
 
-        let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from("/dev")];
+        let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp")];
         writable.extend(
             spec.scopes()
                 .iter()
@@ -764,6 +851,26 @@ mod linux {
             let rule = at(
                 SetupStep::Landlock,
                 PathFd::new(&path).map(|fd| PathBeneath::new(fd, AccessFs::from_all(abi))),
+            )?;
+            ruleset = at(SetupStep::Landlock, ruleset.add_rule(rule))?;
+        }
+
+        // `/dev` is a plain directory on the root tmpfs, so a whole-directory
+        // grant would let a payload create entries beside the device nodes and
+        // grow that tmpfs. One rule per bound node instead, which R0 measured
+        // as leaving each node writable while denying a sibling.
+        //
+        // `from_file` rather than `from_all`, and that spelling is the whole
+        // point: anchoring directory-only accesses on a regular file makes the
+        // crate drop them and report `PartiallyEnforced`, which the
+        // `NotEnforced`-only check below would accept without a word.
+        // `from_file` carries only the accesses a node can have, so these rules
+        // keep whatever status the directory rules report.
+        for node in DEVICE_NODES {
+            let path = PathBuf::from("/dev").join(node);
+            let rule = at(
+                SetupStep::Landlock,
+                PathFd::new(&path).map(|fd| PathBeneath::new(fd, AccessFs::from_file(abi))),
             )?;
             ruleset = at(SetupStep::Landlock, ruleset.add_rule(rule))?;
         }

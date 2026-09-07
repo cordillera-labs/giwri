@@ -93,6 +93,7 @@ use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::name::SlotRef;
+use crate::record_members;
 use crate::ritual::{
     Adapter, Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
     OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
@@ -196,11 +197,16 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
     }
     push_keyed_constructs(
         &mut members,
-        "runtime",
+        record_members::RUNTIME,
         &ritual.runtimes,
         runtime_definition_record,
     );
-    push_keyed_constructs(&mut members, "summon", &ritual.summons, summon_record);
+    push_keyed_constructs(
+        &mut members,
+        record_members::SUMMON,
+        &ritual.summons,
+        summon_record,
+    );
     push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
         expansion_record(expansion, PathSpelling::Authored)
     });
@@ -336,7 +342,7 @@ pub(crate) fn capture_summon_record(capture: &CaptureSummon) -> CanonicalJson {
     )];
     push_unless_empty(
         &mut members,
-        "include",
+        record_members::INCLUDE,
         canonical_set(
             capture
                 .include
@@ -372,7 +378,7 @@ pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
 fn summon_record(summon: &Summon) -> CanonicalJson {
     let mut members = match summon.boundary() {
         None => vec![member(
-            "command",
+            record_members::COMMAND,
             // Argv order is semantic and is never reordered.
             CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
         )],
@@ -394,13 +400,16 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
         ));
     }
     if let Some(runtime) = &summon.runtime {
-        members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+        members.push(member(
+            record_members::RUNTIME,
+            CanonicalJson::string(runtime.as_str()),
+        ));
     }
     if let Some(timeout) = &summon.timeout {
         // The rendering is byte-identical to the accepted authored text, so
         // stating the parsed duration digests exactly what was written.
         members.push(member(
-            "timeout",
+            record_members::TIMEOUT,
             CanonicalJson::string(timeout.to_string()),
         ));
     }

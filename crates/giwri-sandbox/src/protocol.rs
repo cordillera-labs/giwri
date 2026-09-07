@@ -78,7 +78,7 @@ use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
     DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
+    RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, Writability,
 };
 use giwri_definition::ViewPath;
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ use zeroize::Zeroizing;
 /// a delivered secret is never published through `/proc/<pid>/cmdline`;
 /// revision 3 added the payload-started marker between the request and the
 /// report; revision 4 introduced the fixed non-root payload-identity boundary.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -388,6 +388,7 @@ pub fn encode_request(
     stage: SetupStage,
 ) -> Result<Zeroizing<String>, SandboxError> {
     spec.validate()?;
+    spec.validate_scratch()?;
     let mut lines = vec![
         header_line(REQUEST_HEADER),
         format!("stage {}", stage.keyword()),
@@ -419,6 +420,11 @@ pub fn encode_request(
     for (ceiling, value) in spec.ceilings() {
         lines.push(format!("rlimit {} {value}", ceiling.keyword()));
     }
+    // Their own fields rather than a smuggled `rlimit`: this is a mount bound,
+    // not a process ceiling, and spelling it as one would put a name in the
+    // `setrlimit` vocabulary that no `setrlimit` slot answers to.
+    lines.push(format!("scratch-bytes {}", spec.scratch().bytes()));
+    lines.push(format!("scratch-entries {}", spec.scratch().entries()));
     for (name, value) in spec.environment() {
         lines.push(format!("env {} {}", escape(name), escape(value)));
     }
@@ -534,6 +540,8 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut network = None;
     let mut timeout = None;
     let mut ceilings = BTreeMap::new();
+    let mut scratch_bytes = None;
+    let mut scratch_entries = None;
     let mut environment = BTreeMap::new();
     let mut facility = None;
     let mut secret_files = BTreeMap::new();
@@ -588,6 +596,12 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     .ok_or_else(|| field(line, "no such resource ceiling"))?;
                 ceilings.insert(ceiling, number(line, value, "ceiling")?);
             }
+            ["scratch-bytes", value] => {
+                scratch_bytes = Some(number(line, value, "byte count")?);
+            }
+            ["scratch-entries", value] => {
+                scratch_entries = Some(number(line, value, "entry count")?);
+            }
             ["env", name, value] => {
                 environment.insert(
                     unescape(name).map_err(|detail| field(line, detail))?,
@@ -637,6 +651,14 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .granting(scopes)
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
+    .scratch_bounded_by(ScratchBound::new(
+        scratch_bytes.ok_or(ProtocolError::Missing {
+            field: "scratch-bytes",
+        })?,
+        scratch_entries.ok_or(ProtocolError::Missing {
+            field: "scratch-entries",
+        })?,
+    ))
     .told(environment)
     .delivering(secret_delivery(facility, secret_files, secret_environment))
     .starting_in(working_directory.ok_or(ProtocolError::Missing { field: "workdir" })?)
@@ -814,6 +836,12 @@ mod tests {
     use std::path::Path;
     use zeroize::ZeroizeOnDrop;
 
+    /// The same specification, bounded as the engine always bounds one, so a
+    /// fixture exercises the encoder rather than the refusal.
+    fn scratch_bounded(spec: SandboxSpec) -> SandboxSpec {
+        spec.scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
+    }
+
     fn path(value: &str) -> ViewPath {
         ViewPath::new(value).unwrap()
     }
@@ -824,6 +852,7 @@ mod tests {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), "echo a b".to_owned()],
             Duration::from_millis(1500),
         )
+        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
         .projecting(vec![
             RuntimeProjection::new(
                 PathBuf::from("/engine/runtime/aa/rootfs"),
@@ -1086,11 +1115,11 @@ mod tests {
     /// The probe form: every setup step, no payload, nothing granted.
     #[test]
     fn the_no_payload_form_round_trips() {
-        let spec = SandboxSpec::new(
+        let spec = scratch_bounded(SandboxSpec::new(
             PathBuf::from("/engine/sandbox"),
             Vec::new(),
             Duration::from_millis(250),
-        );
+        ));
         let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
         let (stage, decoded) = decode_request(&text).unwrap();
         assert_eq!(stage, SetupStage::NamespaceCreation);
@@ -1101,11 +1130,11 @@ mod tests {
 
     #[test]
     fn an_argument_may_be_empty_and_still_round_trip() {
-        let spec = SandboxSpec::new(
+        let spec = scratch_bounded(SandboxSpec::new(
             PathBuf::from("/engine/sandbox"),
             vec!["/bin/sh".to_owned(), String::new()],
             Duration::from_millis(10),
-        );
+        ));
         let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
         assert_eq!(decode_request(&text).unwrap().1.argv(), ["/bin/sh", ""]);
     }
@@ -1119,12 +1148,14 @@ mod tests {
             InputRouting::Null,
             InputRouting::File(PathBuf::from("/engine/capture/stdin value")),
         ] {
-            let spec = SandboxSpec::new(
-                PathBuf::from("/engine/sandbox"),
-                Vec::new(),
-                Duration::from_millis(10),
-            )
-            .reading(stdin.clone());
+            let spec = scratch_bounded(
+                SandboxSpec::new(
+                    PathBuf::from("/engine/sandbox"),
+                    Vec::new(),
+                    Duration::from_millis(10),
+                )
+                .reading(stdin.clone()),
+            );
             let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
             assert_eq!(decode_request(&text).unwrap().1.stdin(), &stdin);
         }
@@ -1167,12 +1198,14 @@ mod tests {
                 OutputRouting::Discard,
             ),
         ] {
-            let spec = SandboxSpec::new(
-                PathBuf::from("/engine/sandbox"),
-                Vec::new(),
-                Duration::from_millis(10),
-            )
-            .routing(out.clone(), err.clone());
+            let spec = scratch_bounded(
+                SandboxSpec::new(
+                    PathBuf::from("/engine/sandbox"),
+                    Vec::new(),
+                    Duration::from_millis(10),
+                )
+                .routing(out.clone(), err.clone()),
+            );
             let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
             let decoded = decode_request(&text).unwrap().1;
             assert_eq!(decoded.stdout(), &out);
@@ -1182,11 +1215,11 @@ mod tests {
 
     #[test]
     fn a_specification_that_cannot_be_realized_is_never_encoded() {
-        let spec = SandboxSpec::new(
+        let spec = scratch_bounded(SandboxSpec::new(
             PathBuf::from("relative"),
             Vec::new(),
             Duration::from_secs(1),
-        );
+        ));
         assert!(matches!(
             encode_request(&spec, SetupStage::NamespaceCreation),
             Err(SandboxError::Refused(_))
@@ -1360,6 +1393,8 @@ mod tests {
             ("workdir ", "workdir"),
             ("stdout ", "stdout"),
             ("stderr ", "stderr"),
+            ("scratch-bytes ", "scratch-bytes"),
+            ("scratch-entries ", "scratch-entries"),
         ] {
             let kept: Vec<String> = text
                 .lines()
@@ -1376,6 +1411,60 @@ mod tests {
             ProtocolError::Missing { field: "root" }.to_string(),
             "the root field is required"
         );
+    }
+
+    /// The helper is told the whole ceiling set: the one admitted `setrlimit`
+    /// slot, and both halves of the writable-scratch footprint as fields of
+    /// their own.
+    ///
+    /// Their own fields rather than a smuggled `rlimit` because the mechanisms
+    /// differ in kind: a `setrlimit` ceiling bounds one process, and a tmpfs
+    /// bound holds across every process of the Waking. Spelling the second as
+    /// the first would put a name in the `setrlimit` vocabulary that no
+    /// `setrlimit` slot answers to.
+    #[test]
+    fn the_request_carries_every_mapped_ceiling_and_both_footprint_fields() {
+        let spec = full_spec()
+            .bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]))
+            .scratch_bounded_by(ScratchBound::new(1_048_576, 64));
+        let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
+        let rendered: &str = &text;
+        assert!(
+            rendered.contains("\nrlimit core-file-bytes 0\n"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("\nscratch-bytes 1048576\n"), "{rendered}");
+        assert!(rendered.contains("\nscratch-entries 64\n"), "{rendered}");
+
+        let (_, decoded) = decode_request(&text).unwrap();
+        assert_eq!(decoded.scratch(), ScratchBound::new(1_048_576, 64));
+        assert_eq!(
+            decoded.ceilings(),
+            &BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)])
+        );
+        assert_eq!(decoded, spec);
+    }
+
+    /// A specification with no scratch bound never reaches a helper.
+    ///
+    /// The refusal is here rather than in `validate` because this is the one
+    /// backend that mounts the surface: the explicitly unsandboxed path records
+    /// the dimension as not established and has nothing to apply.
+    #[test]
+    fn a_specification_with_no_scratch_bound_is_refused_before_the_helper() {
+        for unbounded in [
+            ScratchBound::unbounded(),
+            ScratchBound::new(0, 64),
+            ScratchBound::new(1_048_576, 0),
+        ] {
+            let spec = full_spec().scratch_bounded_by(unbounded);
+            let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
+                .expect_err("an unbounded scratch surface is refused");
+            assert!(matches!(
+                &refusal,
+                SandboxError::Refused(detail) if detail.contains("writable-scratch footprint")
+            ));
+        }
     }
 
     #[test]

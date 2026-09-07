@@ -8,6 +8,7 @@
 
 use crate::exec_error::ExecError;
 use giwri_core::{LogicalPathError, OperationMessageError, RecordIdError};
+use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
 use giwri_lore::LoreError;
 use std::fmt;
@@ -113,8 +114,10 @@ impl fmt::Display for CliErrorKind {
             Self::InvalidProvenanceNote(error) => {
                 write!(f, "'--note' cannot be preserved: {error}")
             }
-            Self::ProjectAlreadyInitialized => f.write_str(
-                "a giwri.toml already exists here; init never overwrites an existing configuration",
+            Self::ProjectAlreadyInitialized => write!(
+                f,
+                "a {PROJECT_MANIFEST} already exists here; \
+                 init never overwrites an existing configuration"
             ),
             Self::UnwritableProjectConfiguration(message) => {
                 write!(
@@ -122,9 +125,10 @@ impl fmt::Display for CliErrorKind {
                     "the starter configuration could not be written: {message}"
                 )
             }
-            Self::ProjectNotInitialized => f.write_str(
-                "this directory is not an initialized project root (no giwri.toml); \
-                 establish one with `giwri init`",
+            Self::ProjectNotInitialized => write!(
+                f,
+                "this directory is not an initialized project root (no {PROJECT_MANIFEST}); \
+                 establish one with `giwri init`"
             ),
             Self::NoEnclosingProject => f.write_str(
                 "no initialized project here or in any enclosing directory; \

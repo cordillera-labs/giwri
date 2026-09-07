@@ -144,6 +144,7 @@ impl Sandbox for LinuxNamespaceSandbox {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::ScratchBound;
     use crate::boundary::TerminalOutcome;
     use crate::failure::{SetupStep, UnavailableReason};
     use crate::protocol::{HelperReport, encode_payload_started, encode_report};
@@ -243,6 +244,7 @@ pub(crate) mod tests {
             vec!["/bin/true".to_owned()],
             Duration::from_millis(400),
         )
+        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
     }
 
     #[test]
@@ -553,7 +555,8 @@ pub(crate) mod tests {
             scratch.path().to_path_buf(),
             Vec::new(),
             Duration::from_millis(1),
-        );
+        )
+        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 64));
         let error = sandbox
             .launch(&spec)
             .unwrap()
@@ -587,7 +590,8 @@ pub(crate) mod tests {
             scratch.path().to_path_buf(),
             Vec::new(),
             Duration::from_millis(1),
-        );
+        )
+        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 64));
         assert_eq!(
             sandbox.launch(&spec).unwrap().wait().unwrap(),
             TerminalOutcome::TimedOut {

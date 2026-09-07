@@ -31,11 +31,15 @@
 use giwri_definition::ViewPath;
 use giwri_sandbox::{
     Availability, HelperOrigin, InstalledHelper, LinuxNamespaceSandbox, OutputRouting,
-    PACKAGED_HELPER_PATH, Sandbox, SandboxHandle, SandboxSpec, ScopeGrant, TerminalOutcome,
-    Writability, probe,
+    PACKAGED_HELPER_PATH, Sandbox, SandboxHandle, SandboxSpec, ScopeGrant, ScratchBound,
+    TerminalOutcome, Writability, probe,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The scratch bound every specimen here runs under: the engine always states
+/// one, and a specification that states none never reaches a helper.
+const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
 
 /// Host directories a payload needs in order to be a payload at all. A sandbox
 /// grants nothing by default, so an executable and its loader have to be
@@ -80,6 +84,7 @@ impl Fixture {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
             Duration::from_secs(30),
         )
+        .scratch_bounded_by(TEST_SCRATCH)
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),

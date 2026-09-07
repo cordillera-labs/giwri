@@ -62,6 +62,7 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, body_with_schema, decode_timestamp, member, parsed,
     record_identity, timestamp_value,
 };
+use crate::resource_ceilings::EffectiveResourceCeilings;
 use crate::reuse_decision::ReuseDecision;
 use crate::reuse_key::ReuseKey;
 use crate::secret_resolution::SecretDeliveryProvenance;
@@ -81,7 +82,6 @@ use giwri_store::{
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
-use std::time::Duration;
 
 /// One scope of the process-visible view, as the envelope states it.
 ///
@@ -134,21 +134,21 @@ impl EnvelopeScope {
 
 /// What one of a payload's streams was, as the process could observe it.
 ///
-/// Two facts and no others, because the envelope is the *process-visible*
-/// execution contract and the future exact-reuse key
+/// One fact and no others, because the envelope is the *process-visible*
+/// execution contract and the exact-reuse key
 /// (`docs/storage-and-execution-view-semantics.md` §14): whether a declared
-/// slot claimed the stream — which decides whether the payload's output became
-/// a value or was merely read — and, when one did, the effective ceiling it was
-/// enforced under. Which retention policy governed an unclaimed stream is not
-/// something the payload could observe and is deliberately absent; it lives on
-/// the Waking's result, beside the evidence it governs.
+/// slot claimed the stream, which decides whether the payload's output became a
+/// value or was merely read. The effective byte ceiling a claimed stream was
+/// enforced under is *not* stated here — it is one dimension of
+/// [`crate::EffectiveResourceCeilings`], stated once, so two conforming
+/// encoders of one contract cannot disagree. Which retention policy governed an
+/// unclaimed stream is not something the payload could observe and is
+/// deliberately absent too; it lives on the Waking's result, beside the
+/// evidence it governs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StreamEnvelope {
-    /// A declared slot claims this stream, under this effective byte ceiling.
-    Captured {
-        /// The effective ceiling, authored or defaulted.
-        limit_bytes: u64,
-    },
+    /// A declared slot claims this stream.
+    Captured,
     /// No declared slot claims this stream.
     #[default]
     Uncaptured,
@@ -159,35 +159,35 @@ impl StreamEnvelope {
     #[must_use]
     pub const fn keyword(self) -> &'static str {
         match self {
-            Self::Captured { .. } => "captured",
+            Self::Captured => "captured",
             Self::Uncaptured => "uncaptured",
         }
     }
 
-    /// The effective ceiling, when a slot claimed the stream.
+    /// What a resolved capture ceiling says about the stream it belongs to.
+    ///
+    /// Derived rather than stored: the ceilings already say whether a slot
+    /// claimed each stream, and a mode kept beside them could contradict them.
     #[must_use]
-    pub const fn limit_bytes(self) -> Option<u64> {
-        match self {
-            Self::Captured { limit_bytes } => Some(limit_bytes),
-            Self::Uncaptured => None,
+    pub const fn of_ceiling(limit_bytes: Option<u64>) -> Self {
+        match limit_bytes {
+            Some(_) => Self::Captured,
+            None => Self::Uncaptured,
         }
     }
 
     fn to_canonical_value(self) -> CanonicalJson {
-        let mut members = vec![member("mode", CanonicalJson::string(self.keyword()))];
-        if let Some(limit) = self.limit_bytes() {
-            members.push(member("limit_bytes", count(limit)));
-        }
-        CanonicalJson::object_of_distinct_members(members)
+        CanonicalJson::object_of_distinct_members(vec![member(
+            "mode",
+            CanonicalJson::string(self.keyword()),
+        )])
     }
 
     fn decode(reader: &BodyReader<'_>, key: &'static str) -> Result<Self, RecordDecodeError> {
         reader.object(key, |stream| {
             let mode = stream.text("mode")?;
             match mode {
-                "captured" => Ok(Self::Captured {
-                    limit_bytes: stream.count("limit_bytes")?,
-                }),
+                "captured" => Ok(Self::Captured),
                 "uncaptured" => Ok(Self::Uncaptured),
                 _ => Err(RecordDecodeError::Malformed(format!(
                     "'{mode}' is not a recorded stream envelope"
@@ -202,13 +202,11 @@ impl StreamEnvelope {
 pub struct EnvelopeSummary {
     scopes: Vec<EnvelopeScope>,
     network: NetworkAuthority,
-    ceiling: Duration,
-    stdout: StreamEnvelope,
-    stderr: StreamEnvelope,
+    ceilings: EffectiveResourceCeilings,
 }
 
 impl EnvelopeSummary {
-    /// The envelope granting `scopes`, bounded by `ceiling`, reaching
+    /// The envelope granting `scopes`, bounded by `ceilings`, reaching
     /// `network`.
     ///
     /// [`Self::of_view`] is how an executor builds one, because the scopes an
@@ -219,34 +217,22 @@ impl EnvelopeSummary {
     pub const fn new(
         scopes: Vec<EnvelopeScope>,
         network: NetworkAuthority,
-        ceiling: Duration,
+        ceilings: EffectiveResourceCeilings,
     ) -> Self {
         Self {
             scopes,
             network,
-            ceiling,
-            stdout: StreamEnvelope::Uncaptured,
-            stderr: StreamEnvelope::Uncaptured,
+            ceilings,
         }
     }
 
-    /// The same envelope, whose payload's streams were claimed as `stdout` and
-    /// `stderr` say.
-    ///
-    /// A builder step rather than a constructor parameter because an unclaimed
-    /// stream is the ordinary case and the one every caller that predates the
-    /// STDIO boundary meant: an envelope that says nothing about its streams
-    /// says the truth about a Waking whose streams no slot claimed.
+    /// The envelope of `view`, bounded by `ceilings` and reaching `network`.
     #[must_use]
-    pub const fn capturing(mut self, stdout: StreamEnvelope, stderr: StreamEnvelope) -> Self {
-        self.stdout = stdout;
-        self.stderr = stderr;
-        self
-    }
-
-    /// The envelope of `view`, bounded by `ceiling` and reaching `network`.
-    #[must_use]
-    pub fn of_view(view: &ExecutionView, network: NetworkAuthority, ceiling: Duration) -> Self {
+    pub fn of_view(
+        view: &ExecutionView,
+        network: NetworkAuthority,
+        ceilings: EffectiveResourceCeilings,
+    ) -> Self {
         Self {
             scopes: view
                 .scopes()
@@ -254,9 +240,7 @@ impl EnvelopeSummary {
                 .map(|scope| EnvelopeScope::new(scope.view_path().clone(), scope.kind()))
                 .collect(),
             network,
-            ceiling,
-            stdout: StreamEnvelope::Uncaptured,
-            stderr: StreamEnvelope::Uncaptured,
+            ceilings,
         }
     }
 
@@ -271,22 +255,28 @@ impl EnvelopeSummary {
         self.network
     }
 
-    /// The wall-clock ceiling actually applied, authored or defaulted.
+    /// Every resource ceiling this attempt was authorized and enforced under.
+    ///
+    /// One member holding one value: the wall clock, the two stream capture
+    /// ceilings, core-file bytes and the scratch footprint are one
+    /// sub-component of this envelope
+    /// (`docs/waking-resource-ceiling-semantics.md` §1, §10), not facts
+    /// scattered across it.
     #[must_use]
-    pub const fn ceiling(&self) -> Duration {
-        self.ceiling
+    pub const fn ceilings(&self) -> &EffectiveResourceCeilings {
+        &self.ceilings
     }
 
     /// What the payload's standard output was, as the payload could observe it.
     #[must_use]
     pub const fn stdout(&self) -> StreamEnvelope {
-        self.stdout
+        StreamEnvelope::of_ceiling(self.ceilings.stdout_bytes())
     }
 
     /// What the payload's standard error was, as the payload could observe it.
     #[must_use]
     pub const fn stderr(&self) -> StreamEnvelope {
-        self.stderr
+        StreamEnvelope::of_ceiling(self.ceilings.stderr_bytes())
     }
 
     /// The canonical value of this envelope.
@@ -298,29 +288,52 @@ impl EnvelopeSummary {
     /// about a program nobody ran.
     pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
-            member("ceiling_ms", millis(self.ceiling)),
+            member("ceilings", self.ceilings.to_canonical_value()),
             member("network", CanonicalJson::string(self.network.keyword())),
             member(
                 "scope",
                 CanonicalJson::array(self.scopes.iter().map(EnvelopeScope::to_canonical_value)),
             ),
-            member("stderr", self.stderr.to_canonical_value()),
-            member("stdout", self.stdout.to_canonical_value()),
+            member("stderr", self.stderr().to_canonical_value()),
+            member("stdout", self.stdout().to_canonical_value()),
         ])
     }
 
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
-        Ok(Self {
+        let ceilings = EffectiveResourceCeilings::decode(reader)?;
+        let summary = Self {
             scopes: reader
                 .array("scope")?
                 .iter()
                 .map(EnvelopeScope::decode)
                 .collect::<Result<Vec<_>, _>>()?,
             network: reader.named("network", NetworkAuthority::from_keyword)?,
-            ceiling: Duration::from_millis(reader.count("ceiling_ms")?),
-            stdout: StreamEnvelope::decode(reader, "stdout")?,
-            stderr: StreamEnvelope::decode(reader, "stderr")?,
-        })
+            ceilings,
+        };
+        // The stream members are derived from the ceilings, so a body whose
+        // two spellings disagree is a body no conforming encoder produced.
+        // Reading it would silently pick one of two contracts.
+        for (key, stated, derived) in [
+            (
+                "stdout",
+                StreamEnvelope::decode(reader, "stdout")?,
+                summary.stdout(),
+            ),
+            (
+                "stderr",
+                StreamEnvelope::decode(reader, "stderr")?,
+                summary.stderr(),
+            ),
+        ] {
+            if stated != derived {
+                return Err(RecordDecodeError::Malformed(format!(
+                    "{key} is recorded {} while its ceiling says {}",
+                    stated.keyword(),
+                    derived.keyword()
+                )));
+            }
+        }
+        Ok(summary)
     }
 }
 
@@ -333,11 +346,6 @@ impl EnvelopeSummary {
 /// years in milliseconds.
 fn milliseconds(count: u128) -> CanonicalJson {
     CanonicalJson::saturating_integer(i128::try_from(count).unwrap_or(i128::MAX))
-}
-
-/// A ceiling as a millisecond count.
-fn millis(duration: Duration) -> CanonicalJson {
-    milliseconds(duration.as_millis())
 }
 
 /// A byte count as a canonical number, saturating for the same reason
@@ -411,7 +419,21 @@ pub struct Waking {
 /// tell what that Waking's declared policy was, and inventing one would put a
 /// fabricated authorial declaration into a value the engine treats as
 /// observed, and then let source eligibility filter on it.
-pub const WAKING_RECORD_SCHEMA: i32 = 4;
+///
+/// Version 5 states every resource dimension once. The envelope's separate
+/// `ceiling_ms` and the per-stream `limit_bytes` are gone; in their place is a
+/// single `ceilings` member carrying the whole `EffectiveResourceCeilings` —
+/// wall clock, the two stream capture ceilings, core-file bytes, and the
+/// writable-scratch footprint — so no ceiling is written in two places and two
+/// conforming encoders of one contract cannot disagree about one. What each
+/// stream retains is only the process-visible captured/uncaptured fact, which
+/// the ceilings already imply, so the decoder claims that agreement too: a body
+/// whose recorded stdout or stderr mode contradicts what its ceilings say is
+/// refused as malformed rather than resolved in favour of either. Unlike 3 and
+/// 4 this is a *narrowing* of the layout, so a pre-bump body is refused rather
+/// than migrated, and `REUSE_KEY_LAYOUT` advanced with it because the key
+/// digests the envelope wholesale.
+pub const WAKING_RECORD_SCHEMA: i32 = 5;
 
 impl Waking {
     /// The identity domain this family's canonical bodies are digested in.
@@ -2905,6 +2927,7 @@ mod tests {
     use std::fs;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
+    use std::time::Duration;
 
     type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
@@ -3238,13 +3261,11 @@ mod tests {
     }
 
     fn envelope() -> EnvelopeSummary {
-        EnvelopeSummary {
-            stdout: StreamEnvelope::Uncaptured,
-            stderr: StreamEnvelope::Uncaptured,
-            scopes: vec![EnvelopeScope::new(view_path("/dist"), BindingKind::Create)],
-            network: NetworkAuthority::Denied,
-            ceiling: Duration::from_secs(900),
-        }
+        EnvelopeSummary::new(
+            vec![EnvelopeScope::new(view_path("/dist"), BindingKind::Create)],
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::sandboxed(Duration::from_secs(900)),
+        )
     }
 
     fn waking_of(plan: &ActivationPlan, id: WakingId) -> Waking {
@@ -3351,7 +3372,9 @@ mod tests {
             r#""authorized_at":{"clock":"synchronized","utc_ms":1724700000000}"#.to_owned(),
             format!(r#""continuation":"{}""#, plan.continuation()),
             concat!(
-                r#""envelope":{"ceiling_ms":900000,"network":"denied","#,
+                r#""envelope":{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
+                r#""scratch_bytes":1073741824,"scratch_entries":65536,"#,
+                r#""scratch_status":"enforced","wall_clock_ms":900000},"network":"denied","#,
                 r#""scope":[{"kind":"create","path":"/dist"}],"#,
                 r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"uncaptured"}}"#
             )
@@ -3365,7 +3388,7 @@ mod tests {
             r#""sandbox":"unsandboxed""#.to_owned(),
             r#""summon":"build""#.to_owned(),
             format!(r#""waking":"{waking_id}""#),
-            r#""schema":4"#.to_owned(),
+            r#""schema":5"#.to_owned(),
         ] {
             assert!(
                 rendered.contains(&expected),
@@ -3400,7 +3423,10 @@ mod tests {
         );
         assert_eq!(waking.sandbox(), SandboxKind::Unsandboxed);
         assert_eq!(waking.coordinates(), AttemptCoordinates::first());
-        assert_eq!(waking.envelope().ceiling(), Duration::from_secs(900));
+        assert_eq!(
+            waking.envelope().ceilings().wall_clock(),
+            Duration::from_secs(900)
+        );
         assert_eq!(waking.id().kind(), RecordKind::Waking);
         assert_eq!(waking.clone(), waking);
         assert!(format!("{waking:?}").contains("Waking"));
@@ -3744,9 +3770,9 @@ mod tests {
             }
         );
         assert_eq!(
-            refuse(honest.replace(r#""ceiling_ms":900000"#, r#""ceiling_ms":-1"#)),
+            refuse(honest.replace(r#""wall_clock_ms":900000"#, r#""wall_clock_ms":-1"#)),
             RecordDecodeError::UnexpectedShape {
-                member: "ceiling_ms".to_owned(),
+                member: "wall_clock_ms".to_owned(),
                 expected: "a non-negative whole number",
             }
         );
@@ -3817,10 +3843,10 @@ mod tests {
         let plan = planned();
         let waking_id = WakingId::generate();
         let waking = waking_of(&plan, waking_id);
-        assert_eq!(WAKING_RECORD_SCHEMA, 4);
+        assert_eq!(WAKING_RECORD_SCHEMA, 5);
 
         let rendered = encoded(waking.to_canonical_bytes());
-        assert!(rendered.contains(r#""schema":4"#), "{rendered}");
+        assert!(rendered.contains(r#""schema":5"#), "{rendered}");
 
         let candidates = vec![candidate("workspace", b"tree")];
         for (family, sibling) in [
@@ -3866,8 +3892,8 @@ mod tests {
             );
         }
 
-        for superseded in [1, 2, 3] {
-            let older = rendered.replace(r#""schema":4"#, &format!(r#""schema":{superseded}"#));
+        for superseded in [1, 2, 3, 4] {
+            let older = rendered.replace(r#""schema":5"#, &format!(r#""schema":{superseded}"#));
             assert_eq!(
                 Waking::decode(older.as_bytes())
                     .expect_err("a superseded development layout is refused, not migrated"),
@@ -4018,10 +4044,13 @@ mod tests {
         )
         .unwrap();
 
-        let summary =
-            EnvelopeSummary::of_view(&view, NetworkAuthority::Granted, Duration::from_secs(5));
+        let summary = EnvelopeSummary::of_view(
+            &view,
+            NetworkAuthority::Granted,
+            EffectiveResourceCeilings::sandboxed(Duration::from_secs(5)),
+        );
         assert_eq!(summary.network(), NetworkAuthority::Granted);
-        assert_eq!(summary.ceiling(), Duration::from_secs(5));
+        assert_eq!(summary.ceilings().wall_clock(), Duration::from_secs(5));
         assert_eq!(
             summary
                 .scopes()
@@ -4042,7 +4071,10 @@ mod tests {
         assert_eq!(
             rendered,
             concat!(
-                r#"{"ceiling_ms":5000,"network":"granted","scope":"#,
+                r#"{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
+                r#""scratch_bytes":1073741824,"scratch_entries":65536,"#,
+                r#""scratch_status":"enforced","wall_clock_ms":5000},"#,
+                r#""network":"granted","scope":"#,
                 r#"[{"kind":"create","path":"/dist"},{"kind":"scratch","path":"/scratch"}],"#,
                 r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"uncaptured"}}"#
             )
@@ -5164,7 +5196,10 @@ mod tests {
     #[test]
     fn an_unrepresentable_duration_saturates_rather_than_refusing_to_be_recorded() {
         let ceiling = "9007199254740991".to_owned();
-        assert_eq!(encoded(millis(Duration::MAX).to_canonical_bytes()), ceiling);
+        assert_eq!(
+            encoded(milliseconds(u128::MAX).to_canonical_bytes()),
+            ceiling
+        );
         assert_eq!(
             encoded(
                 elapsed_millis(ObservationDuration::from_millis(u64::MAX)).to_canonical_bytes()
@@ -5172,7 +5207,7 @@ mod tests {
             ceiling
         );
         assert_eq!(
-            encoded(millis(Duration::from_millis(7)).to_canonical_bytes()),
+            encoded(milliseconds(7).to_canonical_bytes()),
             "7",
             "an ordinary interval is stated exactly"
         );
@@ -5656,28 +5691,80 @@ mod tests {
 
         assert_eq!(StreamEnvelope::default(), StreamEnvelope::Uncaptured);
         assert_eq!(StreamEnvelope::Uncaptured.keyword(), "uncaptured");
-        assert_eq!(StreamEnvelope::Uncaptured.limit_bytes(), None);
+        assert_eq!(StreamEnvelope::of_ceiling(None), StreamEnvelope::Uncaptured);
         assert_eq!(
-            StreamEnvelope::Captured { limit_bytes: 7 }.limit_bytes(),
-            Some(7)
+            StreamEnvelope::of_ceiling(Some(7)),
+            StreamEnvelope::Captured
         );
+        assert_eq!(StreamEnvelope::Captured.keyword(), "captured");
         assert!(format!("{:?}", StreamEnvelope::Uncaptured).contains("Uncaptured"));
+    }
+
+    /// The envelope's member names are a closed set, asserted rather than
+    /// inferred from a rendering.
+    ///
+    /// The reuse key digests this encoder's output wholesale, so anything that
+    /// joined the envelope would join the key unnoticed — retention policy, an
+    /// observation, a second spelling of a ceiling. Five members and no others:
+    /// the ceilings as one value, the network authority, the visible scopes,
+    /// and each stream's mode. `ceiling_ms` and the per-stream `limit_bytes`
+    /// were absorbed into `ceilings` rather than kept beside it, which is what
+    /// makes "one value, one encoder" true rather than aspirational.
+    #[test]
+    fn the_envelopes_member_names_are_a_closed_set() {
+        let envelope = EnvelopeSummary::new(
+            vec![EnvelopeScope::new(view_path("/dist"), BindingKind::Create)],
+            NetworkAuthority::Granted,
+            EffectiveResourceCeilings::resolved(
+                Duration::from_secs(5),
+                Some(4_096),
+                Some(4_096),
+                giwri_sandbox::SandboxKind::Unsandboxed,
+            ),
+        );
+        let encoded = envelope.to_canonical_value();
+        let members = encoded.members().expect("an envelope encodes as an object");
+        assert_eq!(
+            members
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ceilings", "network", "scope", "stderr", "stdout"]
+        );
+        for stream in ["stderr", "stdout"] {
+            let member = members
+                .iter()
+                .find(|(name, _)| name == stream)
+                .map(|(_, value)| value)
+                .expect("both streams are stated");
+            assert_eq!(
+                member
+                    .members()
+                    .expect("a stream encodes as an object")
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["mode"],
+                "a stream states its mode and no ceiling of its own"
+            );
+        }
     }
 
     /// Both stream members of the envelope read back, and a mode this build
     /// never wrote is refused rather than read as one it did.
     #[test]
     fn the_envelope_reads_its_stream_members_back_and_refuses_an_unknown_mode() {
-        let envelope =
-            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(5))
-                .capturing(
-                    StreamEnvelope::Captured { limit_bytes: 4_096 },
-                    StreamEnvelope::Uncaptured,
-                );
-        assert_eq!(
-            envelope.stdout(),
-            StreamEnvelope::Captured { limit_bytes: 4_096 }
+        let envelope = EnvelopeSummary::new(
+            Vec::new(),
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::resolved(
+                Duration::from_secs(5),
+                Some(4_096),
+                None,
+                giwri_sandbox::SandboxKind::LinuxNamespaces,
+            ),
         );
+        assert_eq!(envelope.stdout(), StreamEnvelope::Captured);
         assert_eq!(envelope.stderr(), StreamEnvelope::Uncaptured);
 
         let rendered = String::from_utf8(envelope.to_canonical_value().to_canonical_bytes())
@@ -5695,6 +5782,19 @@ mod tests {
             BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode).unwrap_err(),
             RecordDecodeError::Malformed(_)
         ));
+
+        // A body whose stream mode disagrees with the ceiling it is derived
+        // from is a body no conforming encoder wrote: reading it would pick
+        // one of two contracts and record the choice as a fact.
+        let disagreeing = rendered.replace(
+            r#""stdout":{"mode":"captured"}"#,
+            r#""stdout":{"mode":"uncaptured"}"#,
+        );
+        let parsed_body =
+            giwri_definition::CanonicalJson::parse(disagreeing.as_bytes()).expect("it parses");
+        let refused = BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode)
+            .expect_err("the two spellings must agree");
+        assert!(format!("{refused}").contains("stdout is recorded uncaptured"));
     }
 
     /// One attempt now owns two ephemeral directories, and the record carries

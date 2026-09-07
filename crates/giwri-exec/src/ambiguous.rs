@@ -251,6 +251,7 @@ mod tests {
     use super::*;
     use crate::activation::{ActivationPlan, ReuseOutcome};
     use crate::exec_records::EnvelopeSummary;
+    use crate::resource_ceilings::EffectiveResourceCeilings;
     use crate::runtime_fixture::any_obtained_runtime;
     use crate::view_assembly::{BoundScope, ViewSpec};
     use giwri_core::{
@@ -316,7 +317,11 @@ mod tests {
             ReuseOutcome::Miss,
             None,
             &any_obtained_runtime(),
-            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::ZERO),
+            EnvelopeSummary::new(
+                Vec::new(),
+                NetworkAuthority::Denied,
+                EffectiveResourceCeilings::sandboxed(Duration::ZERO),
+            ),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),

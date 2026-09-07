@@ -570,6 +570,17 @@ mod tests {
     use std::sync::Arc;
     use std::time::Instant;
 
+    /// Polls until `settled` holds, failing with `or_else` if ten seconds pass
+    /// first. One place to wait, so a caller whose condition is already true at
+    /// the first look leaves the waiting path to the callers that do wait.
+    fn wait_until(settled: impl Fn() -> bool, or_else: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !settled() {
+            assert!(Instant::now() < deadline, "{or_else}");
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
     /// The reader ends when the engine gives up on it, and not before.
     ///
     /// This is the escaped descendant's case reduced to its mechanism: a write
@@ -593,11 +604,10 @@ mod tests {
             std::thread::spawn(move || drain(reader, 1_024, &collecting, &raising, &giving_up));
 
         writer.write_all(b"early").expect("a writable pipe");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while collected.lock().expect("an unpoisoned buffer").is_empty() {
-            assert!(Instant::now() < deadline, "the reader never read anything");
-            std::thread::sleep(POLL_INTERVAL);
-        }
+        wait_until(
+            || !collected.lock().expect("an unpoisoned buffer").is_empty(),
+            "the reader never read anything",
+        );
         assert!(
             !draining.is_finished(),
             "the write end is still open, so the read has not reached an end of its own"
@@ -963,14 +973,10 @@ mod tests {
         overlong_writer
             .write_all(&[b'x'; 64])
             .expect("a writable pipe");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !breached.load(Ordering::SeqCst) {
-            assert!(
-                Instant::now() < deadline,
-                "the overlong stream never breached"
-            );
-            std::thread::sleep(POLL_INTERVAL);
-        }
+        wait_until(
+            || breached.load(Ordering::SeqCst),
+            "the overlong stream never breached",
+        );
         // The group is coming down. One neighbour's writer closes on its own
         // before the give-up reaches its reader; the other's is still open
         // when it does, which is the supervisor ending the attempt.

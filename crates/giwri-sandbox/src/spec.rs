@@ -306,6 +306,63 @@ impl ResourceCeiling {
     }
 }
 
+/// The bound on the engine-provided writable scratch surface.
+///
+/// The payload's `/tmp` is its own tmpfs, and a tmpfs takes both halves of this
+/// bound as mount options: `size=` for the bytes and `nr_inodes=` for the
+/// entries. Both are needed and neither substitutes for the other — R0 measured
+/// `RLIMIT_FSIZE` permitting 512 individually legal files, and a payload can
+/// exhaust a filesystem's inodes while writing almost nothing.
+///
+/// This is a mount bound rather than a process ceiling: it holds across every
+/// process the payload starts, and it needs no `setrlimit` slot. A payload that
+/// reaches it is refused with `ENOSPC` and no signal
+/// (`docs/execution-sandbox-isolation.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ScratchBound {
+    bytes: u64,
+    entries: u64,
+}
+
+impl ScratchBound {
+    /// The bound admitting `bytes` of content across `entries` names.
+    #[must_use]
+    pub const fn new(bytes: u64, entries: u64) -> Self {
+        Self { bytes, entries }
+    }
+
+    /// No bound at all, which is what a specification that states none carries
+    /// and what [`SandboxSpec::validate`] refuses.
+    ///
+    /// Representable so that a specification can be *built* without one — the
+    /// wall-clock ceiling has the same shape, and for the same reason: the
+    /// refusal belongs where every producer of a specification passes through
+    /// it, not in a constructor argument each of them would have to invent a
+    /// value for.
+    #[must_use]
+    pub const fn unbounded() -> Self {
+        Self::new(0, 0)
+    }
+
+    /// The byte half.
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        self.bytes
+    }
+
+    /// The entry half.
+    #[must_use]
+    pub const fn entries(self) -> u64 {
+        self.entries
+    }
+
+    /// Whether either half states no bound.
+    #[must_use]
+    pub const fn is_unbounded(self) -> bool {
+        self.bytes == 0 || self.entries == 0
+    }
+}
+
 impl fmt::Display for ResourceCeiling {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.keyword())
@@ -722,6 +779,7 @@ pub struct SandboxSpec {
     network: NetworkAuthority,
     timeout: Duration,
     ceilings: BTreeMap<ResourceCeiling, u64>,
+    scratch: ScratchBound,
     environment: BTreeMap<String, String>,
     secrets: SecretDelivery,
     working_directory: ViewPath,
@@ -752,6 +810,7 @@ impl SandboxSpec {
             network: NetworkAuthority::Denied,
             timeout,
             ceilings: BTreeMap::new(),
+            scratch: ScratchBound::unbounded(),
             environment: BTreeMap::new(),
             secrets: SecretDelivery::none(),
             working_directory: ViewPath::root(),
@@ -795,6 +854,18 @@ impl SandboxSpec {
     #[must_use]
     pub fn bounded_by(mut self, ceilings: BTreeMap<ResourceCeiling, u64>) -> Self {
         self.ceilings = ceilings;
+        self
+    }
+
+    /// The same sandbox, whose engine-provided scratch surface is bounded by
+    /// `scratch`.
+    ///
+    /// Separate from [`Self::bounded_by`] because it is a different mechanism
+    /// rather than a different number: a `setrlimit` slot bounds one process,
+    /// and this bounds the mount every process of the Waking writes through.
+    #[must_use]
+    pub const fn scratch_bounded_by(mut self, scratch: ScratchBound) -> Self {
+        self.scratch = scratch;
         self
     }
 
@@ -891,6 +962,12 @@ impl SandboxSpec {
     #[must_use]
     pub const fn ceilings(&self) -> &BTreeMap<ResourceCeiling, u64> {
         &self.ceilings
+    }
+
+    /// The bound on the engine-provided writable scratch surface.
+    #[must_use]
+    pub const fn scratch(&self) -> ScratchBound {
+        self.scratch
     }
 
     /// The complete environment the payload is told, and nothing else.
@@ -996,6 +1073,30 @@ impl SandboxSpec {
         }
         if let Some(path) = self.stdin.path() {
             absolute_utf8(path, "the standard-input routing")?;
+        }
+        Ok(())
+    }
+
+    /// Refuses a specification whose engine-provided scratch surface states no
+    /// bound.
+    ///
+    /// Checked where the namespace request is built rather than in
+    /// [`Self::validate`], because this is the one backend that mounts the
+    /// surface: the explicitly unsandboxed path has no mount namespace, records
+    /// the dimension as not established, and would gain nothing from carrying a
+    /// number it cannot apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SandboxError::Refused`] when either half of the bound is
+    /// absent.
+    pub fn validate_scratch(&self) -> Result<(), SandboxError> {
+        if self.scratch.is_unbounded() {
+            return Err(refused(
+                "the writable-scratch footprint states no bound: a tmpfs mounted without size= \
+                 and nr_inodes= defaults to half of host memory and a host-wide inode share, \
+                 which is not a bound any record could call enforced",
+            ));
         }
         Ok(())
     }
@@ -1506,6 +1607,33 @@ mod tests {
             refusal(&enormous),
             "the wall-clock ceiling does not fit a millisecond count"
         );
+    }
+
+    /// A scratch bound is two numbers, and neither substitutes for the other.
+    #[test]
+    fn a_scratch_bound_states_both_halves_or_states_no_bound() {
+        let bound = ScratchBound::new(1_048_576, 64);
+        assert_eq!(bound.bytes(), 1_048_576);
+        assert_eq!(bound.entries(), 64);
+        assert!(!bound.is_unbounded());
+
+        assert!(ScratchBound::unbounded().is_unbounded());
+        assert_eq!(ScratchBound::default(), ScratchBound::unbounded());
+        assert!(
+            ScratchBound::new(1_048_576, 0).is_unbounded(),
+            "bytes alone are not the footprint: a payload can exhaust a filesystem's inodes \
+             while writing almost nothing"
+        );
+        assert!(ScratchBound::new(0, 64).is_unbounded());
+        assert!(format!("{bound:?}").contains("ScratchBound"));
+
+        assert!(spec().scratch_bounded_by(bound).validate_scratch().is_ok());
+        assert!(
+            spec().validate().is_ok(),
+            "an unbounded scratch surface is not a malformed specification: the \
+             unsandboxed backend mounts nothing and records the dimension as not established"
+        );
+        assert!(spec().validate_scratch().is_err());
     }
 
     #[test]

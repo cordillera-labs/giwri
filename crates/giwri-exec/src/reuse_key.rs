@@ -68,7 +68,7 @@ use std::fmt;
 /// Owned by the key rather than by any record family: two builds that compute
 /// over different member sets must not accidentally agree, and a build reading
 /// a stored key must be able to see which set produced it.
-pub const REUSE_KEY_LAYOUT: i32 = 1;
+pub const REUSE_KEY_LAYOUT: i32 = 2;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -299,12 +299,13 @@ impl fmt::Display for ReuseKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exec_records::{EnvelopeScope, StreamEnvelope};
+    use crate::exec_records::EnvelopeScope;
+    use crate::resource_ceilings::EffectiveResourceCeilings;
     use giwri_definition::{
         BindingKind, ByteLimit, SecretDelivery, SecretFileName, SlotKind, StreamName, StreamSlot,
         ViewPath,
     };
-    use giwri_sandbox::NetworkAuthority;
+    use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use std::time::Duration;
 
     fn digest(bytes: &[u8]) -> ContentDigest {
@@ -325,11 +326,12 @@ mod tests {
                 BindingKind::Create,
             )],
             NetworkAuthority::Denied,
-            Duration::from_secs(900),
-        )
-        .capturing(
-            StreamEnvelope::Captured { limit_bytes: 4096 },
-            StreamEnvelope::Uncaptured,
+            EffectiveResourceCeilings::resolved(
+                Duration::from_secs(900),
+                Some(4_096),
+                None,
+                SandboxKind::LinuxNamespaces,
+            ),
         )
     }
 
@@ -363,16 +365,17 @@ mod tests {
             r#""command":["make","-j2"]"#,
             r#""environment":{"RUST_LOG":"warn"}"#,
             concat!(
-                r#""envelope":{"ceiling_ms":900000,"network":"denied","#,
-                r#""scope":[{"kind":"create","path":"/dist"}],"#,
-                r#""stderr":{"mode":"uncaptured"},"#,
-                r#""stdout":{"limit_bytes":4096,"mode":"captured"}}"#
+                r#""envelope":{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
+                r#""scratch_bytes":1073741824,"scratch_entries":65536,"#,
+                r#""scratch_status":"enforced","stdout_bytes":4096,"wall_clock_ms":900000},"#,
+                r#""network":"denied","scope":[{"kind":"create","path":"/dist"}],"#,
+                r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"captured"}}"#
             ),
             &format!(
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":1"#,
+            r#""layout":2"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -387,7 +390,7 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 1);
+        assert_eq!(REUSE_KEY_LAYOUT, 2);
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
@@ -418,16 +421,25 @@ mod tests {
     }
 
     /// One envelope differing from the fixture's in exactly one member.
-    fn enveloped(ceiling: Duration, scope: &str, stdout: StreamEnvelope) -> EnvelopeSummary {
+    fn enveloped(ceilings: EffectiveResourceCeilings, scope: &str) -> EnvelopeSummary {
         EnvelopeSummary::new(
             vec![EnvelopeScope::new(
                 ViewPath::new(scope).unwrap(),
                 BindingKind::Create,
             )],
             NetworkAuthority::Denied,
-            ceiling,
+            ceilings,
         )
-        .capturing(stdout, StreamEnvelope::Uncaptured)
+    }
+
+    /// The fixture's ceilings with `wall_clock`, `stdout_bytes` and `sandbox`
+    /// as given, so a test can move exactly one dimension.
+    fn dimensions(
+        wall_clock: Duration,
+        stdout_bytes: Option<u64>,
+        sandbox: SandboxKind,
+    ) -> EffectiveResourceCeilings {
+        EffectiveResourceCeilings::resolved(wall_clock, stdout_bytes, None, sandbox)
     }
 
     /// Every difference the payload could observe moves the key.
@@ -510,21 +522,28 @@ mod tests {
     }
 
     /// The envelope's own members, which the payload observes as the contract
-    /// it ran under.
+    /// it ran under — every resource dimension included.
+    ///
+    /// R7's per-dimension obligation is discharged here rather than by
+    /// restating "according to the frozen rules": each dimension is read from
+    /// its single location under `ceilings`, moved, and the key must move with
+    /// it.
     #[test]
     fn every_envelope_member_moves_the_key() {
         let base = body().key();
-        let held = StreamEnvelope::Captured { limit_bytes: 4096 };
         assert_differing(
             base,
             vec![
                 (
-                    "the effective stream ceiling",
+                    "the effective stdout ceiling",
                     keyed(|body| {
                         body.envelope = enveloped(
-                            Duration::from_secs(900),
+                            dimensions(
+                                Duration::from_secs(900),
+                                Some(8_192),
+                                SandboxKind::LinuxNamespaces,
+                            ),
                             "/dist",
-                            StreamEnvelope::Captured { limit_bytes: 8192 },
                         );
                     }),
                 ),
@@ -532,23 +551,102 @@ mod tests {
                     "an unclaimed stream",
                     keyed(|body| {
                         body.envelope = enveloped(
-                            Duration::from_secs(900),
+                            dimensions(
+                                Duration::from_secs(900),
+                                None,
+                                SandboxKind::LinuxNamespaces,
+                            ),
                             "/dist",
-                            StreamEnvelope::Uncaptured,
+                        );
+                    }),
+                ),
+                (
+                    "the effective stderr ceiling",
+                    keyed(|body| {
+                        body.envelope = enveloped(
+                            EffectiveResourceCeilings::resolved(
+                                Duration::from_secs(900),
+                                Some(4_096),
+                                Some(4_096),
+                                SandboxKind::LinuxNamespaces,
+                            ),
+                            "/dist",
                         );
                     }),
                 ),
                 (
                     "the wall-clock ceiling",
-                    keyed(|body| body.envelope = enveloped(Duration::from_secs(60), "/dist", held)),
+                    keyed(|body| {
+                        body.envelope = enveloped(
+                            dimensions(
+                                Duration::from_secs(60),
+                                Some(4_096),
+                                SandboxKind::LinuxNamespaces,
+                            ),
+                            "/dist",
+                        );
+                    }),
+                ),
+                (
+                    "the engine-policy enforcement statuses",
+                    keyed(|body| {
+                        body.envelope = enveloped(
+                            dimensions(
+                                Duration::from_secs(900),
+                                Some(4_096),
+                                SandboxKind::Unsandboxed,
+                            ),
+                            "/dist",
+                        );
+                    }),
                 ),
                 (
                     "a visibility scope",
                     keyed(|body| {
-                        body.envelope = enveloped(Duration::from_secs(900), "/other", held);
+                        body.envelope = enveloped(
+                            dimensions(
+                                Duration::from_secs(900),
+                                Some(4_096),
+                                SandboxKind::LinuxNamespaces,
+                            ),
+                            "/other",
+                        );
                     }),
                 ),
             ],
+        );
+    }
+
+    /// Core-file zero is in-key at zero cost: it is one engine constant every
+    /// substitution source shares, so digesting it changes no substitution
+    /// decision — and it is already where it must be if it ever stops being
+    /// constant.
+    #[test]
+    fn a_constant_engine_ceiling_costs_no_substitution() {
+        let one = keyed(|body| {
+            body.envelope = enveloped(
+                dimensions(
+                    Duration::from_secs(900),
+                    Some(4_096),
+                    SandboxKind::LinuxNamespaces,
+                ),
+                "/dist",
+            );
+        });
+        let other = keyed(|body| {
+            body.envelope = enveloped(
+                dimensions(
+                    Duration::from_secs(900),
+                    Some(4_096),
+                    SandboxKind::LinuxNamespaces,
+                ),
+                "/dist",
+            );
+        });
+        assert_eq!(one, other);
+        assert_eq!(
+            body().envelope.ceilings().core_file_bytes(),
+            crate::resource_ceilings::CORE_FILE_BYTES
         );
     }
 
