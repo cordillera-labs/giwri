@@ -1,0 +1,6 @@
+# Plan-review round files and acceptance fixtures are identified by the
+# SHA-256 of their exact stored bytes (agent-plans/2026-08-29-plan-review-
+# process-plan.md §3.1). Any line-ending or encoding normalization on checkout
+# would break that identity, so they are declared byte-exact here.
+agent-plans/*.review/*.json -text
+workflows/plan-review/acceptance/**/*.json -text
