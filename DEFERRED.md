@@ -641,3 +641,35 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Prerequisite:** The device-tier durability validation environment; see the section-7 row in `docs/architecture-test-contract-assessment.md`.
 - **Status:** Pending
 
+## The Waking's process-visible surface, pinned by an outside probe (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 26 and row 5.10.
+- **What was decided:** The sandbox contract in `docs/execution-sandbox-isolation.md` is asserted criterion by criterion from inside this repository. An introspection probe written elsewhere — amicontained's capability, seccomp, and blocked-syscall enumeration; the OCI runtime-tools inside-view checks for masked and read-only paths and rlimits — run as a payload inside a real Waking, states the effective surface in one place, and pinning its output turns any drift in the surface into a failing fixture that must travel with a documentation change.
+- **What remains:** A privileged-lane job that runs the probe as a Waking payload and compares against the pinned output; later, gVisor's `test/syscalls` or LTP's syscall and `containers/` cases inside the Waking to find calls that break under the seccomp filter and Landlock rules rather than being denied by them.
+- **Why deferred:** Pinning is cheap but the surface is still moving with backlog item 23 and the remaining `EffectiveResourceCeilings` dimensions; a fixture pinned now would be re-pinned at each of those changes without saying anything new. The syscall suites are large builds (Bazel; autotools) that belong on the privileged runner, not the quality gate.
+- **Prerequisite:** For pinning, none beyond a capable runner; for the syscall suites, the sandbox freeze.
+- **Status:** Pending
+
+## Known container escapes as negative evidence (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 27 and row 5.10.
+- **What was decided:** The field maintains catalogues of container-escape vectors (deepce, CDK, BOtB) that enumerate and attempt each one. Run against GIWRI's own private root as a Waking payload, "every vector reports not exploitable" is the negative-specimen evidence 5.10 already uses for networking, extended to a list this repository did not write and will not keep current itself.
+- **What remains:** A privileged-lane job that runs the catalogues inside a real Waking; every vector must report not exploitable; a newly catalogued vector that succeeds is a defect, and a vector the tool cannot attempt in the private root (no shell, no package) is recorded as unmeasured, not passed.
+- **Why deferred:** Needs the privileged runner and a payload image carrying the tools; and the answer is only worth recording against a frozen composition, since backlog item 23 changes the scope-binding path the catalogues probe.
+- **Prerequisite:** The sandbox freeze; backlog item 23 landed.
+- **Status:** Pending
+
+## Resource ceilings held against a hostile payload (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 28 and row 5.16.
+- **What was decided:** Every ceiling specimen in `giwri-sandbox` uses a payload that cooperates with the test — it sleeps, forks a known number of times, or writes a known number of bytes. stress-ng exists to be the payload that does not: fork storms, memory growth, descriptor exhaustion, CPU pinning, and `--temp-path` fill of the scratch surface. Held against each `EffectiveResourceCeilings` dimension, the required outcome is the ceiling's own refusal with a truthful record — never a wedged supervisor, a partial capture the record calls whole, or a process that outlived its group.
+- **What remains:** A privileged-lane job running stress-ng as a Waking payload per ceiling dimension, asserting the recorded outcome; the wall-clock and scratch dimensions can run today, the cgroup-backed dimensions once the delegated-tree environment exists.
+- **Why deferred:** The scratch and wall-clock halves are cheap and could run now, but a stressor per dimension is one job, and the cgroup dimensions it needs are themselves an open environment gap (section 7).
+- **Prerequisite:** The delegated cgroup-tree environment for the dimensions beyond wall clock and scratch.
+- **Status:** Pending
+
+## Host kernel qualification by kselftests before the kernel specimens (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 29 and section 7; the measured half of "A kernel-specimen suite that reports its unmeasured criteria" above.
+- **What was decided:** The kernel specimens probe the host themselves and skip when a probe fails. The kernel ships its own conformance for the mechanisms GIWRI composes — `tools/testing/selftests/landlock` and `seccomp` — and running those on a runner first makes "unsupported host" a measured fact about that host rather than a probe's inference, and separates a host that lacks Landlock from a host whose Landlock is broken.
+- **What remains:** A runner-setup step that builds the two kselftest directories for the running kernel and records their result as the host qualification the section-7 table reads; the specimen suite's reporting change (the entry above) then has a measured qualification to report against.
+- **Why deferred:** Runner provisioning work on the self-hosted hosts, which the CI-triggering agent cannot perform; the reporting change it pairs with is itself deferred.
+- **Prerequisite:** Shell access to the runners; the reporting mechanism in the entry above.
+- **Status:** Pending
+

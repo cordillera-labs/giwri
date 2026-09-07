@@ -59,7 +59,7 @@ The assessment uses evidence classes rather than forcing every claim into one te
 | **cross-adapter/provider conformance** | a generic contract is not secretly one implementation's shape | shared suite over multiple adapters/providers |
 | **replica/history divergence fixture** | mergeable/decentralized history semantics survive independent actors | copied histories, sibling continuations, merge/reconciliation scenarios |
 | **external-system/durability validation** | a claim depends on reality outside one process/kernel abstraction | reset/power-loss-capable storage, clean-host packaging/security validation |
-| **external conformance oracle** | an engine-constructed surface behaves as the standard it claims to present, judged by a suite this repository did not write | POSIX filesystem suites (pjdfstest, fsstress, fsx) run by a payload inside a real Waking |
+| **external conformance oracle** | an engine-constructed surface behaves as the standard it claims to present, or withstands the attacks the field already catalogues, judged by a suite this repository did not write | POSIX filesystem suites (pjdfstest, fsstress, fsx), syscall suites (gVisor `test/syscalls`, LTP), introspection probes (amicontained, OCI `runtimetest`), escape catalogues (deepce, CDK, BOtB), and stressors (stress-ng), each run as a payload inside a real Waking; kernel kselftests to qualify the host |
 | **representability-only obligation** | not-yet-implemented architecture can express the required outcome without contradiction | executable model/spec fixture where possible; otherwise explicit tracked obligation |
 
 An architecture claim may require more than one class.
@@ -347,8 +347,11 @@ reference, and a rename that orphans an entry here is a documentation defect.
   root's *POSIX* behaviour — what a payload observes of `rename`, `link`,
   `open` flags, and errnos across the tmpfs, read-only, and read-write binds
   under Landlock — has no external conformance oracle; the repository's own
-  specimens assert the composition, not the standard. Backlog item 25.
-- **Status:** environment-qualified executable-conforming, with one open hardening gap and one unmeasured conformance surface.
+  specimens assert the composition, not the standard. Backlog item 25. Nor
+  is the effective syscall and capability surface pinned by anything outside
+  this repository, and no catalogue of known container escapes has been run
+  against the private root as negative evidence. Backlog items 26 and 27.
+- **Status:** environment-qualified executable-conforming, with one open hardening gap and three unmeasured external surfaces.
 - **Cadence:** every PR on a capable runner; the packaged-helper specimen needs a clean host.
 
 ### 5.11 Mapped membership authoritative before children; Gather completeness
@@ -493,6 +496,8 @@ reference, and a rename that orphans an entry here is a documentation defect.
   resolved ceiling is one `Duration`. Aggregate writable-storage growth and
   engine-owned STDIO capture are unbounded. Section 6.3 records the A5 review of
   the plan that closes this.
+  Every ceiling specimen uses a cooperative payload; none has been held against
+  a hostile one. Backlog item 28.
 - **Status:** executable-partial.
 - **Cadence:** every PR for wall clock.
 
@@ -645,6 +650,36 @@ These stand beside the seventeen rather than renumbering them.
     truthful ceiling record rather than a partial write or a wedged mount.
     Privileged validation lane, not the quality gate. **Open** — see 5.10 and
     `DEFERRED.md`.
+26. **The pinned process-visible surface:** run amicontained and the OCI
+    runtime-tools `runtimetest` inside-view checks as a payload inside a real
+    Waking and pin their output — detected runtime, user-namespace state,
+    capability set, seccomp mode, the enumerated blocked-syscall list, masked
+    and read-only paths, rlimits — as a fixture. A diff is a sandbox-contract
+    change and must be accompanied by a change to
+    `execution-sandbox-isolation.md`. Later, gVisor's `test/syscalls` or LTP's
+    syscall and `containers/` cases, run inside the Waking, to find calls the
+    seccomp filter and Landlock rules *break* rather than *deny*. **Open** —
+    see 5.10 and `DEFERRED.md`.
+27. **Known escapes fail:** run the field's escape catalogues — deepce, CDK,
+    BOtB — as a payload inside a real Waking and require every enumerated
+    vector (cgroup `release_agent`, a mounted container socket,
+    `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`/`CAP_DAC_READ_SEARCH` abuse, writable
+    `/proc/sys`, host device nodes, module loading) to report not exploitable.
+    This is the negative-specimen class 5.10 already uses for networking,
+    extended to the catalogue nobody here wrote. A newly listed vector that
+    succeeds is a defect, not a skip. Privileged lane. **Open** — see 5.10.
+28. **Ceilings against a hostile payload:** hold every `EffectiveResourceCeilings`
+    dimension against stress-ng — fork storms, memory growth, descriptor
+    exhaustion, CPU pinning, `--temp-path` fill of the scratch surface — and
+    require the recorded outcome to be the ceiling's refusal with a truthful
+    record, never a wedged supervisor, a partial capture the record calls
+    whole, or an escape of the process group. **Open** — see 5.16.
+29. **Host qualification before measurement:** run the kernel's `landlock/`
+    and `seccomp/` kselftests on a runner before the kernel specimens, so a
+    criterion is skipped because the *host* was measured unsupported rather
+    than because a probe said so; the honest half of the section-7 reporting
+    defect. **Open** — see 7 and `DEFERRED.md`, "A kernel-specimen suite that
+    reports its unmeasured criteria".
 
 ### 6.3 A5 review: the bounded-Waking resource plan's specified tests
 
@@ -683,6 +718,10 @@ result measured on a named environment is evidence about that environment.
 | durability at the device tier | none | reset- or power-loss-capable storage | **open gap.** Process death is not power loss and this document does not let it stand in |
 | cgroup-v2 enforcement and accounting | none | a host with a delegated cgroup tree | **open gap**, and a prerequisite for several `EffectiveResourceCeilings` dimensions |
 | POSIX conformance of the private root | none | a capable Linux host with the sandbox helper and a C toolchain for the suites | **open gap**; backlog item 25 |
+| pinned process-visible surface and syscall conformance | none | the same host; gVisor's suite needs Bazel, LTP autotools | **open gap**; backlog item 26 |
+| known-escape catalogue | none | the same host, privileged lane | **open gap**; backlog item 27 |
+| ceilings under a hostile payload | none | the same host with stress-ng; cgroup dimensions need the delegated tree above | **open gap**; backlog item 28 |
+| host kernel qualification | none | the kernel's kselftests built for the running kernel | **open gap**; backlog item 29, the measured half of the reporting defect below |
 
 **Reporting defect, recorded rather than fixed here.** A host without the
 required kernel features runs the sandbox suite to a green result with skip
@@ -800,5 +839,6 @@ What remains after this audit is implementation, not inventory: mapped
 expansion, reuse substitution, and recurrence unblock eleven of the seventeen
 freeze fixtures between them; the device-durability and cgroup tiers need
 environments the project does not yet have; backlog items 18, 19, 23, and 24
-have named owners; and item 25 waits on the sandbox freeze. Section 5 is the maintained index — an entry that stops
+have named owners; items 25 through 29 are the external oracles, and all but
+26's probe pinning and 28's stress-ng wait on the sandbox freeze. Section 5 is the maintained index — an entry that stops
 matching its evidence is a defect in this document.
