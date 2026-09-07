@@ -1305,14 +1305,27 @@ fn envelope_of(waking: &Waking) -> WhyEnvelope {
         ceilings: ceilings_of(envelope.ceilings()),
         ambiguous_retry: waking.ambiguous_retry().keyword().to_owned(),
         sandbox: waking.sandbox().keyword().to_owned(),
-        stdout: stream_envelope_of(envelope.stdout()),
-        stderr: stream_envelope_of(envelope.stderr()),
+        stdout: stream_envelope_of(envelope.ceilings().stdout_bytes()),
+        stderr: stream_envelope_of(envelope.ceilings().stderr_bytes()),
     }
 }
 
-fn stream_envelope_of(envelope: giwri_exec::StreamEnvelope) -> WhyStreamEnvelope {
+/// One stream's process-visible mode, derived from the same ceiling the
+/// explanation states.
+///
+/// The pairing of a stream's mode with its byte ceiling is decided in exactly
+/// one place, and it is not this one: `giwri_exec::WakingEnvelope::stdout()`
+/// and `stderr()` are `StreamEnvelope::of_ceiling(ceilings.stdout_bytes())`.
+/// This reads that decision through the same function over the same ceiling
+/// rather than taking the mode from one accessor and the bytes from another,
+/// so `why` cannot render a stream as `captured` with no ceiling to name or
+/// attach a ceiling to an `uncaptured` one — there is no second derivation to
+/// disagree with the first.
+fn stream_envelope_of(limit_bytes: Option<u64>) -> WhyStreamEnvelope {
     WhyStreamEnvelope {
-        mode: envelope.keyword().to_owned(),
+        mode: giwri_exec::StreamEnvelope::of_ceiling(limit_bytes)
+            .keyword()
+            .to_owned(),
     }
 }
 
@@ -2610,8 +2623,11 @@ mod tests {
             "{rendered}"
         );
         assert!(
-            rendered.contains("writable scratch:") && rendered.contains("not_established"),
-            "{rendered}"
+            rendered.contains(&format!(
+                "writable scratch: {} bytes over {} entries, not_established",
+                ceilings.scratch_bytes, ceilings.scratch_entries
+            )),
+            "the status is asserted on the scratch line itself: two fragments matched anywhere              would pass on the core-file line's own `not_established`: {rendered}"
         );
         assert!(
             rendered.contains("sandbox unsandboxed"),
@@ -6129,13 +6145,34 @@ mod tests {
         );
     }
 
+    /// A stream's mode and the ceiling it was enforced under are one fact
+    /// from one source. The pairing is decided once, in `giwri-exec`, where
+    /// `WakingEnvelope::stdout()` is
+    /// `StreamEnvelope::of_ceiling(ceilings.stdout_bytes())`; the CLI reads
+    /// that decision rather than making a second one. So the rendered line
+    /// cannot say `captured` with no ceiling to state, nor attach a ceiling to
+    /// an `uncaptured` stream: both halves come from the one `Option<u64>`.
+    #[test]
+    fn a_streams_mode_and_its_ceiling_come_from_the_one_ceiling() {
+        assert_eq!(
+            render_stream_envelope("stdout", &stream_envelope_of(None), None),
+            "    stdout: uncaptured, claimed by no declared slot",
+            "no ceiling is a stream no declared slot claimed"
+        );
+        assert_eq!(
+            render_stream_envelope("stderr", &stream_envelope_of(Some(4_096)), Some(4_096)),
+            "    stderr: captured under a 4096-byte ceiling",
+            "a ceiling is a claimed stream, and it is the ceiling the line states"
+        );
+    }
+
     /// The plain-text answer accounts for the payload's own streams: what the
     /// envelope let each of them be, and what became of each of them. An
     /// operator reading `why waking` is not sent to `--json` to learn what
     /// happened to a stream a slot claimed.
     #[test]
     fn the_rendered_waking_says_what_became_of_each_stream() {
-        use giwri_exec::{CaptureRetention, StreamEnvelope, StreamFact};
+        use giwri_exec::{CaptureRetention, StreamFact};
 
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -6150,10 +6187,10 @@ mod tests {
             giwri_core::DigestDomain::FileContent,
             b"what it said",
         );
-        answer.envelope.stdout = stream_envelope_of(StreamEnvelope::Captured);
-        answer.envelope.stderr = stream_envelope_of(StreamEnvelope::Uncaptured);
         answer.envelope.ceilings.stdout_bytes = Some(4_096);
         answer.envelope.ceilings.stderr_bytes = None;
+        answer.envelope.stdout = stream_envelope_of(answer.envelope.ceilings.stdout_bytes);
+        answer.envelope.stderr = stream_envelope_of(answer.envelope.ceilings.stderr_bytes);
         let result = answer.result.as_mut().expect("a reported attempt");
         result.stdout = stream_of(&StreamFact::new(
             CaptureRetention::Semantic,

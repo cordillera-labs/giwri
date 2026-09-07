@@ -343,17 +343,14 @@ mod linux {
         )?;
 
         let root = spec.sandbox_root();
-        at(
+        mount_bounded_tmpfs(
+            root,
+            "0755",
+            ROOT_TMPFS_BYTES,
+            ROOT_TMPFS_ENTRIES,
+            "root",
             SetupStep::RootTmpfs,
-            mount::<str, Path, str, str>(
-                Some("tmpfs"),
-                root,
-                Some("tmpfs"),
-                MsFlags::empty(),
-                Some(&format!(
-                    "mode=0755,size={ROOT_TMPFS_BYTES},nr_inodes={ROOT_TMPFS_ENTRIES}"
-                )),
-            ),
+            SetupStep::RootTmpfs,
         )?;
 
         // The realization's base userspace first, so that everything below —
@@ -548,34 +545,61 @@ mod linux {
 
     /// Mounts the payload's `/tmp` under the byte and entry bound the Waking's
     /// envelope records, and refuses if the kernel did not take it.
-    ///
-    /// The mount is the mechanism: a tmpfs `size=`/`nr_inodes=` bound holds
-    /// across every process the payload starts and needs no `setrlimit` slot,
-    /// and a payload that reaches it is refused with `ENOSPC` and no signal
-    /// (measured, `docs/execution-sandbox-isolation.md`). The verification
-    /// afterwards is not belt-and-braces: a kernel that accepted the mount
-    /// while ignoring the options would leave the filesystem defaulting to half
-    /// of host memory under a record saying the bound was enforced, which is
-    /// the one thing `docs/waking-resource-ceiling-semantics.md` §9 forbids.
     fn mount_scratch(root: &Path, bound: ScratchBound) -> Staged<()> {
         let scratch = root.join("tmp");
         at(SetupStep::ScratchTmpfs, fs::create_dir_all(&scratch))?;
-        at(
+        mount_bounded_tmpfs(
+            &scratch,
+            "1777",
+            bound.bytes(),
+            bound.entries(),
+            "scratch",
             SetupStep::ScratchTmpfs,
+            SetupStep::ScratchBound,
+        )
+    }
+
+    /// Mounts one bounded tmpfs at `target` and refuses if the kernel did not
+    /// take the bound.
+    ///
+    /// Both tmpfs mounts this helper makes are bounded, and both are bounded
+    /// for the same reason, so both go through here. The mount is the
+    /// mechanism: a tmpfs `size=`/`nr_inodes=` bound holds across every process
+    /// the payload starts and needs no `setrlimit` slot, and a payload that
+    /// reaches it is refused with `ENOSPC` and no signal (measured,
+    /// `docs/execution-sandbox-isolation.md`). The verification afterwards is
+    /// not belt-and-braces: a kernel that accepted the mount while ignoring the
+    /// options would leave the filesystem defaulting to half of host memory
+    /// under a record saying the bound was enforced, which is the one thing
+    /// `docs/waking-resource-ceiling-semantics.md` §9 forbids. That is as true
+    /// of the fixed root bound as of the recorded scratch one — the root's own
+    /// rationale names the same unbounded default — so neither is mounted
+    /// without being read back.
+    ///
+    /// `mounting` and `verifying` are the steps a failure of each half is
+    /// attributed to; they are the same step for a mount whose vocabulary has
+    /// no separate name for its bound.
+    fn mount_bounded_tmpfs(
+        target: &Path,
+        mode: &str,
+        bytes: u64,
+        entries: u64,
+        surface: &str,
+        mounting: SetupStep,
+        verifying: SetupStep,
+    ) -> Staged<()> {
+        at(
+            mounting,
             mount::<str, Path, str, str>(
                 Some("tmpfs"),
-                &scratch,
+                target,
                 Some("tmpfs"),
                 MsFlags::empty(),
-                Some(&format!(
-                    "mode=1777,size={},nr_inodes={}",
-                    bound.bytes(),
-                    bound.entries()
-                )),
+                Some(&format!("mode={mode},size={bytes},nr_inodes={entries}")),
             ),
         )?;
 
-        let observed = at(SetupStep::ScratchBound, statvfs(&scratch))?;
+        let observed = at(verifying, statvfs(target))?;
         // The kernel rounds `size=` up to whole pages and reports the result in
         // blocks, so the comparison is "no larger than asked for, rounded up"
         // rather than an equality that a page size would break. A mount that
@@ -587,16 +611,13 @@ mod linux {
             .flatten()
             .and_then(|size| u64::try_from(size).ok())
             .unwrap_or(4_096);
-        let admitted = bound.bytes().saturating_add(page);
-        if blocks > admitted || observed.files() != bound.entries() {
+        let admitted = bytes.saturating_add(page);
+        if blocks > admitted || observed.files() != entries {
             return Err(StepFailure {
-                step: SetupStep::ScratchBound,
+                step: verifying,
                 detail: format!(
-                    "the scratch tmpfs was asked for {} bytes over {} entries and reports {} \
-                     bytes over {} entries; this kernel did not take the bound",
-                    bound.bytes(),
-                    bound.entries(),
-                    blocks,
+                    "the {surface} tmpfs was asked for {bytes} bytes over {entries} entries and \
+                     reports {blocks} bytes over {} entries; this kernel did not take the bound",
                     observed.files()
                 ),
             });
