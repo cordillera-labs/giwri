@@ -1,34 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Copy-paste detection over the workspace's Rust sources, judged against two
-# lines rather than one:
+# Copy-paste detection over the workspace's Rust sources. Three things fail it:
 #
-#   * a CEILING (fails): production duplication past it turns the check red;
+#   * a production clone occurrence with no `clone-accepted:` marker beside it
+#     (UNTRIAGED): every occurrence of a production clone must carry, in the
+#     source, a line comment stating why the copy is the better design. The
+#     marker is `// clone-accepted: <reason>` on its own line, anywhere in the
+#     doc/attribute block above the function, impl, or block it heads; it
+#     covers that item through its closing brace. A marker with no reason is
+#     EMPTY and covers nothing; a marker covering no clone is STALE (the copy
+#     it explained was extracted) and is removed. Test-only clones are
+#     reported as mass and never need a marker;
+#   * a CEILING: production duplication past it turns the check red;
 #   * a recorded BASELINE (ratchet): any rise is warned about even far under the
-#     ceiling, so creep is a sequence of deliberate decisions rather than
-#     something nobody ever said yes to. A fall asks to be locked in, and the
-#     ratchet turns one way — --update refuses to record an over-ceiling number.
+#     ceiling. A fall asks to be locked in, and the ratchet turns one way —
+#     --update refuses to record an over-ceiling number, and refuses while any
+#     occurrence is untriaged or any marker is stale or empty.
 #
-# The ceiling binds PRODUCTION clones. Most of this workspace's duplicated mass
-# is test-gated fixture prose, where parallel spellings are what make each test
-# readable on its own; the total, the clone count, and the test-clone mass are
-# reported for the record but not gated. scripts/duplication-judge.py owns that
-# classification and every verdict; this script is the scan around it.
+# A clone is not a defect. The check asks for the reason to stand beside the
+# code, not for the clone to go away. scripts/duplication-judge.py owns the
+# marker lexeme, the classification, and every verdict; this script is the scan
+# around it, and the scan is shared with the harness's real-scan test through
+# scripts/lib/duplication-scan.sh.
 #
 # Usage:
-#   scripts/duplication.sh            report; warn on a rise, fail over the ceiling
-#   scripts/duplication.sh --update   re-record the baseline from this run
+#   scripts/duplication.sh            report; fail on untriaged/empty/stale or over the ceiling
+#   scripts/duplication.sh --update   re-record the aggregate baseline from this run
+#
+# GIWRI_DUPLICATION_ROOT names another checkout to judge with this one's tooling
+# (its crates/ and, if present, its scripts/duplication-baseline.json); the
+# harness uses it to run the hook's blocking stage over a fixture repository.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 repo_root="$(pwd)"
+judged_root="${GIWRI_DUPLICATION_ROOT:-${repo_root}}"
 
-# Sensitivity. These flags live here and nowhere else. They match corpbook's
-# jscpd settings deliberately, so the two repositories' duplication numbers stay
-# comparable; changing them here breaks that comparison, which is a manual
-# invariant rather than a checked one (docs/engineering-rules.md).
-min_lines=8
-min_tokens=60
+# shellcheck source=lib/duplication-scan.sh
+source "${repo_root}/scripts/lib/duplication-scan.sh"
 
 # Production ceiling, as a percentage of production (non-test) lines. Roughly
 # double the state this ratchet started from: room for honest growth, red well
@@ -39,43 +48,30 @@ ceiling="${GIWRI_DUPLICATION_CEILING:-1.5}"
 # Sanctioned exceptions: paths whose parallel spelling is by design, each with
 # its justification beside it. Patterns are matched against paths relative to
 # crates/. Adding an entry is a deliberate, greppable decision, the same shape
-# the dylint corpus uses for its allow attributes.
+# the dylint corpus uses for its allow attributes. This is the path-level
+# exception for a whole file (a conformance harness); an item-level exception
+# is a clone-accepted marker in the source.
 ignore=(
     # (empty — no production duplication in this workspace has yet been judged
     # parallel by design)
 )
 
-# What this check needs from the host, named before it is needed rather than
-# discovered halfway through npm's output.
-if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-    echo "the duplication check cannot run on this host. Missing: node and npm (node >= 18)" >&2
-    echo "On Ubuntu: sudo apt install nodejs npm" >&2
-    echo "The Cordillera Labs dev bootstrap (scripts/bootstrap-dev.sh) names it too." >&2
-    exit 1
-fi
+jscpd="$(giwri_jscpd_ensure "${repo_root}")"
 
-# jscpd is pinned by package-lock.json — the integrity boundary for this
-# repository's one npm dependency. The installed tree is compared against that
-# lock before the scan, and `npm ci --ignore-scripts` puts the locked tree in
-# place when it diverges, so an ordinary run costs nothing and a stale
-# node_modules can never be what gets measured with.
-jscpd="${repo_root}/node_modules/.bin/jscpd"
-locked_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"]["node_modules/jscpd"]["version"])' \
-    "${repo_root}/package-lock.json")"
-installed_version=""
-if [ -r "${repo_root}/node_modules/jscpd/package.json" ]; then
-    installed_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' \
-        "${repo_root}/node_modules/jscpd/package.json")"
-fi
-
-if [ ! -x "${jscpd}" ] || [ "${installed_version}" != "${locked_version}" ]; then
-    echo "installing jscpd ${locked_version} from the lock (npm ci --ignore-scripts)..." >&2
-    if ! npm ci --ignore-scripts >&2; then
-        echo "the locked npm tree could not be installed, and the duplication check needs it." >&2
-        echo "A host without network access needs node_modules/ already in place." >&2
-        exit 1
-    fi
-fi
+# The marker lines are scanned text: jscpd in mild mode matches comment tokens,
+# one per comment line, so an unadorned marker inside a span in one copy would
+# SPLIT the record, a differing marker above one copy would shrink it, and one
+# line is enough to carry a pair at the 8-line floor into the report. The scan
+# is therefore told to look through marker lines. Three measured properties of
+# jscpd 5.1.1's --ignore-pattern decide the spelling, and all three fail
+# SILENTLY (the scan runs with the marker tokens in), which is why the harness
+# pins them by token count: the regex is applied to the whole file text, so a
+# bare `^` anchors to the file start and matches nothing; lookaround is
+# unsupported, so a `(?!...)` pattern drops nothing; and the option value is
+# comma-separated, so a pattern containing a comma is split into two that match
+# nothing. The pattern is the judge's own lexeme with `(?m)` in front, obtained
+# from the judge so the scanner and the judge name exactly the same lines.
+marker_pattern="$(giwri_clone_marker_pattern "${repo_root}")"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -87,19 +83,18 @@ report="${work}/jscpd-report.json"
 # to a stale snapshot of a tree that has since changed.
 rm -f "${report}"
 
-# jscpd is invoked with the relative path "crates" from repo_root (this
-# script's cwd, above), so the file names inside its report are relative to
-# repo_root, not to SOURCE_ROOT ("${repo_root}/crates") below. REPORT_ROOT
-# tells the judge that, so a reported "crates/giwri-exec/src/foo.rs" resolves
-# to the same source-tree entry as SOURCE_ROOT's own "giwri-exec/src/foo.rs"
-# rather than missing the lookup and silently counting as production.
-scan=("${jscpd}" "crates" --min-lines "${min_lines}" --min-tokens "${min_tokens}" \
-    --mode mild --format rust --reporters json --output "${work}" --silent)
-for pattern in "${ignore[@]}"; do
-    scan+=(--ignore "crates/${pattern}")
+# jscpd is invoked with the relative path "crates" from judged_root (the scan's
+# cwd), so the file names inside its report are relative to judged_root, not
+# to SOURCE_ROOT ("${judged_root}/crates") below. REPORT_ROOT tells the judge
+# that, so a reported "crates/giwri-exec/src/foo.rs" resolves to the same
+# source-tree entry as SOURCE_ROOT's own "giwri-exec/src/foo.rs" rather than
+# missing the lookup and silently counting as production.
+ignore_args=()
+for pattern in ${ignore[@]+"${ignore[@]}"}; do
+    ignore_args+=(--ignore "crates/${pattern}")
 done
-
-if ! "${scan[@]}" >/dev/null; then
+if ! (cd "${judged_root}" && giwri_jscpd_scan "${jscpd}" "crates" "${work}" "${marker_pattern}" \
+        ${ignore_args[@]+"${ignore_args[@]}"} >/dev/null); then
     echo "jscpd exited non-zero; the verdict below stands only if it left a report." >&2
 fi
 
@@ -108,10 +103,10 @@ fi
 verdict="${work}/verdict.txt"
 status=0
 REPORT="${report}" \
-BASELINE="${repo_root}/scripts/duplication-baseline.json" \
+BASELINE="${judged_root}/scripts/duplication-baseline.json" \
 CEILING="${ceiling}" \
-SOURCE_ROOT="${repo_root}/crates" \
-REPORT_ROOT="${repo_root}" \
+SOURCE_ROOT="${judged_root}/crates" \
+REPORT_ROOT="${judged_root}" \
 IGNORE="$(printf '%s\n' ${ignore[@]+"${ignore[@]}"})" \
     python3 "${repo_root}/scripts/duplication-judge.py" "$@" \
     > "${work}/verdict.out" 2> "${work}/verdict.err" || status=$?
