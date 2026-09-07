@@ -49,6 +49,16 @@ permissions:
 #   - workflow_dispatch on main (or any exempt ref) -> group `...-dispatch`,
 #     cancel-in-progress false: same, and still separate from that ref's
 #     pushes.
+#
+# One honest note on today's exposure: with this workflow's current `on:`
+# list, a push to a feature branch does not raise a `push` run at all -- it
+# raises a `pull_request` run, whose `github.ref` is `refs/pull/<n>/merge` and
+# so already keyed to a different group than the branch ref a dispatch names.
+# The event class is therefore a guard on the *stated* exemption rather than a
+# repair of an observed cancellation: it makes "a dispatched package build is
+# never cancelled by another event" true of the concurrency key itself, so
+# adding feature branches to `on.push.branches` later cannot quietly take it
+# away.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'push' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/heads/release/') && github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
