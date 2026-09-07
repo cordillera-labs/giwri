@@ -10,8 +10,11 @@ set -euo pipefail
 # regardless (docs/engineering-rules.md).
 #
 # Usage:
-#   scripts/pre-commit.sh         checks, plus the witnesses the change obliges
-#   scripts/pre-commit.sh --all   checks, plus every witness (what the gate runs)
+#   scripts/pre-commit.sh                    checks, plus the witnesses the
+#                                            change obliges
+#   scripts/pre-commit.sh --all              checks, plus every witness (what
+#                                            the gate runs)
+#   scripts/pre-commit.sh --witness <name>   exactly that witness, nothing else
 
 # Git exports its own repository variables to hooks, and they outrank `git -C`
 # on every nested invocation. In a linked worktree GIT_DIR and GIT_INDEX_FILE
@@ -28,10 +31,50 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=lib/pre-commit-witnesses.sh
 . ./scripts/lib/pre-commit-witnesses.sh
 
+usage() {
+    printf 'usage: scripts/pre-commit.sh [--all | --witness <harness>]\n' >&2
+    printf '  (no argument)      the checks, plus the witnesses the change obliges\n' >&2
+    printf '  --all              the checks, plus every witness\n' >&2
+    printf '  --witness <name>   exactly that witness harness and nothing else\n' >&2
+}
+
+# Arguments are parsed strictly, and an unrecognized one is refused rather than
+# ignored. A tolerated argument would silently mean "the default", and the
+# default obliges scripts/pre-commit.test.sh whenever this file has changed —
+# which invokes this script again, with the same tolerated argument. That is an
+# unbounded recursion, and it is not hypothetical: it is what a --witness typo
+# did before this check existed.
 run_all_witnesses=false
-if [[ "${1:-}" == '--all' ]]; then
-    run_all_witnesses=true
-fi
+case "${1:-}" in
+    '')
+        ;;
+    --all)
+        run_all_witnesses=true
+        ;;
+    --witness)
+        requested="${2:-}"
+        if [[ -z "${requested}" ]]; then
+            printf 'pre-commit.sh: --witness needs the name of a witness harness\n' >&2
+            usage
+            exit 2
+        fi
+        if ! all_witnesses | grep -qxF "${requested}"; then
+            printf "pre-commit.sh: '%s' is not a witness harness; known: %s\n" \
+                "${requested}" "$(all_witnesses | tr '\n' ' ')" >&2
+            exit 2
+        fi
+        # Exactly the named harness: no checks over the tree, no other witness.
+        # The isolation assertion in scripts/pre-commit.test.sh needs the one
+        # harness that runs nested git and nothing more, and anything wider
+        # would charge scripts/check.sh a second pass of this script's own body.
+        exec bash "./scripts/${requested}"
+        ;;
+    *)
+        printf "pre-commit.sh: unrecognized argument '%s'\n" "$1" >&2
+        usage
+        exit 2
+        ;;
+esac
 
 # The working tree against HEAD, which is what these checks judge, plus files
 # git does not track yet — a witness arriving as a new file still obliges the
@@ -47,13 +90,13 @@ changed_paths() {
 
 witnesses=()
 if [[ "${run_all_witnesses}" == true ]]; then
-    witnesses=(alias-check.test.sh rules-check.test.sh duplication.test.sh)
+    mapfile -t witnesses < <(all_witnesses)
 elif paths="$(changed_paths)"; then
     # Word splitting on newlines only: repository paths may contain spaces.
     mapfile -t path_list <<< "${paths}"
     mapfile -t witnesses < <(witnesses_for "${path_list[@]}")
 else
-    witnesses=(alias-check.test.sh rules-check.test.sh duplication.test.sh)
+    mapfile -t witnesses < <(all_witnesses)
 fi
 
 for witness in "${witnesses[@]}"; do

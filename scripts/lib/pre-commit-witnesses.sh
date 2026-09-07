@@ -14,6 +14,16 @@
 # Editing the hook body or this mapping obliges every harness: neither file has
 # a subject narrower than "the selection is still right".
 
+# Every witness harness the hook knows, in run order. One list, so --all, the
+# --witness name check, and the mapping below cannot drift apart.
+#
+# scripts/pre-commit.test.sh is deliberately absent: it invokes the hook itself,
+# so a mode that ran it would re-enter this script. The mapping may still oblige
+# it, and the hook's argument parsing bounds that at one nested call.
+all_witnesses() {
+    printf '%s\n' alias-check.test.sh rules-check.test.sh duplication.test.sh
+}
+
 # Prints, one per line and without repeats, the witness scripts obliged by the
 # changed paths given as arguments. Paths are repository-relative.
 witnesses_for() {
@@ -30,6 +40,12 @@ witnesses_for() {
                 ;;
             scripts/rules-check.sh | scripts/rules-check.test.sh)
                 obliged+=(rules-check.test.sh)
+                ;;
+            # duplication.test.sh asserts the shape of the gate script itself —
+            # that the hook is its first stage — so check.sh is one of its
+            # subjects even though it is not part of the duplication checker.
+            scripts/check.sh)
+                obliged+=(duplication.test.sh)
                 ;;
             scripts/duplication.sh | scripts/duplication.test.sh | scripts/duplication-judge.py | \
                 scripts/duplication-baseline.json | scripts/lib/duplication-scan.sh)

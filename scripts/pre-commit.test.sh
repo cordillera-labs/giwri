@@ -57,12 +57,20 @@ if [[ "${index_before}" != 'authored.txt' ]]; then
     fail "fixture index did not start as expected: ${index_before}"
 fi
 
-# --all so the harnesses actually run: they are what performs the nested git
-# writes, and a run that selected none of them would witness nothing.
+# One witness, not --all. rules-check.test.sh is the only harness that runs
+# nested git, so it is the only one that can exhibit the defect; the others
+# would prove nothing here and would charge scripts/check.sh a second full pass
+# of the gate's fast head. Narrowing also keeps this assertion about isolation
+# alone: an unrelated rustfmt diff or duplication verdict on the working tree
+# can no longer surface under an isolation failure's name. The output is kept
+# and reported, so a failure says what actually went wrong.
+isolation_log="${tmp_dir}/isolation.log"
 if ! GIT_DIR="${outer}/.git" \
      GIT_INDEX_FILE="${outer}/.git/index" \
-     bash "${script_dir}/pre-commit.sh" --all >/dev/null 2>&1; then
-    fail 'the hook did not pass on the current tree with git variables inherited'
+     bash "${script_dir}/pre-commit.sh" --witness rules-check.test.sh \
+     > "${isolation_log}" 2>&1; then
+    fail "the isolation run failed; its output was:
+$(cat "${isolation_log}")"
 fi
 
 index_after="$(git -C "${outer}" ls-files)"
@@ -117,6 +125,49 @@ expect_witnesses 'several changed paths union their witnesses without repeating'
     'duplication.test.sh rules-check.test.sh' \
     scripts/rules-check.sh scripts/duplication.sh scripts/duplication-judge.py
 expect_witnesses 'no changed paths at all needs no witness' ''
+# scripts/check.sh's own shape is asserted by duplication.test.sh (the hook must
+# be the first stage of the gate), which makes it a subject of that harness.
+expect_witnesses 'the gate script is a subject of the duplication witness' \
+    'duplication.test.sh' scripts/check.sh
+
+# --- the --witness mode --------------------------------------------------
+#
+# It runs exactly the harness it names and nothing else. Both properties are
+# load-bearing: a mode that quietly ran more would restore the double pass over
+# the gate's fast head, and one that quietly ran nothing on a mistyped name
+# would be a witness that has stopped witnessing.
+
+witness_log="${tmp_dir}/witness.log"
+if ! bash "${script_dir}/pre-commit.sh" --witness rules-check.test.sh \
+     > "${witness_log}" 2>&1; then
+    fail "--witness rules-check.test.sh did not pass; output:
+$(cat "${witness_log}")"
+fi
+if ! grep -q 'rules-check challenge tests passed' "${witness_log}"; then
+    fail '--witness rules-check.test.sh did not run the harness it named'
+fi
+if grep -q 'alias-check tests passed' "${witness_log}"; then
+    fail '--witness rules-check.test.sh also ran the alias witness'
+fi
+if grep -q 'duplication judge tests passed' "${witness_log}"; then
+    fail '--witness rules-check.test.sh also ran the duplication witness'
+fi
+if grep -q 'repository rules check passed' "${witness_log}"; then
+    fail '--witness rules-check.test.sh also ran the checks over the tree'
+fi
+
+if bash "${script_dir}/pre-commit.sh" --witness not-a-witness.sh >/dev/null 2>&1; then
+    fail '--witness accepted a name that is not a witness harness'
+fi
+if bash "${script_dir}/pre-commit.sh" --witness >/dev/null 2>&1; then
+    fail '--witness accepted a missing harness name'
+fi
+# An ignored argument would mean "the default", and the default obliges this
+# very file whenever the hook body changes — which runs the hook again with the
+# same ignored argument, without bound.
+if bash "${script_dir}/pre-commit.sh" --not-a-flag >/dev/null 2>&1; then
+    fail 'an unrecognized argument was ignored instead of refused'
+fi
 
 if (( failures > 0 )); then
     printf '%d pre-commit witness test(s) failed.\n' "${failures}" >&2
