@@ -133,6 +133,22 @@ fi
 git -C "${repo}" rm -q --cached FUTURE_SCALING_CONCERNS.md
 rm "${repo}/FUTURE_SCALING_CONCERNS.md"
 
+# The root-level scan is a glob, not a list of names: a markdown file added at
+# the repository root later is in scope the day it appears, with nobody having
+# to remember to name it. This fixture is the file nobody thought of.
+printf '# notes\n\n%s the record\n' "${banned_vcs_verb}" > "${repo}/SOMETHING.md"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: the banned verb in a new root-level SOMETHING.md was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"SOMETHING.md"* ]]; then
+    echo 'rules-check test failed: SOMETHING.md diagnostic did not name the path' >&2
+    exit 1
+fi
+git -C "${repo}" rm -q --cached SOMETHING.md
+rm "${repo}/SOMETHING.md"
+
 mkdir -p "${repo}/docs/sub"
 printf '# notes\n\n%s the record\n' "${banned_vcs_verb}" > "${repo}/docs/sub/x.md"
 git -C "${repo}" add .

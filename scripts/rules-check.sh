@@ -5,6 +5,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="${GIWRI_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 violations=()
 
+# shellcheck source=lib/docs-paths.sh
+source "${script_dir}/lib/docs-paths.sh"
+
 while IFS= read -r -d '' path; do
     in_src=false
     IFS='/' read -r -a components <<< "${path}"
@@ -50,20 +53,15 @@ while IFS= read -r occurrence; do
     [[ -z "${occurrence}" ]] && continue
     violations+=("${occurrence}: deprecated VCS-derived persistence terminology; use Preserve or Record")
 done < <(
-    # docs/*.md is kept as-is, not widened to docs/**/*.md: the default git
-    # pathspec's `*` already crosses `/` (wildmatch without WM_PATHNAME), so
-    # docs/*.md already reaches any docs/<sub>/x.md, and the `**` spelling
-    # would need `:(glob)` to mean what it looks like -- without that magic it
-    # matches none of this repository's docs (an empty `git ls-files --
-    # 'docs/**/*.md'`), which would silently turn the scan off. CLAUDE.md and
-    # FUTURE_SCALING_CONCERNS.md are docs too (the CI docs-only fast-path
-    # plan's classifier treats them as such) and are added explicitly because
-    # neither is under docs/. agent-plans/** stays out on purpose: plans quote
-    # the tools they discuss, including this banned verb, and a plan cannot
-    # change any code check's inputs.
+    # Which markdown files are prose is not decided here: the pathspecs come
+    # from scripts/lib/docs-paths.sh, the one definition the CI docs-only
+    # classifier reads too, so neither can widen or narrow without the other
+    # seeing it. That file explains the two spellings (root-level `:(glob)*.md`
+    # versus `docs/*.md`, whose default-pathspec `*` already crosses `/`) and
+    # why agent-plans/** stays out. What stays local to this scan is the two
+    # exemptions below, which are about this rule, not about what a doc is.
     git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
-        'README.md' 'DEFERRED.md' 'CLAUDE.md' 'FUTURE_SCALING_CONCERNS.md' \
-        'docs/*.md' 'crates/**/*.rs' \
+        "${giwri_docs_pathspecs[@]}" 'crates/**/*.rs' \
         'scripts/*.sh' ':!scripts/rules-check.sh' \
         ':!docs/git-interoperability-and-lifecycle-hooks.md' 2>/dev/null \
     | sed -E \

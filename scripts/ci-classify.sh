@@ -44,6 +44,7 @@ ref="$2"
 base_sha="$3"
 head_sha="$4"
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="${GIWRI_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 
 # Rule 7: budget one deepen round as the ordinary pull_request case; the loop
@@ -60,25 +61,15 @@ null_sha="0000000000000000000000000000000000000000"
 # scripts/rules-check.test.sh:52-53 already does.
 peel_type="com""mit"
 
-# Rule 2: the docs pattern list, matched extension-scoped at every depth. This
-# is deliberately broader than scripts/rules-check.sh's own VCS-verb globs
-# (`README.md`, `DEFERRED.md`, `docs/*.md`, whose default-pathspec `*` already
-# crosses `/`); see rule 2 for why CLAUDE.md and FUTURE_SCALING_CONCERNS.md are
-# docs here via the top-level-*.md clause, and why agent-plans/** is a third,
-# deliberately-unscanned class.
-is_docs_pattern() {
-  local path="$1"
-  case "$path" in
-    */*)
-      case "$path" in
-        docs/*.md | agent-plans/*.md) return 0 ;;
-        *) return 1 ;;
-      esac
-      ;;
-    *.md) return 0 ;;
-    *) return 1 ;;
-  esac
-}
+# Rule 2: the docs pattern list. The definition itself lives in
+# scripts/lib/docs-paths.sh, shared with scripts/rules-check.sh so the two
+# cannot drift on which markdown files count as prose; that file also records
+# the one deliberate difference between the two consumers (agent-plans/ is
+# docs to this classifier and not to the prose rules) and why. A change to
+# that file is a change to the fast path, so it is in the refusal set below
+# alongside this script.
+# shellcheck source=lib/docs-paths.sh
+source "${script_dir}/lib/docs-paths.sh"
 
 emit() {
   echo "docs_only=$1"
@@ -208,7 +199,7 @@ fi
 # path is thereby always tested by the slow one.
 for path in "${changed_paths[@]}"; do
   case "$path" in
-    scripts/ci-classify.sh | scripts/ci-classify.test.sh | .github/*)
+    scripts/ci-classify.sh | scripts/ci-classify.test.sh | scripts/lib/docs-paths.sh | .github/*)
       refuse "classifier or workflow itself changed ($path): full gate"
       ;;
   esac
@@ -225,7 +216,7 @@ for path in "${changed_paths[@]}"; do
     emit false "docs path ${path} is compiled in by ${included_from[$path]}"
     exit 0
   fi
-  if ! is_docs_pattern "$path"; then
+  if ! giwri_is_docs_path "$path"; then
     emit false "code path: ${path}"
     exit 0
   fi

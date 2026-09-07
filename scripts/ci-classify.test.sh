@@ -192,9 +192,10 @@ run_classify "${push_repo}" push refs/heads/topic "${base_sha}" "${head_sha}"
 expect_docs_only false 'scripts are not docs'
 base_sha="${head_sha}"
 
-# 10. touching the classifier itself, its witness, or .github/** is a refusal
+# 10. touching the classifier itself, its witness, the shared docs-path
+# definition it reads, or .github/** is a refusal
 mkdir -p "${push_repo}/.github/workflows"
-for target in scripts/ci-classify.sh scripts/ci-classify.test.sh .github/workflows/ci.yml; do
+for target in scripts/ci-classify.sh scripts/ci-classify.test.sh scripts/lib/docs-paths.sh .github/workflows/ci.yml; do
   cp -r "${push_repo}" "${tmp_dir}/refusal-fixture"
   mkdir -p "${tmp_dir}/refusal-fixture/$(dirname "${target}")"
   printf 'placeholder\n' > "${tmp_dir}/refusal-fixture/${target}"
