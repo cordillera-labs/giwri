@@ -154,8 +154,8 @@ The harness writes hand-authored jscpd reports over planted `.rs` files and neve
 
 ### 2. Judge and wrapper
 
-- [ ] `duplication-judge.py`: marker lexeme (one regex, one home) over raw lines, ranges via the existing `scope_end` over a stripped projection computed once per file and cached on `SourceTree`, intersection coverage (the adoption spike's prototype, §5, is there to read; phase 2 rewrites it under phase-1 tests rather than cherry-picking it), untriaged/empty/stale collection, the verdict text, `--update`'s new refusal; docstring rewritten per §3 (Python stays; blocking authority; measured stage split).
-- [ ] `duplication.sh`: add `--ignore-pattern '(?m)^\s*//\s*clone-accepted:.*'` to the scan beside the other flags with the three measured option properties (§1) as its justification (the adoption spike's wrapper comment is the draft); usage header updated (what fails and why; the marker's spelling and anchor in one line).
+- [x] `duplication-judge.py`: marker lexeme (one regex, one home) over raw lines, ranges via the existing `scope_end` over a stripped projection computed once per file and cached on `SourceTree`, intersection coverage (the adoption spike's prototype, §5, is there to read; phase 2 rewrites it under phase-1 tests rather than cherry-picking it), untriaged/empty/stale collection, the verdict text, `--update`'s new refusal; docstring rewritten per §3 (Python stays; blocking authority; measured stage split).
+- [x] `duplication.sh`: add `--ignore-pattern '(?m)^\s*//\s*clone-accepted:.*'` to the scan beside the other flags with the three measured option properties (§1) as its justification (the adoption spike's wrapper comment is the draft); usage header updated (what fails and why; the marker's spelling and anchor in one line).
 
 ### 3. Hook, CI, and preflight
 

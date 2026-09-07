@@ -918,12 +918,15 @@ expect_output 'is not a number' 'ceiling not a number says why'
 # offset is applied. Ceiling 100, no baseline: only the triage can fail.
 span() {
     local file="$1" spec="$2" base offset
-    if [[ "${spec}" =~ ^([A-Za-z_.0-9]+)([+-][0-9]+)?$ && ! "${spec}" =~ ^[0-9]+$ ]]; then
+    if [[ "${spec}" =~ ^[0-9]+$ ]]; then
+        printf '%s' "${spec}"
+    elif [[ "${spec}" =~ ^([A-Za-z_.0-9]+)([+-][0-9]+)?$ ]]; then
         base="$(at "${file}" "${BASH_REMATCH[1]}")"
         offset="${BASH_REMATCH[2]:-+0}"
         printf '%s' $(( base + offset ))
     else
-        printf '%s' "${spec}"
+        echo "span: unreadable spec '${spec}'" >&2
+        return 1
     fi
 }
 
@@ -949,7 +952,7 @@ cov="${tmp_dir}/coverage"
 # Marker in the doc block above a fn; the occurrence starts at the fn's `)`
 # line (the signature's last line), which is where a span begins when the
 # last differing token was the fn name.
-plant "${cov}/doc_block.rs" <<'SPEC'
+plant "${cov}/doc_block/doc_block.rs" <<'SPEC'
 doc 2
 marker m the parser arms mirror the wire order; a table would hide it
 doc 1
@@ -957,7 +960,7 @@ attr
 fn parse 12 4
 consts 10
 SPEC
-plant "${cov}/doc_block_twin.rs" <<'SPEC'
+plant "${cov}/doc_block/doc_block_twin.rs" <<'SPEC'
 doc 2
 marker m the parser arms mirror the wire order; a table would hide it
 doc 1
@@ -965,65 +968,61 @@ attr
 fn parse_twin 12 4
 consts 10
 SPEC
-judge_one "${cov}" doc_block.rs parse.open parse.end doc_block_twin.rs parse_twin.open parse_twin.end
+judge_one "${cov}/doc_block" doc_block.rs parse.open parse.end doc_block_twin.rs parse_twin.open parse_twin.end
 expect_status 0 'coverage: marker in the doc block, occurrence from the `)` line'
 expect_output '2 production clone occurrences, all marked' 'coverage: doc-block marker covers'
 
 # Marker 28 lines above, inside a long doc block of the same item.
-plant "${cov}/long_doc.rs" <<'SPEC'
+plant "${cov}/long_doc/long_doc.rs" <<'SPEC'
 marker m a long-documented item; the reason names the body below
 doc 28
 fn documented 12
 SPEC
-plant "${cov}/long_doc_twin.rs" <<'SPEC'
+plant "${cov}/long_doc/long_doc_twin.rs" <<'SPEC'
 marker m a long-documented item; the reason names the body below
 doc 28
 fn documented_twin 12
 SPEC
-judge_one "${cov}" long_doc.rs documented.open documented.end long_doc_twin.rs documented_twin.open documented_twin.end
+judge_one "${cov}/long_doc" long_doc.rs documented.open documented.end long_doc_twin.rs documented_twin.open documented_twin.end
 expect_status 0 'coverage: marker 28 lines above inside the doc block'
 
 # Two overlapping occurrences in one fn, one marker: both covered.
-plant "${cov}/overlap.rs" <<'SPEC'
+plant "${cov}/overlap/overlap.rs" <<'SPEC'
 marker m three adjacent const fns; the arms are the same shape on purpose
 fn wide 20
 SPEC
-plant "${cov}/overlap_other.rs" <<'SPEC'
-fn other_a 20
-fn other_b 20
-SPEC
-plant "${cov}/overlap_other.rs" <<'SPEC'
+plant "${cov}/overlap/overlap_other.rs" <<'SPEC'
 marker m1 the same shape, seen from the other file
 fn other_a 20
 marker m2 the same shape, seen from the other file
 fn other_b 20
 SPEC
-judge_one "${cov}" overlap.rs wide.body wide.body+17 overlap_other.rs other_a.body other_a.body+17 \
-    "overlap.rs $(span "${cov}/overlap.rs" wide.body+5) $(span "${cov}/overlap.rs" wide.end) overlap_other.rs $(span "${cov}/overlap_other.rs" other_b.body+5) $(span "${cov}/overlap_other.rs" other_b.end)"
+judge_one "${cov}/overlap" overlap.rs wide.body wide.body+17 overlap_other.rs other_a.body other_a.body+17 \
+    "overlap.rs $(span "${cov}/overlap/overlap.rs" wide.body+5) $(span "${cov}/overlap/overlap.rs" wide.end) overlap_other.rs $(span "${cov}/overlap/overlap_other.rs" other_b.body+5) $(span "${cov}/overlap/overlap_other.rs" other_b.end)"
 expect_status 0 'coverage: two overlapping occurrences in one fn, one marker'
 expect_output '4 production clone occurrences, all marked' 'coverage: overlapping occurrences are both covered'
 
 # Marker above item A, occurrence in item B: untriaged, and the marker stale.
-plant "${cov}/wrong_item.rs" <<'SPEC'
+plant "${cov}/wrong_item/wrong_item.rs" <<'SPEC'
 marker m this reason is above the wrong item
 fn item_a 5
 fn item_b 12
 SPEC
-plant "${cov}/wrong_item_twin.rs" <<'SPEC'
+plant "${cov}/wrong_item/wrong_item_twin.rs" <<'SPEC'
 marker m the twin is marked correctly
 fn item_b_twin 12
 SPEC
-judge_one "${cov}" wrong_item.rs item_b.body item_b.end wrong_item_twin.rs item_b_twin.body item_b_twin.end
+judge_one "${cov}/wrong_item" wrong_item.rs item_b.body item_b.end wrong_item_twin.rs item_b_twin.body item_b_twin.end
 expect_untriaged 'coverage: marker above the wrong item'
 expect_output 'wrong_item.rs:' 'coverage: the uncovered occurrence is named'
 expect_output 'stale' 'coverage: the marker above the wrong item is stale'
-expect_output "wrong_item.rs:$(at "${cov}/wrong_item.rs" m)" 'coverage: the stale marker is located'
+expect_output "wrong_item.rs:$(at "${cov}/wrong_item/wrong_item.rs" m)" 'coverage: the stale marker is located'
 expect_output 'wrong_item_twin.rs:' 'coverage: the other side is named'
 expect_output '(marked)' 'coverage: the other side is reported as marked'
 
 # Marker inside a body before an `if` block: an occurrence inside that block is
 # covered; one after the block is not.
-plant "${cov}/inner_block.rs" <<'SPEC'
+plant "${cov}/inner_block/inner_block.rs" <<'SPEC'
 open outer pub fn outer() -> Result<(), Error>
 lines 3 before
 marker m the branch body mirrors the sibling's; a closure would obscure the early return
@@ -1033,7 +1032,7 @@ close branch
 lines 12 after
 close outer
 SPEC
-plant "${cov}/inner_block_twin.rs" <<'SPEC'
+plant "${cov}/inner_block/inner_block_twin.rs" <<'SPEC'
 marker m mirrors inner_block's branch
 open outer pub fn outer_twin() -> Result<(), Error>
 lines 3 before
@@ -1043,64 +1042,64 @@ close branch
 lines 12 after
 close outer
 SPEC
-judge_one "${cov}" inner_block.rs branch.open branch.end inner_block_twin.rs branch.open branch.end
+judge_one "${cov}/inner_block" inner_block.rs branch.open branch.end inner_block_twin.rs branch.open branch.end
 expect_status 0 'coverage: marker inside a body before an if block covers the block'
-judge_one "${cov}" inner_block.rs branch.end+1 outer.end inner_block_twin.rs branch.end+1 outer.end
+judge_one "${cov}/inner_block" inner_block.rs branch.end+1 outer.end inner_block_twin.rs branch.end+1 outer.end
 expect_untriaged 'coverage: an occurrence after the block the marker heads'
 expect_output 'stale' 'coverage: the marker heading the block is stale when nothing inside it is a clone'
 
 # Marker above a brace-less const with no later scope in the file: stale.
-plant "${cov}/braceless.rs" <<'SPEC'
+plant "${cov}/braceless/braceless.rs" <<'SPEC'
 marker m nothing with a brace follows this
 consts 12
 SPEC
-plant "${cov}/braceless_twin.rs" <<'SPEC'
+plant "${cov}/braceless/braceless_twin.rs" <<'SPEC'
 consts 12
 SPEC
-judge_one "${cov}" braceless.rs 2 12 braceless_twin.rs 1 11
+judge_one "${cov}/braceless" braceless.rs 2 12 braceless_twin.rs 1 11
 expect_untriaged 'coverage: brace-less const with no later scope'
 expect_output 'stale' 'coverage: a marker with no `{` after it is stale'
 expect_output 'braceless.rs:1' 'coverage: the stale brace-less marker is located'
 
 # Marker above a const followed by a fn: occurrences in that fn are covered
 # (the range runs through the next brace scope's close).
-plant "${cov}/const_then_fn.rs" <<'SPEC'
+plant "${cov}/const_then_fn/const_then_fn.rs" <<'SPEC'
 marker m the fn below mirrors const_then_fn_twin
 consts 3 C
 fn after_consts 12
 SPEC
-plant "${cov}/const_then_fn_twin.rs" <<'SPEC'
+plant "${cov}/const_then_fn/const_then_fn_twin.rs" <<'SPEC'
 marker m the fn below mirrors const_then_fn
 fn after_consts_twin 12
 SPEC
-judge_one "${cov}" const_then_fn.rs after_consts.body after_consts.end const_then_fn_twin.rs after_consts_twin.body after_consts_twin.end
+judge_one "${cov}/const_then_fn" const_then_fn.rs after_consts.body after_consts.end const_then_fn_twin.rs after_consts_twin.body after_consts_twin.end
 expect_status 0 'coverage: marker above a const followed by a fn'
 
 # The capture.rs shape: a multi-line signature whose `{` is 11 lines down, the
 # occurrence starting inside the signature.
-plant "${cov}/long_signature.rs" <<'SPEC'
+plant "${cov}/long_signature/long_signature.rs" <<'SPEC'
 marker m the Capture and Publish signatures are parallel by design
 fn capture 12 11
 SPEC
-plant "${cov}/long_signature_twin.rs" <<'SPEC'
+plant "${cov}/long_signature/long_signature_twin.rs" <<'SPEC'
 marker m the Capture and Publish signatures are parallel by design
 fn publish 12 11
 SPEC
-judge_one "${cov}" long_signature.rs capture.start+3 capture.end long_signature_twin.rs publish.start+3 publish.end
+judge_one "${cov}/long_signature" long_signature.rs capture.start+3 capture.end long_signature_twin.rs publish.start+3 publish.end
 expect_status 0 'coverage: multi-line signature whose brace is 11 lines down'
 
 # Whole-line rounding: the occurrence's span starts one line ABOVE the marker.
-plant "${cov}/rounded.rs" <<'SPEC'
+plant "${cov}/rounded/rounded.rs" <<'SPEC'
 consts 1 ABOVE
 marker m the span starts on the line above this marker
 fn rounded 12
 SPEC
-plant "${cov}/rounded_twin.rs" <<'SPEC'
+plant "${cov}/rounded/rounded_twin.rs" <<'SPEC'
 consts 1 ABOVE
 marker m the span starts on the line above this marker
 fn rounded_twin 12
 SPEC
-judge_one "${cov}" rounded.rs m-1 rounded.end rounded_twin.rs m-1 rounded_twin.end
+judge_one "${cov}/rounded" rounded.rs m-1 rounded.end rounded_twin.rs m-1 rounded_twin.end
 expect_status 0 'coverage: a span starting one line above the marker is covered by intersection'
 
 # A marker in an ignored path is neither counted nor stale, and an occurrence
@@ -1127,7 +1126,7 @@ status=$?
 set -e
 expect_status 0 'ignored path: a marker in an ignored file is not stale'
 expect_no_output 'stale' 'ignored path: a marker in an ignored file is not stale'
-expect_output '1 production clone occurrences, all marked' 'ignored path: the ignored occurrence is not obliged; the kept one is'
+expect_output '1 production clone occurrence, all marked' 'ignored path: the ignored occurrence is not obliged; the kept one is'
 
 # ---------------------------------------------------------------------------
 # Stability: the owner's requirement, as fixtures. A marker is stable under a
@@ -1176,18 +1175,23 @@ judge_one "${stable}" first.rs adapter.body+6 adapter.end second.rs adapter.body
 expect_status 0 'stability: a span start moved within the item is still covered'
 
 # The item moved 30 lines with its marker: still covered.
-plant "${stable}/moved.rs" <<'SPEC'
+moved="${tmp_dir}/stable-moved"
+plant "${moved}/moved.rs" <<'SPEC'
 consts 35 HEAD
 marker m one adapter per transport reads straighter than a generic one
 fn adapter 14
 SPEC
-judge_one "${stable}" moved.rs adapter.body adapter.end second.rs adapter.body adapter.end
+cp "${stable}/second.rs" "${stable}/second.rs.lines" "${moved}/"
+judge_one "${moved}" moved.rs adapter.body adapter.end second.rs adapter.body adapter.end
 expect_status 0 'stability: an item moved 30 lines with its marker'
 
 # The file renamed: still covered.
-cp "${stable}/first.rs" "${stable}/renamed.rs"
-cp "${stable}/first.rs.lines" "${stable}/renamed.rs.lines"
-judge_one "${stable}" renamed.rs adapter.body adapter.end second.rs adapter.body adapter.end
+renamed="${tmp_dir}/stable-renamed"
+mkdir -p "${renamed}"
+cp "${stable}/first.rs" "${renamed}/renamed.rs"
+cp "${stable}/first.rs.lines" "${renamed}/renamed.rs.lines"
+cp "${stable}/second.rs" "${stable}/second.rs.lines" "${renamed}/"
+judge_one "${renamed}" renamed.rs adapter.body adapter.end second.rs adapter.body adapter.end
 expect_status 0 'stability: a renamed file'
 
 # ---------------------------------------------------------------------------
@@ -1602,7 +1606,7 @@ fi
 # judges the repository named by GIWRI_DUPLICATION_ROOT with this checkout's
 # tooling: an unmarked clone is a non-zero exit, and the same tree with the
 # marker added is zero. The hook itself (`.githooks/pre-commit` exec'ing
-# scripts/precommit.sh) is asserted structurally: running the whole hook from
+# scripts/pre-commit.sh) is asserted structurally: running the whole hook from
 # inside its own witness would recurse through this harness.
 # ===========================================================================
 fixture_repo="${tmp_dir}/fixture-repo"
@@ -1625,14 +1629,14 @@ set -e
 expect_status 0 'hook: the blocking stage over the same clone, marked'
 expect_output '2 production clone occurrences, all marked' 'hook: the marked fixture passes'
 
-if ! grep -q 'exec ./scripts/precommit.sh' "${repo_root}/.githooks/pre-commit"; then
-    fail 'hook: .githooks/pre-commit does not exec scripts/precommit.sh'
+if ! grep -q 'exec ./scripts/pre-commit.sh' "${repo_root}/.githooks/pre-commit"; then
+    fail 'hook: .githooks/pre-commit does not exec scripts/pre-commit.sh'
 fi
-if [[ "$(grep -v '^#' "${repo_root}/scripts/check.sh" | grep -m1 'scripts/')" != 'bash ./scripts/precommit.sh' ]]; then
-    fail 'hook: scripts/check.sh does not begin with scripts/precommit.sh (the hook must be a prefix of the gate)'
+if [[ "$(grep -v '^#' "${repo_root}/scripts/check.sh" | grep -m1 'scripts/')" != 'bash ./scripts/pre-commit.sh' ]]; then
+    fail 'hook: scripts/check.sh does not begin with scripts/pre-commit.sh (the hook must be a prefix of the gate)'
 fi
-if ! grep -q 'scripts/duplication.sh' "${repo_root}/scripts/precommit.sh"; then
-    fail 'hook: scripts/precommit.sh does not run scripts/duplication.sh'
+if ! grep -q 'scripts/duplication.sh' "${repo_root}/scripts/pre-commit.sh"; then
+    fail 'hook: scripts/pre-commit.sh does not run scripts/duplication.sh'
 fi
 
 if (( failures > 0 )); then
