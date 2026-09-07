@@ -24,9 +24,9 @@ use crate::content::Preserved;
 use crate::durability::{DurabilityObservation, RegistryFailPoint};
 use crate::record_registry::{
     Finalized, RecordRegistry, RecordTransaction, RegisteredRecord, RegistryCapabilities,
-    RegistryProperty,
+    RegistryProperty, converges,
 };
-use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
+use crate::store_error::StoreResult;
 use giwri_core::{RecordId, RecordKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
@@ -226,22 +226,6 @@ impl RecordTransaction for MemoryTransaction<'_> {
     }
 }
 
-/// Decides what an identity that is already spoken for means: convergence when
-/// it names the same record body, and an integrity failure otherwise.
-///
-/// This is the one place the identity law is decided for this adapter, so the
-/// answer cannot differ between the check an admission makes and the check
-/// finalization makes.
-fn converges(existing: Option<&RegisteredRecord>, admitted: &RegisteredRecord) -> StoreResult<()> {
-    match existing {
-        Some(existing) if existing.digest() != admitted.digest() => Err(StoreError::new(
-            admitted.key(),
-            StoreErrorKind::RecordIdentityConflict,
-        )),
-        Some(_) | None => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +234,7 @@ mod tests {
     use crate::memory_objects::MemoryObjectStore;
     use crate::record_registry::PreservedContent;
     use crate::registry_conformance::run_record_registry_conformance;
+    use crate::store_error::StoreErrorKind;
     use giwri_core::DigestDomain;
     use std::sync::Arc;
 
