@@ -602,3 +602,11 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Prerequisite:** An execution-history comparison surface, which is adjacent to the history-domain `why` questions already deferred in this file.
 - **Until then:** Assessment 5.13 is executable-conforming for the identity law and executable-partial for the comparison story, stated separately rather than averaged.
 - **Status:** Pending
+
+## Triage of the duplicate lines the ceilings landing recorded (2026-09-06)
+- **Deferred from:** PR #84 (`feat/waking-ceilings`), where the duplication ratchet warned that production duplicate lines rose 390 → 423 across the landing, and the code review of that PR asked for the rise to be attributed.
+- **What was decided:** The baseline (`scripts/duplication-baseline.json`) was re-recorded at 0.54% (423 lines over 78 873) so the ratchet measures the branch as it is rather than warning on every later change. The percentage fell from 0.58% while the absolute count rose: the landing added more non-duplicated production code than it added clones.
+- **What remains:** Read the 33 clone records the judge reports against this tree and decide each one — extract a shared home, accept it with a stated reason, or ignore the path — rather than carrying them as an unexplained number.
+- **Why deferred:** The review-fix pass was scoped to the validated findings, and the per-record decision is exactly what the clone-triage hook is being built to hold; recording the number now without the decisions is the honest interim, since the ratchet's ceiling (1.5%) is nowhere near.
+- **Prerequisite:** The `clone-accepted:` marker and judge verdicts in `agent-plans/2026-09-06-duplication-clone-triage-hook.md`, so the decisions have somewhere to live in the source itself.
+- **Status:** Pending
