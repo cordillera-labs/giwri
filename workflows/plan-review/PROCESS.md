@@ -1,0 +1,197 @@
+# Plan review process (`plan-review/1`)
+
+This document is the process contract for reviewing an implementation plan under `agent-plans/`. It is written for a capable reader of any kind — a person, an agent, or a service — and it names no tool. The mechanical half of the process (the immutable round record, its schema, and the verifier that re-derives every claim a round makes) is described in [`README.md`](README.md) beside this file.
+
+## Versions: process and record
+
+Two version strings govern one review round, and every round record carries both:
+
+| field | value | what it names |
+| --- | --- | --- |
+| `process` | `plan-review/1` | this document: the steps, the lifecycle, the verdict rule, the layout rule, and the convergence assessment |
+| `schema` | `plan-review-round/1` | `round.schema.json`: the shape of one round record |
+
+`plan-review/1` is carried by exactly one record shape, `plan-review-round/1`. A later record revision (for example the `plan-review-round/2` candidates recorded in the README) may still serve `plan-review/1` if the steps below are unchanged; a change to the steps, the lifecycle, or the verdict rule is a new `process` value even if the record shape survives. A verifier refuses any pair it was not written for rather than reading a newer contract as if nothing had changed; it never guesses.
+
+## Inputs
+
+One review round receives:
+
+1. one plan under `agent-plans/`;
+2. one exact repository/project snapshot containing that plan and the evidence the round may cite;
+3. all earlier immutable round records for this review line, if any — the whole `.review/` directory, not only the latest file;
+4. the repository's authoritative document index and instructions (`CLAUDE.md` / `AGENTS.md`, `docs/`).
+
+Under the shell/manual form of the process an exact snapshot is a full 40-hex Git revision. Under the later GIWRI-native form the authoritative reviewed bytes are the GraphInstance's immutable `project.capture` input; a Git revision is then secondary provenance, attached only once its correspondence to the captured state has been proven, never inferred from the current worktree.
+
+## One round
+
+1. **Read the plan in full.**
+2. **Read the authoritative documents** the plan's `Consumes` line names and the relevant index entries. The plan is not authoritative over `docs/`; where they disagree, the document wins unless the plan explicitly proposes a correction to that document.
+3. **Verify material factual claims** about the repository against the exact snapshot. Do not accept a claim because it is plausible.
+4. **Reconstruct the outstanding finding state from all prior rounds.** Do not inspect only the immediately previous round: a reopened finding remains open until a later round explicitly closes it.
+5. **Re-examine every outstanding finding** against the revised plan before producing new findings.
+6. **Produce new findings.** A finding is one concrete defect: a factual error, a contradiction with normative architecture, a missing case, an unstated assumption, an invariant break, a scope leak, a missing test, an impossible checklist item, or similar. Each finding carries inspectable evidence (see "Evidence" below). A concern without adequate evidence is a `question`, not a finding.
+7. **Recommend a disposition for each new finding**: `fix`, `reject`, or `defer`, with reasoning. This is the reviewer's recommendation, not proof that the maintainer has accepted it.
+8. **Record lifecycle transitions** for previously open findings — `resolved`, `reopened`, `rejected`, or `deferred` — with evidence and, where relevant, the actor or source of the decision. A reviewer may confirm a fix as `resolved` or reopen it; a maintainer's decision to reject or defer a finding is recorded as a transition, separately from the reviewer's original recommendation.
+9. **State the round verdict**:
+   - `findings` if any finding remains open or reopened, or the round introduces a new finding;
+   - `converged` only when no finding remains open and the reviewer found no new defect in the reviewed snapshot.
+10. **Check the plan's layout** against the separation rule below: strip the `## Review history` section and read what remains as a guided execution plan. Any review residue outside that section — a finding id, a round number, a probe or record name, a "superseded" narrative, a checklist note that points at the history — is a finding like any other, because it is what the eventual Ritual's mechanical strip will leave behind.
+11. **Append the convergence assessment** described below. It is a reading of the whole review line, not a verdict about this round, and it is what tells the maintainer whether another round is the right next step at all.
+
+### Evidence
+
+Every finding and every closing or reopening transition carries evidence of one of three kinds:
+
+- `source` — exact `path`, `line`, and `quote`; checked mechanically against the reviewed snapshot.
+- `doc` — exact `path`, `section` (a heading), and `quote`; both the heading and the quoted text are checked against the reviewed snapshot.
+- `command` — reproducibility evidence: the `command` run, the `observation` claimed, and optionally a retained `artifact` path. It is recorded and structurally checked, never executed by any verifier, and it is explicitly weaker than a mechanically checked repository quote.
+
+Reviewer identity (`reviewer.kind`, `reported_agent`, `reported_model`) is asserted metadata. Only recorded GIWRI execution evidence (a Waking) is stronger, and a Waking proves that GIWRI authorized and observed one payload attempt — not which remote model service actually answered.
+
+### Finding lifecycle
+
+A finding id is introduced once, in the round that first reports it (`r<round>-f<n>`), and is never reused. It then transitions over the whole history:
+
+```text
+new finding -> open
+open        -> resolved | rejected | deferred
+resolved    -> reopened
+rejected    -> reopened
+deferred    -> reopened
+reopened    -> resolved | rejected | deferred
+```
+
+A reopened finding is outstanding again under the same id until another closing transition appears. A round transitions a given finding at most once. A finding may *recommend* `defer`; the history does not treat it as deferred until a transition records that decision.
+
+A `converged` verdict is valid only when every earlier finding reconstructs to a closed state, the round introduces no new finding, and the round introduces no `reopened` transition. A `findings` verdict on a round with nothing open and nothing new is a disagreement the verifier reports.
+
+## Between rounds: addressing findings with options, a recommendation, and its reason
+
+The round steps describe the reviewer. The work that happens *between* rounds — the plan author folding the findings back into the plan — is where the process has been observed to be weakest, so it is an explicit requirement rather than an implicit one.
+
+For every finding that is open or reopened at the start of a fold, the responder must, **before editing the plan**:
+
+1. **Verify the finding's premise against the exact snapshot.** Reviewers are wrong too. A finding whose premise fails is answered with a `rejected` transition citing the contrary evidence, not with an edit.
+2. **Enumerate the options**, including at minimum: the reviewer's proposal; at least one materially different way of resolving the defect; and explicit `reject` or `defer` where either is defensible. One option is not a choice.
+3. **Recommend one option and state the reason it is the best fit**, grounded in the things this repository actually decides by: the GIWRI domain model (immutable causal fact graph, identity-preserving union, derived projections), the architecture the plan sits inside and the authoritative documents that govern it, the intended use of the surface being changed, and the engineering philosophy in `CLAUDE.md` and `docs/engineering-rules.md` (one canonical implementation, tests before replacement, measured rather than assumed, decentralized and parallel operation favoured). "It is the smallest edit" is a reason only when smallness is what the situation calls for.
+4. **Check the chosen option against the neighbouring plans and the other open findings** before applying it. A fold that resolves one finding by moving a definition can double-home it in a sibling plan or contradict a fold two findings later.
+5. **Apply it, then record the transition** with the evidence the reviewer will need to confirm it.
+
+The requirement is empirical: in the series that produced this process, five of six blocking findings in one round were second-order defects introduced by the previous round's fixes. Fixes chosen as "the first thing that closes the finding" are how a review series grows instead of converging.
+
+**Not yet carried by the record.** The `plan-review-round/1` schema has no field for the responder's options and reasoning: a transition carries `state` and `evidence` only. Until a record revision adds one (the `response` candidate in the README), the fold reasoning lives in the plan's own revision note and in the change description that carries the fold. Do not look for it in the round file.
+
+## Plan layout: the review history is one strippable section
+
+A reviewed plan has two audiences with different lifetimes. The executor — the agent that eventually runs it, and the Ritual that will run it after that — needs a guided execution plan: design as settled conclusions with the measurements that justify them, non-goals, and a checklist. The maintainer and the next reviewer need the process record: which finding produced which sentence, what was tried and superseded, where the probes and round records live. The second audience's material must not be interleaved with the first's, because the Ritual strips it mechanically and cannot repair prose that leans on it.
+
+The rule, checked at round step 10 and enforced by the verifier:
+
+- The plan's last top-level section is `## Review history`, and there is exactly one. Everything a reviewer or fold needs to say about *how the plan got here* lives there: round entries, folds, finding transitions, a provenance map from finding to design sentence, the narrative of superseded routes, the location of probes, spike reports, and pre-fold snapshots.
+- Above that section the plan reads as a normal guided execution plan. Design paragraphs state the rule and the measurement that justifies it, not the round that found it. No finding id, round number, probe label, record path, or "see Review history" appears there.
+- Checklist items are reference-free anywhere in the file: a ticked item may carry a short completion note (date, the number it produced, the section that now holds the outcome), never a finding id or a pointer into the history. A deferred item carries `_(deferred)_` and a `DEFERRED.md` entry, as `CLAUDE.md` already requires.
+- A spike that is part of the plan (authorized, run, its results folded) is design, not history: its outcome table stays above the cut; the story of why it was needed and what it overturned goes below.
+
+A plan that reads correctly only with its history attached is not converged. The verifier's residue lexicon is deliberately narrow — finding and question ids, round references, review-record and scratchpad paths, and the section's own name — because it catches what the mechanical strip would leave behind, not every stylistic lapse; a plan failing it fails verification with the offending line.
+
+## Convergence assessment
+
+Convergence is a property of the review line, not of one round, and "the blocking count went down" is not enough to claim it is approaching. The assessment appended at step 11 names the signals so that the maintainer's decision is made over the same evidence each time:
+
+| signal | how to read it |
+| --- | --- |
+| **Blocking findings per round** | Should fall monotonically. A plateau or rise after the second round is the strongest non-convergence signal. |
+| **New findings per round, all severities** | Should fall towards zero. A steady rate means the plan keeps presenting new surface faster than it is being pinned down. |
+| **Second-order share** | Fraction of new findings whose evidence cites text introduced by the previous fold. Above roughly half, the folds themselves are the defect source and the response-options requirement is not being met. |
+| **Checklist item count per round** | Should stabilize. Monotonic growth is a plan that is being *designed* under review rather than *reviewed*, and is the signal to split it. |
+| **Premise failures** | Findings whose premise the fold disproved (`rejected` transitions). A rising count means the reviewer is not reading the snapshot; a count of zero for several rounds means it is. |
+| **Findings per decision** | Findings, across rounds, whose evidence anchors on one design decision. Three or more against one decision is the signal that the decision, not its implementation, is under review — see "What a reviewer must not do". |
+| **Unmeasured premises carried forward** | Findings or questions that keep reopening because they turn on something nobody has measured. Any non-zero count is the spike-branch trigger below. |
+
+From these signals the assessment recommends exactly one of:
+
+- **another round** — signals falling, second-order share low;
+- **question the decision** — a decision is accreting findings; the next round's brief names it and asks for the simpler rule or for deletion, not for another patch;
+- **split the plan** — item count growing; each slice then gets its own review line and the parent keeps only the design decisions the slices consume (slices of roughly thirty items have worked);
+- **spike first** — an unmeasured premise blocks the fold;
+- **freeze and execute** — converged, or the remaining findings are `minor` and the plan is small enough that execution is the cheaper reviewer;
+- **stop / Vigil** — budget exhausted, or a disagreement the loop cannot resolve.
+
+The recommendation is the responder's; the maintainer decides.
+
+**What the tooling derives, and what it does not.** The verifier's `--assess` mode prints, per round, the new-finding count, the blocking count, the premise-failure count (`rejected` transitions), and the open count after the round, as reporting only — a rising number is a signal to a person, never a verification failure. Second-order share needs an attribution the record does not carry (which fold introduced the cited text), and the checklist-count trend is a property of the plan at each snapshot rather than of the round; both are read by the reviewer by hand until a record revision adds the `introduced_by` candidate noted in the README.
+
+## Spike branch: settling a premise by measurement
+
+Some findings cannot be resolved by reading. A claim about how a kernel mechanism composes, what a runner's fetch actually does, or whether a profile transition preserves isolation is true or false in the machine, and no amount of re-review moves it.
+
+When a finding or the convergence assessment identifies an unmeasured premise, the responder proposes a **spike** as a bounded checklist slice: the questions it must answer, the mechanism it will exercise, the form its evidence takes (today `command` evidence with retained output; later Waking evidence), what it must *not* do (no production code path change, no plan execution beyond the slice), and the plan items whose wording depends on the answer. The spike runs on its own branch or worktree, produces its measured table, and the **next review round consumes that table as evidence**: findings that turned on the premise are closed or reopened against the measurement, and the plan items it named are rewritten from it before the round begins.
+
+Approval of a spike is a maintainer decision, distinct from authorizing the plan: a spike is authorized work, and this repository's planning rule is that plans are proposals until explicitly authorized.
+
+```text
+review(Pn) -> assessment: unmeasured premise
+          -> Vigil (today: the operator): approve spike?
+                yes -> spike slice on branch -> measured evidence (immutable)
+                       -> fold items named by the spike -> immutable P(n+1)
+                       -> revenant review(P(n+1), evidence)
+                no  -> fold without it, finding stays open or is deferred with reason
+```
+
+**Not yet carried by the record.** A spike proposal has no field of its own in `plan-review-round/1`. Record it as a `question` whose `summary` states the premise and whose `context` states the proposed spike; the `resolution: spike` candidate in the README is where a record revision would give it a place. Nothing here changes round semantics: a spike's output is evidence, and the round that consumes it is an ordinary round.
+
+## Convergence and automated budget
+
+Convergence, not round count, is the success criterion. A review converges when the outstanding finding set is empty and a fresh pass finds nothing new.
+
+Automated recurrence must nevertheless have a hard operational budget. The tentative initial automated ceiling is **10 review rounds** before a Vigil/operator handoff. Ten is an empirical safety default, not a semantic threshold: a plan that has not converged after ten automated passes is likely to contain a deeper architectural problem, an unresolved disagreement, or a defect the loop cannot repair productively.
+
+```text
+not converged after 10 automated rounds
+    -> stop autonomous recurrence
+    -> Vigil / human review
+    -> operator may revise architecture, grant another bounded budget,
+       defer/reject the plan, or stop
+```
+
+Reaching the ceiling never means "round 10 implies approval" and never mechanically rejects the plan. The ceiling is expected to become a typed Ritual argument (`max_review_rounds`, default 10) once Ritual arguments exist; the README records that direction.
+
+## Recurrence is ordinary immutable dataflow
+
+The automated loop does not need mutable review-history state. Each review pass consumes the current immutable project state and the whole `.review/` directory of finalized rounds as explicit immutable inputs, produces a candidate, and a trusted finalization step turns the candidate into the next immutable round file. The `current project state` input is always an explicit immutable value: an automated revision step produces a new immutable tree, and if recurrence pauses at a Vigil and a person edits the mutable host project, recurrence resumes only after an explicit Capture observes that revised state. No pass discovers mutable host state ambiently, and no pass reads only the latest round — a payload handed only the last file would have hash links it cannot resolve.
+
+```text
+automated path
+    review(P1) -> revise -> immutable P2 -> revenant review(P2)
+
+Vigil/human path
+    review(P1) -> Vigil -> human edits mutable host project
+                       -> explicit Capture -> immutable P2
+                       -> revenant review(P2)
+```
+
+The authored syntax by which a revenant Summon refers to values produced on prior visits is owned by M8 together with bounded recurrence and Vigils; this process requires only the semantics above.
+
+## What a reviewer must not do
+
+- rewrite the plan instead of reviewing it;
+- approve on style;
+- turn unsupported speculation into a finding;
+- raise findings about an explicit non-goal unless the non-goal itself creates a defect;
+- cite evidence it has not read;
+- claim remote model or authentication provenance more strongly than recorded execution evidence supports;
+- **harden a decision it should have questioned.** A finding of the form "your mechanism for X has gap Y" is only sound if X should exist. Before raising the third finding against one decision, the reviewer asks whether the decision is the defect: what purpose the surface serves, whether the repository already answers the same question elsewhere by a simpler rule, and whether the accumulated mechanism is proportionate to what it protects. A reviewer who sees a decision accreting findings round over round raises **one** finding — "this surface should not exist; here is the simpler rule the repository already uses" — with the accretion itself as evidence, in place of another patch.
+
+## Process elements the `plan-review-round/1` record does not carry
+
+So that a reader does not look for fields that are not there:
+
+| process element | where it lives today | record candidate (see README) |
+| --- | --- | --- |
+| responder's options, chosen option, and reason (between-rounds requirement) | plan revision note and the change description | `response` object on closing/reopening transitions |
+| second-order attribution (which fold introduced the cited text) | read by hand | `introduced_by` on a finding |
+| spike proposal and its resolution | a `question` with `context` | `resolution: spike` on a question |
+| optional spike-approval Vigil | the operator, out of band | M8 Vigil design input |
+| checklist item count per round | counted by hand from the plan at each snapshot | derivable from the plan, not the round |
