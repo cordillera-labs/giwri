@@ -12,17 +12,19 @@
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
+use crate::grammar::documents::SCHEMA_KEY;
+use crate::grammar::ritual_document::document;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::ritual::Ritual;
 use std::fmt;
 
 /// The only authored `giwri_schema` this build accepts.
 ///
-/// The authored surface is versioned semantically: a release increments the
-/// major, a breaking change to the surface the minor while the major is 0,
-/// and a backward-compatible addition the patch. `1.0.0` is reserved for the
-/// complete public release.
-pub const SCHEMA_VERSION: &str = "0.3.1";
+/// Defined once, with the rest of the authored grammar, in
+/// [`crate::grammar::documents`]; re-exported here because the surface
+/// version is a fact about this module's schema table as much as about the
+/// grammar, and every existing caller reads it at this path.
+pub use crate::grammar::documents::SCHEMA_VERSION;
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -446,14 +448,14 @@ impl RitualDocument {
     pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
         let document = parse_document("ritual document", text)?;
         let mut reader = TableReader::new("", &document);
-        let (schema_version, schemas) = read_schema_version(&reader.required("giwri_schema")?)?;
+        let (schema_version, schemas) = read_schema_version(&reader.required(SCHEMA_KEY)?)?;
 
-        let ritual = Ritual::parse(&reader.required("ritual")?)?;
-        let fault_overlay = match reader.optional("fault_overlay") {
+        let ritual = Ritual::parse(&reader.required(document::RITUAL)?)?;
+        let fault_overlay = match reader.optional(document::FAULT_OVERLAY) {
             Some(entry) => Some(FaultOverlay::parse(&entry, &ritual)?),
             None => None,
         };
-        let metadata = match reader.optional("metadata") {
+        let metadata = match reader.optional(document::METADATA) {
             Some(entry) => Some(entry.raw_table()?),
             None => None,
         };
@@ -482,6 +484,74 @@ mod tests {
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
+    }
+
+    /// The Ritual root document's top level is closed and is exactly the four
+    /// names the grammar declares: the shared surface-version key and the
+    /// three independently normalized domains.
+    #[test]
+    fn a_document_spelling_every_declared_top_level_key_parses() {
+        let spelled = [
+            SCHEMA_KEY,
+            document::RITUAL,
+            document::FAULT_OVERLAY,
+            document::METADATA,
+        ];
+        assert_eq!(
+            spelled.as_slice(),
+            document::KEYS,
+            "the exercised top-level keys are not the declared grammar"
+        );
+        let text = format!(
+            concat!(
+                "{} = \"{}\"\n",
+                "[{}]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"whole\"\nentries = [\"only\"]\n",
+                "[{}.summon.only]\ncommand = [\"true\"]\n",
+                "[{}]\nroot_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
+                "[{}]\nowner = \"platform\"\n",
+            ),
+            SCHEMA_KEY,
+            SCHEMA_VERSION,
+            document::RITUAL,
+            document::RITUAL,
+            document::FAULT_OVERLAY,
+            document::METADATA,
+        );
+        let parsed = RitualDocument::parse(&text).expect("every declared domain is claimed");
+        assert!(parsed.fault_overlay.is_some());
+        assert!(parsed.metadata.is_some());
+    }
+
+    #[test]
+    fn one_undeclared_top_level_key_is_refused() {
+        let error = RitualDocument::parse(&format!(
+            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\nstray = 1\n[{}]\nname = \"r\"\nentries = [\"only\"]\n[{}.summon.only]\ncommand = [\"true\"]\n",
+            document::RITUAL,
+            document::RITUAL,
+        ))
+        .expect_err("the document top level is closed");
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::UnknownKey("stray".to_owned())
+        );
+    }
+
+    /// `[metadata]` is the one authored table this surface deliberately does
+    /// not constrain, so it has no declared key set to hold it to.
+    #[test]
+    fn the_metadata_table_admits_any_authored_key() {
+        let parsed = RitualDocument::parse(&minimal(&format!(
+            "[{}]\nan-unenumerated-key = {{ nested = true }}\n",
+            document::METADATA
+        )))
+        .expect("descriptive metadata is preserved, not constrained");
+        assert!(
+            parsed
+                .metadata
+                .expect("the table was authored")
+                .contains_key("an-unenumerated-key")
+        );
     }
 
     fn minimal(extra: &str) -> String {

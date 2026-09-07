@@ -2429,3 +2429,451 @@ fn the_stdio_vocabularies_round_trip_their_recorded_spellings() {
     assert!(DiagnosticCapture::Retain < DiagnosticCapture::Discard);
     assert!(format!("{:?}", DiagnosticCapture::Retain).contains("Retain"));
 }
+
+// --- The authored grammar and the parser are one key set --------------------
+//
+// `TableReader::finish` refuses every key a reader never claimed, so "the
+// parser accepts exactly the grammar" is a mechanical property rather than a
+// reading of the code: a declared key is one whose spelling never provokes
+// `UnknownKey`, and an undeclared key is one that always does. Keys that are
+// mutually exclusive, or that a table claims only in order to refuse with
+// something better than "unknown key", cannot be spelled all at once — so each
+// declared key is exercised on its own, and the undeclared probe is written
+// beside the table's minimal valid body so that the table actually closes.
+
+/// Parses a whole Ritual root document built from `body`, returning the kind
+/// of its refusal or `None` when it is admitted.
+fn document_kind(body: &str) -> Option<DefinitionErrorKind> {
+    let text = format!(
+        "{} = \"{}\"\n{body}",
+        crate::grammar::documents::SCHEMA_KEY,
+        crate::grammar::documents::SCHEMA_VERSION,
+    );
+    RitualDocument::parse(&text)
+        .err()
+        .map(|error| error.kind().clone())
+}
+
+/// The `[ritual]` body every construct-level probe below is spliced into.
+const CONSTRUCT_BASE: &str = concat!(
+    "[ritual]\n",
+    "name = \"r\"\n",
+    "entries = [\"only\"]\n",
+    "default-runtime = \"local\"\n",
+    "[ritual.runtime.local]\n",
+    "capabilities = []\n",
+    "[ritual.summon.only]\n",
+    "command = [\"true\"]\n"
+);
+
+/// A key no authored table declares, spelled as a TOML bare key.
+const UNDECLARED: &str = "giwri-undeclared-key";
+
+/// Holds one closed authored table to the grammar.
+///
+/// `spelled` pairs every declared key with a value, and its key order *is* the
+/// declared key set — a key added to one and not the other fails here rather
+/// than silently going unexercised. `minimal` names the subset that makes the
+/// table close, so the undeclared probe reaches `finish()` instead of stopping
+/// at a missing required key. `parse` splices a list of `key = value` entries
+/// into the document position that table occupies.
+fn closed_table(
+    label: &str,
+    declared: &[&str],
+    spelled: &[(&str, &str)],
+    minimal: &[&str],
+    parse: impl Fn(&[String]) -> Option<DefinitionErrorKind>,
+) {
+    let keys: Vec<&str> = spelled.iter().map(|(key, _)| *key).collect();
+    assert_eq!(
+        keys.as_slice(),
+        declared,
+        "{label}: the exercised keys are not the declared grammar"
+    );
+    for (key, value) in spelled {
+        let kind = parse(&[format!("{key} = {value}")]);
+        assert!(
+            !matches!(kind, Some(DefinitionErrorKind::UnknownKey(_))),
+            "{label}: the declared key '{key}' was refused as unknown"
+        );
+    }
+
+    let mut probe: Vec<String> = minimal
+        .iter()
+        .map(|key| {
+            let (_, value) = spelled
+                .iter()
+                .find(|(declared, _)| declared == key)
+                .expect("every minimal key is a declared key");
+            format!("{key} = {value}")
+        })
+        .collect();
+    probe.push(format!("{UNDECLARED} = 1"));
+    assert_eq!(
+        parse(&probe),
+        Some(DefinitionErrorKind::UnknownKey(UNDECLARED.to_owned())),
+        "{label}: an undeclared key was admitted"
+    );
+}
+
+/// The entries of a block table, one per line.
+fn lines(entries: &[String]) -> String {
+    entries.join("\n")
+}
+
+/// The entries of an inline table, comma-separated.
+fn inline(entries: &[String]) -> String {
+    entries.join(", ")
+}
+
+#[test]
+fn the_ritual_table_claims_exactly_its_declared_keys() {
+    closed_table(
+        "[ritual]",
+        ritual::KEYS,
+        &[
+            (ritual::NAME, "\"r\""),
+            (ritual::ENTRIES, "[\"only\"]"),
+            (ritual::DEFAULT_RUNTIME, "\"local\""),
+            (ritual::DIAGNOSTIC_CAPTURE, "\"never\""),
+            (ritual::RUNTIME, "{ local = { capabilities = [] } }"),
+            (ritual::SUMMON, "{ only = { command = [\"true\"] } }"),
+            (ritual::EXPANSION, "{}"),
+            (ritual::GATHER, "{}"),
+        ],
+        &[ritual::NAME, ritual::ENTRIES],
+        |entries| document_kind(&format!("[ritual]\n{}\n", lines(entries))),
+    );
+}
+
+#[test]
+fn a_runtime_definition_claims_exactly_its_declared_keys() {
+    closed_table(
+        "[ritual.runtime.<name>]",
+        runtime::KEYS,
+        &[
+            (runtime::CAPABILITIES, "[]"),
+            (runtime::ENV, "{ TOKEN = \"v\" }"),
+            (runtime::SECRETS, "[]"),
+            (runtime::SOURCE, "{}"),
+        ],
+        &[],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.runtime.probe]\n{}\n",
+                lines(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_secret_requirement_claims_exactly_its_declared_keys() {
+    closed_table(
+        "runtime secrets entry",
+        secret::KEYS,
+        &[
+            (secret::REFERENCE, "\"token\""),
+            (secret::ENV, "\"TOKEN\""),
+            (secret::FILE, "\"token\""),
+        ],
+        &[secret::REFERENCE, secret::ENV],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.runtime.probe]\ncapabilities = []\nsecrets = [{{ {} }}]\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_runtime_source_claims_exactly_its_declared_tags() {
+    closed_table(
+        "runtime source",
+        source_tag::KEYS,
+        &[
+            (source_tag::OCI, "\"registry.example.com/image:tag\""),
+            (source_tag::NIX, "\"nixpkgs#hello\""),
+        ],
+        &[],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.runtime.probe]\ncapabilities = []\nsource = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_summon_claims_exactly_its_declared_keys() {
+    closed_table(
+        "[ritual.summon.<name>]",
+        summon::KEYS,
+        &[
+            (summon::COMMAND, "[\"true\"]"),
+            (summon::CAPTURE, "{ source = \"src/\" }"),
+            (
+                summon::PUBLISH,
+                "{ from = \"only.out\", destination = \"published/\" }",
+            ),
+            (summon::REUSE, "\"never\""),
+            (summon::AMBIGUOUS_RETRY, "\"never\""),
+            (summon::RUNTIME, "\"local\""),
+            (summon::TIMEOUT, "\"30s\""),
+            (summon::STDIN, "{ from = \"only.out\" }"),
+            (summon::DIAGNOSTIC_CAPTURE, "\"never\""),
+            (summon::CAPABILITIES, "[]"),
+            (summon::INPUT, "[]"),
+            (summon::BINDING, "[]"),
+            (summon::SLOTS, "{}"),
+            (summon::POLICY, "{}"),
+            (summon::AFTER, "[]"),
+        ],
+        &[summon::COMMAND],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.summon.probe]\n{}\n",
+                lines(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_binding_entry_claims_exactly_its_declared_keys() {
+    closed_table(
+        "summon binding entry",
+        binding::KEYS,
+        &[(binding::KIND, "\"scratch\""), (binding::PATH, "\"/held\"")],
+        &[binding::KIND, binding::PATH],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}binding = [{{ {} }}]\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn an_input_entry_claims_exactly_its_declared_keys() {
+    closed_table(
+        "summon input entry",
+        input::KEYS,
+        &[
+            (input::FROM, "\"other.out\""),
+            (input::EVIDENCE_FROM, "\"other.out\""),
+            (input::TARGET, "\"/in\""),
+            (input::ACCESS, "\"read\""),
+        ],
+        &[input::FROM, input::TARGET, input::ACCESS],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}input = [{{ {} }}]\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_stdin_declaration_claims_exactly_its_declared_keys() {
+    closed_table(
+        "summon stdin",
+        stdin::KEYS,
+        &[
+            (stdin::FROM, "\"other.out\""),
+            (stdin::EVIDENCE_FROM, "\"other.out\""),
+        ],
+        &[stdin::FROM],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}stdin = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_summon_slot_claims_exactly_its_declared_keys() {
+    closed_table(
+        "summon slot",
+        summon_slot::KEYS,
+        &[
+            (summon_slot::PATH, "\"/out\""),
+            (summon_slot::STREAM, "\"stdout\""),
+            (summon_slot::LIMIT, "\"1KiB\""),
+            (summon_slot::KIND, "\"file\""),
+        ],
+        &[summon_slot::PATH, summon_slot::KIND],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}slots.out = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_gather_slot_claims_exactly_its_declared_keys() {
+    closed_table(
+        "gather slot",
+        gather_slot::KEYS,
+        &[
+            (gather_slot::PATH, "\"/out\""),
+            (gather_slot::KIND, "\"collection\""),
+        ],
+        &[gather_slot::KIND],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"m\"\nslots.population = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_capture_summon_claims_exactly_its_declared_keys() {
+    closed_table(
+        "capture summon",
+        capture_summon::KEYS,
+        &[
+            (capture_summon::SOURCE, "\"external/\""),
+            (capture_summon::INCLUDE, "[\"external/reports\"]"),
+            (capture_summon::EXCLUDE, "[\"external/scratch\"]"),
+        ],
+        &[capture_summon::SOURCE],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.summon.bound]\nslots.taken = {{ kind = \"tree\" }}\ncapture = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_publish_summon_claims_exactly_its_declared_keys() {
+    closed_table(
+        "publish summon",
+        publish_summon::KEYS,
+        &[
+            (publish_summon::FROM, "\"only.out\""),
+            (publish_summon::DESTINATION, "\"published/\""),
+        ],
+        &[publish_summon::FROM, publish_summon::DESTINATION],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.summon.bound]\npublish = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn an_expansion_site_claims_exactly_its_declared_keys() {
+    closed_table(
+        "[ritual.expansion.<name>]",
+        expansion::KEYS,
+        &[
+            (expansion::TEMPLATE, "\"only\""),
+            (expansion::COLLECTION, "\"only.out\""),
+            (expansion::KEY, "\"member\""),
+            (expansion::ITEM, "{ target = \"/item\", access = \"read\" }"),
+        ],
+        &[
+            expansion::TEMPLATE,
+            expansion::COLLECTION,
+            expansion::KEY,
+            expansion::ITEM,
+        ],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.expansion.e]\n{}\n",
+                lines(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn an_expansion_item_binding_claims_exactly_its_declared_keys() {
+    closed_table(
+        "expansion item",
+        item_binding::KEYS,
+        &[
+            (item_binding::TARGET, "\"/item\""),
+            (item_binding::ACCESS, "\"read\""),
+        ],
+        &[item_binding::TARGET, item_binding::ACCESS],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.expansion.e]\ntemplate = \"only\"\ncollection = \"only.out\"\nkey = \"member\"\nitem = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_gather_claims_exactly_its_declared_keys() {
+    closed_table(
+        "[ritual.gather.<name>]",
+        gather::KEYS,
+        &[
+            (gather::EXPANSION, "\"e\""),
+            (gather::MEMBER_SLOT, "\"m\""),
+            (gather::SLOTS, "{ population = { kind = \"collection\" } }"),
+        ],
+        &[gather::EXPANSION, gather::MEMBER_SLOT, gather::SLOTS],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.gather.g]\n{}\n",
+                lines(entries)
+            ))
+        },
+    );
+}
+
+/// The open levels of the surface are open on purpose: an authored name is not
+/// a key of this grammar, so nothing there can be enumerated and nothing there
+/// is refused as unknown. `entries()` never claims a key, so `finish()` could
+/// not refuse one even if the grammar tried to name them.
+#[test]
+fn the_open_levels_admit_any_authored_name() {
+    let cases = [
+        (
+            "the Runtime name level",
+            format!("{CONSTRUCT_BASE}[ritual.runtime.{UNDECLARED}]\ncapabilities = []\n"),
+        ),
+        (
+            "the Summon name level",
+            format!("{CONSTRUCT_BASE}[ritual.summon.{UNDECLARED}]\ncommand = [\"true\"]\n"),
+        ),
+        (
+            "a Runtime's env",
+            format!(
+                "{CONSTRUCT_BASE}[ritual.runtime.probe]\ncapabilities = []\nenv = {{ GIWRI_PROBE = \"v\" }}\n"
+            ),
+        ),
+        (
+            "a Summon's slots",
+            format!(
+                "{CONSTRUCT_BASE}slots.{UNDECLARED} = {{ path = \"/out\", kind = \"file\" }}\n"
+            ),
+        ),
+    ];
+    for (level, text) in cases {
+        assert_eq!(
+            document_kind(&text),
+            None,
+            "{level} refused an authored name"
+        );
+    }
+}
