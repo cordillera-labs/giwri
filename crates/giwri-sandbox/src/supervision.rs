@@ -119,11 +119,11 @@ impl Supervised {
         if let Some(input) = input {
             // Taken rather than borrowed, so the descriptor is dropped — and
             // the helper's read reaches end of file — the moment it is written.
-            let mut pipe =
-                supervised.payload.child_mut().stdin.take().ok_or_else(|| {
-                    io::Error::other("the child was given no standard input to read")
-                })?;
-            supervised.tell(&mut pipe, input.as_bytes())?;
+            let mut pipe = supervised
+                .payload
+                .take_stdin()
+                .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
+            supervised = supervised.tell(&mut pipe, input.as_bytes())?;
         }
         Ok(supervised)
     }
@@ -133,16 +133,22 @@ impl Supervised {
     /// The descriptor is made non-blocking so no single write can outlast the
     /// deadline, and the wait between attempts is the same poll this module
     /// waits on a child with. Reaching the ceiling ends the process group and
-    /// reaps the direct child through the one kill idiom [`Self::wait`] uses,
-    /// so a helper that never read its request leaves nothing behind.
-    fn tell(&mut self, pipe: &mut std::process::ChildStdin, input: &[u8]) -> io::Result<()> {
+    /// reaps the direct child through the one kill idiom
+    /// [`Self::wait_draining`] uses, so a helper that never read its request
+    /// leaves nothing behind.
+    ///
+    /// Taken and handed back rather than borrowed, because the ceiling's path
+    /// out of here collects the payload — and collecting it consumes the leader
+    /// this is holding, so there is no `&mut self` for which both paths are
+    /// expressible.
+    fn tell(self, pipe: &mut std::process::ChildStdin, input: &[u8]) -> io::Result<Self> {
         fcntl(&*pipe, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
         let deadline = Instant::now() + self.limit;
         let mut written = 0;
         while written < input.len() {
             if Instant::now() >= deadline {
                 self.payload.group().end();
-                self.payload.child_mut().wait()?;
+                self.payload.reap()?;
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "the child never read its request within its ceiling",
@@ -159,11 +165,11 @@ impl Supervised {
             // would name the wrong fault. A truncated request is read as a
             // protocol refusal at the far end, which is the truthful diagnosis.
             match settled {
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(self),
                 settled => written += settled?,
             }
         }
-        Ok(())
+        Ok(self)
     }
 
     /// The child's process identifier, which is also its process group.
@@ -209,8 +215,12 @@ impl Supervised {
                     drain.release();
                     drain.settle(&self.payload.group());
                 }
-                let status = self.payload.child_mut().wait()?;
-                let captured = self.drain()?;
+                // The stream is taken before the collection, because the
+                // collection consumes the child that holds it. Nothing is read
+                // yet: the read is below, in the same place it always was.
+                let stream = self.payload.take_stdout();
+                let status = self.payload.reap()?;
+                let captured = drained(stream)?;
                 return Ok(match status.code() {
                     Some(code) => RunOutcome::Exited { code, captured },
                     // A reaped child that chose no exit status was ended by a
@@ -227,28 +237,36 @@ impl Supervised {
                 .is_some_and(|drain| drain.breached.load(Ordering::SeqCst));
             if breached || Instant::now() >= deadline {
                 self.payload.group().end();
+                let stream = self.payload.take_stdout();
                 // The direct child is reaped so it cannot be left a zombie; the
                 // rest of the group is already unreachable from here.
-                self.payload.child_mut().wait()?;
+                self.payload.reap()?;
                 if let Some(drain) = drain.as_deref_mut() {
                     drain.release();
                     drain.give_up.store(true, Ordering::SeqCst);
                 }
-                let captured = self.drain()?;
+                let captured = drained(stream)?;
                 return Ok(RunOutcome::TimedOut { captured });
             }
             std::thread::sleep(POLL_INTERVAL);
         }
     }
+}
 
-    fn drain(&mut self) -> io::Result<String> {
-        let Some(mut stream) = self.payload.child_mut().stdout.take() else {
-            return Ok(String::new());
-        };
-        let mut captured = String::new();
-        stream.read_to_string(&mut captured)?;
-        Ok(captured)
-    }
+/// Reads a captured stream to its end, or answers with nothing when the caller
+/// piped none.
+///
+/// A free function rather than a method, because by the time it runs the child
+/// it came from has been collected and there is no `Supervised` left to call it
+/// on. That ordering is the point: the stream is taken while the payload is
+/// still a payload, and read once it is not.
+fn drained(stream: Option<std::process::ChildStdout>) -> io::Result<String> {
+    let Some(mut stream) = stream else {
+        return Ok(String::new());
+    };
+    let mut captured = String::new();
+    stream.read_to_string(&mut captured)?;
+    Ok(captured)
 }
 
 /// The engine's side of a payload's own streams, watched by the one wait loop

@@ -821,11 +821,7 @@ impl LocatedNix for HostInstallation<'_> {
         // Read while the tool runs rather than after it ends: a closure query
         // prints a line per member, and a large one would fill the pipe and
         // stop the tool at a write nothing was draining.
-        let stream = child
-            .child_mut()
-            .stdout
-            .take()
-            .expect("a piped standard output");
+        let stream = child.take_stdout().expect("a piped standard output");
         // The reader is bounded one byte past what this transport accepts, so
         // a stream that reaches that length is known to have had more to say
         // rather than merely having filled the ceiling exactly. Raising the
@@ -849,7 +845,7 @@ impl LocatedNix for HostInstallation<'_> {
             drain(stream, bound, &collecting, &raising, &giving_up);
         });
 
-        let ended = self.wait(&mut child, &breached, &reading, &give_up);
+        let ended = self.wait(child, &breached, &reading, &give_up);
         // Joined, and the join is a bounded one.
         //
         // The join this restored was removed because it was not bounded, and
@@ -919,6 +915,11 @@ impl HostInstallation<'_> {
     /// otherwise block on a full pipe until the wall-clock ceiling — an hour
     /// spent on a process already known to be unusable.
     ///
+    /// The leader arrives by value rather than by mutable reference, because
+    /// every path out of this loop collects it — and collecting consumes the
+    /// leader, so that the group cannot be named from a process identifier the
+    /// kernel is already free to reissue.
+    ///
     /// `reading` is the thread draining the tool's standard output, and it is
     /// consulted here rather than joined here: the tool's exit ends neither the
     /// group nor the stream, so a child that has ended while the read has not
@@ -937,7 +938,7 @@ impl HostInstallation<'_> {
     /// remains the one thing that always ends this loop.
     fn wait(
         &self,
-        child: &mut GroupLeader,
+        child: GroupLeader,
         breached: &AtomicBool,
         reading: &std::thread::JoinHandle<()>,
         give_up: &AtomicBool,
@@ -945,19 +946,19 @@ impl HostInstallation<'_> {
         let deadline = Instant::now() + self.ceiling;
         loop {
             if child.has_ended() {
-                // The leader is a zombie and stays one until the `wait` below.
-                // Everything between here and there — the grace, and the group
-                // kill that may end it — therefore addresses a process
+                // The leader is a zombie and stays one until the collection
+                // below. Everything between here and there — the grace, and the
+                // group kill that may end it — therefore addresses a process
                 // identifier the kernel cannot have handed to anybody else.
                 Self::settle(&child.group(), reading, give_up);
-                return child.child_mut().wait().ok();
+                return child.reap().ok();
             }
             if breached.load(Ordering::SeqCst) || Instant::now() >= deadline {
                 child.group().end();
                 give_up.store(true, Ordering::SeqCst);
                 // The direct child is reaped so the ceiling leaves no zombie;
                 // the rest of its group is already unreachable from here.
-                drop(child.child_mut().wait());
+                drop(child.reap());
                 return None;
             }
             std::thread::sleep(POLL_INTERVAL);

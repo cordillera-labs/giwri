@@ -14,13 +14,37 @@
 //! functions but the impossibility of the combinations that were the defects:
 //! a group cannot be named without a child that leads one, and it cannot be
 //! named at all once that child has been collected.
+//!
+//! # Running and collected are two states, not one state and a rule
+//!
+//! There is exactly one handle here, [`GroupLeader`], and it exists only while
+//! its child is running and uncollected. Collecting the child is
+//! [`GroupLeader::reap`], which *consumes* the handle and answers with an exit
+//! status: after it there is no leader, so there is nothing left to ask for a
+//! group. The collected state is therefore not a second type with a narrower
+//! set of methods but the absence of any handle at all, which is the narrowest
+//! set there is.
+//!
+//! That is the difference between this and the version it replaces. The earlier
+//! shape handed out `&mut Child` and derived the group from `&self`, so the
+//! borrow checker rejected only the interleaved form — a group still
+//! outstanding at the moment of the collection. The sequential form,
+//!
+//! ```text
+//! leader.child_mut().wait().unwrap();   // reaps; the kernel may recycle the pid
+//! leader.group().end();                 // signals whoever holds it now
+//! ```
+//!
+//! borrowed twice in succession and so compiled, which is precisely the defect
+//! #95 had to fix by hand in `giwri-sandbox`. A consuming collection makes both
+//! forms the same mistake, and the second one is now a use of a moved value.
 
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 use std::io;
 use std::os::unix::process::CommandExt as _;
-use std::process::{Child, Command, Output};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output};
 use std::time::{Duration, Instant};
 
 /// How long a start refused with `ETXTBSY` keeps being retried.
@@ -161,10 +185,16 @@ fn identifier(child: &Child) -> Pid {
 /// A running child that leads a process group, held unreaped.
 ///
 /// Only [`start_leading_group`] produces one, so holding a `GroupLeader` is
-/// itself the evidence that a group exists to be ended. What it will not do is
-/// hand out the group identifier: [`Self::group`] hands out a
-/// [`ProcessGroup`] that borrows the child instead, so the group cannot outlive
-/// the caller's promise not to collect it.
+/// itself the evidence that a group exists to be ended — and it is *running*
+/// evidence, because the only way to collect the child is [`Self::reap`], which
+/// takes the handle away. What it will not do is hand out the group identifier:
+/// [`Self::group`] hands out a [`ProcessGroup`] that borrows the child instead,
+/// so the group cannot outlive the caller's promise not to collect it.
+///
+/// No `&mut Child` leaves this type. A caller that needs a stream takes the one
+/// it needs, by name, through [`Self::take_stdin`] or [`Self::take_stdout`];
+/// nothing else a `Child` offers is anything but a way to collect it under
+/// another name, and collecting is the operation this type is about.
 ///
 /// The one derive here is deliberate and is the only one in this module. A
 /// supervision handle in `giwri-sandbox` holds a leader and derives `Debug`, so
@@ -183,13 +213,24 @@ impl GroupLeader {
         self.child.id()
     }
 
-    /// The child, for the caller that owns its streams and its reaping.
+    /// Takes the child's standard input, if it was piped and not already taken.
     ///
-    /// Taking `&mut self` is what makes the rest of this type's promise hold:
-    /// [`Child::wait`] and its neighbours all need this borrow, so no group can
-    /// be outstanding at the moment one of them is called.
-    pub fn child_mut(&mut self) -> &mut Child {
-        &mut self.child
+    /// Narrow on purpose. What a caller wants from a `Child` here is a stream,
+    /// and a stream is all it gets: handing back `&mut Child` would hand back
+    /// [`Child::wait`] and [`Child::try_wait`] with it, and those are the two
+    /// operations whose whole point is that they must not be reachable while a
+    /// group can still be named.
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    /// Takes the child's standard output, if it was piped and not already taken.
+    ///
+    /// As [`Self::take_stdin`]. A caller that means to read the stream after
+    /// the child has ended must take it before [`Self::reap`], which consumes
+    /// the child the stream is held on.
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
     }
 
     /// Whether the child has ended — asked without collecting it.
@@ -210,7 +251,7 @@ impl GroupLeader {
     /// A zombie still owns its process identifier — that is what a zombie *is*
     /// — so the group identifier derived from it cannot be reused by anybody
     /// while the caller still has a use for it. The collection happens
-    /// afterwards, through [`Self::child_mut`], once there is nothing left to
+    /// afterwards, through [`Self::reap`], once there is nothing left to
     /// address.
     ///
     /// An unanswerable wait is read as "not yet", so a caller's own deadline
@@ -232,6 +273,29 @@ impl GroupLeader {
     pub fn group(&self) -> ProcessGroup<'_> {
         ProcessGroup(&self.child)
     }
+
+    /// Collects the child, and with it the leader.
+    ///
+    /// Consuming rather than `&mut`, which is the whole of the guarantee. A
+    /// collected process identifier is free for the kernel to hand to somebody
+    /// else at once, so every operation that would address it has to be
+    /// unreachable from here on — and the way to make an operation unreachable
+    /// is to take away the handle it is spelled on, not to write a rule about
+    /// the order in which the handle may be used. There is no reaped-leader
+    /// type because a reaped leader has nothing anyone may ask it.
+    ///
+    /// A stream is taken before this, not after: the child that holds it is
+    /// consumed here.
+    ///
+    /// # Errors
+    ///
+    /// Whatever `wait(2)` refused with.
+    pub fn reap(self) -> io::Result<ExitStatus> {
+        // The one call to `Child::wait` in GIWRI, and the reason the accessors
+        // above are narrow: reaching it requires having given up the leader.
+        let mut child = self.child;
+        child.wait()
+    }
 }
 
 /// A process group, named through the unreaped child that leads it.
@@ -247,26 +311,43 @@ impl GroupLeader {
 /// ```
 /// use std::process::{Command, Stdio};
 ///
-/// let mut leader = giwri_threshold::process::start_leading_group(
+/// let leader = giwri_threshold::process::start_leading_group(
 ///     Command::new("/bin/true").stdin(Stdio::null()),
 /// )
 /// .unwrap();
 /// leader.group().end();
-/// leader.child_mut().wait().unwrap();
+/// leader.reap().unwrap();
 /// ```
 ///
 /// Ending the group *after* collecting the child does not compile, which is the
-/// defect made unspellable:
+/// defect made unspellable. Written as one sequence — the exact form #95 had to
+/// fix by hand, and the form a pair of successive borrows would have accepted —
+/// the group is asked for from a leader that no longer exists:
 ///
 /// ```compile_fail
 /// use std::process::{Command, Stdio};
 ///
-/// let mut leader = giwri_threshold::process::start_leading_group(
+/// let leader = giwri_threshold::process::start_leading_group(
+///     Command::new("/bin/true").stdin(Stdio::null()),
+/// )
+/// .unwrap();
+/// leader.reap().unwrap();
+/// leader.group().end();
+/// ```
+///
+/// And written as an interleaving — the group taken out first and held across
+/// the collection — the collection is the thing refused, because it needs the
+/// leader the outstanding group has borrowed:
+///
+/// ```compile_fail
+/// use std::process::{Command, Stdio};
+///
+/// let leader = giwri_threshold::process::start_leading_group(
 ///     Command::new("/bin/true").stdin(Stdio::null()),
 /// )
 /// .unwrap();
 /// let group = leader.group();
-/// leader.child_mut().wait().unwrap();
+/// leader.reap().unwrap();
 /// group.end();
 /// ```
 pub struct ProcessGroup<'unreaped>(&'unreaped Child);
@@ -292,7 +373,7 @@ mod tests {
     use nix::sys::signal::kill;
     use nix::unistd::{Pid, getpgid};
     use std::fs::{File, OpenOptions};
-    use std::io::ErrorKind;
+    use std::io::{ErrorKind, Read as _, Write as _};
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -436,7 +517,7 @@ mod tests {
 
     #[test]
     fn a_child_asked_to_lead_its_own_group_does() {
-        let mut leader = start_leading_group(&mut dawdling()).unwrap();
+        let leader = start_leading_group(&mut dawdling()).unwrap();
         let child = identifier(&leader);
 
         assert_eq!(
@@ -446,7 +527,7 @@ mod tests {
         );
 
         leader.group().end();
-        leader.child_mut().wait().unwrap();
+        leader.reap().unwrap();
     }
 
     #[test]
@@ -485,7 +566,7 @@ mod tests {
     fn the_exit_question_answers_without_taking_the_identifier_away() {
         let mut command = quiet(Path::new("/bin/sleep"));
         command.arg("0.2");
-        let mut leader = start_leading_group(&mut command).unwrap();
+        let leader = start_leading_group(&mut command).unwrap();
         let child = identifier(&leader);
 
         assert!(
@@ -502,7 +583,7 @@ mod tests {
              reaped identifier is free for the kernel to hand to somebody else"
         );
 
-        assert!(leader.child_mut().wait().unwrap().success());
+        assert!(leader.reap().unwrap().success());
     }
 
     #[test]
@@ -520,7 +601,7 @@ mod tests {
         let mut command = quiet(Path::new("/bin/sh"));
         command.arg("-c").arg(&script);
 
-        let mut leader = start_leading_group(&mut command).unwrap();
+        let leader = start_leading_group(&mut command).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         let at_end = std::fs::read(&beats).unwrap().len();
         assert!(
@@ -529,7 +610,7 @@ mod tests {
         );
 
         leader.group().end();
-        leader.child_mut().wait().unwrap();
+        leader.reap().unwrap();
 
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(
@@ -540,8 +621,51 @@ mod tests {
     }
 
     #[test]
-    fn ending_a_group_whose_only_member_has_already_exited_is_not_a_failure() {
+    fn a_stream_is_taken_once_and_is_gone_the_second_time() {
+        let mut command = quiet(Path::new("/bin/sh"));
+        command
+            .arg("-c")
+            .arg("read line; printf 'said %s' \"$line\"")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut leader = start_leading_group(&mut command).unwrap();
+
+        let mut asking = leader.take_stdin().expect("standard input was piped");
+        assert!(
+            leader.take_stdin().is_none(),
+            "a stream leaves the child once; a second taker gets nothing"
+        );
+        writeln!(asking, "so").unwrap();
+        drop(asking);
+
+        let mut hearing = leader.take_stdout().expect("standard output was piped");
+        assert!(
+            leader.take_stdout().is_none(),
+            "and the same holds for the other direction"
+        );
+
+        // Read before the collection, because the collection consumes the
+        // child — which is the ordering the accessors exist to make sayable.
+        let mut said = String::new();
+        hearing.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "said so");
+        assert!(leader.reap().unwrap().success());
+    }
+
+    #[test]
+    fn a_stream_that_was_never_piped_is_absent_rather_than_awaited() {
         let mut leader = start_leading_group(&mut quiet(Path::new("/bin/true"))).unwrap();
+
+        assert!(
+            leader.take_stdin().is_none() && leader.take_stdout().is_none(),
+            "a child given no pipes has no streams to hand out"
+        );
+        assert!(leader.reap().unwrap().success());
+    }
+
+    #[test]
+    fn ending_a_group_whose_only_member_has_already_exited_is_not_a_failure() {
+        let leader = start_leading_group(&mut quiet(Path::new("/bin/true"))).unwrap();
         assert!(ended_within(&leader, Duration::from_secs(5)));
 
         // The race between deciding to end a group and its last member leaving
@@ -551,7 +675,7 @@ mod tests {
         leader.group().end();
 
         assert_eq!(
-            leader.child_mut().wait().unwrap().code(),
+            leader.reap().unwrap().code(),
             Some(0),
             "the signal landed on a process that had already chosen its exit \
              status, and did not overwrite it"

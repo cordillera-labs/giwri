@@ -104,6 +104,12 @@ Two more join the corpus with the OS-boundary crate:
 full evidence package `docs/engineering-rules.md`'s rule-creation section asks
 for, in their own documentation, and both exempt test targets — see the section
 below for why that is a scope statement rather than a ratchet in disguise.
+Neither rule exempts macro-expanded code, and both read an operation spelled as
+an associated function — `Command::spawn(&mut command)` — as the same operation
+as the method call it compiles to. A boundary a `macro_rules!` wrapper or a
+transcription can step over is not a boundary; the other lints in the library
+do stop at expansion, because they are rules about how a line was written rather
+than about which crate may touch the kernel.
 
 ## The operating-system boundary has one home
 
@@ -122,6 +128,16 @@ leadership-requesting start returns something that can name a group; a start
 that declines leadership hands back a plain child that cannot name one at all,
 which is what the helper's second stage and its payload need, since both must
 stay reachable by the signal the engine's ceiling sends.
+
+Collecting the child is a consuming operation, and that is the whole of what
+keeps the group end safe. A group can only be named through the leader that
+leads it, and the leader ceases to exist at the moment the child is collected —
+so a `SIGKILL` addressed to an identifier the kernel is already free to have
+reissued is a use of a moved value, refused by the compiler, rather than an
+ordering rule a reader has to know. The earlier shape handed out the child and
+derived the group from a shared borrow, which rejected only the interleaved
+form; the sequential reap-then-signal form borrowed twice in succession and
+compiled, and that is precisely the defect #95 had to fix by hand.
 
 ### Why a lint rather than a ratchet or a review habit
 
