@@ -1,0 +1,743 @@
+# GIWRI GUI visual design
+
+**Status:** product/interface design direction; non-normative with respect to execution semantics  
+**Scope:** visual language, interaction posture, rendering architecture, responsive surfaces, and UI conventions for a future GIWRI GUI  
+**Authority boundary:** technical semantics remain owned by the architecture documents. The GUI is a projection and authoring client over those semantics, never a second source of truth.
+
+This document records the visual and interaction direction developed through GIWRI interface prototypes. It intentionally sits above the execution kernel and below any one frontend implementation.
+
+The current product architecture already establishes several constraints that the GUI must respect:
+
+- a future GUI editor calls the same structured workflow-authoring/history operations used by CLI and agents rather than maintaining a parallel model;
+- raw-text Ritual editing remains valid and may produce unregistered workflow changes that require reconciliation rather than fabricated lineage;
+- GIWRI remains semantically opaque to node purpose;
+- data flows by immutable value reference;
+- retries and revenance are different operations with different identities;
+- Capture and Publish are explicit engine-side mutable-boundary operations;
+- a future Vigil selects among declared continuations and does not mutate the authority of an existing Waking.
+
+The visual design should make those distinctions easier to see, not hide them behind decorative lore.
+
+---
+
+## 1. Product posture
+
+The GUI should feel closer to a **systems strategy game, creative tool, or command instrument** than to a conventional enterprise workflow dashboard.
+
+The target is not gamification. There should be no fake scores, achievements, decorative progress bars, or invented "AI thinking" indicators. The useful borrowing from games is the ability to maintain situational awareness over many interacting entities and to make a complex system spatially explorable.
+
+A useful shorthand is:
+
+> **A systems strategy game whose world happens to be your actual computation.**
+
+The interface should reward long-term operator familiarity. Stable regions, repeatable visual grammar, peripheral signals, and deep drill-down matter more than presenting every concept as a friendly self-contained card.
+
+GIWRI should look like one coherent computational instrument, not a pile of reusable SaaS components.
+
+---
+
+## 2. One ontology, two renderings
+
+GIWRI may expose two presentation modes over the same underlying state.
+
+### 2.1 Grounded technical mode
+
+Grounded mode uses canonical engineering language and minimizes theatrical interpretation.
+
+Examples:
+
+- Activation
+- Waking
+- ResolvedInputSet
+- InputConflict
+- ReuseDecision
+- ActivationResolution
+- Capture
+- Publish
+- RuntimeResolution
+- control traversal
+- exact reuse
+- RitualRevision
+- Bloodline
+
+This mode is appropriate for debugging, implementation work, architecture review, formal explanation, paper figures, reproducibility, and situations where visual ambiguity would be costly.
+
+### 2.2 Deranged lore mode
+
+Lore mode may use the established GIWRI mnemonic vocabulary and stronger visual treatment.
+
+Examples:
+
+- Ritual
+- Summon
+- Vigil
+- Mori's Index
+- Stash
+- Revenance
+- Bell Tower
+- Ossuary / Reliquarian language where already established
+
+Lore mode is not a different semantic model. It is a rendering layer.
+
+> **One ontology, two renderings.**
+
+A lore label must always resolve to a technical object or action. The UI must never invent lore-only state that cannot be explained in canonical terms.
+
+### 2.3 Mixed presentation
+
+A mixed mode is often desirable. For example:
+
+- **Vigil Gate** as the large presentation label;
+- **durable human judgment gate** as the technical subtitle;
+- exact record identities and policy details in the inspector.
+
+This is preferable to hiding the technical model in favor of metaphor.
+
+---
+
+## 3. Anti-real magitek direction
+
+The visual target is **anti-real magitek**: an outrageous synthesis of high technology, ritual notation, ethereal computation, and municipal occult engineering.
+
+The desired result should not look like:
+
+- generic cyberpunk;
+- generic dark fantasy;
+- a gothic tomb with software panels placed on top;
+- an industrial control panel with ritual symbols pasted on;
+- a modern SaaS app with neon gradients;
+- "AI dashboard" concept art whose complexity is mostly decorative.
+
+It should look like a computational culture with its own mature symbolic language.
+
+### 3.1 Anti-real means designed, not simulated
+
+The interface should not rely primarily on photoreal material simulation.
+
+Prefer:
+
+- flat or lightly textured dark fields;
+- precise line work;
+- diagrammatic geometry;
+- symbolic framing;
+- hard graphic contrast;
+- selective bloom;
+- etched or plotted marks;
+- abstract sigils;
+- sparse grain, halation, registration drift, and signal noise.
+
+Avoid trying to make every panel look physically made of brass, stone, glass, or bone. The interface is not a photograph of a prop.
+
+The design should communicate magic by changing the **graphic logic of the system**, not by surrounding ordinary UI with fantasy objects.
+
+---
+
+## 4. Shape language
+
+The most important current correction is to reject the rounded-card defaults of contemporary app design.
+
+### 4.1 Rounded rectangles are exceptional
+
+Rounded rectangles should not be the default container shape.
+
+They currently read as:
+
+- SaaS;
+- fintech;
+- generic mobile design systems;
+- "friendly futuristic app";
+- interchangeable AI-generated component design.
+
+Preferred forms include:
+
+- hard rectangles;
+- clipped or chamfered corners;
+- split-corner frames;
+- bracketed apertures;
+- inset rails;
+- cartouches;
+- asymmetric plates;
+- notched headers;
+- open-sided containment frames.
+
+Circles and rounded forms remain appropriate when their geometry has meaning, especially:
+
+- ports;
+- sigils;
+- timers;
+- orbital/radial diagrams;
+- identity seals;
+- status or field indicators.
+
+### 4.2 One instrument, not cards all the way down
+
+The screen should read as one integrated instrument whose surface contains chambers, rails, apertures, and inscriptions.
+
+Avoid vertically stacking several self-contained cards with equal spacing and equal visual weight.
+
+Prefer:
+
+- regions subdivided by shared framing;
+- lines or geometry that cross section boundaries;
+- one dominant surface with embedded detail zones;
+- shared alignment spines;
+- integrated action chambers;
+- occasional deliberate overlap.
+
+### 4.3 Controlled asymmetry
+
+Perfect symmetry and evenly distributed component spacing quickly become generic.
+
+Use controlled asymmetry for authorship and hierarchy:
+
+- title mass may be left-heavy while state is right-heavy;
+- supporting instruments may be narrow vertical strips;
+- action regions may have unequal widths;
+- decorative geometry may deliberately break one boundary;
+- one selected object may pull the surrounding visual field toward it.
+
+Asymmetry must remain systematic enough that operators can learn the interface.
+
+---
+
+## 5. GIWRI color system
+
+Purple and green are the strongest GIWRI-specific color pair and should carry the identity of the interface.
+
+Gold and blue/cyan are useful secondary magical/technical colors but should not dominate the product identity.
+
+### 5.1 Primary colors
+
+**Green / acid-lime / spectral emerald**
+- live;
+- active;
+- selected;
+- ready;
+- resolved positively where a positive/negative distinction is actually meaningful;
+- current focus or authorized path;
+- containment field for the current object.
+
+**Purple / violet**
+- reuse;
+- revenance;
+- historical echo;
+- alternate path;
+- remembered/substituted relationship;
+- ghosted comparison;
+- lineage or recurrence overlays where appropriate.
+
+Purple should not automatically mean error.
+
+### 5.2 Secondary colors
+
+**Gold / pale ritual brass**
+- framing;
+- authority;
+- ceremony;
+- gate/judgment state;
+- provenance marks;
+- stable structural notation;
+- inscriptions.
+
+**Blue / cyan**
+- neutral data movement;
+- ordinary immutable dataflow;
+- information;
+- unselected technical state;
+- inspection.
+
+### 5.3 Warning/error colors
+
+Warnings and errors should not be represented through industrial hazard styling.
+
+No hazard stripes.
+
+Use:
+
+- localized amber/gold warning marks;
+- red only for severe failure/refusal/error when technically justified;
+- shape or icon changes in addition to color.
+
+### 5.4 Color is semantic only when documented
+
+Not every decorative line needs a semantic color meaning. But where a color does represent semantic state, that mapping must remain stable.
+
+The UI must remain legible under reduced saturation and common color-vision deficiencies. Shape, line style, iconography, and text remain necessary.
+
+---
+
+## 6. Light, glow, and texture
+
+Uniform glow is another generic "AI sci-fi" failure mode.
+
+### 6.1 Glow is scarce
+
+Most of the interface should be crisp.
+
+Prefer:
+
+- off-white/gold structural lines;
+- dark fields;
+- sharp node outlines;
+- sparse luminous state;
+- concentrated bloom at important transitions.
+
+Reserve strong bloom for:
+
+- current selection;
+- newly traversed edge;
+- active gate;
+- significant boundary transition;
+- short-lived event pulse.
+
+### 6.2 Texture
+
+Useful subtle textures:
+
+- screen-print grain;
+- faint raster or scan structure;
+- plotted-line roughness;
+- slight edge registration offsets;
+- very low amplitude star/noise fields;
+- sparse spectral interference.
+
+Avoid:
+
+- faux leather;
+- stone walls;
+- excessive metal textures;
+- smoky fantasy backgrounds;
+- glassmorphism blur as a primary design language.
+
+---
+
+## 7. Typography and notation
+
+Typography should carry more of the worldbuilding than literal props.
+
+Use a three-level system:
+
+1. **Display / ceremonial heading**  
+   large, severe, sparse, optionally serif; used for a small number of major surface titles.
+
+2. **Condensed technical UI face**  
+   panel labels, navigation, table headings, action labels.
+
+3. **Monospace / machine text**  
+   record identities, exact values, commands, digests, timestamps, schema details.
+
+Useful characteristics:
+
+- spaced capitals;
+- deliberate small caps;
+- strict label/value hierarchy;
+- microtext for nonessential instrument annotations;
+- no arbitrary fantasy alphabet replacing readable copy.
+
+Runic/sigil notation should behave like engineering notation: repeatable, learnable, and sparse.
+
+---
+
+## 8. Symbol and ornament grammar
+
+The interface should use a small, repeatable family of symbols rather than large amounts of unrelated ornament.
+
+Preferred motifs:
+
+- triangles;
+- split circles;
+- nested rings;
+- orbital marks;
+- alignment crosses;
+- bracket corners;
+- containment seals;
+- vertical index rails;
+- small state diamonds;
+- open geometric wards;
+- edge notches.
+
+Avoid overusing:
+
+- skulls;
+- candles;
+- bones;
+- hooded figures;
+- gothic furniture;
+- literal reliquary props.
+
+Those motifs may exist in broader lore art, but they should be rare in the working GUI.
+
+A useful target is:
+
+> **Adept ritual instrumentation, not cemetery decoration.**
+
+---
+
+## 9. Motion doctrine
+
+Motion must communicate state.
+
+> **Motion represents an event, transition, measurement, or changing relationship — never merely "the AI is thinking."**
+
+Good uses:
+
+- an Activation becomes reachable;
+- a Waking begins or terminalizes;
+- a control edge is traversed;
+- immutable data becomes available;
+- exact reuse traces a source relationship;
+- a revenant Activation appears;
+- a gate becomes pending;
+- a boundary operation changes state;
+- a selected causal neighborhood is revealed;
+- replay scrubbing moves through real history.
+
+Bad uses:
+
+- constantly moving "intelligence" backgrounds with no information;
+- undulating strategy manifolds;
+- random particles attached to idle nodes;
+- perpetual pulsing of every live system;
+- motion whose only purpose is to imply sophistication.
+
+### 9.1 GPU effects
+
+GPU effects should be concentrated around actual graph geometry and meaningful UI boundaries.
+
+Useful effects include:
+
+- edge-local traveling pulses;
+- spectral reuse echoes;
+- containment halos around selected DOM cards;
+- perimeter energy moving around active nodes;
+- orbiting ticks or glyphs around a pending Vigil;
+- short-lived distortion where competing input projections are being inspected;
+- zoom-dependent field detail.
+
+Effects should follow shared scene geometry rather than discovering DOM geometry on every frame.
+
+---
+
+## 10. Rendering architecture
+
+The visual target does not require a game engine for the entire application.
+
+The preferred frontend direction is a hybrid web renderer that can support both local desktop packaging and a future hosted product.
+
+Conceptually:
+
+```text
+GIWRI Rust core
+      |
+structured API / IPC
+      v
+web frontend
+  |- DOM: text, controls, inspector, accessibility
+  |- SVG/Canvas: graph geometry and hit-independent visualization
+  |- WebGPU/WebGL: fields, conduits, particles, overlays
+  |- desktop shell: local application packaging
+  `- hosted transport: future service API
+```
+
+### 10.1 DOM responsibilities
+
+Keep in DOM:
+
+- node cards where text readability matters;
+- forms;
+- property inspectors;
+- logs;
+- tables;
+- command palette;
+- tab/order controls;
+- action buttons;
+- accessible hit targets;
+- keyboard navigation.
+
+### 10.2 Scene responsibilities
+
+Use SVG/Canvas/WebGPU for:
+
+- graph edges;
+- pan/zoom world;
+- invocation geometry;
+- animated fields;
+- edge particles;
+- selection halos;
+- provenance overlays;
+- replay visualizations;
+- large-scale graph rendering.
+
+### 10.3 Shared geometry
+
+The UI model owns node position and size.
+
+Do not call `getBoundingClientRect()` on every node every animation frame.
+
+The preferred flow is:
+
+```text
+scene model
+  |- DOM transform
+  `- GPU transform
+```
+
+Use resize observation only when card dimensions materially change.
+
+### 10.4 The view is not the history
+
+The GUI may cache, index, transform, animate, or spatially reorganize state for presentation. None of those projections become authoritative GIWRI history.
+
+Likewise, editing gestures should call structured authoring operations, not directly mutate durable records or treat UI graph coordinates as semantic graph state.
+
+---
+
+## 11. Desktop, tablet, and mobile are different product surfaces
+
+Do not treat mobile as a responsive shrink of the desktop editor.
+
+### Desktop
+
+Primary verbs:
+
+- construct;
+- interrogate;
+- compare;
+- debug;
+- author;
+- replay;
+- analyze.
+
+Desktop may sustain very high information density and peripheral awareness.
+
+### Tablet
+
+Primary verbs:
+
+- construct;
+- supervise;
+- inspect;
+- compare;
+- review.
+
+Tablet may expose a serious graph editor but with fewer simultaneous inspectors.
+
+### Phone
+
+Primary verbs:
+
+- supervise;
+- inspect;
+- intervene.
+
+A phone should be optimized for:
+
+- run status;
+- selected-object inspection;
+- `why` / Mori's Index;
+- pending Vigils;
+- approve/reject/defer decisions;
+- small parameter changes;
+- failure evidence;
+- concise lineage/history;
+- notifications and attention.
+
+A phone should not pretend to be the full desktop graph workstation.
+
+---
+
+## 12. Vigil Gate mobile pattern
+
+The Vigil is a particularly strong phone surface because it is naturally an operator-decision task.
+
+The screen should feel like a **handheld judgment instrument**, not a mobile dashboard.
+
+### 12.1 Structure
+
+A good Vigil phone surface has:
+
+1. identity and pending state;
+2. one dominant integrated decision chamber;
+3. concise request summary;
+4. causal context band;
+5. why/reason chain;
+6. exact proposed consequence or diff;
+7. explicit decision actions;
+8. evidence/history available by progressive disclosure.
+
+Do not show desktop palette + graph + inspector + console at the same time.
+
+### 12.2 Integrated plate, not stacked cards
+
+The Vigil screen should avoid the "cards all the way down" pattern.
+
+Prefer one main framed surface subdivided into chambers by:
+
+- rails;
+- partial borders;
+- notches;
+- labels;
+- shared geometry;
+- small apertures.
+
+The causal context can be a horizontal strip or scrollable band embedded inside that surface.
+
+### 12.3 Decision actions
+
+The actions should remain technically explicit.
+
+**Approve**
+- selects the declared approval continuation;
+- green emphasis;
+- visually reads as opening/authorizing a path.
+
+**Reject**
+- selects the declared rejection continuation;
+- purple/magenta emphasis;
+- visually reads as closure/containment;
+- must not imply deleting evidence.
+
+**Defer / inspect**
+- leaves the gate unresolved;
+- neutral/cyan or gold treatment;
+- should not resemble a weak third CTA merely added for layout symmetry.
+
+The visual ceremony may be strong, but the consequence must remain unambiguous.
+
+### 12.4 GPU treatment
+
+The pending Vigil may justify the strongest mobile GPU treatment on the screen:
+
+- a green containment field around the actionable surface;
+- violet causal echoes behind the current path;
+- a gold authority ring or rotating judgment marks;
+- short pulses along the causal context band;
+- one selected gate halo.
+
+The animation must stop, change, or resolve when the state changes.
+
+---
+
+## 13. Graph editor conventions
+
+The ritual graph editor should emphasize the graph canvas rather than outer chrome.
+
+### 13.1 Node purpose remains generic
+
+GIWRI should not present privileged engine node types such as "agent", "evaluator", or "planner" unless those are ordinary author-provided labels.
+
+Canonical structural types include the generic concepts GIWRI actually owns:
+
+- Summon;
+- Expansion;
+- Gather;
+- Capture;
+- Publish;
+- future Vigil;
+- declared control/data relations;
+- Runtime and resource configuration;
+- reuse policy.
+
+### 13.2 Data and control
+
+Dataflow and control must remain visually distinguishable.
+
+A current working mapping is:
+
+- cyan/blue solid conduit — immutable dataflow;
+- orange/gold or other clearly distinct dashed path — control traversal;
+- purple trace — reuse/revenance/history relationship;
+- green containment or highlight — current/active selection.
+
+The exact palette may evolve, but line style must not rely on color alone.
+
+### 13.3 Retry versus revenance
+
+The GUI should make it difficult to mistake retry for recurrence.
+
+Retry:
+- multiple physical attempts beneath one semantic Activation.
+
+Revenance:
+- another semantic Activation reached through declared recurrence.
+
+A future replay/realized graph view should show those as structurally different visual relations.
+
+---
+
+## 14. Anti-slop rejection checklist
+
+Before accepting a GUI component or screen, ask:
+
+- Is this mostly a rounded rectangle because that was the design-system default?
+- Does this screen read as a stack of interchangeable cards?
+- Is glow applied uniformly instead of semantically?
+- Could the same UI be recolored and passed off as a crypto or AI dashboard?
+- Are decorative glyphs random, or do they belong to a repeatable grammar?
+- Are there generic pill tabs where a stronger integrated control could exist?
+- Is the composition perfectly balanced simply because grid/flex made it easy?
+- Is literal fantasy decoration doing work the graphic system should do?
+- Does motion represent real state?
+- Can every important visual state be explained from GIWRI data?
+- Are technical labels still available?
+- Would the interface remain legible with GPU effects disabled?
+- Does the mobile surface have a real mobile interaction model, or is it a compressed desktop screen?
+
+If several answers are wrong, the screen should be redesigned before adding more polish.
+
+---
+
+## 15. Explicitly rejected visual shortcuts
+
+The following are not part of the current GIWRI direction:
+
+- hazard stripes as recurring ornament;
+- skull-and-candle clutter;
+- generic cyberpunk neon;
+- glassmorphism as the dominant panel style;
+- rounded friendly cards as the default container;
+- random "AI thinking" animations;
+- fake confidence/intelligence meters without a real defined metric;
+- decorative 3D charts with no decision value;
+- large amounts of photoreal gothic furniture;
+- hard-coded lore concepts that redefine technical semantics.
+
+---
+
+## 16. Current implementation experiments
+
+The current prototypes are experiments, not frozen product architecture.
+
+Useful findings so far:
+
+- plain DOM/CSS can establish layout but tends to drift toward conventional dashboard geometry;
+- SVG/scene rendering significantly improves the graph-editor feel;
+- keeping text/controls in DOM while placing GPU underlay/overlay effects around them is promising;
+- mobile requires a dedicated product surface;
+- the strongest current visual direction is anti-real magitek with purple/green GIWRI identity and restrained gold/blue secondary magic;
+- removing rounded-card defaults and industrial hazard motifs improves specificity.
+
+The next prototypes should test whether this visual grammar remains coherent under:
+
+- very large graphs;
+- grounded technical mode;
+- lore mode;
+- low-power mobile rendering;
+- reduced-motion accessibility;
+- keyboard-only desktop operation;
+- color-vision constraints;
+- GPU-disabled fallback;
+- dense `why`/provenance inspection;
+- real structured authoring operations rather than mock state.
+
+---
+
+## 17. Design law
+
+A concise statement for future UI work:
+
+> **The interface may be theatrical. The state may not be fictional.**
+
+And a corresponding visual target:
+
+> **More deranged, but reproducible.**
