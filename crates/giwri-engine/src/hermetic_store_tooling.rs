@@ -807,7 +807,6 @@ impl LocatedNix for HostInstallation<'_> {
             // substituter URL an ordinary authentication failure echoes,
             // inline credential and all, would be durable history. Discarding
             // it at the transport is why no later code can leak it.
-            .stderr(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         self.environment.state(&mut command);
         // A process group of its own, so the ceiling's kill reaches everything
