@@ -22,6 +22,7 @@ use crate::spec::StreamCapture;
 use giwri_definition::StreamName;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::sys::signal::{Signal, kill};
+use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 use std::io::{self, Read as _, Write as _};
 use std::process::{Child, Command};
@@ -226,14 +227,23 @@ impl Supervised {
     ) -> io::Result<RunOutcome> {
         let deadline = Instant::now() + self.limit;
         loop {
-            if let Some(status) = self.child.try_wait()? {
+            if exited(&self.child) {
                 // The payload tree has ended, so the engine lets its own write
                 // ends go: from here on an end of stream means the payload's
                 // last writer closed rather than that it had not opened yet.
+                //
+                // `exited` asked without reaping, so the child is still a
+                // zombie here and still owns the process identifier `settle`
+                // may need to address as a group. Only once `settle` is done
+                // with it — the readers finished, or the group it may have
+                // signalled is settled — is the child actually collected,
+                // below, so the identifier it hands `settle` cannot have been
+                // handed to some unrelated process in the meantime.
                 if let Some(drain) = drain.as_deref_mut() {
                     drain.release();
                     drain.settle(&self.child);
                 }
+                let status = self.child.wait()?;
                 let captured = self.drain()?;
                 return Ok(match status.code() {
                     Some(code) => RunOutcome::Exited { code, captured },
@@ -287,6 +297,47 @@ impl Supervised {
         stream.read_to_string(&mut captured)?;
         Ok(captured)
     }
+}
+
+/// Whether the direct child has ended — asked without reaping it.
+///
+/// # Why this is not `Child::try_wait`
+///
+/// [`Child::try_wait`] answers the same question and *collects* the child
+/// while doing so, and collecting it is what makes the answer dangerous here.
+/// The child was started as the leader of its own process group, so the group
+/// identifier [`StreamDrain::settle`] may still need to signal is this
+/// child's own process identifier. A reaped process identifier is free for
+/// the kernel to hand to an unrelated process immediately, and everything
+/// that runs after the exit — the whole of `settle`'s grace, and the kill it
+/// may end with — would otherwise run holding nothing but that recycled
+/// number. A host busy enough to wrap around inside the grace would have had
+/// an unrelated process group killed by a signal that had no business
+/// reaching it.
+///
+/// `waitid` with `WNOWAIT` reports the exit and leaves the child a zombie. A
+/// zombie still owns its process identifier — that is what a zombie *is* — so
+/// the group identifier derived from it cannot be reused by anybody while
+/// this module still has a use for it. The reap happens afterwards, in
+/// [`Supervised::wait_draining`], once `settle` is done with the identifier
+/// and there is nothing left to address through it.
+///
+/// An unanswerable wait is read as "not yet", so the deadline in
+/// [`Supervised::wait_draining`]'s loop remains the one thing that always
+/// ends the wait.
+fn exited(child: &Child) -> bool {
+    // A process identifier always fits a signed integer on Linux, where
+    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
+    // rather than a case that could be taken.
+    let pid = Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+    // `WEXITED` states which transition is being asked about, `WNOWAIT` leaves
+    // it standing for the reap that follows, and `WNOHANG` is what makes this
+    // a question rather than a wait.
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
+    !matches!(
+        waitid(Id::Pid(pid), flags),
+        Ok(WaitStatus::StillAlive) | Err(_)
+    )
 }
 
 /// The engine's side of a payload's own streams, watched by the one wait loop
@@ -433,6 +484,91 @@ mod tests {
             "a signal is not an exit status, and collapsing them loses the fault"
         );
         assert_eq!(outcome.captured(), "partial");
+    }
+
+    #[test]
+    fn a_child_is_still_a_zombie_when_settle_is_asked_to_signal_its_group() {
+        use crate::spec::{CaptureMode, CapturedBytes};
+        use std::sync::mpsc;
+
+        let supervised = shell("exit 0", Duration::from_secs(30));
+        let pid = supervised.pid();
+        let raw = Pid::from_raw(i32::try_from(pid).unwrap_or(i32::MAX));
+
+        // A reader that will not finish until this test releases it, so
+        // `settle` is still holding the group's identifier — and would still
+        // address it if the grace it is watching ran out — for as long as
+        // this test needs to look.
+        let (release, held) = mpsc::channel::<()>();
+        let reading = std::thread::spawn(move || -> io::Result<StreamCapture> {
+            let _ = held.recv();
+            Ok(StreamCapture::observed(
+                CaptureMode::Discard,
+                CapturedBytes::Resident(Vec::new()),
+                Vec::new(),
+                0,
+                0,
+                true,
+                false,
+            ))
+        });
+        let reader = Reader {
+            stream: StreamName::Stdout,
+            reading,
+        };
+        let mut drain = StreamDrain::new(
+            Vec::new(),
+            vec![reader],
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+
+        let waiting = std::thread::spawn(move || supervised.wait_draining(Some(&mut drain)));
+
+        // Poll — without reaping — whether the kernel still holds this child
+        // as a zombie this test can address. `WNOWAIT` is what keeps the
+        // probe itself from stealing the state it is trying to observe.
+        // Seeing the exit and then losing the process entirely, before this
+        // test released the reader, is the reap this fix has to prevent: it
+        // would mean `wait_draining` collected the child — and freed its
+        // process identifier for reuse — while `settle` still had a group to
+        // address through it.
+        //
+        // Every iteration folds its observation into the two flags below
+        // rather than branching on it, so the probing loop's own body is
+        // exercised in full whichever way the race comes out — the property
+        // under test lives in what the flags end up holding, not in which
+        // lines a run happened to reach.
+        let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
+        let mut saw_it_exited = false;
+        let mut still_owned_by_this_child = true;
+        let probing_until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < probing_until {
+            let probe = waitid(Id::Pid(raw), flags);
+            saw_it_exited |= matches!(probe, Ok(WaitStatus::Exited(..)));
+            still_owned_by_this_child &= !(saw_it_exited && probe.is_err());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Let the reader finish so `wait_draining` can return and this test
+        // can join it, whichever way the race above came out.
+        drop(release);
+        let outcome = waiting.join().unwrap().unwrap();
+        assert_eq!(
+            outcome,
+            RunOutcome::Exited {
+                code: 0,
+                captured: String::new()
+            }
+        );
+        assert!(
+            saw_it_exited,
+            "the probe never observed the child exit; this test did not exercise the race it means to witness"
+        );
+        assert!(
+            still_owned_by_this_child,
+            "the child was reaped while its reader thread — and settle — still held its identifier"
+        );
     }
 
     #[test]
