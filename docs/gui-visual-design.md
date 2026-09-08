@@ -198,6 +198,40 @@ Use controlled asymmetry for authorship and hierarchy:
 
 Asymmetry must remain systematic enough that operators can learn the interface.
 
+
+### 4.4 Chamfers describe construction
+
+A clipped corner is not automatically interesting. A lone transparent chamfer often reads as missing material or as an exposed CSS/SVG trick rather than as part of the instrument.
+
+> **Chamfers should describe construction, not merely silhouette.**
+
+When a corner is cut, some other element should explain the cut:
+
+- a second contour;
+- an inset structural rail;
+- a containment field;
+- a seal;
+- an adjacent plate;
+- an overlapping frame;
+- another piece of geometry that visually completes the construction.
+
+Ordinary internal regions and small nodes should usually keep a solid plate behind their outline. Do not remove the plate material merely to produce a more complicated silhouette.
+
+The current preferred hierarchy is:
+
+- **ordinary/internal regions** — solid hard-edged plates; minimal or no chamfer;
+- **important instrument regions** — double contour or inset frame;
+- **selected/active regions** — state-colored outer contour around a stable inner structural contour;
+- **structurally special nodes** such as a Vigil or Expansion — may use a distinctive double-frame construction, but should not rely on empty corner cutouts alone.
+
+The double frame discovered in the mobile Vigil prototype is a useful recurring construction:
+
+- a **gold inner contour** reads as stable ritual structure / authored instrument framing;
+- a **green outer contour** may read as current, selected, active, or contained state;
+- a **violet outer/secondary contour** may read as reuse, revenance, or historical echo where that semantic mapping applies.
+
+Do not double-frame every component. The effect is strongest when reserved for the graph viewport, the current selection, major inspector boundaries, and a small number of structural nodes. The gap between contours is also a natural place for a GPU field or short-lived state effect.
+
 ---
 
 ## 5. GIWRI color system
