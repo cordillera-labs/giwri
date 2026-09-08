@@ -25,6 +25,7 @@ zeroize.workspace = true
 # and a CI step enforce it with `cargo check --target aarch64-apple-darwin` (no
 # cross C toolchain: blake3 goes pure off Linux, see crates/giwri-domain/Cargo.toml).
 [target.'cfg(target_os = "linux")'.dependencies]
+giwri-threshold = { path = "../giwri-threshold" }
 landlock = { workspace = true }
 nix = { workspace = true }
 caps = { workspace = true }

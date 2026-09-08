@@ -710,12 +710,16 @@ fn ask(
     if let Some(held) = at {
         command.current_dir(held.descriptor_path());
     }
-    let output = command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    // Through the crate that owns the boundary. The observer wants an answer
+    // rather than a process, and it takes no group because there is nothing
+    // for a ceiling to end: the call does not return until the child has.
+    let output = giwri_threshold::process::collect_output(
+        command
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }

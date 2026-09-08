@@ -20,37 +20,15 @@
 use crate::capture::{COMPLETION_GRACE, EngineWriteEnd, POLL_INTERVAL};
 use crate::spec::StreamCapture;
 use giwri_definition::StreamName;
+use giwri_threshold::process::{GroupLeader, ProcessGroup, start_leading_group};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
-use nix::sys::signal::{Signal, kill};
-use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
-use nix::unistd::Pid;
 use std::io::{self, Read as _, Write as _};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-
-/// How long a spawn refused with `ETXTBSY` keeps being retried.
-///
-/// The kernel refuses to execute a file any process still holds open for
-/// writing. That is a race rather than a fault: an engine writes a helper or a
-/// payload, closes it, and another thread that forked in between has not yet
-/// reached its own `exec`, where the descriptor's close-on-exec flag finally
-/// clears it. A bound rather than a spin means a file genuinely held open by a
-/// writer is still reported instead of hanging.
-///
-/// The window is not the microseconds a bare `fork`/`exec` pair would hold it
-/// for. The process holding the inherited descriptor may be a sandbox stage
-/// that unshares namespaces, mounts a view and pivots into it before reaching
-/// its own `exec` — milliseconds of setup, and more on a loaded host — so the
-/// budget is the setup a holder can plausibly be part-way through rather than
-/// the length of a scheduling hiccup. Half a second is far longer than any
-/// legitimate holder and still short enough that a genuinely busy file is
-/// reported promptly.
-const BUSY_ATTEMPTS: u32 = 125;
-const BUSY_INTERVAL: Duration = Duration::from_millis(4);
+use std::os::unix::process::ExitStatusExt as _;
 
 /// How a supervised child ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,46 +68,33 @@ impl RunOutcome {
     }
 }
 
-/// Spawns `command`, waiting out a transient `ETXTBSY`.
+/// A running child, the process group it leads, and the ceiling it runs under.
 ///
-/// This sits here, in the one primitive every child of a sandbox is started
-/// through, rather than at any one call site. Anything that writes an
-/// executable and then runs it can lose this race — the engine materializing a
-/// payload into an execution view every bit as much as a test writing a
-/// stand-in helper — so a mitigation at one call site would leave the others
-/// exposed. It is public because the stage-1 helper is a separate binary and
-/// starts the payload itself: the exec that runs a *just-materialized* image is
-/// the one most exposed to this, and it is reached from there rather than from
-/// [`Supervised::start`].
-///
-/// It is bounded rather than indefinite. A file some process is genuinely
-/// holding open for writing is a real fault, and it has to be reported as the
-/// errno the kernel gave rather than waited on forever.
-///
-/// # Errors
-///
-/// Whatever the spawn itself refused with, unchanged — including the
-/// `ETXTBSY` this waits out, once it has stopped being transient. A caller
-/// sees the errno the kernel gave rather than a fault of this function's own
-/// invention, so a genuinely busy image is still reported as busy.
-pub fn spawn_past_transient_busy(command: &mut Command) -> io::Result<Child> {
-    for _ in 0..BUSY_ATTEMPTS {
-        match command.spawn() {
-            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(BUSY_INTERVAL);
-            }
-            settled => return settled,
-        }
-    }
-    command.spawn()
+/// The child is held as a [`GroupLeader`] rather than as a bare handle, so the
+/// group this module signals can only be named while the child is still
+/// uncollected. That was previously an ordering this file kept in prose.
+pub(crate) struct Supervised {
+    payload: GroupLeader,
+    limit: Duration,
 }
 
-/// A running child, its process group, and the ceiling it runs under.
-#[derive(Debug)]
-pub(crate) struct Supervised {
-    child: Child,
-    pid: u32,
-    limit: Duration,
+/// Named by the child it supervises and the ceiling it holds it to.
+///
+/// Written out rather than derived because the leader it holds implements
+/// nothing the workspace does not call: the crate that owns the
+/// operating-system boundary keeps its trait surface to what has a caller, and
+/// how a supervision handle prints is this crate's business rather than that
+/// one's.
+impl std::fmt::Debug for Supervised {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Supervised")
+            // The leader shows as the identifier it leads by, which is the only
+            // thing about it a reader of this could act on.
+            .field("payload", &self.pid())
+            .field("limit", &self.limit)
+            .finish()
+    }
 }
 
 impl Supervised {
@@ -161,18 +126,19 @@ impl Supervised {
         input: Option<&str>,
     ) -> io::Result<Self> {
         // A group of its own, so the timeout kill can address the payload's
-        // descendants without ever being able to address the engine's.
-        command.process_group(0);
-        let child = spawn_past_transient_busy(command)?;
-        let pid = child.id();
+        // descendants without ever being able to address the engine's. Asked
+        // for at the start rather than arranged afterwards, which is the only
+        // placement with no window in which the child is running and not yet
+        // where it belongs.
+        let payload = start_leading_group(command)?;
         // Constructed before the request is written rather than after, so the
         // transmission can reach the same process-group kill the wait does.
-        let mut supervised = Self { child, pid, limit };
+        let mut supervised = Self { payload, limit };
         if let Some(input) = input {
             // Taken rather than borrowed, so the descriptor is dropped — and
             // the helper's read reaches end of file — the moment it is written.
             let mut pipe =
-                supervised.child.stdin.take().ok_or_else(|| {
+                supervised.payload.child_mut().stdin.take().ok_or_else(|| {
                     io::Error::other("the child was given no standard input to read")
                 })?;
             supervised.tell(&mut pipe, input.as_bytes())?;
@@ -193,8 +159,8 @@ impl Supervised {
         let mut written = 0;
         while written < input.len() {
             if Instant::now() >= deadline {
-                self.terminate_group();
-                self.child.wait()?;
+                self.payload.group().end();
+                self.payload.child_mut().wait()?;
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "the child never read its request within its ceiling",
@@ -219,8 +185,8 @@ impl Supervised {
     }
 
     /// The child's process identifier, which is also its process group.
-    pub(crate) const fn pid(&self) -> u32 {
-        self.pid
+    pub(crate) fn pid(&self) -> u32 {
+        self.payload.pid()
     }
 
     /// Waits for the child, killing its whole process group if the ceiling is
@@ -245,7 +211,7 @@ impl Supervised {
     ) -> io::Result<RunOutcome> {
         let deadline = Instant::now() + self.limit;
         loop {
-            if exited(&self.child) {
+            if self.payload.has_ended() {
                 // The payload tree has ended, so the engine lets its own write
                 // ends go: from here on an end of stream means the payload's
                 // last writer closed rather than that it had not opened yet.
@@ -259,9 +225,9 @@ impl Supervised {
                 // handed to some unrelated process in the meantime.
                 if let Some(drain) = drain.as_deref_mut() {
                     drain.release();
-                    drain.settle(&self.child);
+                    drain.settle(&self.payload.group());
                 }
-                let status = self.child.wait()?;
+                let status = self.payload.child_mut().wait()?;
                 let captured = self.drain()?;
                 return Ok(match status.code() {
                     Some(code) => RunOutcome::Exited { code, captured },
@@ -278,10 +244,10 @@ impl Supervised {
                 .as_deref()
                 .is_some_and(|drain| drain.breached.load(Ordering::SeqCst));
             if breached || Instant::now() >= deadline {
-                self.terminate_group();
+                self.payload.group().end();
                 // The direct child is reaped so it cannot be left a zombie; the
                 // rest of the group is already unreachable from here.
-                self.child.wait()?;
+                self.payload.child_mut().wait()?;
                 if let Some(drain) = drain.as_deref_mut() {
                     drain.release();
                     drain.give_up.store(true, Ordering::SeqCst);
@@ -293,69 +259,14 @@ impl Supervised {
         }
     }
 
-    /// Kills everything in the child's process group.
-    ///
-    /// Addressed to the negated group identifier rather than to the child, so a
-    /// payload that double-forked away from its parent is reached too.
-    fn terminate_group(&self) {
-        // A process identifier always fits a signed integer on Linux, where
-        // pid_max is bounded far below `i32::MAX`, so this is a total
-        // conversion rather than a case that could be taken.
-        let group = i32::try_from(self.pid).unwrap_or(i32::MAX);
-        // A group that has already ended is not an error: the race between the
-        // deadline and the last member exiting is ordinary.
-        let _ = kill(Pid::from_raw(-group), Signal::SIGKILL);
-    }
-
     fn drain(&mut self) -> io::Result<String> {
-        let Some(mut stream) = self.child.stdout.take() else {
+        let Some(mut stream) = self.payload.child_mut().stdout.take() else {
             return Ok(String::new());
         };
         let mut captured = String::new();
         stream.read_to_string(&mut captured)?;
         Ok(captured)
     }
-}
-
-/// Whether the direct child has ended — asked without reaping it.
-///
-/// # Why this is not `Child::try_wait`
-///
-/// [`Child::try_wait`] answers the same question and *collects* the child
-/// while doing so, and collecting it is what makes the answer dangerous here.
-/// The child was started as the leader of its own process group, so the group
-/// identifier [`StreamDrain::settle`] may still need to signal is this
-/// child's own process identifier. A reaped process identifier is free for
-/// the kernel to hand to an unrelated process immediately, and everything
-/// that runs after the exit — the whole of `settle`'s grace, and the kill it
-/// may end with — would otherwise run holding nothing but that recycled
-/// number. A host busy enough to wrap around inside the grace would have had
-/// an unrelated process group killed by a signal that had no business
-/// reaching it.
-///
-/// `waitid` with `WNOWAIT` reports the exit and leaves the child a zombie. A
-/// zombie still owns its process identifier — that is what a zombie *is* — so
-/// the group identifier derived from it cannot be reused by anybody while
-/// this module still has a use for it. The reap happens afterwards, in
-/// [`Supervised::wait_draining`], once `settle` is done with the identifier
-/// and there is nothing left to address through it.
-///
-/// An unanswerable wait is read as "not yet", so the deadline in
-/// [`Supervised::wait_draining`]'s loop remains the one thing that always
-/// ends the wait.
-fn exited(child: &Child) -> bool {
-    // A process identifier always fits a signed integer on Linux, where
-    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
-    // rather than a case that could be taken.
-    let pid = Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
-    // `WEXITED` states which transition is being asked about, `WNOWAIT` leaves
-    // it standing for the reap that follows, and `WNOHANG` is what makes this
-    // a question rather than a wait.
-    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
-    !matches!(
-        waitid(Id::Pid(pid), flags),
-        Ok(WaitStatus::StillAlive) | Err(_)
-    )
 }
 
 /// The engine's side of a payload's own streams, watched by the one wait loop
@@ -434,7 +345,13 @@ impl StreamDrain {
     /// every descendant's write end with it. It is the development
     /// implementation, which has no PID namespace, that needs it — and one
     /// implementation for both is what keeps the two comparable.
-    fn settle(&self, child: &Child) {
+    ///
+    /// The group arrives as a [`ProcessGroup`] rather than as a child handle
+    /// this would derive one from. That is the point of the type: the group
+    /// borrows the child that leads it, so a caller cannot have collected that
+    /// child — and freed its identifier for the kernel to hand to somebody
+    /// else — before the grace below runs out and the kill lands.
+    fn settle(&self, group: &ProcessGroup<'_>) {
         let grace = Instant::now() + COMPLETION_GRACE;
         while !self.give_up.load(Ordering::SeqCst) && Instant::now() < grace {
             if self
@@ -446,10 +363,7 @@ impl StreamDrain {
             }
             std::thread::sleep(POLL_INTERVAL);
         }
-        // A process identifier always fits a signed integer on Linux, so this
-        // is a total conversion rather than a case that could be taken.
-        let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
-        let _ = kill(Pid::from_raw(-group), Signal::SIGKILL);
+        group.end();
         self.give_up.store(true, Ordering::SeqCst);
     }
 }
@@ -457,6 +371,12 @@ impl StreamDrain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The regression witness below probes the kernel's own view of the child
+    // directly, precisely so that it is not asking the same code it is
+    // checking. It therefore keeps its own handle on the wait primitives that
+    // the module under test no longer imports.
+    use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+    use nix::unistd::Pid;
     use std::path::{Path, PathBuf};
     use std::process::Stdio;
 

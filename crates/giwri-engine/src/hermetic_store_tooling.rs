@@ -220,11 +220,11 @@
 //! which is the one thing that primitive's shape forbids.
 
 use giwri_sandbox::{COMPLETION_GRACE, POLL_INTERVAL, drain};
+use giwri_threshold::process::{GroupLeader, ProcessGroup, start_leading_group};
 use std::ffi::OsString;
 use std::fmt;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -642,16 +642,6 @@ const SAID_CEILING: usize = 64 * 1024 * 1024;
 /// How long a tool whose file is busy at launch is retried before the launch
 /// is refused.
 ///
-/// Exec of a file some process holds open for writing fails with `ETXTBSY`,
-/// and the writer need not be another process: a descriptor this engine
-/// opened on one thread is inherited by a child another thread forks until
-/// that child execs, so an executable being placed into a view while a tool
-/// launches elsewhere is busy for exactly the width of that window — microseconds.
-/// A retry a few poll intervals long spans it many times over, and a tool
-/// still busy after half a second is being written to by something that is
-/// not this engine's fork timing, which is a tool that cannot run.
-const BUSY_GRACE: Duration = Duration::from_millis(500);
-
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
 /// ambient environment" section; everything absent from this list is scrubbed
@@ -796,27 +786,6 @@ struct HostInstallation<'tooling> {
     said_ceiling: usize,
 }
 
-/// Launches the command, retrying a launch that failed only because the
-/// executable was momentarily busy, for at most [`BUSY_GRACE`].
-///
-/// Any other launch failure — and a busy file that stays busy past the grace —
-/// is returned as the launch's own error, so the refusal upstream reads as
-/// the operating system's words for it.
-fn spawn_through_busy(command: &mut Command) -> std::io::Result<Child> {
-    let began = Instant::now();
-    loop {
-        match command.spawn() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && began.elapsed() < BUSY_GRACE =>
-            {
-                std::thread::sleep(POLL_INTERVAL);
-            }
-            launched => return launched,
-        }
-    }
-}
-
 impl LocatedNix for HostInstallation<'_> {
     fn origin(&self) -> &'static str {
         self.installation.origin().keyword()
@@ -839,18 +808,24 @@ impl LocatedNix for HostInstallation<'_> {
             // inline credential and all, would be durable history. Discarding
             // it at the transport is why no later code can leak it.
             .stderr(std::process::Stdio::null())
-            // A process group of its own, so the ceiling's kill reaches
-            // everything the tool started and can never reach the engine.
-            .process_group(0);
+            .stderr(std::process::Stdio::null());
         self.environment.state(&mut command);
-        let mut child = spawn_through_busy(&mut command).map_err(|error| {
+        // A process group of its own, so the ceiling's kill reaches everything
+        // the tool started and can never reach the engine — asked for through
+        // the crate that owns the boundary, which is what makes the group
+        // nameable only while its leader is still uncollected.
+        let mut child = start_leading_group(&mut command).map_err(|error| {
             NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
         })?;
 
         // Read while the tool runs rather than after it ends: a closure query
         // prints a line per member, and a large one would fill the pipe and
         // stop the tool at a write nothing was draining.
-        let stream = child.stdout.take().expect("a piped standard output");
+        let stream = child
+            .child_mut()
+            .stdout
+            .take()
+            .expect("a piped standard output");
         // The reader is bounded one byte past what this transport accepts, so
         // a stream that reaches that length is known to have had more to say
         // rather than merely having filled the ceiling exactly. Raising the
@@ -962,27 +937,27 @@ impl HostInstallation<'_> {
     /// remains the one thing that always ends this loop.
     fn wait(
         &self,
-        child: &mut Child,
+        child: &mut GroupLeader,
         breached: &AtomicBool,
         reading: &std::thread::JoinHandle<()>,
         give_up: &AtomicBool,
     ) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + self.ceiling;
         loop {
-            if exited(child) {
+            if child.has_ended() {
                 // The leader is a zombie and stays one until the `wait` below.
                 // Everything between here and there — the grace, and the group
                 // kill that may end it — therefore addresses a process
                 // identifier the kernel cannot have handed to anybody else.
-                Self::settle(child, reading, give_up);
-                return child.wait().ok();
+                Self::settle(&child.group(), reading, give_up);
+                return child.child_mut().wait().ok();
             }
             if breached.load(Ordering::SeqCst) || Instant::now() >= deadline {
-                terminate_group(child);
+                child.group().end();
                 give_up.store(true, Ordering::SeqCst);
                 // The direct child is reaped so the ceiling leaves no zombie;
                 // the rest of its group is already unreachable from here.
-                drop(child.wait());
+                drop(child.child_mut().wait());
                 return None;
             }
             std::thread::sleep(POLL_INTERVAL);
@@ -1015,11 +990,15 @@ impl HostInstallation<'_> {
     /// as with the group signalled: [`drain`] answers the flag at its next
     /// poll, drops the descriptor, and ends, so the caller's join costs a poll
     /// rather than the escapee's lifetime.
-    fn settle(child: &Child, reading: &std::thread::JoinHandle<()>, give_up: &AtomicBool) {
+    fn settle(
+        group: &ProcessGroup<'_>,
+        reading: &std::thread::JoinHandle<()>,
+        give_up: &AtomicBool,
+    ) {
         let grace = Instant::now() + COMPLETION_GRACE;
         while !reading.is_finished() {
             if Instant::now() >= grace {
-                terminate_group(child);
+                group.end();
                 give_up.store(true, Ordering::SeqCst);
                 return;
             }
@@ -1028,74 +1007,12 @@ impl HostInstallation<'_> {
     }
 }
 
-/// Whether the direct child has ended — asked without reaping it.
-///
-/// # Why this is not `try_wait`
-///
-/// [`Child::try_wait`] answers the same question and *collects* the child while
-/// doing so, and collecting it is what made the answer dangerous. The child was
-/// spawned into a process group of its own, so the group identifier this
-/// transport later signals is the child's own process identifier. A reaped
-/// process identifier is free for the kernel to hand out again, and everything
-/// that happens after the exit — the whole of [`HostInstallation::settle`]'s
-/// grace, and the [`terminate_group`] that may end it — used to run holding
-/// nothing but that recycled number. A host busy enough to wrap around inside
-/// the grace would have had an unrelated process group killed by a `nix`
-/// invocation that had already finished, which is about as far from this
-/// transport's business as a signal can land.
-///
-/// `waitid` with `WNOWAIT` reports the exit and leaves the child a zombie. A
-/// zombie still owns its process identifier — that is what a zombie *is* — so
-/// the group identifier derived from it cannot be reused by anybody while this
-/// transport still has a use for it. The reap happens afterwards, once the
-/// group is settled and there is nothing left to address.
-///
-/// An unanswerable wait is read as "not yet", so a ceiling remains the one
-/// thing that always ends the loop above.
-fn exited(child: &Child) -> bool {
-    // A process identifier always fits a signed integer on Linux, where
-    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
-    // rather than a case that could be taken.
-    let pid = posix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
-    // `WEXITED` states which transition is being asked about, `WNOWAIT` leaves
-    // it standing for the reap that follows, and `WNOHANG` is what makes this a
-    // question rather than a wait.
-    let flags = posix::sys::wait::WaitPidFlag::WEXITED
-        | posix::sys::wait::WaitPidFlag::WNOWAIT
-        | posix::sys::wait::WaitPidFlag::WNOHANG;
-    !matches!(
-        posix::sys::wait::waitid(posix::sys::wait::Id::Pid(pid), flags),
-        Ok(posix::sys::wait::WaitStatus::StillAlive) | Err(_)
-    )
-}
-
-/// Kills everything the invocation started.
-///
-/// Addressed to the negated group identifier rather than to the child, because
-/// `nix` shells out and a fetcher left behind would outlive the ceiling that
-/// ended its parent — and would hold the standard-error-free pipe this
-/// transport is still reading.
-///
-/// Every caller holds the child *unreaped* when it calls this — see [`exited`]
-/// — so the identifier negated below still belongs to this invocation's group
-/// and to nothing else.
-fn terminate_group(child: &Child) {
-    // A process identifier always fits a signed integer on Linux, where
-    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
-    // rather than a case that could be taken.
-    let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
-    // A group whose last member ended between the deadline and this signal is
-    // an ordinary race, not a fault: the wait below reaps the child either
-    // way, and there is no second thing to try.
-    let _ = posix::sys::signal::kill(
-        posix::unistd::Pid::from_raw(-group),
-        posix::sys::signal::Signal::SIGKILL,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The budget belongs to the crate that owns the start now, and these two
+    // witnesses are about that budget being honoured through this transport.
+    use giwri_threshold::process::BUSY_GRACE;
     use std::collections::BTreeSet;
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;

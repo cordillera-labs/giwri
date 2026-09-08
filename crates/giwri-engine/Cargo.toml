@@ -62,6 +62,7 @@ tokio.workspace = true
 # with a timeout rather than inside a read only a descendant can end, which is
 # what makes the reader thread bounded by the invocation.
 #
+giwri-threshold = { path = "../giwri-threshold" }
 # Bound as `posix`: see the workspace manifest.
 posix = { workspace = true, features = ["signal", "fs", "dir", "user"] }
 

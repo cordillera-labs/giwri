@@ -317,7 +317,7 @@ impl SandboxHandle {
     /// The engine-visible process identifier of the sandbox, which is the
     /// stage-1 helper for a real sandbox and the payload itself otherwise.
     #[must_use]
-    pub const fn pid(&self) -> u32 {
+    pub fn pid(&self) -> u32 {
         self.supervised.pid()
     }
 

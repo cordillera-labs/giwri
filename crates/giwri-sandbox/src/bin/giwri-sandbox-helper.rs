@@ -248,15 +248,24 @@ mod linux {
             SetupStep::ReExec,
             encode_request(spec, SetupStage::RootConstruction),
         )?;
+        // Through the crate that owns the boundary, which is what gives this
+        // re-exec the busy wait-out it never had: stage 2 is this very binary,
+        // and a packaging step or an installer still holding it open for
+        // writing would otherwise refuse the whole Waking outright.
+        //
+        // Leadership is declined, deliberately. Stage 2 must stay in the group
+        // stage 1 is in, because that is the group the engine's ceiling
+        // signals; a group of its own would make the ceiling unable to reach it.
         let mut stage_two = at(
             SetupStep::ReExec,
-            Command::new(executable)
-                .stdin(Stdio::piped())
-                // Stage 2 reports onto the same pipe the engine is already reading.
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::null())
-                .env_clear()
-                .spawn(),
+            giwri_threshold::process::start(
+                Command::new(executable)
+                    .stdin(Stdio::piped())
+                    // Stage 2 reports onto the same pipe the engine is already reading.
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::null())
+                    .env_clear(),
+            ),
         )?;
         let mut pipe = at(
             SetupStep::ReExec,
@@ -913,13 +922,17 @@ mod linux {
                     .iter()
                     .map(|(name, value)| (name, value.expose_for_delivery())),
             );
-        // Through the shared primitive, not a bare spawn. This is the exec of a
-        // JUST-MATERIALIZED image, so it is the one most exposed to `ETXTBSY`:
-        // any process that forked while the engine was still writing the view
-        // holds an inherited descriptor to it until its own exec clears the
-        // close-on-exec flag. Refusing here would report that race as a Waking
-        // that could not be started.
-        let payload = giwri_sandbox::supervision::spawn_past_transient_busy(&mut launching);
+        // Through the crate that owns the boundary, not a bare spawn. This is
+        // the exec of a JUST-MATERIALIZED image, so it is the one most exposed
+        // to `ETXTBSY`: any process that forked while the engine was still
+        // writing the view holds an inherited descriptor to it until its own
+        // exec clears the close-on-exec flag. Refusing here would report that
+        // race as a Waking that could not be started.
+        //
+        // Leadership is declined. The payload stays in the group stage two is
+        // in, which is the group the engine's ceiling addresses; a group of its
+        // own would put it beyond the only thing that can end it.
+        let payload = giwri_threshold::process::start(&mut launching);
         let payload = match payload {
             Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),
             Err(error) => {
@@ -980,6 +993,17 @@ mod linux {
                 }
             }
             if Instant::now() >= deadline {
+                // justification: this is not a process-group signal and there
+                // is nothing in `giwri-threshold` that could express it. This
+                // process is PID 1 of the payload's own PID namespace, and
+                // `kill(-1)` from there addresses every process in that
+                // namespace — every session and every group inside it, which
+                // is exactly the guarantee the namespace backend rests on. A
+                // group end would reach strictly less.
+                #[cfg_attr(
+                    dylint_lib = "giwri_lints",
+                    allow(raw_process_syscall_outside_threshold)
+                )]
                 let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
                 return HelperReport::TimedOut {
                     limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),

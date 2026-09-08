@@ -25,6 +25,11 @@ use std::time::{Duration, Instant};
 
 /// How long a start refused with `ETXTBSY` keeps being retried.
 ///
+/// Public because it is part of the contract rather than an implementation
+/// detail: a caller holding a child to a ceiling of its own is entitled to know
+/// that reaching the image at all may legitimately have taken this long, and a
+/// test asserting that the wait-out happened has to name the window it expects.
+///
 /// The kernel refuses to execute a file any process still holds open for
 /// writing. That is a race rather than a fault: something writes an image,
 /// closes it, and a process that forked in between still holds the inherited
@@ -54,7 +59,7 @@ use std::time::{Duration, Instant};
 /// different — a longer or shorter real window — on every host that is not this
 /// one. Bounding syscalls is not a property anything here needs; bounding the
 /// wait is.
-const BUSY_GRACE: Duration = Duration::from_millis(500);
+pub const BUSY_GRACE: Duration = Duration::from_millis(500);
 
 /// How long to wait between attempts while the grace runs.
 ///
