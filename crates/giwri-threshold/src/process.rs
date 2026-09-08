@@ -165,6 +165,13 @@ fn identifier(child: &Child) -> Pid {
 /// hand out the group identifier: [`Self::group`] hands out a
 /// [`ProcessGroup`] that borrows the child instead, so the group cannot outlive
 /// the caller's promise not to collect it.
+///
+/// The one derive here is deliberate and is the only one in this module. A
+/// supervision handle in `giwri-sandbox` holds a leader and derives `Debug`, so
+/// this has to; and a derive that nothing calls is elided before it reaches the
+/// coverage map, where a hand-written impl of the same shape would not be. That
+/// asymmetry was measured on this gate rather than assumed.
+#[derive(Debug)]
 pub struct GroupLeader {
     child: Child,
 }

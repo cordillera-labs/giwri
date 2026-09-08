@@ -69,6 +69,7 @@ impl RunOutcome {
 }
 
 /// A running child, the process group it leads, and the ceiling it runs under.
+#[derive(Debug)]
 ///
 /// The child is held as a [`GroupLeader`] rather than as a bare handle, so the
 /// group this module signals can only be named while the child is still
@@ -76,25 +77,6 @@ impl RunOutcome {
 pub(crate) struct Supervised {
     payload: GroupLeader,
     limit: Duration,
-}
-
-/// Named by the child it supervises and the ceiling it holds it to.
-///
-/// Written out rather than derived because the leader it holds implements
-/// nothing the workspace does not call: the crate that owns the
-/// operating-system boundary keeps its trait surface to what has a caller, and
-/// how a supervision handle prints is this crate's business rather than that
-/// one's.
-impl std::fmt::Debug for Supervised {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Supervised")
-            // The leader shows as the identifier it leads by, which is the only
-            // thing about it a reader of this could act on.
-            .field("payload", &self.pid())
-            .field("limit", &self.limit)
-            .finish()
-    }
 }
 
 impl Supervised {
