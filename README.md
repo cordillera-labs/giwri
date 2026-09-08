@@ -1,5 +1,7 @@
 # GIWRI — Goblin Loop Engine
 
+**Pronounced “Geary.”**
+
 > **Nothing is dead. It is merely cached incorrectly.**
 >
 > - Skivrik Gravegrin, Senior Dependency Necromancer
