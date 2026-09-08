@@ -1,5 +1,4 @@
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::Serialize;
 use std::fmt;
 
 /// Canonical workflow-visible logical path.
@@ -100,15 +99,7 @@ impl fmt::Display for LogicalPath {
     }
 }
 
-impl<'de> Deserialize<'de> for LogicalPath {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::new(value).map_err(D::Error::custom)
-    }
-}
+deserialize_from_string!(LogicalPath, LogicalPath::new);
 
 #[cfg(test)]
 mod tests {

@@ -498,6 +498,7 @@ impl Clone for DeliveredSecret {
     }
 }
 
+// clone-accepted: owner-decision: giwri-exec's SecretValue::new is this constructor; whether the two authority stages share one zeroizing type is a cross-crate decision
 impl DeliveredSecret {
     /// The value `value`, held for delivery and for nothing else.
     #[must_use]

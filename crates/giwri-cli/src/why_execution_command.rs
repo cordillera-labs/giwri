@@ -245,6 +245,7 @@ fn facts_map(facts: &ProviderFacts) -> BTreeMap<String, String> {
 /// produce for an authoritative Waking; it exists so this never panics on an
 /// inconsistency it can instead report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// clone-accepted: the realization fields (realization_class, identity, platform, provenance, failure_code) are listed flat so this report's JSON keys are read off one struct; a #[serde(flatten)] realization struct shared with WhyRuntimeResolution would put five of its keys behind a second type with its own defaults, for a report whose whole point is to be read as one shape
 pub struct WhyRuntime {
     pub runtime_resolution_result: String,
     pub status: String,
@@ -603,6 +604,7 @@ pub struct WhyInputConflict {
 /// all, and an `ambiguous` status means the operation was authorized and
 /// never reported, which proves no workflow payload may have run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// clone-accepted: same realization fields as WhyRuntime, listed flat for the same reason; the two reports differ in what is optional (provider, status) and a shared flattened struct would have to pick one
 pub struct WhyRuntimeResolution {
     pub resolution: String,
     pub runtime: String,

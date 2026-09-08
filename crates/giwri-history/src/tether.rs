@@ -75,6 +75,7 @@ impl TetherResolution {
     }
 
     #[must_use]
+    // clone-accepted: same authority accessor and body opening as Advance; written out whole per record
     pub const fn authority(&self) -> &AuthorityContext {
         &self.authority
     }

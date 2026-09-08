@@ -10,8 +10,7 @@
 
 use crate::ObservationIdError;
 use crate::observation::{parse_observation_uuid, validate_observation_uuid};
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
 use uuid::Uuid;
@@ -206,15 +205,7 @@ impl Serialize for RecordKind {
     }
 }
 
-impl<'de> Deserialize<'de> for RecordKind {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        value.parse().map_err(D::Error::custom)
-    }
-}
+deserialize_from_string!(RecordKind);
 
 /// Durable identity of one authoritative record: its family plus its `UUIDv7`.
 ///
@@ -289,15 +280,7 @@ impl Serialize for RecordId {
     }
 }
 
-impl<'de> Deserialize<'de> for RecordId {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        value.parse().map_err(D::Error::custom)
-    }
-}
+deserialize_from_string!(RecordId);
 
 #[cfg(test)]
 mod tests {

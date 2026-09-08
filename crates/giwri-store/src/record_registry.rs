@@ -43,7 +43,7 @@
 //! lost one has lost an optimisation rather than a historical fact.
 
 use crate::content::Preserved;
-use crate::store_error::StoreResult;
+use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
 use giwri_core::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use std::fmt;
 
@@ -96,6 +96,28 @@ impl RegisteredRecord {
 impl fmt::Display for RegisteredRecord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} -> {}", self.id, self.digest)
+    }
+}
+
+/// Decides what an identity that is already spoken for means: convergence when
+/// it names the same record body, and an integrity failure otherwise.
+///
+/// This is the one place the identity law is decided for every adapter — the
+/// second rule of this module, "identity converges, never overwrites", as
+/// code. An adapter calls it wherever it looks an admission up against what it
+/// already holds (the staged group, the visible admissions, and the
+/// authoritative re-check inside the transaction that would finalize), so the
+/// answer cannot differ between those checks or between backends.
+pub(crate) fn converges(
+    existing: Option<&RegisteredRecord>,
+    admitted: &RegisteredRecord,
+) -> StoreResult<()> {
+    match existing {
+        Some(existing) if existing.digest() != admitted.digest() => Err(StoreError::new(
+            admitted.key(),
+            StoreErrorKind::RecordIdentityConflict,
+        )),
+        Some(_) | None => Ok(()),
     }
 }
 

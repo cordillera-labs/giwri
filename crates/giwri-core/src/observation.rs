@@ -7,8 +7,7 @@
 //! never authoritative causal, scheduler, fan-out, recurrence, or lineage
 //! order.
 
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
 use uuid::Uuid;
@@ -101,15 +100,7 @@ macro_rules! define_observation_id {
             }
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let value = String::deserialize(deserializer)?;
-                value.parse().map_err(D::Error::custom)
-            }
-        }
+        deserialize_from_string!($name);
     };
 }
 
