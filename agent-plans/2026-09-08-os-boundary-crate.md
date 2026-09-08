@@ -85,7 +85,7 @@ It cannot be `giwri-domain`. That crate carries no I/O — `std::fs`, `std::io`,
 - [x] Narrow `spawn_past_transient_busy`'s visibility as it goes. It is `pub` only because the helper is a separate binary target that could not otherwise reach it (#92); once the helper calls the crate, nothing outside needs it.
 - [x] `giwri-engine/src/git_provenance.rs`: the provenance command calls the output-collecting entry point, which takes no group.
 - [x] Confirm no production execution of a `Command`, no `process_group` call, and no non-reaping wait remains outside the crate, and that each remaining `kill` to a negative identifier is either the crate's or a documented non-group case. Expect `giwri-sandbox/src/unsandboxed.rs:121` and `giwri-sandbox/src/linux_namespaces.rs:121` to remain: they construct a `Command` and start it through `Supervised::start` and `Supervised::start_telling` respectively — two `pub(crate)` entry points, not one — which are the crate's callers, not a second start path.
-- [ ] Re-record the duplication baseline, which falls when the parallel copies go.
+- [x] Re-record the duplication baseline, which falls when the parallel copies go. _(re-recorded; the production clone lines did not fall — see below)_
 
 ### 4. The lint
 
