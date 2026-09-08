@@ -868,6 +868,37 @@ The default profile should remain restrained enough that the graph is readable w
 
 > **Structure determines the sacred geometry. History weatherizes the instrument. Current computation animates it.**
 
+
+### 13.6 Legend and inspectable visual grammar
+
+As the graph accumulates structural overlays, state colors, status symbols, and data-derived ornament, the GUI needs an explicit **legend surface**.
+
+The legend should be available from every serious graph view and should be especially easy to reach on mobile. It may be collapsed/toggleable by default so it does not permanently consume graph area.
+
+The legend should explain at least:
+
+- edge color and line-style meanings;
+- node/state outline colors;
+- status symbols;
+- selection/focus treatment;
+- schema-region geometry visible in the current view;
+- active ambient empirical encoding profile;
+- any metric-derived ornament currently enabled.
+
+Legend entries should use canonical technical meaning first, with optional lore labels as a secondary rendering. A color or glyph must not require lore knowledge to interpret.
+
+Where a visual treatment is derived from longitudinal evidence, the legend should provide a path to the exact metric/projection definition. The selected object inspector should expose the underlying estimate, support/cohort, uncertainty/dispersion where applicable, and analysis revision rather than forcing the operator to infer numbers from ornament.
+
+The legend may be **mode-aware**. For example:
+
+- Realized view emphasizes data/control/revenance paths and current state symbols;
+- Schema view additionally explains rank strata, jurisdiction regions, basins, and other derived structural overlays;
+- Empirical view additionally explains failure/variance/support/reuse ornament and routing-frequency marks.
+
+Color remains redundant with shape, line style, symbol, or text. The legend is an explanation and discovery surface, not a substitute for accessibility.
+
+> **Dense visual grammar is acceptable when the operator can ask what every mark means.**
+
 ---
 
 ## 14. Anti-slop rejection checklist
