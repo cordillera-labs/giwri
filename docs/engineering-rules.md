@@ -87,20 +87,27 @@ discarded with `let _ =`; PR #40 finding CWD-F1); `env_empty_fallback` (absent
 environment variables collapsing into empty strings); `effect_result_swallowed`
 (a storage or effect `Result` swallowed into a fallback by `unwrap_or_default`
 /`unwrap_or`, or dropped by a bare `.ok()` statement; the swallow sibling of the
-first rule); and `dropped_verification_report` (a verification report computed
-as a bare statement and never consulted). The last three are ported from the
-corpbook ESLint corpus. A sanctioned exception is
+first rule); `dropped_verification_report` (a verification report computed
+as a bare statement and never consulted); and `secret_value_hygiene` (a secret
+value type that derives `Clone` or stores a growable string buffer; PR #45
+finding SEC-S1). `env_empty_fallback`, `effect_result_swallowed`, and
+`dropped_verification_report` are ported from the corpbook ESLint corpus. A sanctioned exception is
 spelled beside the code it excuses —
 `#[cfg_attr(dylint_lib = "giwri_lints", allow(<lint>))]` with a justification
 comment — inert under ordinary builds and greppable. New lints follow the same
 loop the rules check uses: incident, rule citing the incident, valid
 and forbidden fixtures under `lints/giwri_lints/ui/`.
 
+That list is prose and drifts; the registered list in
+`lints/giwri_lints/src/lib.rs` is the inventory CI actually runs, and is
+authoritative when the two disagree.
+
 Two more join the corpus with the OS-boundary crate:
 `command_started_outside_threshold` (a `std::process::Command` started with
-`spawn`/`status`/`output`, or given a group with `process_group`, outside
-`giwri-threshold`) and `raw_process_syscall_outside_threshold` (a direct
-`nix::sys::signal::kill` or `nix::sys::wait::waitid` outside it). Both carry the
+`spawn`/`status`/`output`, replacing this process's image with `exec`, or given
+a group with `process_group`, outside `giwri-threshold`) and
+`raw_process_syscall_outside_threshold` (a direct `nix::sys::signal::kill` or
+`nix::sys::wait::waitid` outside it). Both carry the
 full evidence package `docs/engineering-rules.md`'s rule-creation section asks
 for, in their own documentation, and both exempt test targets — see the section
 below for why that is a scope statement rather than a ratchet in disguise.
