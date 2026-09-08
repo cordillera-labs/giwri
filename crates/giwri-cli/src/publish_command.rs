@@ -18,8 +18,8 @@ use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use crate::publish_transition::PublishTransition;
-use giwri_core::ContentRef;
-use giwri_exec::{
+use giwri_domain::ContentRef;
+use giwri_engine::{
     Displacement, MaterializationCache, ProjectAnchor, PublicationMode, PublishAttemptOutcome,
     PublishFailure, publish_force, publish_merge, publish_safe, publish_safe_file,
 };
@@ -39,7 +39,7 @@ pub struct PublishPayload {
     pub transition: PublishTransition,
 }
 
-fn attempt_payload(attempt: &giwri_exec::PublishAttempt) -> PublishPayload {
+fn attempt_payload(attempt: &giwri_engine::PublishAttempt) -> PublishPayload {
     let outcome = attempt.outcome();
     PublishPayload {
         outcome: outcome.keyword().to_owned(),
@@ -243,7 +243,7 @@ fn apply<P, R>(
     anchored: &ProjectAnchor,
     content: &giwri_store::ContentStore<P>,
     registry: &R,
-) -> Result<giwri_exec::PublishOutcome, PublishFailure>
+) -> Result<giwri_engine::PublishOutcome, PublishFailure>
 where
     P: giwri_store::PhysicalObjectStore,
     R: giwri_store::RecordRegistry,
@@ -354,17 +354,18 @@ pub(crate) fn run_anchored(
     let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
 
     let resolve = |operand: &'static str, reference: &str| -> Result<_, GiwriError> {
-        let parsed: ContentRef = reference
-            .parse()
-            .map_err(|error: giwri_core::DigestError| {
-                GiwriError::from(ExecError::new(
-                    operand,
-                    ExecErrorKind::MalformedContentRef {
+        let parsed: ContentRef =
+            reference
+                .parse()
+                .map_err(|error: giwri_domain::DigestError| {
+                    GiwriError::from(ExecError::new(
                         operand,
-                        message: error.to_string(),
-                    },
-                ))
-            })?;
+                        ExecErrorKind::MalformedContentRef {
+                            operand,
+                            message: error.to_string(),
+                        },
+                    ))
+                })?;
         resolve_content_ref(content.as_ref(), index.as_ref(), parsed).map_err(|error| {
             GiwriError::from(ExecError::new(
                 reference,
@@ -451,9 +452,9 @@ pub(crate) fn run_anchored(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_core::{ContentDigest, DigestDomain};
     use giwri_definition::ProjectConfig;
-    use giwri_exec::capture;
+    use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_engine::capture;
     use giwri_store::{ContentStore, LocalObjectStore, render_content_id};
     use std::fs;
     use std::sync::Arc;
@@ -544,7 +545,7 @@ mod tests {
         // operator does not read it as "nothing happened" and go looking for an
         // untouched destination.
         let unrecorded = PublishFailure::Unrecorded {
-            outcome: Box::new(giwri_exec::PublishAttemptOutcome::Created {
+            outcome: Box::new(giwri_engine::PublishAttemptOutcome::Created {
                 created: vec![std::path::PathBuf::from("dest/README.md")],
             }),
             reason: Box::new(PublishFailure::Storage(giwri_store::StoreError::new(
@@ -823,7 +824,7 @@ mod tests {
     /// operator must be able to read if a later one does.
     #[test]
     fn every_publish_failure_maps_to_a_stable_operator_code() {
-        use giwri_exec::PublishAttemptOutcome;
+        use giwri_engine::PublishAttemptOutcome;
         use giwri_store::{StoreError, StoreErrorKind};
 
         let rows = [
@@ -935,7 +936,7 @@ mod tests {
             },
         };
         let refusal =
-            giwri_exec::Refusal::at(std::path::PathBuf::from("out/a"), "refused".to_owned());
+            giwri_engine::Refusal::at(std::path::PathBuf::from("out/a"), "refused".to_owned());
         for (outcome, expected) in [
             (
                 PublishAttemptOutcome::Created {
@@ -1183,7 +1184,7 @@ mod tests {
         let store_directory = source
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )
@@ -1342,7 +1343,7 @@ mod tests {
         let store_directory = project
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )

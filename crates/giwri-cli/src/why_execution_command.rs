@@ -5,18 +5,18 @@
 //! validated graph. This half explains what actually happened, and the
 //! difference is the whole point: every claim rendered here traces to a
 //! decoded record body, or to the frontier classification
-//! [`giwri_exec::reconstruct`] derives from those same bodies. Nothing here
+//! [`giwri_engine::reconstruct`] derives from those same bodies. Nothing here
 //! re-executes anything, inspects a filesystem, or re-elaborates a definition
 //! — an explanation that consulted the current Ritual document could describe
 //! an attempt under a policy it never ran beneath.
 //!
 //! # Reading is the ordinary read
 //!
-//! The bodies are read through [`giwri_exec::recorded_family`], which is the
+//! The bodies are read through [`giwri_engine::recorded_family`], which is the
 //! same enumerate-and-decode restart itself is built out of, and each family
 //! is turned back into a value by the decoder that sits beside its own
 //! encoder. The frontier row an Activation sits on is
-//! [`giwri_exec::FrontierState`], reconstructed rather than re-derived here:
+//! [`giwri_engine::FrontierState`], reconstructed rather than re-derived here:
 //! there is exactly one implementation of the inferred-state table, and this
 //! is a caller of it.
 //!
@@ -41,10 +41,10 @@
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
-use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
-use giwri_core::{AuthorityContext, InvocationCause};
 use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
-use giwri_exec::{
+use giwri_domain::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
+use giwri_domain::{AuthorityContext, InvocationCause};
+use giwri_engine::{
     ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
     RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, ReuseDecision,
@@ -315,7 +315,7 @@ pub struct WhyResult {
     pub disposition: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_code: Option<String>,
-    /// Whether this is [`giwri_exec::AttemptOutcome::NeverLaunched`]: the
+    /// Whether this is [`giwri_engine::AttemptOutcome::NeverLaunched`]: the
     /// Waking was authorized and its outcome is known, but no payload process
     /// was ever spawned. Derived from the registered detail code — `
     /// spawn_failed`/`secret_unresolved` are the only two a pre-launch
@@ -689,7 +689,7 @@ impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
     fn family<T>(
         &self,
         kind: RecordKind,
-        decode: fn(&[u8]) -> Result<T, giwri_exec::RecordDecodeError>,
+        decode: fn(&[u8]) -> Result<T, giwri_engine::RecordDecodeError>,
     ) -> Result<Vec<T>, GiwriError> {
         match recorded_family(self.content, self.registry, kind, decode) {
             Ok(records) => Ok(records),
@@ -715,12 +715,12 @@ impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
 /// parts of it this command happened to look at.
 fn validated_waking_result(
     bytes: &[u8],
-) -> Result<WakingResultEvidence, giwri_exec::RecordDecodeError> {
-    giwri_exec::WakingResult::validate_body(bytes)?;
+) -> Result<WakingResultEvidence, giwri_engine::RecordDecodeError> {
+    giwri_engine::WakingResult::validate_body(bytes)?;
     WakingResultEvidence::decode(bytes)
 }
 
-fn unreadable(location: &str, error: &giwri_exec::RecoveryFailure) -> GiwriError {
+fn unreadable(location: &str, error: &giwri_engine::RecoveryFailure) -> GiwriError {
     GiwriError::from(ExecError::new(
         location.to_owned(),
         ExecErrorKind::UnreadableRecordedHistory(error.to_string()),
@@ -937,15 +937,17 @@ fn resolve_runtime_resolution<'a>(
     value: &str,
 ) -> Result<(&'a RuntimeResolution, Option<&'a RuntimeResolutionResult>), GiwriError> {
     let location = RecordedQuestion::RuntimeResolution.location();
-    let id: RecordId = value.parse().map_err(|error: giwri_core::RecordIdError| {
-        GiwriError::from(ExecError::new(
-            location,
-            ExecErrorKind::MalformedRuntimeResolutionId {
-                value: value.to_owned(),
-                detail: error.to_string(),
-            },
-        ))
-    })?;
+    let id: RecordId = value
+        .parse()
+        .map_err(|error: giwri_domain::RecordIdError| {
+            GiwriError::from(ExecError::new(
+                location,
+                ExecErrorKind::MalformedRuntimeResolutionId {
+                    value: value.to_owned(),
+                    detail: error.to_string(),
+                },
+            ))
+        })?;
     let unknown = || {
         GiwriError::from(ExecError::new(
             location,
@@ -1087,7 +1089,7 @@ pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
     lines.join("\n")
 }
 
-fn value_of(value: giwri_exec::ImmutableValue) -> WhyValue {
+fn value_of(value: giwri_engine::ImmutableValue) -> WhyValue {
     WhyValue {
         kind: value.kind().as_str().to_owned(),
         content: value.content().to_string(),
@@ -1132,16 +1134,16 @@ fn slot_of(slot: &RecordedSlot) -> WhySlot {
 
 /// Whether `detail` is one of the two registered codes a pre-launch failure
 /// can produce (`spawn_failed`/`secret_unresolved`), which are the only two
-/// [`giwri_exec::PreLaunchFailure::detail`] ever returns. Every other
+/// [`giwri_engine::PreLaunchFailure::detail`] ever returns. Every other
 /// registered code classifies an attempt whose payload did launch.
-fn never_launched(detail: Option<giwri_exec::DetailCode>) -> bool {
+fn never_launched(detail: Option<giwri_engine::DetailCode>) -> bool {
     matches!(
         detail,
-        Some(giwri_exec::DetailCode::SpawnFailed | giwri_exec::DetailCode::SecretUnresolved)
+        Some(giwri_engine::DetailCode::SpawnFailed | giwri_engine::DetailCode::SecretUnresolved)
     )
 }
 
-fn secret_of(secret: &giwri_exec::RecordedSecretProvenance) -> WhySecret {
+fn secret_of(secret: &giwri_engine::RecordedSecretProvenance) -> WhySecret {
     let status = if secret.resolved() {
         "resolved"
     } else {
@@ -1185,7 +1187,8 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
 /// The ambiguity of an attempt that never reported, decided by the effective
 /// policy the Waking itself recorded rather than by any current declaration.
 fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
-    let decision = giwri_exec::ReplayDecision::of(giwri_exec::AmbiguousWaking::of_record(waking));
+    let decision =
+        giwri_engine::ReplayDecision::of(giwri_engine::AmbiguousWaking::of_record(waking));
     let fragment = recorded
         .fragments
         .iter()
@@ -1196,7 +1199,7 @@ fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
         replays: decision.replays(),
         successor_ordinal: decision
             .fencing()
-            .map(giwri_exec::AttemptCoordinates::ordinal),
+            .map(giwri_engine::AttemptCoordinates::ordinal),
         statement: decision.to_string(),
         no_fragment: fragment.is_none().then(|| no_fragment(waking)),
         fragment,
@@ -1216,8 +1219,8 @@ fn fragment_of(fragment: &StdioFragment) -> WhyFragment {
 /// modes the Waking itself recorded rather than from a guess.
 fn no_fragment(waking: &Waking) -> String {
     let envelope = waking.envelope();
-    if envelope.stdout() == giwri_exec::StreamEnvelope::Uncaptured
-        && envelope.stderr() == giwri_exec::StreamEnvelope::Uncaptured
+    if envelope.stdout() == giwri_engine::StreamEnvelope::Uncaptured
+        && envelope.stderr() == giwri_engine::StreamEnvelope::Uncaptured
     {
         "no fragment survived: this attempt's streams were drained by readers that died \
          with the engine, which is the ordinary case for a Waking lost to engine death"
@@ -1316,7 +1319,7 @@ fn envelope_of(waking: &Waking) -> WhyEnvelope {
 /// explanation states.
 ///
 /// The pairing of a stream's mode with its byte ceiling is decided in exactly
-/// one place, and it is not this one: `giwri_exec::WakingEnvelope::stdout()`
+/// one place, and it is not this one: `giwri_engine::WakingEnvelope::stdout()`
 /// and `stderr()` are `StreamEnvelope::of_ceiling(ceilings.stdout_bytes())`.
 /// This reads that decision through the same function over the same ceiling
 /// rather than taking the mode from one accessor and the bytes from another,
@@ -1325,14 +1328,14 @@ fn envelope_of(waking: &Waking) -> WhyEnvelope {
 /// disagree with the first.
 fn stream_envelope_of(limit_bytes: Option<u64>) -> WhyStreamEnvelope {
     WhyStreamEnvelope {
-        mode: giwri_exec::StreamEnvelope::of_ceiling(limit_bytes)
+        mode: giwri_engine::StreamEnvelope::of_ceiling(limit_bytes)
             .keyword()
             .to_owned(),
     }
 }
 
 /// The recorded ceilings, rendered as history states them.
-fn ceilings_of(ceilings: &giwri_exec::EffectiveResourceCeilings) -> WhyCeilings {
+fn ceilings_of(ceilings: &giwri_engine::EffectiveResourceCeilings) -> WhyCeilings {
     WhyCeilings {
         wall_clock_ms: u64::try_from(ceilings.wall_clock().as_millis()).unwrap_or(u64::MAX),
         stdout_bytes: ceilings.stdout_bytes(),
@@ -1346,7 +1349,7 @@ fn ceilings_of(ceilings: &giwri_exec::EffectiveResourceCeilings) -> WhyCeilings 
 }
 
 /// What one recorded stream fact says, including what its absences mean.
-fn stream_of(fact: &giwri_exec::StreamFact) -> WhyStream {
+fn stream_of(fact: &giwri_engine::StreamFact) -> WhyStream {
     WhyStream {
         mode: fact.mode().keyword().to_owned(),
         complete: fact.complete(),
@@ -1361,9 +1364,9 @@ fn stream_of(fact: &giwri_exec::StreamFact) -> WhyStream {
 
 /// The engine's own account of one stream, so a reader is never left inferring
 /// what an absence meant.
-fn stream_statement(fact: &giwri_exec::StreamFact) -> String {
+fn stream_statement(fact: &giwri_engine::StreamFact) -> String {
     match fact.mode() {
-        giwri_exec::CaptureRetention::Semantic if fact.head().is_some() => {
+        giwri_engine::CaptureRetention::Semantic if fact.head().is_some() => {
             if fact.retained_bytes() == 0 {
                 "a declared slot claimed this stream and it said nothing, which is the empty \
                  value of its declared kind rather than a contract failure"
@@ -1375,12 +1378,12 @@ fn stream_statement(fact: &giwri_exec::StreamFact) -> String {
                 )
             }
         }
-        giwri_exec::CaptureRetention::Semantic => {
+        giwri_engine::CaptureRetention::Semantic => {
             "a declared slot claimed this stream and it produced no value; a semantic capture is \
              exact or failed, and whatever was held is failure evidence only"
                 .to_owned()
         }
-        giwri_exec::CaptureRetention::Diagnostic if fact.head().is_some() => format!(
+        giwri_engine::CaptureRetention::Diagnostic if fact.head().is_some() => format!(
             "no slot claimed this stream, and {} bytes of it were kept as failure evidence{}",
             fact.retained_bytes(),
             if fact.tail().is_some() {
@@ -1389,12 +1392,12 @@ fn stream_statement(fact: &giwri_exec::StreamFact) -> String {
                 ""
             }
         ),
-        giwri_exec::CaptureRetention::Diagnostic => {
+        giwri_engine::CaptureRetention::Diagnostic => {
             "no slot claimed this stream; it was drained and nothing was kept -- either the \
              attempt resolved, or its evidence retention keeps none"
                 .to_owned()
         }
-        giwri_exec::CaptureRetention::Discard => {
+        giwri_engine::CaptureRetention::Discard => {
             "no slot claimed this stream, and the effective diagnostic-capture policy is \
              'discard': it was drained under the same discipline and nothing was written down"
                 .to_owned()
@@ -1524,8 +1527,8 @@ fn why_reuse(decision: &ReuseDecision) -> WhyReuse {
         key: decision.key().map(|key| key.to_string()),
         source: answer.source().map(|source| source.to_string()),
         witnesses: match answer {
-            giwri_exec::ReuseAnswer::Hit { witnesses, .. } => Some(witnesses),
-            giwri_exec::ReuseAnswer::Miss { .. } => None,
+            giwri_engine::ReuseAnswer::Hit { witnesses, .. } => Some(witnesses),
+            giwri_engine::ReuseAnswer::Miss { .. } => None,
         },
         reason: answer.reason().map(|reason| reason.keyword().to_owned()),
         statement: answer.to_string(),
@@ -1602,7 +1605,7 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             .filter(|(_, named)| *named == id)
             .map(|(continuation, _)| (continuation, attempt))
     }) {
-        let ambiguous = giwri_exec::safe_publish_disposition(attempt.outcome())
+        let ambiguous = giwri_engine::safe_publish_disposition(attempt.outcome())
             == giwri_definition::Disposition::PublishAmbiguous;
         return Ok(WhyBoundary {
             activation: id.to_string(),
@@ -2283,10 +2286,10 @@ mod tests {
     fn held(root: &Path) -> ProjectAnchor {
         ProjectAnchor::open(root).expect("a fixture project root opens")
     }
-    use giwri_core::{
+    use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp, RecordId,
     };
-    use giwri_exec::{
+    use giwri_engine::{
         ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, EffectiveResourceCeilings,
         EnvelopeSummary, ReuseOutcome, ViewSpec, WakingAdmissions, record_waking,
     };
@@ -2499,9 +2502,9 @@ mod tests {
             &plan,
             ReuseOutcome::Miss,
             None,
-            &giwri_exec::ObtainedRuntimeReference::new(
+            &giwri_engine::ObtainedRuntimeReference::new(
                 RecordId::generate(RecordKind::RuntimeResolutionResult),
-                &giwri_exec::EffectiveEnvironment::default(),
+                &giwri_engine::EffectiveEnvironment::default(),
             ),
             EnvelopeSummary::new(
                 Vec::new(),
@@ -2560,9 +2563,9 @@ mod tests {
             &plan,
             ReuseOutcome::Miss,
             None,
-            &giwri_exec::ObtainedRuntimeReference::new(
+            &giwri_engine::ObtainedRuntimeReference::new(
                 runtime_resolution_result,
-                &giwri_exec::EffectiveEnvironment::default(),
+                &giwri_engine::EffectiveEnvironment::default(),
             ),
             EnvelopeSummary::new(
                 Vec::new(),
@@ -2695,7 +2698,7 @@ mod tests {
         assert_eq!(input.target, "/in");
         assert_eq!(input.access, "read");
         assert_eq!(input.value.kind, "directory");
-        let canonical: giwri_core::ContentDigest = input
+        let canonical: giwri_domain::ContentDigest = input
             .value
             .content
             .parse()
@@ -2720,12 +2723,12 @@ mod tests {
             .value
             .as_ref()
             .expect("a satisfied slot carries its value");
-        let reported_digest: giwri_core::ContentDigest = reported
+        let reported_digest: giwri_domain::ContentDigest = reported
             .content
             .parse()
             .expect("the machine payload keeps the canonical self-describing digest");
         let statement = &result.candidates[0].statement;
-        let bare = giwri_core::render_bare_hex(reported_digest.bytes());
+        let bare = giwri_domain::render_bare_hex(reported_digest.bytes());
         assert!(statement.contains(&bare), "{statement}");
         assert_eq!(result.cleanup.outcome, "removed");
         assert_eq!(result.cleanup.detail, None);
@@ -2996,7 +2999,7 @@ mod tests {
         let content = Arc::new(ContentStore::new(objects));
         let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
 
-        let request = giwri_exec::ResolutionRequest::new(
+        let request = giwri_engine::ResolutionRequest::new(
             runtime,
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
@@ -3031,9 +3034,9 @@ mod tests {
             observed_at,
         );
         admit_resolution(&failed_resolution);
-        let refusal = giwri_exec::ProviderRefusal::new(
+        let refusal = giwri_engine::ProviderRefusal::new(
             giwri_definition::Name::new("unreachable").unwrap(),
-            giwri_exec::ProviderFacts::none(),
+            giwri_engine::ProviderFacts::none(),
         );
         let failed_result = RuntimeResolutionResult::failed(
             RecordId::generate(RecordKind::RuntimeResolutionResult),
@@ -3094,16 +3097,16 @@ mod tests {
 
     /// A fixture-only realization stating a strong, provider-native identity
     /// — the shape a hermetic M2.2/M2.3 provider will eventually report, and
-    /// the only way to construct [`giwri_exec::RealizationFacts`] from outside
-    /// `giwri-exec` without duplicating its own decode logic.
+    /// the only way to construct [`giwri_engine::RealizationFacts`] from outside
+    /// `giwri-engine` without duplicating its own decode logic.
     struct StrongFixtureRealization {
         class: giwri_definition::Name,
         identity: RealizationIdentity,
-        userspace: Vec<giwri_exec::UserspaceProjection>,
-        environment: Vec<giwri_exec::EnvironmentContribution>,
+        userspace: Vec<giwri_engine::UserspaceProjection>,
+        environment: Vec<giwri_engine::EnvironmentContribution>,
     }
 
-    impl giwri_exec::RuntimeRealization for StrongFixtureRealization {
+    impl giwri_engine::RuntimeRealization for StrongFixtureRealization {
         fn class(&self) -> &giwri_definition::Name {
             &self.class
         }
@@ -3112,11 +3115,11 @@ mod tests {
             &self.identity
         }
 
-        fn userspace(&self) -> &[giwri_exec::UserspaceProjection] {
+        fn userspace(&self) -> &[giwri_engine::UserspaceProjection] {
             &self.userspace
         }
 
-        fn environment(&self) -> &[giwri_exec::EnvironmentContribution] {
+        fn environment(&self) -> &[giwri_engine::EnvironmentContribution] {
             &self.environment
         }
 
@@ -3137,7 +3140,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn a_resolved_runtime_resolution_with_a_strong_identity_renders_it() {
-        use giwri_exec::RuntimeRealization as _;
+        use giwri_engine::RuntimeRealization as _;
 
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -3153,7 +3156,7 @@ mod tests {
         let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
 
-        let request = giwri_exec::ResolutionRequest::new(
+        let request = giwri_engine::ResolutionRequest::new(
             runtime,
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
@@ -3174,7 +3177,7 @@ mod tests {
         let realization = StrongFixtureRealization {
             class: giwri_definition::Name::new("oci").unwrap(),
             identity: RealizationIdentity::Strong(
-                giwri_exec::ProviderText::new("sha256:deadbeef").unwrap(),
+                giwri_engine::ProviderText::new("sha256:deadbeef").unwrap(),
             ),
             userspace: Vec::new(),
             environment: Vec::new(),
@@ -3186,7 +3189,7 @@ mod tests {
         // unreachable stub of the trait.
         assert!(realization.userspace().is_empty());
         assert!(realization.environment().is_empty());
-        let facts = giwri_exec::RealizationFacts::of(&realization);
+        let facts = giwri_engine::RealizationFacts::of(&realization);
         let result = RuntimeResolutionResult::resolved(
             RecordId::generate(RecordKind::RuntimeResolutionResult),
             resolution.id(),
@@ -3259,7 +3262,7 @@ mod tests {
         let name = giwri_definition::Name::new("build").unwrap();
         let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
-        let request = giwri_exec::ResolutionRequest::new(
+        let request = giwri_engine::ResolutionRequest::new(
             runtime,
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
@@ -3270,7 +3273,7 @@ mod tests {
             giwri_definition::Name::new("hermetic-fixture").unwrap(),
             observed_at,
         );
-        let refusal = giwri_exec::ProviderRefusal::new(
+        let refusal = giwri_engine::ProviderRefusal::new(
             giwri_definition::Name::new("busy").unwrap(),
             ProviderFacts::none(),
         );
@@ -3325,7 +3328,7 @@ mod tests {
     fn admit(
         content: &ContentStore<LocalObjectStore>,
         registry: &DurableRecordRegistry,
-        domain: giwri_core::DigestDomain,
+        domain: giwri_domain::DigestDomain,
         id: RecordId,
         bytes: &[u8],
     ) {
@@ -3335,11 +3338,11 @@ mod tests {
         transaction.finalize().unwrap();
     }
 
-    /// A bounded, non-empty [`giwri_exec::ProviderText`] -- the only shape a
+    /// A bounded, non-empty [`giwri_engine::ProviderText`] -- the only shape a
     /// durable record can carry, and the one every provider-stated value in
     /// this module's provider fixtures, OCI and Nix alike, is built from.
-    fn provider_text(value: &str) -> giwri_exec::ProviderText {
-        giwri_exec::ProviderText::new(value).unwrap()
+    fn provider_text(value: &str) -> giwri_engine::ProviderText {
+        giwri_engine::ProviderText::new(value).unwrap()
     }
 
     fn provider_name(value: &str) -> giwri_definition::Name {
@@ -3356,14 +3359,14 @@ mod tests {
     /// (`crate::hermetic_provider::NixRealization::of`) states
     /// `nix-environment`, `system`, and `source`/`closure-count`/
     /// `realization-tool-version`/`realization-tool-origin`. Both adapters are
-    /// private to `giwri-exec` (`runtime_realization`'s own architecture test
+    /// private to `giwri-engine` (`runtime_realization`'s own architecture test
     /// confines "oci", "nix" and friends to a narrow, tested allowlist of
     /// adapter modules), so this is the only way this crate's inspection
     /// surface can be proven against either real vocabulary without importing
     /// a registry client or a Nix of its own. This one fixture serves both:
     /// the inspection surface is generic, so measuring it through two
     /// provider-shaped fixtures rather than two fixture types is the point.
-    /// [`giwri_exec::RealizationFacts::of`] is the one route from a live
+    /// [`giwri_engine::RealizationFacts::of`] is the one route from a live
     /// realization to the durable facts a result records, and this fixture is
     /// read back through the identical decode path a real result of either
     /// provider would be -- nothing here reimplements that decode.
@@ -3374,7 +3377,7 @@ mod tests {
         provenance: ProviderFacts,
     }
 
-    impl giwri_exec::RuntimeRealization for ProviderShapedRealization {
+    impl giwri_engine::RuntimeRealization for ProviderShapedRealization {
         fn class(&self) -> &giwri_definition::Name {
             &self.class
         }
@@ -3383,11 +3386,11 @@ mod tests {
             &self.identity
         }
 
-        fn userspace(&self) -> &[giwri_exec::UserspaceProjection] {
+        fn userspace(&self) -> &[giwri_engine::UserspaceProjection] {
             &[]
         }
 
-        fn environment(&self) -> &[giwri_exec::EnvironmentContribution] {
+        fn environment(&self) -> &[giwri_engine::EnvironmentContribution] {
             &[]
         }
 
@@ -3407,8 +3410,8 @@ mod tests {
         manifest: &str,
         source: &str,
         index: Option<&str>,
-    ) -> giwri_exec::RealizationFacts {
-        use giwri_exec::RuntimeRealization as _;
+    ) -> giwri_engine::RealizationFacts {
+        use giwri_engine::RuntimeRealization as _;
 
         let mut provenance = vec![
             (provider_name("source"), provider_text(source)),
@@ -3449,7 +3452,7 @@ mod tests {
         // states.
         assert!(realization.userspace().is_empty());
         assert!(realization.environment().is_empty());
-        giwri_exec::RealizationFacts::of(&realization)
+        giwri_engine::RealizationFacts::of(&realization)
     }
 
     /// Builds and admits one authoritative `RuntimeResolution` naming
@@ -3460,10 +3463,10 @@ mod tests {
         registry: &DurableRecordRegistry,
         runtime: giwri_definition::EffectiveRuntime<'_>,
         provider: &str,
-        facts: giwri_exec::RealizationFacts,
+        facts: giwri_engine::RealizationFacts,
         observed_at: ObservationTimestamp,
     ) -> (RuntimeResolution, RuntimeResolutionResult) {
-        let request = giwri_exec::ResolutionRequest::new(
+        let request = giwri_engine::ResolutionRequest::new(
             runtime,
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
@@ -3513,11 +3516,11 @@ mod tests {
         output: &str,
         installable: &str,
         closure_count: usize,
-    ) -> giwri_exec::RealizationFacts {
+    ) -> giwri_engine::RealizationFacts {
         // The trait's `userspace`/`environment` methods are exercised where
         // `ProviderShapedRealization`'s own assertions state it; this builder
         // differs only in the vocabulary it states.
-        giwri_exec::RealizationFacts::of(&ProviderShapedRealization {
+        giwri_engine::RealizationFacts::of(&ProviderShapedRealization {
             class: provider_name("nix-environment"),
             identity: RealizationIdentity::Strong(provider_text(output)),
             platform: ProviderFacts::stating([(
@@ -3567,7 +3570,7 @@ mod tests {
         let mut resolutions = Vec::new();
         for (code, facts) in codes {
             let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
-            let request = giwri_exec::ResolutionRequest::new(
+            let request = giwri_engine::ResolutionRequest::new(
                 runtime,
                 ExecutionContinuationId::generate(),
                 ExecutorInstanceId::generate(),
@@ -3586,7 +3589,7 @@ mod tests {
                 &resolution.to_canonical_bytes(),
             );
 
-            let refusal = giwri_exec::ProviderRefusal::new(
+            let refusal = giwri_engine::ProviderRefusal::new(
                 provider_name(code),
                 ProviderFacts::stating(
                     facts
@@ -4201,7 +4204,7 @@ mod tests {
         let resolution_of = |content: &ContentStore<LocalObjectStore>,
                              registry: &DurableRecordRegistry| {
             let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
-            let request = giwri_exec::ResolutionRequest::new(
+            let request = giwri_engine::ResolutionRequest::new(
                 runtime,
                 ExecutionContinuationId::generate(),
                 ExecutorInstanceId::generate(),
@@ -4225,7 +4228,7 @@ mod tests {
         // One provider operation that refused, one that recorded nothing at
         // all, and one that succeeded and was used.
         let refused = resolution_of(&content, &registry);
-        let refusal = giwri_exec::ProviderRefusal::new(
+        let refusal = giwri_engine::ProviderRefusal::new(
             provider_name("nix_installable_unrealized"),
             ProviderFacts::stating([
                 (provider_name("provider"), provider_text("nix")),
@@ -4685,27 +4688,30 @@ mod tests {
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
         let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
-        let key = giwri_exec::ReuseKey::of_recorded(
-            &giwri_core::ContentDigest::compute(giwri_core::DigestDomain::ReuseKey, b"a contract")
-                .to_string(),
+        let key = giwri_engine::ReuseKey::of_recorded(
+            &giwri_domain::ContentDigest::compute(
+                giwri_domain::DigestDomain::ReuseKey,
+                b"a contract",
+            )
+            .to_string(),
         )
         .expect("a contract digest is a key");
         let decision = ReuseDecision::new(
             RecordId::generate(RecordKind::ReuseDecision),
             activation,
             Some(key),
-            giwri_exec::ReuseAnswer::Hit {
+            giwri_engine::ReuseAnswer::Hit {
                 source,
                 witnesses: 2,
             },
         );
-        let resolution = giwri_exec::ActivationResolution::of_substitution(
+        let resolution = giwri_engine::ActivationResolution::of_substitution(
             RecordId::generate(RecordKind::ActivationResolution),
             activation,
             source,
             Vec::new(),
         );
-        giwri_exec::record_substitution(content.as_ref(), &registry, &decision, &resolution)
+        giwri_engine::record_substitution(content.as_ref(), &registry, &decision, &resolution)
             .expect("the substitution group records");
         drop(registry);
 
@@ -4774,8 +4780,8 @@ mod tests {
             RecordId::generate(RecordKind::ReuseDecision),
             activation,
             None,
-            giwri_exec::ReuseAnswer::Miss {
-                reason: giwri_exec::MissReason::SourceUnconfined,
+            giwri_engine::ReuseAnswer::Miss {
+                reason: giwri_engine::MissReason::SourceUnconfined,
             },
         );
         let body = content
@@ -4962,7 +4968,7 @@ mod tests {
             root.path(),
             &tree,
             &destination.path().join("out"),
-            giwri_exec::PublicationMode::Safe,
+            giwri_engine::PublicationMode::Safe,
             None,
         )
         .unwrap();
@@ -5115,7 +5121,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             ),
@@ -5136,7 +5142,7 @@ mod tests {
             blocked
                 .path()
                 .join(
-                    giwri_core::EnginePrivateRoot::giwri_state()
+                    giwri_domain::EnginePrivateRoot::giwri_state()
                         .location()
                         .as_str(),
                 )
@@ -5168,7 +5174,7 @@ mod tests {
     /// Where the project's preserved objects live.
     fn objects_root(root: &Path) -> std::path::PathBuf {
         root.join(
-            giwri_core::EnginePrivateRoot::giwri_state()
+            giwri_domain::EnginePrivateRoot::giwri_state()
                 .location()
                 .as_str(),
         )
@@ -5523,7 +5529,7 @@ mod tests {
             .find(|failure| failure.activation() == activation)
             .expect("the dispatcher recorded the detail");
         assert_eq!(detail.id().to_string(), answer.record);
-        assert_eq!(detail.crossing(), giwri_exec::BoundaryCrossing::Capture);
+        assert_eq!(detail.crossing(), giwri_engine::BoundaryCrossing::Capture);
         assert!(detail.established().is_empty());
         assert!(!detail.refusal().is_empty());
     }
@@ -5546,7 +5552,7 @@ mod tests {
         let detail = recorded
             .boundary_failures
             .iter()
-            .find(|failure| failure.crossing() == giwri_exec::BoundaryCrossing::Publish)
+            .find(|failure| failure.crossing() == giwri_engine::BoundaryCrossing::Publish)
             .expect("the refused Publish recorded its detail");
         assert_eq!(detail.location(), "released/");
         assert!(
@@ -5589,7 +5595,7 @@ mod tests {
         let detail = recorded
             .boundary_failures
             .iter()
-            .find(|failure| failure.crossing() == giwri_exec::BoundaryCrossing::Publish)
+            .find(|failure| failure.crossing() == giwri_engine::BoundaryCrossing::Publish)
             .expect("the ambiguous Publish recorded its detail");
         assert_eq!(detail.location(), "released/inner/");
         let refusal = detail.refusal();
@@ -5625,21 +5631,26 @@ mod tests {
             activation,
             giwri_definition::Disposition::PublishAmbiguous,
         );
-        let detail = giwri_exec::BoundaryFailure::new(
+        let detail = giwri_engine::BoundaryFailure::new(
             RecordId::generate(RecordKind::BoundaryFailure),
             activation,
-            giwri_exec::BoundaryCrossing::Publish,
+            giwri_engine::BoundaryCrossing::Publish,
             "released/",
             "partial after 1 path(s): the parent refused the entry",
             vec![std::path::PathBuf::from("/p/released")],
             crate::provenance::boundary_authority(
-                giwri_core::ExecutionContinuationId::generate(),
+                giwri_domain::ExecutionContinuationId::generate(),
                 activation,
-                giwri_core::ExecutorInstanceId::generate(),
+                giwri_domain::ExecutorInstanceId::generate(),
             ),
         );
-        giwri_exec::record_boundary_terminal(content.as_ref(), &registry, Some(&detail), &terminal)
-            .expect("the pair becomes durable");
+        giwri_engine::record_boundary_terminal(
+            content.as_ref(),
+            &registry,
+            Some(&detail),
+            &terminal,
+        )
+        .expect("the pair becomes durable");
         drop(registry);
         drop(content);
 
@@ -5674,7 +5685,7 @@ mod tests {
             activation,
             giwri_definition::Disposition::ExecutionFailed,
         );
-        giwri_exec::record_boundary_terminal(content.as_ref(), &registry, None, &terminal)
+        giwri_engine::record_boundary_terminal(content.as_ref(), &registry, None, &terminal)
             .expect("a failed Publish records its terminal-only boundary fact");
         drop(registry);
         drop(content);
@@ -5879,7 +5890,7 @@ mod tests {
         assert!(awaken(root.path(), &ritual, &[]), "the Ritual resolves");
 
         let recorded = reopen(root.path());
-        let observable = giwri_exec::observe_git(root.path()).is_some();
+        let observable = giwri_engine::observe_git(root.path()).is_some();
         assert_eq!(
             recorded
                 .captures
@@ -5918,7 +5929,7 @@ mod tests {
             activation,
             giwri_definition::Disposition::PublishAmbiguous,
         );
-        giwri_exec::record_boundary_terminal(content.as_ref(), &registry, None, &terminal)
+        giwri_engine::record_boundary_terminal(content.as_ref(), &registry, None, &terminal)
             .expect("an ambiguous Publish records its terminal-only boundary fact");
         drop(registry);
         drop(content);
@@ -5968,13 +5979,13 @@ mod tests {
     /// never left inferring what a missing head or an absent tail meant.
     #[test]
     fn every_recorded_stream_says_what_it_means() {
-        use giwri_exec::{CaptureRetention, StreamFact};
+        use giwri_engine::{CaptureRetention, StreamFact};
 
-        let digest = giwri_core::ContentDigest::compute(
-            giwri_core::DigestDomain::FileContent,
+        let digest = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::FileContent,
             b"what it said",
         );
-        let fact = |mode, retained, head, tail: Option<giwri_core::ContentDigest>| {
+        let fact = |mode, retained, head, tail: Option<giwri_domain::ContentDigest>| {
             StreamFact::new(mode, true, tail.is_some(), retained, 128, head, tail)
         };
 
@@ -6033,10 +6044,10 @@ mod tests {
     /// from, so an operator can go and read what survived.
     #[test]
     fn a_recorded_fragment_renders_both_of_its_streams() {
-        use giwri_exec::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
+        use giwri_engine::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
 
-        let digest = giwri_core::ContentDigest::compute(
-            giwri_core::DigestDomain::FileContent,
+        let digest = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::FileContent,
             b"what it said",
         );
         let id = RecordId::generate(RecordKind::StdioFragment);
@@ -6081,7 +6092,7 @@ mod tests {
     /// member.
     #[test]
     fn an_absent_fragment_says_why_it_is_absent() {
-        use giwri_exec::EnvelopeSummary;
+        use giwri_engine::EnvelopeSummary;
 
         let scratch = tempfile::tempdir().expect("a scratch directory");
         let ritual = scratch.path().join("ci.giwri");
@@ -6111,9 +6122,9 @@ mod tests {
                 &plan,
                 ReuseOutcome::Miss,
                 None,
-                &giwri_exec::ObtainedRuntimeReference::new(
+                &giwri_engine::ObtainedRuntimeReference::new(
                     RecordId::generate(RecordKind::RuntimeResolutionResult),
-                    &giwri_exec::EffectiveEnvironment::default(),
+                    &giwri_engine::EffectiveEnvironment::default(),
                 ),
                 envelope,
                 SandboxKind::Unsandboxed,
@@ -6148,7 +6159,7 @@ mod tests {
     }
 
     /// A stream's mode and the ceiling it was enforced under are one fact
-    /// from one source. The pairing is decided once, in `giwri-exec`, where
+    /// from one source. The pairing is decided once, in `giwri-engine`, where
     /// `WakingEnvelope::stdout()` is
     /// `StreamEnvelope::of_ceiling(ceilings.stdout_bytes())`; the CLI reads
     /// that decision rather than making a second one. So the rendered line
@@ -6174,7 +6185,7 @@ mod tests {
     /// happened to a stream a slot claimed.
     #[test]
     fn the_rendered_waking_says_what_became_of_each_stream() {
-        use giwri_exec::{CaptureRetention, StreamFact};
+        use giwri_engine::{CaptureRetention, StreamFact};
 
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -6185,8 +6196,8 @@ mod tests {
         let mut answer =
             explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
 
-        let digest = giwri_core::ContentDigest::compute(
-            giwri_core::DigestDomain::FileContent,
+        let digest = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::FileContent,
             b"what it said",
         );
         answer.envelope.ceilings.stdout_bytes = Some(4_096);
@@ -6245,7 +6256,7 @@ mod tests {
     /// an absence to interpret.
     #[test]
     fn the_rendered_ambiguity_says_what_its_streams_left_behind() {
-        use giwri_exec::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
+        use giwri_engine::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
 
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -6268,8 +6279,8 @@ mod tests {
             "why there is no fragment is said, not left as a missing line: {absent}"
         );
 
-        let digest = giwri_core::ContentDigest::compute(
-            giwri_core::DigestDomain::FileContent,
+        let digest = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::FileContent,
             b"what it managed to say",
         );
         let record = RecordId::generate(RecordKind::StdioFragment);
@@ -6321,7 +6332,7 @@ mod tests {
     /// same absent result.
     #[test]
     fn a_fragment_recorded_for_an_ambiguous_attempt_is_rendered_beside_it() {
-        use giwri_exec::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
+        use giwri_engine::{CaptureRetention, StdioFacts, StdioFragment, StreamFact};
 
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -6346,7 +6357,7 @@ mod tests {
             let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
             let said = content
                 .preserve(
-                    giwri_core::DigestDomain::FileContent,
+                    giwri_domain::DigestDomain::FileContent,
                     b"what it managed to say",
                 )
                 .expect("the bytes are preserved");
@@ -6366,7 +6377,7 @@ mod tests {
                     ),
                 ),
             );
-            giwri_exec::record_stdio_fragment(content.as_ref(), &registry, &fragment)
+            giwri_engine::record_stdio_fragment(content.as_ref(), &registry, &fragment)
                 .expect("the fragment becomes authoritative");
             (fragment.id(), said.digest())
         };

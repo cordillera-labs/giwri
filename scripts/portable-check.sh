@@ -4,7 +4,7 @@ set -euo pipefail
 # SHI-F2 detector: prove the sandbox crate still compiles for a non-Linux target,
 # so the Linux-only helper binary and library stay behind their `cfg` gates and
 # the manifest's non-Linux-build promise holds. `cargo check` does not link, and
-# blake3 uses its pure-Rust backend off Linux (crates/giwri-core/Cargo.toml), so
+# blake3 uses its pure-Rust backend off Linux (crates/giwri-domain/Cargo.toml), so
 # this needs no cross C toolchain or cross linker — only the target's std.
 #
 # Scoped to `giwri-sandbox`, and to its lib + bins (no `--all-targets`), on

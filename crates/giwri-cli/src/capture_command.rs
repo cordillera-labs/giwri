@@ -1,15 +1,15 @@
 //! `giwri capture`: a standalone Capture of the mutable project root.
 //!
 //! No execution identity is involved: this is exactly the operation a person
-//! invokes over a manually edited project, wired to [`giwri_exec::capture`]
+//! invokes over a manually edited project, wired to [`giwri_engine::capture`]
 //! against the same shared engine substrate `giwri ritual` commands use.
 
 use crate::capture_warning_report::capture_warnings;
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::provenance::invocation_authority;
-use giwri_core::{ContentDigest, ContentRef};
-use giwri_exec::{ProjectAnchor, capture_at};
+use giwri_domain::{ContentDigest, ContentRef};
+use giwri_engine::{ProjectAnchor, capture_at};
 use giwri_protocol::MachineWarning;
 use giwri_store::{DurabilityObservation, DurableRecordRegistry};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ pub struct CapturePayload {
     pub warnings: usize,
 }
 
-fn payload(outcome: &giwri_exec::CaptureOutcome) -> CapturePayload {
+fn payload(outcome: &giwri_engine::CaptureOutcome) -> CapturePayload {
     CapturePayload {
         tree: outcome.tree().to_string(),
         observation: outcome.record().observation().to_string(),
@@ -151,7 +151,7 @@ pub(crate) fn run_anchored(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_exec::CaptureFailure;
+    use giwri_engine::CaptureFailure;
     use giwri_store::LocalObjectStore;
     use std::fs;
     use std::path::Path;
@@ -184,7 +184,7 @@ mod tests {
             "capture_refinement_refused"
         );
 
-        let observation = CaptureFailure::Observation(giwri_exec::CaptureError::Unreadable {
+        let observation = CaptureFailure::Observation(giwri_engine::CaptureError::Unreadable {
             path: PathBuf::from("/nonexistent"),
             source: std::io::Error::other("denied"),
         });
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn a_root_that_stops_naming_itself_is_refused_where_the_pathname_is_used() {
         let held = project();
-        let anchored = giwri_exec::ProjectAnchor::open(held.path()).unwrap();
+        let anchored = giwri_engine::ProjectAnchor::open(held.path()).unwrap();
         assert!(still_anchored(&anchored).is_ok());
 
         let elsewhere = project();
@@ -379,7 +379,7 @@ mod tests {
     /// An unreadable entry beneath the project root is a genuine Capture
     /// observation failure, not a shape this command's own composition can
     /// provoke: `giwri.toml` reads fine, the substrate opens fine, and
-    /// `giwri_exec::capture` itself refuses rather than silently omitting
+    /// `giwri_engine::capture` itself refuses rather than silently omitting
     /// what it could not read.
     #[test]
     fn an_unreadable_project_entry_is_a_located_capture_observation_error() {
@@ -413,7 +413,7 @@ mod tests {
         let store_directory = project
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )
@@ -465,7 +465,7 @@ mod tests {
         let store_directory = project
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )

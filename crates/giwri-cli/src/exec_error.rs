@@ -1,11 +1,11 @@
-//! Located rejections raised while composing `giwri-exec` into `awaken`,
+//! Located rejections raised while composing `giwri-engine` into `awaken`,
 //! `capture`, and `publish`: entry selection, the dataflow this CLI resolves
 //! itself while walking the graph, sandbox availability, and the execution,
 //! Capture, and Publish infrastructure failures those crates report.
 //!
 //! Every variant follows the same house style as [`crate::cli_error::CliError`]:
 //! a located message naming the construct that failed. Foreign error types this
-//! crate does not own (`giwri-exec`, `giwri-sandbox`, `giwri-store`) are carried
+//! crate does not own (`giwri-engine`, `giwri-sandbox`, `giwri-store`) are carried
 //! as their rendered `Display` text rather than the value itself, matching
 //! [`crate::cli_error::CliErrorKind::UnreadableFile`]'s existing precedent for a
 //! wrapped error that is not `Clone`/`Eq`.
@@ -237,7 +237,7 @@ pub enum ExecErrorKind {
     ReclaimUnsynchronized(String),
 }
 
-// clone-accepted: owner-decision: the entry-selection messages (UndeclaredEntry, NoEntrySelected) are worded identically to giwri-exec's TraversalError; should the CLI's ExecErrorKind wrap or delegate to TraversalError's Display instead of restating it, or is the CLI wording meant to drift independently of the engine's?
+// clone-accepted: owner-decision: the entry-selection messages (UndeclaredEntry, NoEntrySelected) are worded identically to giwri-engine's TraversalError; should the CLI's ExecErrorKind wrap or delegate to TraversalError's Display instead of restating it, or is the CLI wording meant to drift independently of the engine's?
 impl fmt::Display for ExecErrorKind {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

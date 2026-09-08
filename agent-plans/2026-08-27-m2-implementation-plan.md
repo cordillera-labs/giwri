@@ -18,18 +18,18 @@
 ### 1.2 Crate dependency graph as it stands
 
 ```text
-giwri-core       (no giwri deps; blake3, serde, uuid)
+giwri-domain       (no giwri deps; blake3, serde, uuid)
 giwri-protocol   (serde only — independent island)
-giwri-definition (-> giwri-core; toml, unicode-normalization)
-giwri-lore       (-> giwri-core, giwri-definition; tempfile dev-dep)
-giwri-cli        (-> giwri-core, giwri-definition, giwri-lore, giwri-protocol; clap, serde, serde_json)
-giwri-exec       (no deps — empty)
+giwri-definition (-> giwri-domain; toml, unicode-normalization)
+giwri-lore       (-> giwri-domain, giwri-definition; tempfile dev-dep)
+giwri-cli        (-> giwri-domain, giwri-definition, giwri-lore, giwri-protocol; clap, serde, serde_json)
+giwri-engine       (no deps — empty)
 giwri-fault      (no deps — empty)
 ```
 
 ### 1.3 Existing code that M2 reuses unchanged
 
-**`giwri-core` — the identity layer is done and should not be re-derived.**
+**`giwri-domain` — the identity layer is done and should not be re-derived.**
 
 - `ContentDigest` with `DigestDomain` (10 variants: `FileContent`, `Tree`, `DefinitionText`, `NormalizedDefinition`, `NormalizedFaultOverlay`, `NormalizedRunMetadata`, `ElaboratedGraph`, `EffectiveConfiguration`, `CollectionValue`, `GatherPopulation`), `DigestAlgorithm::Blake3`, BLAKE3 keyed derivation per domain (`giwri:v1:<domain>`), canonical `<domain>:<algo>:<64-hex>` string form, custom serde through that string, `verifies(&[u8])`. This is the single hashing entry point in the workspace.
 - `TreeRecord` / `TreeEntry` / `TreeEntryKind{File, ExecutableFile, Symlink, Directory}` — the frozen v1 Merkle record with bytewise-sorted entries, `encode()` producing exact canonical bytes (`{"entries":[{"child":..,"kind":..,"name":..}],"schema":1}`), `digest()`, `lookup()` (binary search), and `resolve(segments, &mut dyn FnMut(&ContentDigest) -> Option<&TreeRecord>)` — a storage-agnostic subtree-loader seam that is exactly the shape the CAS needs.
@@ -58,7 +58,7 @@ giwri-fault      (no deps — empty)
 - `record_json.rs` — a hand-rolled reader/writer over `giwri_definition::CanonicalJson` for a closed flat object-of-strings shape. Reusable pattern; the shape is too narrow for the accepted record family (which needs nested authority context).
 - `audit()` is a correct exhaustive orchestrator that shares every primitive with ordinary reads (`revision()`, `snapshot()`, `registration_of_entry()`, `verify_recorded_identity`). **This DRY-verification property is the behavioural contract the migration must preserve**, per `docs/storage-validation-and-verification.md`.
 
-**`giwri-exec` is 5 lines of doc comment with no public items.** Plan the executor from zero.
+**`giwri-engine` is 5 lines of doc comment with no public items.** Plan the executor from zero.
 
 **`giwri-fault` is a 3-line stub.** Untouched by M2.
 
@@ -100,7 +100,7 @@ Justified by `docs/storage-and-execution-view-semantics.md` §16 (the frozen V1 
 
 - storage-system-agnostic **logical CAS** abstraction;
 - first **`PhysicalObjectStore`** adapter (local loose objects);
-- Merkle-style directory/state trees *stored and retrieved* (the identity types already exist in `giwri-core`);
+- Merkle-style directory/state trees *stored and retrieved* (the identity types already exist in `giwri-domain`);
 - backend-neutral **`RecordRegistry`** abstraction and first portable/local adapter;
 - **Preserve-before-Record** ordering, atomic record groups, and registry-transaction conformance;
 - **durability conformance**: failpoint matrix, restart verification, recovery classification, power-loss validation strategy;
@@ -140,7 +140,7 @@ Seventeen slices. Each is intended to be one reviewable stacked PR.
 | S0 | Gate prep: resolve the banned-verb collision, workspace deps, test-support conventions | sonnet | 1 | — | S1, S3, S8, S11 |
 | S1 | Logical CAS + `PhysicalObjectStore` + local adapter + durability primitives | **opus** | 1 | — | S0, S3, S8, S11 |
 | S2 | Merkle tree layer over the CAS (preserve/load/resolve, cycle guard) | sonnet | 2 | S1 | S4 |
-| S3 | `RecordId`/`RecordKind`, observation timing, `AuthorityContext` in `giwri-core` | **opus** | 1 | — | S0, S1, S8, S11 |
+| S3 | `RecordId`/`RecordKind`, observation timing, `AuthorityContext` in `giwri-domain` | **opus** | 1 | — | S0, S1, S8, S11 |
 | S4 | `RecordRegistry` trait, first durable adapter, transactional groups, Preserve-before-Record | **opus** | 2 | S0, S1, S3 | S2 |
 | S5 | Durability/crash conformance harness, failpoint matrix, recovery verifier | **opus** | 3 | S1, S4 | S6, S10, S14 |
 | S6 | History domain model above CAS + registry (Grimoire/RitualRevision/Tether/Bloodline/Advance/Derivation) | **opus** | 3 | S3, S4 | S5, S10, S14 |
@@ -189,7 +189,7 @@ Seventeen slices. Each is intended to be one reviewable stacked PR.
 
 **Objective.** Establish the bottom seam of the entire architecture: a logical CAS whose `Preserve` is durable on acknowledgement, over a deliberately narrow physical adapter contract, with the durability-observation hook every later failpoint test depends on.
 
-**Crates/modules/files.** New crate `crates/giwri-store` (workspace member, depends on `giwri-core` only — deliberately **not** on `giwri-definition`, so the substrate stays domain-neutral). Modules: `object_store` (trait + capability descriptor), `local_objects` (filesystem adapter), `content` (logical CAS), `durability` (barrier primitives + observer), `store_error`.
+**Crates/modules/files.** New crate `crates/giwri-store` (workspace member, depends on `giwri-domain` only — deliberately **not** on `giwri-definition`, so the substrate stays domain-neutral). Modules: `object_store` (trait + capability descriptor), `local_objects` (filesystem adapter), `content` (logical CAS), `durability` (barrier primitives + observer), `store_error`.
 
 **Public interfaces introduced.**
 
@@ -254,7 +254,7 @@ pub enum Continue { Proceed, Abort }
 - [x] 1.5 Implement `local_objects`: directory layout, temp-write, file fsync, rename, parent-directory fsync, identity-conflict rejection, enumeration that propagates entry-level iterator failures as typed errors.
 - [x] 1.6 Implement `content`: `ContentStore`, `Preserved`, verified `load`, domain routing.
 - [x] 1.7 Implement `durability`: `FailPoint`, `DurabilityObserver`, `Continue`, no-op default, and wire the observer through both preserve paths.
-- [x] 1.8 Implement `store_error` with codes that compose with `giwri_core::ErrorCode` conventions; one typed error per invariant, shared by ordinary reads and later verification.
+- [x] 1.8 Implement `store_error` with codes that compose with `giwri_domain::ErrorCode` conventions; one typed error per invariant, shared by ordinary reads and later verification.
 - [x] 1.9 Run the full validation gate (architecture check + its test, `cargo fmt --all --check`, pedantic Clippy with `-D warnings`, `cargo test --workspace`, `scripts/coverage.sh`).
 
 ---
@@ -263,7 +263,7 @@ pub enum Continue { Proceed, Abort }
 
 **Objective.** Preserve and load `TreeRecord`s through the CAS, and make `TreeRecord::resolve` safe against a hostile or malformed digest closure.
 
-**Files.** `crates/giwri-store/src/tree_store.rs` (new); `crates/giwri-core/src/tree.rs` (cycle/depth guard on `resolve`).
+**Files.** `crates/giwri-store/src/tree_store.rs` (new); `crates/giwri-domain/src/tree.rs` (cycle/depth guard on `resolve`).
 
 **Interfaces.**
 
@@ -292,9 +292,9 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
 
 ### S3 — `RecordId`, `RecordKind`, observation timing, authority context
 
-**Objective.** Add the cross-cutting identity and provenance types every record family needs, in `giwri-core`, before any record family exists — so no domain invents its own.
+**Objective.** Add the cross-cutting identity and provenance types every record family needs, in `giwri-domain`, before any record family exists — so no domain invents its own.
 
-**Files.** `crates/giwri-core/src/record.rs` (new), `crates/giwri-core/src/time.rs` (new), `crates/giwri-core/src/principal.rs` (new), `crates/giwri-core/src/lib.rs`.
+**Files.** `crates/giwri-domain/src/record.rs` (new), `crates/giwri-domain/src/time.rs` (new), `crates/giwri-domain/src/principal.rs` (new), `crates/giwri-domain/src/lib.rs`.
 
 **Interfaces.**
 
@@ -427,7 +427,7 @@ The cross-layer execution-side cases use placeholder record kinds in this slice 
 
 **Objective.** Implement the frozen history authority family as canonical CAS record bodies admitted through the registry. No storage code, no CLI.
 
-**Files.** New crate `crates/giwri-history` (depends on `giwri-core`, `giwri-definition`, `giwri-store`). Modules: `grimoire`, `ritual_revision`, `tether`, `bloodline`, `advance`, `derivation`, `record_body` (canonical JCS encoding of all six), `history_validation`, `history_error`, `history_query`.
+**Files.** New crate `crates/giwri-history` (depends on `giwri-domain`, `giwri-definition`, `giwri-store`). Modules: `grimoire`, `ritual_revision`, `tether`, `bloodline`, `advance`, `derivation`, `record_body` (canonical JCS encoding of all six), `history_validation`, `history_error`, `history_query`.
 
 **Interfaces.** The six record types exactly as frozen in `docs/history-authority-record-shape-sketch.md`: `Grimoire { id, authority, label? }`; `RitualRevision { id, grimoire, ancestry: Root | Parents([…]) | Unresolved, document_snapshot, normalized{ritual, fault_overlay?, run_metadata?}, normalization_schema, authority, authorship?, source? }`; `TetherResolution { id, subject, parents, authority }`; `Bloodline { id, grimoire, name, authority }`; `BloodlineAdvance { id, bloodline, target, observed_frontier (canonical sorted unique), authority }`; `GrimoireDerivation { id, source_revision, destination_root, authority }`. Derived queries: `effective_parents`, `tethered`, `scion`, `scion_claimants`.
 
@@ -517,11 +517,11 @@ Project binding lands in `giwri.toml` as ordinary configuration (`grimoire = "<G
 
 **Objective.** Import mutable project state into immutable GIWRI state, with a recorded observation — the ingress every execution needs (`project.capture`) and a useful user operation on its own.
 
-**Files.** New module set in `crates/giwri-exec/src/capture.rs` (or a dedicated `giwri-project` crate if S9's reviewer judges `giwri-exec` is accumulating unrelated responsibility — the plan's preference is `giwri-exec::capture` to avoid a crate per noun).
+**Files.** New module set in `crates/giwri-engine/src/capture.rs` (or a dedicated `giwri-project` crate if S9's reviewer judges `giwri-engine` is accumulating unrelated responsibility — the plan's preference is `giwri-engine::capture` to avoid a crate per noun).
 
 **Interfaces.** `pub fn capture(root: &Path, config: &ProjectConfig, ctx: AuthorityContext) -> Result<CaptureOutcome>` producing a `TreeDigest` plus a `CaptureRecord { id: CaptureObservationId, tree, source_root_evidence, git_provenance?, authority }`.
 
-**Invariants.** The canonical walk is deterministic and produces the `TreeRecord` encoding already frozen in `giwri-core`. `.giwri/` and `.git/` are excluded **regardless of configuration** and are not listable in `giwri.toml`. Capture participation is decided by `giwri.toml` alone — no `.giwriignore` discovery. `include`/`exclude` use the existing `CapturePattern` node-and-descendants algebra with an insignificant trailing slash, not glob matching. Omitted `[capture]` captures the whole root minus reserved paths; explicit `include = []` is an intentionally empty Capture distinct from omission. Useless narrowing remains a loud located warning, not a rejection (the existing `CaptureWarning` behaviour). Capture composes Preserve and Record: content preserved first, observation admitted second. Two Captures of identical content share a `TreeDigest` and retain distinct observation identities. Symlinks are captured as symlink entries whose identity is the digest of the unresolved target bytes; they are never followed out of the root.
+**Invariants.** The canonical walk is deterministic and produces the `TreeRecord` encoding already frozen in `giwri-domain`. `.giwri/` and `.git/` are excluded **regardless of configuration** and are not listable in `giwri.toml`. Capture participation is decided by `giwri.toml` alone — no `.giwriignore` discovery. `include`/`exclude` use the existing `CapturePattern` node-and-descendants algebra with an insignificant trailing slash, not glob matching. Omitted `[capture]` captures the whole root minus reserved paths; explicit `include = []` is an intentionally empty Capture distinct from omission. Useless narrowing remains a loud located warning, not a rejection (the existing `CaptureWarning` behaviour). Capture composes Preserve and Record: content preserved first, observation admitted second. Two Captures of identical content share a `TreeDigest` and retain distinct observation identities. Symlinks are captured as symlink entries whose identity is the digest of the unresolved target bytes; they are never followed out of the root.
 
 Git provenance (starting revision, ref or detached state, dirty summary) is recorded as an *observation* when a `.git` is present and readable, never as content identity, and its absence is never an error.
 
@@ -545,7 +545,7 @@ Git provenance (starting revision, ref or detached state, dirty summary) is reco
 
 **Objective.** Turn immutable state plus a Summon's binding declarations into an ordinary private filesystem view, with no mutable alias into engine-authoritative storage.
 
-**Files.** `crates/giwri-exec/src/materialization_cache.rs`, `crates/giwri-exec/src/execution_view.rs`, `crates/giwri-exec/src/view_assembly.rs`, `crates/giwri-exec/src/harvest.rs` (observation half only; the recording half is S13).
+**Files.** `crates/giwri-engine/src/materialization_cache.rs`, `crates/giwri-engine/src/execution_view.rs`, `crates/giwri-engine/src/view_assembly.rs`, `crates/giwri-engine/src/harvest.rs` (observation half only; the recording half is S13).
 
 **Interfaces.** `MaterializationCache` (disposable acceleration state under `.giwri/cache/`, reconstructable, deletable without losing history); `ExecutionView { root: PathBuf, scopes: Vec<ResolvedScope> }`; `assemble(view_spec) -> Result<ExecutionView>`; `harvest_candidates(&ExecutionView) -> Result<Vec<HarvestCandidate>>`.
 
@@ -663,7 +663,7 @@ pub enum SandboxError { Unavailable(reason), SetupFailed(stage), SpawnFailed(cau
 
 **Objective.** The load-bearing execution slice: turn a resolved Activation into a durably authorized Waking, spawn it, classify its terminal outcome, harvest, Preserve, and Record atomically.
 
-**Files.** `crates/giwri-exec/src/waking.rs`, `activation.rs`, `terminal.rs`, `slot_observation.rs`, `scheduler.rs`, `exec_records.rs`.
+**Files.** `crates/giwri-engine/src/waking.rs`, `activation.rs`, `terminal.rs`, `slot_observation.rs`, `scheduler.rs`, `exec_records.rs`.
 
 **Interfaces.** `Waking`, `WakingResult`, `ActivationResolution`, `TerminalDisposition` record bodies; `Executor::run(graph_instance, entries) -> Result<InstanceOutcome>`.
 
@@ -720,7 +720,7 @@ resolve Activation inputs (S14)
 
 **Objective.** Input assembly before reuse planning and before any Waking: the coherence algebra, `ResolvedInputSet`, and the pre-Waking `input_conflicted` atomic group.
 
-**Files.** `crates/giwri-exec/src/input_resolution.rs`, `input_conflict.rs`, `projection.rs`.
+**Files.** `crates/giwri-engine/src/input_resolution.rs`, `input_conflict.rs`, `projection.rs`.
 
 **Interfaces.** `resolve_inputs(activation, predecessors) -> Result<Resolution>` where `Resolution` is `Coherent(ResolvedInputSet)` or `Conflicted(InputConflictFact)`. Never a partially-valid `ResolvedInputSet`.
 
@@ -753,7 +753,7 @@ resolve Activation inputs (S14)
 
 **Objective.** Make restart truthful: reconstruct the frontier from recorded facts, classify ambiguous Wakings, apply the effective `ambiguous_retry` policy, and fail closed on integrity failures.
 
-**Files.** `crates/giwri-exec/src/instance_recovery.rs`, `ambiguous.rs`; extensions to `giwri-store::recovery`.
+**Files.** `crates/giwri-engine/src/instance_recovery.rs`, `ambiguous.rs`; extensions to `giwri-store::recovery`.
 
 **Invariants — the inferred-state table, implemented literally.**
 
@@ -827,7 +827,7 @@ terminal disposition, no ActivationResolution    -> terminal without a semantic 
 
 **Objective.** One egress path, with no merge algorithm and no displacement machinery.
 
-**Files.** `crates/giwri-exec/src/publish.rs`, `crates/giwri-cli/src/publish_command.rs`.
+**Files.** `crates/giwri-engine/src/publish.rs`, `crates/giwri-cli/src/publish_command.rs`.
 
 **Interfaces.** `giwri publish <content-selector> --to <path>`; `PublishAttempt { id: PublishAttemptId, source, destination, mode: Safe, destination_pre_state, outcome, authority }`.
 
@@ -1045,7 +1045,7 @@ The design the spike tests — **re-exec a `giwri-sandbox-helper` binary that pe
 | I3 | Sandbox composition and the `unsafe` question | S11/S12 | Re-exec helper with `unshare`+spawn; no `unsafe` in any GIWRI crate |
 | I4 | Closed V1 capability vocabulary | S8 | Exactly `{ network }`; unknown strings rejected |
 | I5 | `ambiguous_retry` authored representation | S8 | `Option<AmbiguousRetry>` so omitted ≠ explicit |
-| I6 | Crate for Capture and materialization | S9/S10 | `giwri-exec` modules, not a crate per noun |
+| I6 | Crate for Capture and materialization | S9/S10 | `giwri-engine` modules, not a crate per noun |
 | I7 | Safe Publish inside or outside M2 | S17 / §2.3 | Inside; merge and force to M3 — **needs coordinator confirmation** |
 | I8 | Banned-verb exemption shape | S0 | Mechanical recognition of third-party identifiers, not a path exclusion |
 | I9 | Authored `timeout` grammar | S13 | Minimum integer + `s\|m\|h`, validated at parse time |
@@ -1111,11 +1111,11 @@ The backend-neutral benchmark workloads in `docs/storage-and-execution-view-sema
 
 **Why this one.** It is the bottom of the frozen sequence, it depends on nothing, it needs no change to any existing crate, and it establishes the three seams everything else is built on: the `PhysicalObjectStore` contract that makes backends replaceable, the `Preserved` token that makes Preserve-before-Record structural rather than conventional, and the `DurabilityObserver` failpoint boundary that every crash-conformance test in the milestone will use. Getting the `Preserved` token wrong here would leave Preserve-before-Record as a code-review obligation forever; getting it right makes the invariant unexpressible-to-violate.
 
-It is also genuinely small: one new crate, no migration, no existing caller, no CLI surface, and roughly the size of `giwri-core/src/tree.rs`.
+It is also genuinely small: one new crate, no migration, no existing caller, no CLI surface, and roughly the size of `giwri-domain/src/tree.rs`.
 
 **Acceptance criteria.**
 
-1. `crates/giwri-store` exists as a workspace member depending only on `giwri-core`.
+1. `crates/giwri-store` exists as a workspace member depending only on `giwri-domain`.
 2. `PhysicalObjectStore` is defined with `put_if_absent` / `get` / `contains` / `stat` / `remove` / `capabilities`, and `ObjectStoreCapabilities` makes the §2.4 adapter properties explicit and machine-checkable.
 3. Two adapters exist — local loose-object and in-memory — and both pass the same parameterized conformance suite, with capability-gated cases skipped only where a capability is not claimed and hard-failing where it is claimed but unmet.
 4. `ContentStore::preserve` returns only after the durability barrier (temp write → file `sync_all` → rename → parent-directory `sync_all` for the local adapter), and returns a `Preserved` token constructible nowhere else.

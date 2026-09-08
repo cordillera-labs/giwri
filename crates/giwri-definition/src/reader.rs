@@ -9,7 +9,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::{Name, SlotRef};
 use crate::scope::{CapturePattern, ViewPath};
-use giwri_core::{LogicalPath, RecordId, RecordKind};
+use giwri_domain::{LogicalPath, RecordId, RecordKind};
 
 pub(crate) type Result<T> = std::result::Result<T, DefinitionError>;
 
@@ -466,7 +466,7 @@ mod tests {
                 .unwrap()
                 .kind(),
             &DefinitionErrorKind::InvalidCapturePattern(CapturePatternError::Path(
-                giwri_core::LogicalPathError::Absolute
+                giwri_domain::LogicalPathError::Absolute
             ))
         );
         assert_eq!(

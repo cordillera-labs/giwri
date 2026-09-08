@@ -10,7 +10,7 @@ that terminalizes an Activation before any Waking exists.
 
 **Consumes:** `giwri-store` (`ContentStore::resolve_path`, `RecordRegistry`
 transactions), `giwri-definition` (`containment`, `EdgeBinding`, `ValueSource`,
-`Disposition`, `AccessMode`, `ViewPath`, `CanonicalJson`), `giwri-core`
+`Disposition`, `AccessMode`, `ViewPath`, `CanonicalJson`), `giwri-domain`
 (`TreeEntryKind`, `ContentDigest`, `RecordId`, `ActivationId`).
 
 **Unblocks:** S13 reuse planning (records the miss against a `ResolvedInputSet`

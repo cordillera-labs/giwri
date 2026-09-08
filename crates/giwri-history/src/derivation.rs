@@ -25,7 +25,7 @@ use crate::history_error::HistoryResult;
 use crate::record_body::{
     BodyReader, BodyWriter, GrimoireDerivationId, RitualRevisionId, read_authority, read_identity,
 };
-use giwri_core::{AuthorityContext, DigestDomain};
+use giwri_domain::{AuthorityContext, DigestDomain};
 
 /// One cross-Grimoire fork provenance observation.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -37,7 +37,7 @@
 //! never visits more segments than `path` has — and then hands `resolve` a
 //! closure that only reads that cache. The guard's cycle and depth
 //! rejections therefore apply to storage-backed resolution exactly as they
-//! do to the in-memory case `giwri-core`'s own tests exercise.
+//! do to the in-memory case `giwri-domain`'s own tests exercise.
 //!
 //! That prefetch pass never lets an unavailable or malformed subtree pass
 //! silently into the cache-miss path: absence (a name genuinely not present,
@@ -51,7 +51,9 @@
 use crate::content::{ContentStore, Preserved};
 use crate::object_store::PhysicalObjectStore;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, DigestDomain, LogicalPath, TreeEntry, TreeEntryKind, TreeRecord};
+use giwri_domain::{
+    ContentDigest, DigestDomain, LogicalPath, TreeEntry, TreeEntryKind, TreeRecord,
+};
 use std::collections::HashMap;
 
 impl<P: PhysicalObjectStore> ContentStore<P> {
@@ -130,8 +132,8 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
     /// Returns a storage or decode failure from loading `root` or any subtree
     /// the walk opens — including [`StoreErrorKind::MissingContent`] for a
     /// directory entry whose named subtree is unavailable — or
-    /// [`giwri_core::TreeError::ResolutionCycle`] /
-    /// [`giwri_core::TreeError::ResolutionDepthExceeded`] (surfaced as
+    /// [`giwri_domain::TreeError::ResolutionCycle`] /
+    /// [`giwri_domain::TreeError::ResolutionDepthExceeded`] (surfaced as
     /// [`StoreErrorKind::MalformedTreeRecord`]) when the walk itself is
     /// rejected by [`TreeRecord::resolve`]'s guard.
     pub fn resolve_path(
@@ -302,7 +304,7 @@ fn decode_entry(location: &str, raw_entry: &serde_json::Value) -> StoreResult<Tr
         })?;
     let child: ContentDigest = child_rendered
         .parse()
-        .map_err(|error: giwri_core::DigestError| malformed(location, error.to_string()))?;
+        .map_err(|error: giwri_domain::DigestError| malformed(location, error.to_string()))?;
 
     TreeEntry::new(name, kind, child).map_err(|error| malformed(location, error.to_string()))
 }
@@ -749,8 +751,8 @@ mod tests {
     /// A genuine subtree cycle cannot survive real storage: `load_tree`
     /// verifies every digest against its bytes, and a tree's digest is a
     /// function of its own already-fixed bytes, so no two honestly-hashed
-    /// records can name each other. `giwri-core`'s own tests exercise
-    /// [`giwri_core::TreeError::ResolutionCycle`] directly with a hand-rolled dishonest
+    /// records can name each other. `giwri-domain`'s own tests exercise
+    /// [`giwri_domain::TreeError::ResolutionCycle`] directly with a hand-rolled dishonest
     /// loader; the one guard failure `resolve_path` can actually reach
     /// through verified storage is the depth ceiling, from an ordinary
     /// oversized path.

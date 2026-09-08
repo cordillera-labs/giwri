@@ -3,7 +3,7 @@
 **Date:** 2026-09-03
 **Status:** Complete
 **Scope:** Execute boundary Summons in the `awaken` decider: an explicit Capture Summon performs a fresh authorized observation inside the refined project grant and resolves its one file/tree slot; a safe Publish Summon consumes one upstream immutable value and publishes it under project authority, terminalizing `resolved` / `execution_failed` / `publish_ambiguous`; both record the boundary Activation as the immediate workflow cause with principal/authority and executor identity, create no Waking, and persist through the existing trusted record paths. Completes B3 and B4 of `agent-plans/2026-08-29-boundary-summons-plan.md` plus the execution half of B2's deferred graph tests, and closes the associated DEFERRED entries.
-**Consumes:** the descriptor-anchored walk and Capture-refinement primitive (`agent-plans/2026-09-03-descriptor-anchored-walk-and-capture-refinement.md` — hard prerequisite); `docs/boundary-summon-semantics.md` §§2–6, 8; `docs/state-transition-and-dataflow-semantics.md` §§12–13.1, invariants 20–22; `docs/principal-and-invocation-provenance.md`; `crates/giwri-cli/src/awaken_command.rs`, `crates/giwri-exec/src/{publish.rs,capture.rs,input_conflict.rs,exec_records.rs,terminal.rs,scheduler.rs,instance_recovery.rs,input_resolution.rs}`, `crates/giwri-core/src/principal.rs`, `crates/giwri-definition/src/{ritual.rs,graph_structural.rs,authority_envelope.rs}`.
+**Consumes:** the descriptor-anchored walk and Capture-refinement primitive (`agent-plans/2026-09-03-descriptor-anchored-walk-and-capture-refinement.md` — hard prerequisite); `docs/boundary-summon-semantics.md` §§2–6, 8; `docs/state-transition-and-dataflow-semantics.md` §§12–13.1, invariants 20–22; `docs/principal-and-invocation-provenance.md`; `crates/giwri-cli/src/awaken_command.rs`, `crates/giwri-engine/src/{publish.rs,capture.rs,input_conflict.rs,exec_records.rs,terminal.rs,scheduler.rs,instance_recovery.rs,input_resolution.rs}`, `crates/giwri-domain/src/principal.rs`, `crates/giwri-definition/src/{ritual.rs,graph_structural.rs,authority_envelope.rs}`.
 **Unblocks:** complete Ritual descriptions of filesystem ingress/egress; a Vigil before publication; an executable boundary worked example; final reconciliation of the 2026-08-29 plan and its DEFERRED entries.
 **Does not implement:** merge/force Publish (own plan, stacked after this); Capture/Publish outside project authority; remote-executor boundary operations; lore names; any authored-surface/schema change; reuse substitution or `ambiguous_retry` for boundary Summons (they have none by law); a `GraphInstance` record family.
 
@@ -46,17 +46,17 @@
 - [x] Expansion-template refusal test: a boundary Summon named as an expansion template is a located graph error.
 - [x] Executable worked example in **`crates/giwri-cli/tests/`** (layering: `giwri-definition` cannot depend on the CLI): admission Capture feeds work, later explicit Capture re-observes, Vigil gates Publish, end-to-end. `crates/giwri-definition/tests/boundary_summon_example.rs` stays parse-only.
 
-### Phase 2 — vocabulary and validation (giwri-core, giwri-definition)
+### Phase 2 — vocabulary and validation (giwri-domain, giwri-definition)
 
 - [x] `InvocationCause::Boundary { continuation, activation }`: canonical member encoding, decoder, serde, authority-envelope encode path, exhaustive-match fallout.
 - [x] Relocate the authority-envelope **reader** beside its encoder in `giwri-definition` (one canonical reader; `giwri-history/src/record_body.rs:792` becomes a caller) — prerequisite for exec-side decoding without duplication.
 - [x] Boundary-summon expansion-template prohibition in `resolve_expansions`, located error + CLI error code.
 
-### Phase 3 — record decoders (giwri-exec)
+### Phase 3 — record decoders (giwri-engine)
 
 - [x] `PublishAttempt::decode` with sub-decoders (`DestinationEvidence`, `PublishAttemptOutcome`, `Collision`, `Refusal`) and `CaptureRecord::decode` (`SourceRootEvidence`), built on the relocated authority reader; round-trip tests against `to_canonical_bytes`.
 
-### Phase 4 — boundary dispatch (giwri-cli decider + giwri-exec)
+### Phase 4 — boundary dispatch (giwri-cli decider + giwri-engine)
 
 - [x] Engine plumbing: give `Engine` the project root and a `MaterializationCache`; parameterize `invocation_authority()` by cause and executor.
 - [x] Fork `decide_inner` on `summon.boundary()` before `effective_runtime` (and before input resolution for Capture); remove the panic path.

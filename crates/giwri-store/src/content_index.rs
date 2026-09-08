@@ -1,7 +1,7 @@
 //! Rebuildable lookup metadata from concise content ids to canonical content.
 //!
 //! The content index is deliberately not authority. Its key is the 64 lowercase
-//! hexadecimal digest bytes used by [`giwri_core::ContentRef`]; its value keeps
+//! hexadecimal digest bytes used by [`giwri_domain::ContentRef`]; its value keeps
 //! the full canonical [`ContentDigest`], a coarse logical kind used for
 //! dispatch, and a versioned physical-representation descriptor. Losing this
 //! structure loses lookup speed only: canonical digests and immutable objects
@@ -9,7 +9,7 @@
 
 use crate::content::physical_identity;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+use giwri_domain::{ContentDigest, DigestDomain, StorageObjectId};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -400,12 +400,12 @@ fn malformed_index(key: &str, reason: impl Into<String>) -> StoreError {
 
 /// Lowercase hexadecimal for a digest's raw bytes.
 ///
-/// A thin delegation: [`giwri_core::render_bare_hex`] is the one rendering of
+/// A thin delegation: [`giwri_domain::render_bare_hex`] is the one rendering of
 /// digest bytes, and this spelling survives only as the store's established
 /// name for it (re-exported as `render_content_id`).
 #[must_use]
 pub fn render_hex(bytes: &[u8; 32]) -> String {
-    giwri_core::render_bare_hex(bytes)
+    giwri_domain::render_bare_hex(bytes)
 }
 
 #[cfg(test)]

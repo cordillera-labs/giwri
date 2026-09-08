@@ -28,7 +28,7 @@ use crate::object_store::{
 };
 use crate::recovery::EnumeratesContent;
 use crate::store_error::StoreResult;
-use giwri_core::StorageObjectId;
+use giwri_domain::StorageObjectId;
 use std::ops::Deref;
 
 /// `P`, plus a `DurableAfterAck` claim the fixture makes on its behalf.

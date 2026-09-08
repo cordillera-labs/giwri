@@ -23,7 +23,7 @@ Removing `Clone` is what makes the remaining copies visible. Every place that co
 
 **The carriers.** Zeroizing the value while its copies live on is theatre, so the same discipline reaches the three places a plaintext copy is currently made:
 
-- `DeliveredSecrets`' environment map (`BTreeMap<String, String>`) in `giwri-exec`.
+- `DeliveredSecrets`' environment map (`BTreeMap<String, String>`) in `giwri-engine`.
 - `giwri_sandbox::DeliveredSecret`, which holds a `String` per delivered value.
 - The encoded request in `giwri-sandbox`'s `protocol`, which interpolates every delivered secret into one JSON string written to the helper's standard input. This is the largest single copy on the path and the easiest to forget.
 
@@ -42,7 +42,7 @@ Removing `Clone` is what makes the remaining copies visible. Every place that co
 - [x] The dylint rule flags a `Clone`-deriving secret type and a `String`-backed one, with `ui/` fixtures for both the caught and the sanctioned spelling.
 
 ### 2. The value
-- [x] Add `zeroize` to `[workspace.dependencies]` with a comment stating why the crate rather than a hand-rolled clear, and take it as a direct dependency of `giwri-exec` and `giwri-sandbox`.
+- [x] Add `zeroize` to `[workspace.dependencies]` with a comment stating why the crate rather than a hand-rolled clear, and take it as a direct dependency of `giwri-engine` and `giwri-sandbox`.
 - [x] Reshape `SecretValue` over an exact-capacity zeroizing buffer; remove the derived `Clone`.
 - [x] Fix every call site the removal breaks, replacing each copy with a borrow or a deliberate, commented re-resolution.
 

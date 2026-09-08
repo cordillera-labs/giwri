@@ -41,7 +41,7 @@
 //!   to remember, and [`DurableRecordRegistry`] re-checks presence before its
 //!   barrier so the one invalid recovered state — authority whose content the
 //!   store cannot provide — has no moment at which it could be created.
-//! - **Identity is never physical.** A [`giwri_core::ContentDigest`] means the
+//! - **Identity is never physical.** A [`giwri_domain::ContentDigest`] means the
 //!   same thing whichever adapter holds the bytes, and the same digest round
 //!   trips through [`LocalObjectStore`] and [`MemoryObjectStore`] alike. What
 //!   comes back out is verified against the identity that named it before any

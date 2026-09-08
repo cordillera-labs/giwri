@@ -14,9 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { workspace = true }
-giwri-core = { path = "../giwri-core" }
+giwri-domain = { path = "../giwri-domain" }
 giwri-definition = { path = "../giwri-definition" }
-giwri-exec = { path = "../giwri-exec" }
+giwri-engine = { path = "../giwri-engine" }
 giwri-history = { path = "../giwri-history" }
 giwri-lore = { path = "../giwri-lore" }
 giwri-protocol = { path = "../giwri-protocol" }

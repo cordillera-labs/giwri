@@ -254,7 +254,7 @@ measures the narrower instrumented library-coverage contract described above.
 
 A successful check, a skipped check, and a check that never ran are distinct states. Local tooling and CI should make that distinction visible.
 
-Diagnostics should identify the violated path/object/invariant whenever practical. `architecture violation` is weaker than `crates/giwri-core/src/utils.rs: generic module name 'utils' is forbidden`.
+Diagnostics should identify the violated path/object/invariant whenever practical. `architecture violation` is weaker than `crates/giwri-domain/src/utils.rs: generic module name 'utils' is forbidden`.
 
 Host requirements are stated up front by the check that has them, not discovered
 by the failures they cause. Node is named by `scripts/bootstrap-dev.sh` and the

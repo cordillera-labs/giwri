@@ -36,7 +36,7 @@ vocabulary, or the helper's stage-2 root construction; any change to
 - [x] `SandboxSpec::prepare_root` — the one implementation of mount-target
       existence.
 - [x] `LinuxNamespaceSandbox::launch` calls it after validation, before spawn.
-- [x] Remove `giwri-exec`'s duplicate `prepare_root`.
+- [x] Remove `giwri-engine`'s duplicate `prepare_root`.
 - [x] Rewrite the `MountDenied` guidance.
 - [x] `awaken` roots each invocation in a `tempfile::TempDir` removed on every
       exit path.

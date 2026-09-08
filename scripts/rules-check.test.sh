@@ -46,6 +46,49 @@ fi
 git -C "${repo}" rm -q --cached crates/demo/src/helpers/mod.rs
 rm -rf "${repo}/crates/demo/src/helpers"
 
+# The generic-name ban also reaches a crate directory itself, not only its
+# modules: a crate named after one of the attractor words is exactly the
+# vague dumping-ground name the module check already forbids one level down.
+mkdir -p "${repo}/crates/giwri-manager/src"
+printf '[package]\nname = "giwri-manager"\n' > "${repo}/crates/giwri-manager/Cargo.toml"
+printf 'pub fn nope() {}\n' > "${repo}/crates/giwri-manager/src/lib.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a giwri-manager crate was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"generic crate name 'manager' is forbidden"* ]]; then
+    echo 'rules-check test failed: giwri-manager diagnostic was not specific' >&2
+    exit 1
+fi
+git -C "${repo}" rm -q --cached crates/giwri-manager/Cargo.toml crates/giwri-manager/src/lib.rs
+rm -rf "${repo}/crates/giwri-manager"
+
+# An ordinary crate name must still pass: the ban targets the attractor
+# words, not crates in general.
+mkdir -p "${repo}/crates/giwri-widgets/src"
+printf '[package]\nname = "giwri-widgets"\n' > "${repo}/crates/giwri-widgets/Cargo.toml"
+printf 'pub fn ok() {}\n' > "${repo}/crates/giwri-widgets/src/lib.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+git -C "${repo}" rm -q --cached crates/giwri-widgets/Cargo.toml crates/giwri-widgets/src/lib.rs
+rm -rf "${repo}/crates/giwri-widgets"
+
+# The attractor family added alongside the original util/helper words must
+# be rejected as a module component too.
+printf 'pub fn nope() {}\n' > "${repo}/crates/demo/src/common.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: common.rs was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"generic module component 'common' is forbidden"* ]]; then
+    echo 'rules-check test failed: common.rs diagnostic was not specific' >&2
+    exit 1
+fi
+git -C "${repo}" rm -q --cached crates/demo/src/common.rs
+rm "${repo}/crates/demo/src/common.rs"
+
 # The banned VCS-derived persistence verb must still be rejected in ordinary
 # GIWRI prose, even after the third-party API exemption exists. The verb is
 # built from parts here so this fixture file does not itself trip the check.

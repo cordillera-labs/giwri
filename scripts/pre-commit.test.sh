@@ -98,7 +98,7 @@ expect_witnesses() {
 }
 
 expect_witnesses 'a production source change needs no witness' \
-    '' crates/giwri-exec/src/waking.rs
+    '' crates/giwri-engine/src/waking.rs
 expect_witnesses 'a docs change needs no witness' \
     '' docs/engineering-rules.md
 expect_witnesses 'the duplication judge pulls its own witness only' \

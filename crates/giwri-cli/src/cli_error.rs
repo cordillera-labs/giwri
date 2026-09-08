@@ -7,9 +7,9 @@
 //! never a byte offset.
 
 use crate::exec_error::ExecError;
-use giwri_core::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
+use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_lore::LoreError;
 use std::fmt;
 
@@ -266,11 +266,11 @@ mod tests {
     use std::str::FromStr as _;
 
     fn malformed_path() -> LogicalPathError {
-        giwri_core::LogicalPath::new("/absolute").expect_err("rejects an absolute path")
+        giwri_domain::LogicalPath::new("/absolute").expect_err("rejects an absolute path")
     }
 
     fn malformed_revision_id() -> RecordIdError {
-        giwri_core::RecordId::from_str("not-an-identity")
+        giwri_domain::RecordId::from_str("not-an-identity")
             .expect_err("rejects a value that is not a record identity")
     }
 
@@ -279,7 +279,7 @@ mod tests {
     }
 
     fn malformed_note() -> OperationMessageError {
-        giwri_core::OperationMessage::new("").expect_err("rejects an empty message")
+        giwri_domain::OperationMessage::new("").expect_err("rejects an empty message")
     }
 
     /// A `NormalizationError` has no public constructor, so tests reach one

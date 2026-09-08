@@ -28,7 +28,7 @@ use crate::record_body::{
     BloodlineAdvanceId, BloodlineId, BodyReader, BodyWriter, RitualRevisionId, canonical_order,
     read_authority, read_identity, strictly_ascending,
 };
-use giwri_core::{AuthorityContext, DigestDomain};
+use giwri_domain::{AuthorityContext, DigestDomain};
 
 /// The exact Bloodline frontier one selection acted against.
 ///

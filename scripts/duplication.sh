@@ -86,8 +86,8 @@ rm -f "${report}"
 # jscpd is invoked with the relative path "crates" from judged_root (the scan's
 # cwd), so the file names inside its report are relative to judged_root, not
 # to SOURCE_ROOT ("${judged_root}/crates") below. REPORT_ROOT tells the judge
-# that, so a reported "crates/giwri-exec/src/foo.rs" resolves to the same
-# source-tree entry as SOURCE_ROOT's own "giwri-exec/src/foo.rs" rather than
+# that, so a reported "crates/giwri-engine/src/foo.rs" resolves to the same
+# source-tree entry as SOURCE_ROOT's own "giwri-engine/src/foo.rs" rather than
 # missing the lookup and silently counting as production.
 ignore_args=()
 for pattern in ${ignore[@]+"${ignore[@]}"}; do

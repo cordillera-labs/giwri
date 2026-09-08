@@ -23,7 +23,7 @@
 //! hard failure; declining to claim one is an honest answer.
 
 use crate::store_error::StoreResult;
-use giwri_core::StorageObjectId;
+use giwri_domain::StorageObjectId;
 use std::fmt;
 
 /// One property a physical object adapter may claim.

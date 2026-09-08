@@ -81,7 +81,7 @@ pub enum StoreErrorKind {
     /// history that cannot be enumerated completely cannot be verified.
     UnexpectedRegistryEntry(String),
     /// Bytes preserved under a tree digest are not a valid v1 tree record:
-    /// malformed encoding syntax, or content [`giwri_core::TreeRecord::new`]
+    /// malformed encoding syntax, or content [`giwri_domain::TreeRecord::new`]
     /// itself refuses (unsorted entries, a duplicate name, an unknown entry
     /// kind, or a child digest in the wrong domain). Loading re-validates
     /// through that one constructor rather than trusting stored bytes, so a

@@ -9,7 +9,7 @@ use crate::document::{SCHEMA_VERSION, SchemaVersionError};
 use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
 use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
-use giwri_core::{LogicalPathError, RecordIdError, RecordKind};
+use giwri_domain::{LogicalPathError, RecordIdError, RecordKind};
 use std::fmt;
 
 /// What was wrong at one authored location.
@@ -314,7 +314,7 @@ impl std::error::Error for DefinitionError {}
 mod tests {
     use super::*;
     use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
-    use giwri_core::LogicalPathError;
+    use giwri_domain::LogicalPathError;
 
     #[test]
     fn errors_render_their_location_and_kind() {
@@ -511,7 +511,7 @@ mod tests {
     #[test]
     fn every_project_binding_error_kind_has_a_stable_message() {
         let malformed_reference = "not-an-identity"
-            .parse::<giwri_core::RecordId>()
+            .parse::<giwri_domain::RecordId>()
             .expect_err("that is not a record identity");
         let cases = [
             (
@@ -524,8 +524,8 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnexpectedRecordKind {
-                    expected: giwri_core::RecordKind::Grimoire,
-                    found: giwri_core::RecordKind::Bloodline,
+                    expected: giwri_domain::RecordKind::Grimoire,
+                    found: giwri_domain::RecordKind::Bloodline,
                 },
                 "this binding names a grimoire record and was given a bloodline record".to_owned(),
             ),

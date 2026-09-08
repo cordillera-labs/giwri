@@ -4,7 +4,7 @@
 **Status:** Complete
 **Scope:** A new `giwri-sandbox` crate implementing the two-stage re-exec isolation composition validated by the S11 spike, expressed as one replaceable `Sandbox` trait. The crate owns the engine↔helper protocol, the availability probe and its fail-closed classification, the terminal-outcome vocabulary, and a separate explicitly-constructed unsandboxed development implementation. Kernel manipulation lives in the `giwri-sandbox-helper` binary; everything the engine reasons about lives in the library and is unit-covered in-process.
 
-**Consumes:** `agent-plans/2026-08-27-m2-sandbox-spike-report.md` (S11 evidence and recommendation), `docs/execution-sandbox-isolation.md` (isolation contract), `docs/storage-and-execution-view-semantics.md` §4–6, `crates/giwri-exec` execution views.
+**Consumes:** `agent-plans/2026-08-27-m2-sandbox-spike-report.md` (S11 evidence and recommendation), `docs/execution-sandbox-isolation.md` (isolation contract), `docs/storage-and-execution-view-semantics.md` §4–6, `crates/giwri-engine` execution views.
 **Unblocks:** S13, which wires `Sandbox` into the Waking lifecycle and records `SandboxKind` on every Waking.
 **Does not implement:** Waking records, seccomp BPF allowlists, cgroup v2 accounting, a macOS strategy, or any network grant finer than all-or-nothing.
 

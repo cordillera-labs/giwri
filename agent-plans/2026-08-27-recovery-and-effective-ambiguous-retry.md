@@ -9,7 +9,7 @@ the `ambiguous_retry` value **recorded on that Waking**, and fail closed on ever
 invalid recovered state rather than reinterpreting history.
 
 **Consumes:** `giwri_store::{verify, RecoveryState, Promised, IntegrityFailureKind}`;
-the S13/S14 execution record families in `giwri-exec`.
+the S13/S14 execution record families in `giwri-engine`.
 
 **Unblocks:** resume, retry policy, operator reconciliation.
 

@@ -24,7 +24,7 @@
 //! project-relative content and therefore reuses the core [`LogicalPath`]
 //! portability rules.
 
-use giwri_core::{LogicalPath, LogicalPathError};
+use giwri_domain::{LogicalPath, LogicalPathError};
 use std::fmt;
 
 /// Engine-private project directories that Capture never traverses and that

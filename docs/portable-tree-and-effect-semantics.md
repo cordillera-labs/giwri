@@ -19,7 +19,7 @@ The intended trajectory is that GIWRI runs on Windows and macOS hosts, even wher
 
 The stronger Waking-side boundary is normative in [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md): Capture imports mutable filesystem state, Materialize presents immutable state privately, and Publish exports selected immutable state. Waking effect authority is not a filesystem binding and cannot silently convert a host pathname into a sandbox bind mount.
 
-The tree model already satisfies this. `giwri-core/src/tree.rs` names four entry kinds — `File`, `ExecutableFile`, `Symlink`, `Directory` — with entry names as raw bytes sorted bytewise and exactly one access flag. That is the same abstraction Git has run on every major operating system for two decades, and for the same reason. This document states the principle the model has so far only embodied, so that the next change to `TreeEntryKind` is measured against it.
+The tree model already satisfies this. `giwri-domain/src/tree.rs` names four entry kinds — `File`, `ExecutableFile`, `Symlink`, `Directory` — with entry names as raw bytes sorted bytewise and exactly one access flag. That is the same abstraction Git has run on every major operating system for two decades, and for the same reason. This document states the principle the model has so far only embodied, so that the next change to `TreeEntryKind` is measured against it.
 
 ### 1.1 Effect authority is not filesystem aliasing
 

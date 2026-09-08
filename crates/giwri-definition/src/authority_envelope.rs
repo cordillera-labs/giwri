@@ -1,7 +1,7 @@
 //! The one canonical encoding of the provenance envelope every
 //! authority-bearing observation carries.
 //!
-//! [`giwri_core::AuthorityContext`] is written by more than one record family —
+//! [`giwri_domain::AuthorityContext`] is written by more than one record family —
 //! the history-authority bodies above this crate, and the Capture observation
 //! beside them — and all of them digest their bodies. Two hand-written encoders
 //! of one envelope would be two canonicalizations of one fact, which is exactly
@@ -34,7 +34,7 @@
 //! constrained to exclude the characters that would need an exotic escape.
 
 use crate::canonical_json::CanonicalJson;
-use giwri_core::{
+use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
     ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
     OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, SelectionSource,
@@ -292,7 +292,7 @@ pub fn authority_envelope(
 /// The envelope is written by exactly one encoder above and must be read back
 /// by exactly one reader, but the two crates that read it hold their bodies in
 /// different shapes: `giwri-history` claims members out of a scanned body and
-/// refuses any it did not claim, while `giwri-exec` reads named members out of
+/// refuses any it did not claim, while `giwri-engine` reads named members out of
 /// a parsed [`CanonicalJson`] value. This trait is the narrow surface those two
 /// shapes have in common, so the *interpretation* of the envelope — which
 /// members exist, which vocabulary each spells, which are optional, and what a
@@ -508,7 +508,7 @@ pub fn read_authority_envelope<R: EnvelopeReader>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_core::{
+    use giwri_domain::{
         ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
         ObservationTimestamp, OperationMessage, PrincipalCandidates, PrincipalId, PrincipalUse,
         WakingId,

@@ -48,7 +48,7 @@ use crate::record_registry::{
 };
 use crate::recovery::{Promised, RecoveryState, VerificationReport, verify};
 use crate::store_error::StoreResult;
-use giwri_core::{DigestDomain, RecordId, RecordKind};
+use giwri_domain::{DigestDomain, RecordId, RecordKind};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

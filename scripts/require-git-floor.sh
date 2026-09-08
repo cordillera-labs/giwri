@@ -2,7 +2,7 @@
 # Refuses a host whose Git is too old for the provenance observer's trust
 # boundary, before anything expensive is built on it.
 #
-# crates/giwri-exec/src/git_provenance.rs (ATTRIBUTE_SOURCE_SINCE) records no
+# crates/giwri-engine/src/git_provenance.rs (ATTRIBUTE_SOURCE_SINCE) records no
 # provenance from a Git older than 2.43: below that floor the observer cannot
 # tell Git where attributes come from, so it answers nothing rather than let an
 # observed repository decide what runs. That is the right answer for the engine
@@ -33,7 +33,7 @@ if ! [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]]; then
 fi
 if (( major < floor_major || (major == floor_major && minor < floor_minor) )); then
   echo "git >= ${floor_major}.${floor_minor} is required (the provenance observer's attribute-source floor," >&2
-  echo "see crates/giwri-exec/src/git_provenance.rs); this host has ${version}." >&2
+  echo "see crates/giwri-engine/src/git_provenance.rs); this host has ${version}." >&2
   echo "On Ubuntu-derived hosts: sudo add-apt-repository ppa:git-core/ppa && sudo apt-get install git" >&2
   exit 2
 fi
