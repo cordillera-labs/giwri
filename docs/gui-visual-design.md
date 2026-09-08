@@ -217,6 +217,8 @@ When a corner is cut, some other element should explain the cut:
 
 Ordinary internal regions and small nodes should usually keep a solid plate behind their outline. Do not remove the plate material merely to produce a more complicated silhouette.
 
+This applies to **major shell panels as well as graph nodes**. A top instrument, inspector, or decision chamber should not clip away its own background merely because its border is chamfered. The preferred implementation is a solid plate with one or more overlaid chamfered contours. Empty/open corner cutouts are reserved for cases where another visible layer actually occupies or completes that negative space.
+
 The current preferred hierarchy is:
 
 - **ordinary/internal regions** — solid hard-edged plates; minimal or no chamfer;
