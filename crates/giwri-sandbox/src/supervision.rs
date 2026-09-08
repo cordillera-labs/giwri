@@ -38,10 +38,18 @@ use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 /// writing. That is a race rather than a fault: an engine writes a helper or a
 /// payload, closes it, and another thread that forked in between has not yet
 /// reached its own `exec`, where the descriptor's close-on-exec flag finally
-/// clears it. The window is microseconds, so a short bounded wait covers it,
-/// and a bound rather than a spin means a file genuinely held open by a writer
-/// is still reported instead of hanging.
-const BUSY_ATTEMPTS: u32 = 25;
+/// clears it. A bound rather than a spin means a file genuinely held open by a
+/// writer is still reported instead of hanging.
+///
+/// The window is not the microseconds a bare `fork`/`exec` pair would hold it
+/// for. The process holding the inherited descriptor may be a sandbox stage
+/// that unshares namespaces, mounts a view and pivots into it before reaching
+/// its own `exec` — milliseconds of setup, and more on a loaded host — so the
+/// budget is the setup a holder can plausibly be part-way through rather than
+/// the length of a scheduling hiccup. Half a second is far longer than any
+/// legitimate holder and still short enough that a genuinely busy file is
+/// reported promptly.
+const BUSY_ATTEMPTS: u32 = 125;
 const BUSY_INTERVAL: Duration = Duration::from_millis(4);
 
 /// How a supervised child ended.
@@ -84,17 +92,27 @@ impl RunOutcome {
 
 /// Spawns `command`, waiting out a transient `ETXTBSY`.
 ///
-/// This sits here, in the one primitive both sandbox implementations start
-/// their children through, rather than at either call site. Anything that
-/// writes an executable and then runs it can lose this race — the engine
-/// materializing a payload into an execution view every bit as much as a test
-/// writing a stand-in helper — so a mitigation at one call site would leave the
-/// other exposed.
+/// This sits here, in the one primitive every child of a sandbox is started
+/// through, rather than at any one call site. Anything that writes an
+/// executable and then runs it can lose this race — the engine materializing a
+/// payload into an execution view every bit as much as a test writing a
+/// stand-in helper — so a mitigation at one call site would leave the others
+/// exposed. It is public because the stage-1 helper is a separate binary and
+/// starts the payload itself: the exec that runs a *just-materialized* image is
+/// the one most exposed to this, and it is reached from there rather than from
+/// [`Supervised::start`].
 ///
 /// It is bounded rather than indefinite. A file some process is genuinely
 /// holding open for writing is a real fault, and it has to be reported as the
 /// errno the kernel gave rather than waited on forever.
-fn spawn_past_transient_busy(command: &mut Command) -> io::Result<Child> {
+///
+/// # Errors
+///
+/// Whatever the spawn itself refused with, unchanged — including the
+/// `ETXTBSY` this waits out, once it has stopped being transient. A caller
+/// sees the errno the kernel gave rather than a fault of this function's own
+/// invention, so a genuinely busy image is still reported as busy.
+pub fn spawn_past_transient_busy(command: &mut Command) -> io::Result<Child> {
     for _ in 0..BUSY_ATTEMPTS {
         match command.spawn() {
             Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
