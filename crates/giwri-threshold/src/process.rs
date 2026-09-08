@@ -156,7 +156,10 @@ pub fn start_leading_group(command: &mut Command) -> io::Result<GroupLeader> {
     // group between the fork and the exec is the only placement with no window
     // in which the child is running and not yet where it belongs.
     command.process_group(0);
-    past_transient_busy(|| command.spawn()).map(|child| GroupLeader { child })
+    past_transient_busy(|| command.spawn()).map(|child| GroupLeader {
+        child,
+        collected: false,
+    })
 }
 
 /// Runs `command` to completion and collects what it said.
@@ -178,8 +181,17 @@ pub fn collect_output(command: &mut Command) -> io::Result<Output> {
 /// A process identifier always fits a signed integer on Linux, where `pid_max`
 /// is bounded far below [`i32::MAX`], so the conversion is total rather than a
 /// case that could be taken.
+///
+/// Stated as an assertion rather than as a fallback, because the fallback this
+/// replaced was the shape this whole module exists to refuse. A substituted
+/// [`i32::MAX`] names no process group on any host where the invariant above
+/// holds, so [`ProcessGroup::end`] would have addressed a group that cannot
+/// exist, been refused with `ESRCH`, and discarded the refusal — a payload
+/// silently not ended, in the one operation this module is here to make
+/// reliable. A violated invariant is worth a panic; it is not worth a plausible
+/// wrong number.
 fn identifier(child: &Child) -> Pid {
-    Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX))
+    Pid::from_raw(i32::try_from(child.id()).expect("Linux bounds `pid_max` far below `i32::MAX`"))
 }
 
 /// A running child that leads a process group, held unreaped.
@@ -201,9 +213,31 @@ fn identifier(child: &Child) -> Pid {
 /// this has to; and a derive that nothing calls is elided before it reaches the
 /// coverage map, where a hand-written impl of the same shape would not be. That
 /// asymmetry was measured on this gate rather than assumed.
+///
+/// # A leader that is never collected still ends its group
+///
+/// The type makes the wrong *order* unspellable, which is a different thing
+/// from making the collection happen. A `?` between the start and the wait —
+/// `giwri-sandbox` has three — or a panic on the thread holding the leader
+/// drops it, and [`Child`] detaches on drop: the payload would keep running,
+/// unsignalled and past whatever wall-clock ceiling the caller never reached to
+/// enforce, and would become a permanent zombie when it finally ended. That is
+/// the one member of this defect family the typestate does not reach, so it is
+/// reached by drop glue instead.
 #[derive(Debug)]
 pub struct GroupLeader {
     child: Child,
+    /// Whether [`Self::reap`] has already collected the child.
+    ///
+    /// Not a state anybody may ask about or act on — there is no accessor, and
+    /// the collected leader is unreachable anyway, because `reap` consumes it.
+    /// It exists because Rust will not let a type with a [`Drop`] move a field
+    /// out of itself: `reap` records the collection rather than taking the
+    /// child away, and the drop glue reads it to know there is nothing left to
+    /// end. Signalling a group derived from an identifier that has already been
+    /// collected is exactly the defect #95 shipped, so the drop glue must be
+    /// able to tell the two cases apart.
+    collected: bool,
 }
 
 impl GroupLeader {
@@ -290,11 +324,50 @@ impl GroupLeader {
     /// # Errors
     ///
     /// Whatever `wait(2)` refused with.
-    pub fn reap(self) -> io::Result<ExitStatus> {
-        // The one call to `Child::wait` in GIWRI, and the reason the accessors
-        // above are narrow: reaching it requires having given up the leader.
-        let mut child = self.child;
-        child.wait()
+    pub fn reap(mut self) -> io::Result<ExitStatus> {
+        // The one deliberate call to `Child::wait` in GIWRI, and the reason the
+        // accessors above are narrow: reaching it requires having given up the
+        // leader. (The drop glue below makes the same call, for the leader
+        // nobody reached this with.)
+        let collected = self.child.wait();
+        // Recorded whatever the wait answered, including a refusal. The only
+        // refusal `wait(2)` has to give here is `ECHILD` — the child is already
+        // collected — and a group derived from a collected identifier is the
+        // one thing the drop glue must never signal.
+        self.collected = true;
+        collected
+    }
+}
+
+/// Ends the group and collects the child, for a leader nobody collected.
+///
+/// The correct path pays nothing for this: [`GroupLeader::reap`] consumes the
+/// handle, so by the time drop glue would run there is a collection to
+/// remember and this returns at once.
+///
+/// The wait blocks, deliberately. What precedes it is `SIGKILL` to the whole
+/// group, which is uncatchable, so the child is already dying when the wait
+/// begins; the wait is the collection of a corpse rather than a supervision
+/// loop, and its cost is the kernel's delivery latency. Collecting
+/// non-blockingly would leave a zombie behind for the sake of avoiding a wait
+/// that has nothing left to wait for.
+impl Drop for GroupLeader {
+    fn drop(&mut self) {
+        if self.collected {
+            return;
+        }
+        // Ending a group whose last member has already gone is not a failure —
+        // `ProcessGroup::end` says so and means it here too. The child may have
+        // exited on its own long before the handle was dropped; the wait then
+        // collects the zombie it left, which is the other half of the leak.
+        self.group().end();
+        // justification: there is no caller left to tell. The handle is being
+        // dropped, so the only refusal `wait(2)` can give — the child was
+        // already collected — is the case this branch would not have been
+        // reached in, and a panic in drop glue would abort a process that is
+        // already unwinding.
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+        let _ = self.child.wait();
     }
 }
 
@@ -370,7 +443,9 @@ impl ProcessGroup<'_> {
 #[cfg(test)]
 mod tests {
     use super::{BUSY_GRACE, GroupLeader, collect_output, start, start_leading_group};
+    use nix::errno::Errno;
     use nix::sys::signal::kill;
+    use nix::sys::wait::{Id, WaitPidFlag, waitid};
     use nix::unistd::{Pid, getpgid};
     use std::fs::{File, OpenOptions};
     use std::io::{ErrorKind, Read as _, Write as _};
@@ -586,22 +661,26 @@ mod tests {
         assert!(leader.reap().unwrap().success());
     }
 
-    #[test]
-    fn ending_a_group_reaches_a_descendant_the_child_forked_away() {
-        let scratch = tempfile::tempdir().unwrap();
-        let beats = scratch.path().join("beats");
-        // The grandchild is the whole point: a payload that double-forks must
-        // not outlive the end of the group its parent led. It heartbeats into a
-        // file so the assertion is about a process that was demonstrably still
-        // running, rather than about one that might never have started.
+    /// A payload that heartbeats into `beats` from a process it forked away
+    /// from itself, so an assertion about the group is about a process that was
+    /// demonstrably running rather than one that might never have started.
+    fn heartbeating(beats: &Path) -> Command {
         let script = format!(
             "( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) & sleep 30",
             beats = beats.display()
         );
         let mut command = quiet(Path::new("/bin/sh"));
         command.arg("-c").arg(&script);
+        command
+    }
 
-        let leader = start_leading_group(&mut command).unwrap();
+    #[test]
+    fn ending_a_group_reaches_a_descendant_the_child_forked_away() {
+        let scratch = tempfile::tempdir().unwrap();
+        let beats = scratch.path().join("beats");
+        // The grandchild is the whole point: a payload that double-forks must
+        // not outlive the end of the group its parent led.
+        let leader = start_leading_group(&mut heartbeating(&beats)).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         let at_end = std::fs::read(&beats).unwrap().len();
         assert!(
@@ -617,6 +696,42 @@ mod tests {
             std::fs::read(&beats).unwrap().len(),
             at_end,
             "heartbeats stop dead at the group's end and never resume"
+        );
+    }
+
+    #[test]
+    fn a_leader_dropped_without_being_collected_takes_its_payload_with_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let beats = scratch.path().join("beats");
+        let leader = start_leading_group(&mut heartbeating(&beats)).unwrap();
+        let child = identifier(&leader);
+        std::thread::sleep(Duration::from_millis(200));
+        let at_drop = std::fs::read(&beats).unwrap().len();
+        assert!(
+            at_drop > 0,
+            "the payload must have been running, or this proves nothing"
+        );
+
+        // No collection: the handle simply goes, exactly as it does on a `?`
+        // between the start and the wait, or on a panic between them. Nothing
+        // in the type system required the caller to get any further than this.
+        drop(leader);
+
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            std::fs::read(&beats).unwrap().len(),
+            at_drop,
+            "an uncollected leader still ends the group it led, so the payload \
+             cannot outlive it and escape the caller's ceiling"
+        );
+        assert_eq!(
+            waitid(
+                Id::Pid(child),
+                WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT
+            )
+            .expect_err("the child is nobody's to wait for any more"),
+            Errno::ECHILD,
+            "and the child was collected rather than left a zombie"
         );
     }
 
