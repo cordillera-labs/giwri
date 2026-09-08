@@ -3,7 +3,7 @@
 //! only its own Runtime's declared secrets, and nothing an ambient host
 //! account would carry.
 //!
-//! `crates/giwri-exec/src/hermetic_least_authority_conformance.rs` proves the
+//! `crates/giwri-engine/src/hermetic_least_authority_conformance.rs` proves the
 //! specification-level half of this claim — that the `SandboxSpec` a Waking
 //! would run under carries exactly one Runtime's secrets and network
 //! authority, composed from a real OCI realization, never another Runtime's.

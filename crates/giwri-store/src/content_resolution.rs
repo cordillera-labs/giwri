@@ -22,7 +22,7 @@ use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::local_objects::LocalObjectStore;
 use crate::object_store::PhysicalObjectStore;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, ContentRef, DigestDomain};
+use giwri_domain::{ContentDigest, ContentRef, DigestDomain};
 use std::collections::BTreeMap;
 
 /// Resolves an operator-facing reference to its canonical descriptor.
@@ -516,7 +516,7 @@ mod tests {
             .preserve(DigestDomain::FileContent, b"file")
             .unwrap();
         let tree = content
-            .preserve_tree(&giwri_core::TreeRecord::new(vec![]).unwrap(), &[])
+            .preserve_tree(&giwri_domain::TreeRecord::new(vec![]).unwrap(), &[])
             .unwrap();
         let index = DurableContentIndex::create(root.path()).unwrap();
 

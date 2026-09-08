@@ -38,12 +38,12 @@
 //! other escape is corruption rather than content.
 
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
-use giwri_core::{
-    Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalRef, RecordId, RecordKind,
-};
 use giwri_definition::{
     ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, SchemaVersion,
     authority_envelope, principal_ref_value, read_authority_envelope, read_principal_reference,
+};
+use giwri_domain::{
+    Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalRef, RecordId, RecordKind,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -738,7 +738,7 @@ impl Scanner<'_> {
 
 /// One closed keyword vocabulary, searched by one implementation.
 ///
-/// The keywords are the ones the `giwri-core` types already serialize as, and
+/// The keywords are the ones the `giwri-domain` types already serialize as, and
 /// the tests pin each table against that spelling so the persisted vocabulary
 /// and the in-memory vocabulary cannot drift apart. Each table below lists every
 /// variant of its enumeration, so the search always hits; an empty table is the
@@ -943,9 +943,9 @@ pub(crate) fn read_schema_version(
 mod tests {
     use super::*;
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
-    use giwri_core::RecordId;
-    use giwri_core::{ClockQuality, ObservationTimestamp, PrincipalKind};
     use giwri_definition::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
+    use giwri_domain::RecordId;
+    use giwri_domain::{ClockQuality, ObservationTimestamp, PrincipalKind};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {
         BodyReader::body("grimoire:one", bytes)
@@ -1401,7 +1401,7 @@ mod tests {
         );
     }
 
-    /// The persisted keyword vocabulary must be the vocabulary the `giwri-core`
+    /// The persisted keyword vocabulary must be the vocabulary the `giwri-domain`
     /// types already serialize as, or copied observations would stop converging
     /// across the two spellings.
     #[test]
@@ -1462,12 +1462,12 @@ mod tests {
     /// but every reader of an envelope must be able to read.
     #[test]
     fn an_authority_envelope_survives_a_round_trip_in_every_shape() {
-        let continuation = giwri_core::ExecutionContinuationId::generate();
-        let activation = giwri_core::ActivationId::generate();
+        let continuation = giwri_domain::ExecutionContinuationId::generate();
+        let activation = giwri_domain::ActivationId::generate();
         let boundary = AuthorityContext::new(
             ObservationTimestamp::new(7, ClockQuality::Unsynchronized),
             authority().principal().clone(),
-            giwri_core::InvocationCause::Boundary {
+            giwri_domain::InvocationCause::Boundary {
                 continuation,
                 activation,
             },
@@ -1514,7 +1514,7 @@ mod tests {
                 &AuthorshipEvidence::new(
                     PrincipalRef::new(
                         PrincipalKind::Human,
-                        Some(giwri_core::PrincipalId::new("H7").expect("canonical")),
+                        Some(giwri_domain::PrincipalId::new("H7").expect("canonical")),
                         None,
                     ),
                     Assurance::Asserted,

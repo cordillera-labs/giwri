@@ -1632,7 +1632,7 @@ fn unrelated_store_paths_and_host_userspace_are_absent_from_the_private_root() {
 /// The second half is structural rather than filtered — harvest walks the
 /// execution view's persistence-eligible scopes, and a Runtime projection is
 /// not a scope and has no harvest root, which
-/// `giwri_exec::hermetic_store_conformance` pins at the composition seam. What
+/// `giwri_engine::hermetic_store_conformance` pins at the composition seam. What
 /// a kernel can add is the physical fact underneath it: the projected closure
 /// produces no writable state at all, so there is nothing there for any later
 /// policy to have to exclude. What the declared view holds afterwards is what

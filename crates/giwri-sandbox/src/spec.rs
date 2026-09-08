@@ -11,7 +11,7 @@
 //!
 //! [`Writability::of_binding`] is the only place this crate decides what a
 //! declared scope may do, and it agrees with the permission pass
-//! `giwri-exec`'s view assembly already applies: `edit`, `create` and `scratch`
+//! `giwri-engine`'s view assembly already applies: `edit`, `create` and `scratch`
 //! grant write authority and `read` does not. `effect` is writable because it
 //! names an authorized external mutable destination — the one binding kind
 //! whose whole purpose is to reach outside the private view.
@@ -20,7 +20,7 @@
 //!
 //! A [`ScopeGrant`] is a view path, a host path, and an authority. Where those
 //! came from — an assembled execution view, a test, a future remote stager — is
-//! not this crate's business, and the Waking lifecycle in `giwri-exec` is what
+//! not this crate's business, and the Waking lifecycle in `giwri-engine` is what
 //! turns one into the other. The dependency runs that way and only that way: an
 //! executor composes a sandbox, a sandbox never composes an executor.
 
@@ -478,7 +478,7 @@ impl fmt::Display for InputRouting {
 /// renders it.
 ///
 /// This crate delivers secrets; it never resolves, compares, or retains them.
-/// The wrapper exists for the same reason `giwri-exec`'s own secret value type
+/// The wrapper exists for the same reason `giwri-engine`'s own secret value type
 /// does: a derived `Debug` anywhere above it would otherwise put a credential
 /// into every panic message and every rendered [`SandboxSpec`].
 #[derive(PartialEq, Eq)]
@@ -498,7 +498,7 @@ impl Clone for DeliveredSecret {
     }
 }
 
-// clone-accepted: owner-decision: giwri-exec's SecretValue::new is this constructor; whether the two authority stages share one zeroizing type is a cross-crate decision
+// clone-accepted: owner-decision: giwri-engine's SecretValue::new is this constructor; whether the two authority stages share one zeroizing type is a cross-crate decision
 impl DeliveredSecret {
     /// The value `value`, held for delivery and for nothing else.
     #[must_use]

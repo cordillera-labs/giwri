@@ -4,7 +4,7 @@
 **Status:** Complete
 **Scope:** Closes the trust boundary between a Captured project and the engine that observes it. Git provenance stops executing repository-selected programs; a Capture binds its configuration, substrate, and provenance to one held root descriptor instead of re-resolving a pathname at each stage; the boundary-terminal recorder validates the pair it makes durable the way its input-conflict sibling already does; the shared record path codec becomes reversible over raw OS bytes under the canonical-JSON one-spelling law; sandbox necessity is derived from the Summons an invocation can actually reach; and the awaken path reads `giwri.toml` exactly once, seeding its warnings before anything can fail.
 
-**Consumes:** the PR #64 fix wave on `agent/descriptor-anchored-walk` (descriptor-anchored capture walk, `UnusableSource`, narrowed `giwri-exec` re-exports, the alias version-drift check in `scripts/architecture-check.sh`).
+**Consumes:** the PR #64 fix wave on `agent/descriptor-anchored-walk` (descriptor-anchored capture walk, `UnusableSource`, narrowed `giwri-engine` re-exports, the alias version-drift check in `scripts/architecture-check.sh`).
 
 **Does not implement:** the file-valued Capture *slot* (still deferred), any change to a frozen record family's byte encoding, and any widening of the Publish or Capture authored surface.
 

@@ -80,7 +80,7 @@ pub struct PublishTransition {
 impl PublishTransition {
     /// Every transition fact one recorded attempt carries.
     #[must_use]
-    pub fn of(attempt: &giwri_exec::PublishAttempt) -> Self {
+    pub fn of(attempt: &giwri_engine::PublishAttempt) -> Self {
         let outcome = attempt.outcome();
         Self {
             created: rendered(outcome.created()),

@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-giwri-core = { path = "../giwri-core" }
+giwri-domain = { path = "../giwri-domain" }
 
 # Read direction only. The JCS *encoder* is written in this crate, line by line,
 # because the bytes carry identity; what is borrowed here is a scanner for

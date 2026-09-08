@@ -1,0 +1,881 @@
+//! What exact-reuse planning decided for one Activation, and why.
+//!
+//! The precedent is [`crate::BoundaryFailure`] and [`crate::StdioFragment`],
+//! and the shape is deliberately the same: a durable detail beside a fact no
+//! existing family can carry, added as new bytes rather than by widening one.
+//!
+//! # Minted only where nothing else can answer
+//!
+//! `docs/persistence-schema-freeze-requirements.md` treats the `Waking` as the
+//! whole of the launch-authorization boundary, and adding a second record for a
+//! question one record already answers is exactly what that boundary refuses.
+//! So this family is minted in precisely the two places a `Waking` cannot
+//! speak:
+//!
+//! - a **hit**, where there is no `Waking` at all, because no process ran; and
+//! - an `exact` **miss**, where the `Waking` records *that* planning missed and
+//!   has nowhere to record *which* eligibility test refused.
+//!
+//! A Summon declaring `reuse = "never"` mints none. Its miss is explained by
+//! the resolved `reuse` keyword the elaborated graph already carries plus the
+//! absence of any decision here — an absence that is an answer, not a gap.
+//!
+//! # The two admission groups
+//!
+//! A miss is admitted in the same transaction as the `Waking` it explains
+//! ([`crate::record_waking`]), because a miss is only true of the attempt it
+//! authorized. A hit is admitted in the same transaction as the
+//! `ActivationResolution` it produced ([`record_substitution`]) — the whole of
+//! the substitution's history, atomically, with no `Waking` and no
+//! `WakingResult` anywhere in it.
+//!
+//! # A hit is never itself a source
+//!
+//! A substituted Activation mints no `Waking`, and the key→source projection
+//! reads `Waking` records. So a substitution chain resolves to the physical
+//! attempt by construction rather than by a rule that could be forgotten.
+
+use crate::activation::ReuseOutcome;
+use crate::exec_records::{ActivationResolution, first_absent};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+};
+use crate::reuse_key::ReuseKey;
+use giwri_definition::CanonicalJson;
+use giwri_domain::{ActivationId, DigestDomain, RecordId, RecordKind};
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction as _,
+    StoreError,
+};
+use std::fmt;
+
+/// Why exact-reuse planning did not substitute.
+///
+/// A closed set, because a reason nothing can name is a reason an operator
+/// cannot act on. Two of these are reached before a key even exists, and three
+/// are properties of the candidates the projection found.
+///
+/// `source_unresolved` is deliberately absent: an unresolved Activation has no
+/// `ActivationResolution`, so it never enters the candidate set and there is no
+/// moment at which it could be refused. `source_faulted` is likewise absent —
+/// nothing in this tree records a fault intervention on a Waking yet, so
+/// minting a reason for it would be reserving a spelling for a condition no
+/// history can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MissReason {
+    /// This is a retry, and a retry never substitutes: the attempt exists
+    /// because the Activation is being tried *again*, and answering it from a
+    /// prior result would be declining to retry at all.
+    RetryAttempt,
+    /// The provider could not identify the userspace it realized, so there is
+    /// no comparable execution contract and therefore no key. The engine never
+    /// strengthens a provider's claim.
+    WeakRuntimeIdentity,
+    /// No eligible prior resolution shares this key.
+    NoSource,
+    /// A prior resolution shares this key and its attempt ran without kernel
+    /// isolation, where the process-visible contract is not what was enforced.
+    SourceUnconfined,
+    /// A prior resolution shares this key and at least one of its slot values
+    /// is not present in this store.
+    SourceAbsent,
+}
+
+impl MissReason {
+    /// Every reason, in the order the vocabulary is stated.
+    pub const ALL: [Self; 5] = [
+        Self::RetryAttempt,
+        Self::WeakRuntimeIdentity,
+        Self::NoSource,
+        Self::SourceUnconfined,
+        Self::SourceAbsent,
+    ];
+
+    /// The stable spelling this reason is recorded as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::RetryAttempt => "retry_attempt",
+            Self::WeakRuntimeIdentity => "weak_runtime_identity",
+            Self::NoSource => "no_source",
+            Self::SourceUnconfined => "source_unconfined",
+            Self::SourceAbsent => "source_absent",
+        }
+    }
+
+    /// The reason a recorded spelling names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|reason| reason.keyword() == value)
+    }
+}
+
+impl fmt::Display for MissReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
+/// What planning answered, with everything the answer needs to be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReuseAnswer {
+    /// `source` is the prior `ActivationResolution` whose values were
+    /// substituted, and `witnesses` is how many *distinct* slot-value vectors
+    /// the eligible sources held.
+    ///
+    /// `witnesses > 1` is recorded evidence that an `exact` assertion was
+    /// false: one program produced more than one answer. It is not an
+    /// integrity failure — a key is a claim about a program, not a record
+    /// identity, so the same-identity/different-body law has no jurisdiction —
+    /// and every one of those facts is kept. What the engine does is choose
+    /// deterministically and say how many it chose among.
+    Hit {
+        /// The prior resolution the values came from.
+        source: RecordId,
+        /// How many distinct slot-value vectors the eligible sources held.
+        witnesses: u32,
+    },
+    /// Planning did not substitute, for this reason.
+    Miss {
+        /// Which eligibility test refused.
+        reason: MissReason,
+    },
+}
+
+impl ReuseAnswer {
+    /// The decision this answer is.
+    #[must_use]
+    pub const fn outcome(self) -> ReuseOutcome {
+        match self {
+            Self::Hit { .. } => ReuseOutcome::Hit,
+            Self::Miss { .. } => ReuseOutcome::Miss,
+        }
+    }
+
+    /// The prior resolution substituted, when this is a hit.
+    #[must_use]
+    pub const fn source(self) -> Option<RecordId> {
+        match self {
+            Self::Hit { source, .. } => Some(source),
+            Self::Miss { .. } => None,
+        }
+    }
+
+    /// Why planning refused, when this is a miss.
+    #[must_use]
+    pub const fn reason(self) -> Option<MissReason> {
+        match self {
+            Self::Miss { reason } => Some(reason),
+            Self::Hit { .. } => None,
+        }
+    }
+}
+
+impl fmt::Display for ReuseAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Hit { source, witnesses } => write!(
+                f,
+                "substituted from {source}; the exact claim has {witnesses} distinct witnesses"
+            ),
+            Self::Miss { reason } => write!(f, "no substitution: {reason}"),
+        }
+    }
+}
+
+/// One Activation's exact-reuse decision, as a durable fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReuseDecision {
+    id: RecordId,
+    activation: ActivationId,
+    key: Option<ReuseKey>,
+    answer: ReuseAnswer,
+}
+
+impl ReuseDecision {
+    /// The identity domain this family's canonical bodies are digested in.
+    pub const DOMAIN: DigestDomain = DigestDomain::ReuseDecision;
+
+    /// The decision `answer` reached for `activation`, against `key`.
+    ///
+    /// `key` is absent for exactly one answer — a weak realization identity,
+    /// where no contract could be computed — and present for every other,
+    /// including the retry refusal that never performed a lookup.
+    #[must_use]
+    pub const fn new(
+        id: RecordId,
+        activation: ActivationId,
+        key: Option<ReuseKey>,
+        answer: ReuseAnswer,
+    ) -> Self {
+        Self {
+            id,
+            activation,
+            key,
+            answer,
+        }
+    }
+
+    /// This record's own identity, which is never the Activation's.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The Activation this decision was reached for.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    /// The execution contract the decision was reached against.
+    #[must_use]
+    pub const fn key(&self) -> Option<ReuseKey> {
+        self.key
+    }
+
+    /// What was decided.
+    #[must_use]
+    pub const fn answer(&self) -> ReuseAnswer {
+        self.answer
+    }
+
+    /// The canonical RFC 8785 bytes of this record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut members = vec![
+            member(
+                "activation",
+                CanonicalJson::string(self.activation.to_string()),
+            ),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member(
+                "outcome",
+                CanonicalJson::string(self.answer.outcome().keyword()),
+            ),
+        ];
+        // Every optional member is absent rather than null, for the reason
+        // every other family's is: a null would claim the fact exists and went
+        // unstated, and each absence here means something exact — no
+        // comparable contract, no refusal, no substitution.
+        if let Some(key) = self.key {
+            members.push(member("key", CanonicalJson::string(key.to_string())));
+        }
+        match self.answer {
+            ReuseAnswer::Hit { source, witnesses } => {
+                members.push(member("source", CanonicalJson::string(source.to_string())));
+                members.push(member(
+                    "witnesses",
+                    CanonicalJson::saturating_integer(i128::from(witnesses)),
+                ));
+            }
+            ReuseAnswer::Miss { reason } => {
+                members.push(member("reason", CanonicalJson::string(reason.keyword())));
+            }
+        }
+        body(members)
+    }
+
+    /// The decision one recorded body states.
+    ///
+    /// Beside [`Self::to_canonical_bytes`], which it inverts exactly. Every
+    /// member the family admits is claimed here, so a body stating anything
+    /// else is refused rather than read past — and a body whose outcome and
+    /// detail members disagree is refused rather than reconciled.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, names nothing this build admits — an `id` of another
+    /// record family, or a `source` that is not an `ActivationResolution`,
+    /// included — or is a member this family never wrote.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        BodyReader::of_record(&parsed_body, |reader| {
+            let outcome = reader.named("outcome", ReuseOutcome::from_keyword)?;
+            let answer = match outcome {
+                ReuseOutcome::Hit => ReuseAnswer::Hit {
+                    source: reader.named("source", |id| {
+                        id.parse::<RecordId>()
+                            .ok()
+                            .filter(|record| record.kind() == RecordKind::ActivationResolution)
+                    })?,
+                    witnesses: u32::try_from(reader.count("witnesses")?)
+                        .map_err(|_| BodyReader::wrong_shape("witnesses", "a witness count"))?,
+                },
+                ReuseOutcome::Miss => ReuseAnswer::Miss {
+                    reason: reader.named("reason", MissReason::of_keyword)?,
+                },
+            };
+            Ok(Self {
+                id: record_identity(reader, RecordKind::ReuseDecision)?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                key: reader
+                    .optional_text("key")?
+                    .map(|value| {
+                        ReuseKey::of_recorded(value).ok_or_else(|| {
+                            RecordDecodeError::UnreadableValue {
+                                member: "key".to_owned(),
+                                value: value.to_owned(),
+                            }
+                        })
+                    })
+                    .transpose()?,
+                answer,
+            })
+        })
+    }
+}
+
+/// Why a substitution group would not have been one truthful fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubstitutionGroupError {
+    /// The decision and the resolution name different Activations.
+    DivergentActivation {
+        /// The Activation the decision was reached for.
+        decision: ActivationId,
+        /// The Activation the resolution settles.
+        resolution: ActivationId,
+    },
+    /// The decision is a miss, and a miss substitutes nothing.
+    NotAHit {
+        /// Why the decision refused.
+        reason: MissReason,
+    },
+    /// The resolution's basis is not a substitution at all.
+    NotASubstitution,
+    /// The decision's source and the resolution's basis are different records.
+    SourceMismatch {
+        /// The source the decision names.
+        decision: RecordId,
+        /// The source the resolution's basis names.
+        resolution: RecordId,
+    },
+    /// The source this group substitutes from is not admitted in this
+    /// registry. History that names a fact the store cannot produce is
+    /// unreadable authority, whatever its bytes say.
+    SourceNotAdmitted {
+        /// The source that could not be found.
+        source: RecordId,
+    },
+    /// A slot value this resolution exposes is no longer present. Residency was
+    /// checked at lookup and is not *held*, so a reclamation between the two is
+    /// an ordinary refusal rather than a partial group.
+    ValueAbsent {
+        /// The first value the store could not produce.
+        value: giwri_domain::ContentDigest,
+    },
+}
+
+impl fmt::Display for SubstitutionGroupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DivergentActivation {
+                decision,
+                resolution,
+            } => write!(
+                f,
+                "the decision was reached for {decision} and the resolution settles {resolution}"
+            ),
+            Self::NotAHit { reason } => write!(
+                f,
+                "the decision is a miss ({reason}), and a miss resolves no Activation"
+            ),
+            Self::NotASubstitution => f.write_str(
+                "the resolution is based on an attempt, and a substitution group records no \
+                 attempt",
+            ),
+            Self::SourceMismatch {
+                decision,
+                resolution,
+            } => write!(
+                f,
+                "the decision substituted from {decision} and the resolution is based on \
+                 {resolution}"
+            ),
+            Self::SourceNotAdmitted { source } => write!(
+                f,
+                "no admitted record is {source}; a substitution cannot precede the resolution it \
+                 copies"
+            ),
+            Self::ValueAbsent { value } => write!(
+                f,
+                "{value} is no longer present, so this resolution would name content the store \
+                 cannot provide"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SubstitutionGroupError {}
+
+/// Why recording a substitution did not succeed.
+#[derive(Debug)]
+pub enum SubstitutionError {
+    /// The records would not have described one truthful fact.
+    Group(SubstitutionGroupError),
+    /// The store could not make the records durable.
+    Storage(StoreError),
+}
+
+// clone-accepted: mirrors ExecutionRecordError's Display and source by hand; the substitution group error is its own type and the crate writes error impls out rather than generating them
+impl fmt::Display for SubstitutionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Group(error) => error.fmt(f),
+            Self::Storage(error) => error.fmt(f),
+        }
+    }
+}
+
+// clone-accepted: mirrors ExecutionRecordError's source(); kept literal with the Display above
+impl std::error::Error for SubstitutionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Group(error) => Some(error),
+            Self::Storage(error) => Some(error),
+        }
+    }
+}
+
+impl From<StoreError> for SubstitutionError {
+    fn from(value: StoreError) -> Self {
+        Self::Storage(value)
+    }
+}
+
+impl From<SubstitutionGroupError> for SubstitutionError {
+    fn from(value: SubstitutionGroupError) -> Self {
+        Self::Group(value)
+    }
+}
+
+/// Records one substitution: the decision that reached it and the current-run
+/// resolution it produced, atomically.
+///
+/// The sibling of [`crate::record_terminal`], and deliberately not a branch of
+/// it: that entry point requires a `WakingResult` and proves the attempt was
+/// launch-authorized, and a substitution has neither an attempt nor an
+/// authorization to prove. What it *does* inherit is the obligation that comes
+/// before every admission — every value the bodies reference is present before
+/// either identity is admitted, checked through the same shared primitive the
+/// terminal path uses.
+///
+/// # Errors
+///
+/// Returns [`SubstitutionError::Group`] when the records would not describe one
+/// truthful fact — decided before anything is preserved — and
+/// [`SubstitutionError::Storage`] when the group could not become durable.
+pub fn record_substitution<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    decision: &ReuseDecision,
+    resolution: &ActivationResolution,
+) -> Result<Finalized, SubstitutionError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let source = agree(decision, resolution)?;
+    // The source must be admitted history here: a resolution copying values
+    // from a record this store never accepted would be a fact with no
+    // provenance, and the projection that found it read this same registry.
+    if registry.lookup(source)?.is_none() {
+        return Err(SubstitutionGroupError::SourceNotAdmitted { source }.into());
+    }
+    if let Some(value) = first_absent(content, resolution.referenced_values())? {
+        return Err(SubstitutionGroupError::ValueAbsent { value }.into());
+    }
+
+    let decided = decision.to_canonical_bytes();
+    let resolved = resolution.to_canonical_bytes();
+    let decision_body = content.preserve(ReuseDecision::DOMAIN, &decided)?;
+    let resolution_body = content.preserve(ActivationResolution::DOMAIN, &resolved)?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(decision.id(), decision_body)?;
+    transaction.admit(resolution.id(), resolution_body)?;
+    Ok(transaction.finalize()?)
+}
+
+/// Refuses a pairing in which the decision and the resolution would disagree,
+/// answering with the source both of them name.
+fn agree(
+    decision: &ReuseDecision,
+    resolution: &ActivationResolution,
+) -> Result<RecordId, SubstitutionGroupError> {
+    if decision.activation() != resolution.activation() {
+        return Err(SubstitutionGroupError::DivergentActivation {
+            decision: decision.activation(),
+            resolution: resolution.activation(),
+        });
+    }
+    let ReuseAnswer::Hit { source, .. } = decision.answer() else {
+        return Err(SubstitutionGroupError::NotAHit {
+            reason: decision
+                .answer()
+                .reason()
+                .expect("an answer that is not a hit is a miss"),
+        });
+    };
+    let Some(basis) = resolution.basis().source() else {
+        return Err(SubstitutionGroupError::NotASubstitution);
+    };
+    if basis != source {
+        return Err(SubstitutionGroupError::SourceMismatch {
+            decision: source,
+            resolution: basis,
+        });
+    }
+    Ok(source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec_records::Basis;
+    use crate::slot_observation::SlotCandidate;
+    use giwri_definition::{Name, SlotKind};
+    use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_store::{LocalObjectStore, MemoryRecordRegistry};
+    use tempfile::TempDir;
+
+    fn key() -> ReuseKey {
+        ReuseKey::of_recorded(
+            &ContentDigest::compute(DigestDomain::ReuseKey, b"a contract").to_string(),
+        )
+        .expect("a contract digest is a key")
+    }
+
+    fn value(bytes: &[u8]) -> ContentDigest {
+        ContentDigest::compute(DigestDomain::FileContent, bytes)
+    }
+
+    fn source() -> RecordId {
+        RecordId::generate(RecordKind::ActivationResolution)
+    }
+
+    fn hit(activation: ActivationId, source: RecordId) -> ReuseDecision {
+        ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            Some(key()),
+            ReuseAnswer::Hit {
+                source,
+                witnesses: 1,
+            },
+        )
+    }
+
+    fn resolution(activation: ActivationId, source: RecordId) -> ActivationResolution {
+        ActivationResolution::of_substitution(
+            RecordId::generate(RecordKind::ActivationResolution),
+            activation,
+            source,
+            vec![SlotCandidate::new(
+                Name::new("report").unwrap(),
+                SlotKind::File,
+                value(b"the substituted value"),
+            )],
+        )
+    }
+
+    /// Every miss reason is a spelling somebody can act on, and every one of
+    /// them reads back.
+    #[test]
+    fn every_miss_reason_is_a_stable_recorded_spelling() {
+        for reason in MissReason::ALL {
+            assert_eq!(MissReason::of_keyword(reason.keyword()), Some(reason));
+            assert_eq!(reason.to_string(), reason.keyword());
+        }
+        assert_eq!(MissReason::of_keyword("source_faulted"), None);
+        assert!(format!("{:?}", MissReason::NoSource).contains("NoSource"));
+    }
+
+    /// Both answers round-trip whole, and each carries exactly the detail its
+    /// own outcome needs.
+    #[test]
+    fn a_decision_reads_back_as_the_answer_it_recorded() {
+        let activation = ActivationId::generate();
+        let source = source();
+        let decided = hit(activation, source);
+        let rendered = String::from_utf8(decided.to_canonical_bytes()).expect("canonical JSON");
+        for expected in [
+            format!(r#""activation":"{activation}""#),
+            format!(r#""id":"{}""#, decided.id()),
+            format!(r#""key":"{}""#, key()),
+            r#""outcome":"hit""#.to_owned(),
+            format!(r#""source":"{source}""#),
+            r#""witnesses":1"#.to_owned(),
+        ] {
+            assert!(
+                rendered.contains(&expected),
+                "missing {expected} in {rendered}"
+            );
+        }
+        assert!(!rendered.contains("reason"), "a hit refused nothing");
+        assert_eq!(
+            ReuseDecision::decode(&decided.to_canonical_bytes()).expect("a decision reads back"),
+            decided
+        );
+        assert_eq!(decided.activation(), activation);
+        assert_eq!(decided.key(), Some(key()));
+        assert_eq!(decided.answer().source(), Some(source));
+        assert_eq!(decided.answer().reason(), None);
+        assert_eq!(decided.answer().outcome(), ReuseOutcome::Hit);
+        assert!(
+            decided
+                .answer()
+                .to_string()
+                .contains("1 distinct witnesses")
+        );
+        assert!(format!("{decided:?}").contains("ReuseDecision"));
+        assert_eq!(decided, decided.clone());
+
+        // A weak realization identity yields no key at all, so a miss reached
+        // before one exists records none — absent rather than null.
+        let missed = ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            None,
+            ReuseAnswer::Miss {
+                reason: MissReason::WeakRuntimeIdentity,
+            },
+        );
+        let rendered = String::from_utf8(missed.to_canonical_bytes()).expect("canonical JSON");
+        assert!(rendered.contains(r#""reason":"weak_runtime_identity""#));
+        assert!(rendered.contains(r#""outcome":"miss""#));
+        assert!(!rendered.contains(r#""key""#));
+        assert!(!rendered.contains("witnesses"));
+        assert_eq!(
+            ReuseDecision::decode(&missed.to_canonical_bytes()).expect("a miss reads back"),
+            missed
+        );
+        assert_eq!(missed.answer().source(), None);
+        assert_eq!(
+            missed.answer().reason(),
+            Some(MissReason::WeakRuntimeIdentity)
+        );
+        assert!(missed.answer().to_string().contains("no substitution"));
+    }
+
+    /// A body naming something this build cannot honour is refused rather than
+    /// carried: the values a substitution copies are another *resolution's*.
+    #[test]
+    fn a_decision_body_that_names_the_wrong_thing_is_refused() {
+        let decided = hit(ActivationId::generate(), source());
+        let rendered = String::from_utf8(decided.to_canonical_bytes()).expect("canonical JSON");
+
+        let elsewhere = RecordId::generate(RecordKind::Waking);
+        let misdirected = rendered.replace(
+            &decided.answer().source().unwrap().to_string(),
+            &elsewhere.to_string(),
+        );
+        assert_eq!(
+            ReuseDecision::decode(misdirected.as_bytes())
+                .expect_err("a Waking record is not a resolution"),
+            RecordDecodeError::UnreadableValue {
+                member: "source".to_owned(),
+                value: elsewhere.to_string(),
+            }
+        );
+
+        let unkeyed = rendered.replace(&key().to_string(), "not a contract");
+        assert_eq!(
+            ReuseDecision::decode(unkeyed.as_bytes()).expect_err("that is not a key"),
+            RecordDecodeError::UnreadableValue {
+                member: "key".to_owned(),
+                value: "not a contract".to_owned(),
+            }
+        );
+
+        let unknown = rendered.replace(r#""outcome":"hit""#, r#""outcome":"substituted""#);
+        assert_eq!(
+            ReuseDecision::decode(unknown.as_bytes()).expect_err("that is not an outcome"),
+            RecordDecodeError::UnreadableValue {
+                member: "outcome".to_owned(),
+                value: "substituted".to_owned(),
+            }
+        );
+
+        let uncounted = rendered.replace(r#""witnesses":1"#, r#""witnesses":-1"#);
+        assert!(matches!(
+            ReuseDecision::decode(uncounted.as_bytes()).expect_err("a witness count is a count"),
+            RecordDecodeError::UnexpectedShape { .. }
+        ));
+
+        let unbounded = rendered.replace(r#""witnesses":1"#, r#""witnesses":5000000000"#);
+        assert_eq!(
+            ReuseDecision::decode(unbounded.as_bytes()).expect_err("more witnesses than exist"),
+            RecordDecodeError::UnexpectedShape {
+                member: "witnesses".to_owned(),
+                expected: "a witness count",
+            }
+        );
+
+        let surplus = rendered.replace(r#""outcome":"hit""#, r#""outcome":"hit","surplus":1"#);
+        assert_eq!(
+            ReuseDecision::decode(surplus.as_bytes()).expect_err("this family never wrote that"),
+            RecordDecodeError::UnclaimedMember("surplus".to_owned())
+        );
+        assert!(ReuseDecision::decode(b"{").is_err());
+    }
+
+    /// The whole of a substitution's history, in one transaction, with every
+    /// value present before either identity is admitted.
+    #[test]
+    fn a_substitution_records_its_decision_and_its_resolution_together() {
+        let root = TempDir::new().expect("a temporary root");
+        let store =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+        let registry = MemoryRecordRegistry::new();
+
+        let activation = ActivationId::generate();
+        let prior = source();
+        let decided = hit(activation, prior);
+        let resolved = resolution(activation, prior);
+
+        // The source must be admitted history: a resolution copying values
+        // from a record this store never accepted has no provenance.
+        let refused = record_substitution(&store, &registry, &decided, &resolved)
+            .expect_err("the source is not here");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::SourceNotAdmitted { source }) if source == prior
+        ));
+        assert!(refused.to_string().contains(&prior.to_string()));
+        assert!(std::error::Error::source(&refused).is_some());
+
+        let admitted = store
+            .preserve(ActivationResolution::DOMAIN, b"{}")
+            .expect("a body preserves");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(prior, admitted)
+            .expect("the source admits");
+        transaction.finalize().expect("the source is history");
+
+        // Residency is checked and not held, so a value reclaimed between the
+        // lookup and this moment is refused rather than half-recorded.
+        let absent = record_substitution(&store, &registry, &decided, &resolved)
+            .expect_err("the value is gone");
+        assert!(matches!(
+            absent,
+            SubstitutionError::Group(SubstitutionGroupError::ValueAbsent { value })
+                if value == value_of(&resolved)
+        ));
+        assert!(absent.to_string().contains("no longer present"));
+        assert!(
+            registry.lookup(decided.id()).expect("a lookup").is_none(),
+            "no partial group"
+        );
+
+        store
+            .preserve(DigestDomain::FileContent, b"the substituted value")
+            .expect("the value preserves");
+        record_substitution(&store, &registry, &decided, &resolved).expect("the group records");
+        assert!(registry.lookup(decided.id()).expect("a lookup").is_some());
+        assert!(registry.lookup(resolved.id()).expect("a lookup").is_some());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .expect("an enumeration")
+                .len(),
+            0,
+            "a substitution records no attempt"
+        );
+    }
+
+    fn value_of(resolution: &ActivationResolution) -> giwri_domain::ContentDigest {
+        resolution.referenced_values()[0]
+    }
+
+    /// Every way the two records could fail to be one truthful fact, refused
+    /// before anything is preserved.
+    #[test]
+    fn a_substitution_group_that_does_not_agree_is_refused() {
+        let root = TempDir::new().expect("a temporary root");
+        let store =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+        let registry = MemoryRecordRegistry::new();
+
+        let activation = ActivationId::generate();
+        let prior = source();
+        let elsewhere = ActivationId::generate();
+
+        let refused = record_substitution(
+            &store,
+            &registry,
+            &hit(activation, prior),
+            &resolution(elsewhere, prior),
+        )
+        .expect_err("two Activations are not one outcome");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::DivergentActivation { .. })
+        ));
+        assert!(refused.to_string().contains(&activation.to_string()));
+
+        let missed = ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            Some(key()),
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource,
+            },
+        );
+        let refused =
+            record_substitution(&store, &registry, &missed, &resolution(activation, prior))
+                .expect_err("a miss resolves nothing");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::NotAHit {
+                reason: MissReason::NoSource
+            })
+        ));
+        assert!(refused.to_string().contains("no_source"));
+
+        let attempted = ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            activation,
+            Basis::Waking(giwri_domain::WakingId::generate()),
+            Vec::new(),
+        );
+        let refused = record_substitution(&store, &registry, &hit(activation, prior), &attempted)
+            .expect_err("an attempt basis is not a substitution");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::NotASubstitution)
+        ));
+        assert!(refused.to_string().contains("records no attempt"));
+
+        let other = source();
+        let refused = record_substitution(
+            &store,
+            &registry,
+            &hit(activation, prior),
+            &resolution(activation, other),
+        )
+        .expect_err("the two name different sources");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::SourceMismatch { .. })
+        ));
+        assert!(refused.to_string().contains(&other.to_string()));
+        assert!(registry.is_empty(), "nothing was recorded");
+    }
+
+    /// A store that cannot answer is not a refusal about the group.
+    #[test]
+    fn a_storage_failure_is_reported_as_storage_rather_than_as_disagreement() {
+        let failure = SubstitutionError::from(giwri_store::StoreError::new(
+            "the registry is unreachable",
+            giwri_store::StoreErrorKind::UnreadableObjectStore("no such registry".to_owned()),
+        ));
+        assert!(matches!(failure, SubstitutionError::Storage(_)));
+        assert!(failure.to_string().contains("unreachable"));
+        assert!(std::error::Error::source(&failure).is_some());
+        assert!(format!("{failure:?}").contains("Storage"));
+    }
+}

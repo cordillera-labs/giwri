@@ -29,7 +29,7 @@ use crate::document_normalization::{
     normalized_run_metadata_record,
 };
 use crate::error::DefinitionError;
-use giwri_core::{ContentDigest, DigestDomain};
+use giwri_domain::{ContentDigest, DigestDomain};
 use std::fmt;
 
 /// Why one authored text has no identity.

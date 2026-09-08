@@ -454,12 +454,12 @@ impl HelperSearch {
     /// Names the helper this host should use.
     ///
     /// The host Nix-tooling search in
-    /// `crates/giwri-exec/src/hermetic_store_tooling.rs` spells this same
+    /// `crates/giwri-engine/src/hermetic_store_tooling.rs` spells this same
     /// override-then-ordered-probe shape, and says at its own site why the two
     /// are not shared: they agree only up to the located file, and then one
     /// decides confinability and shadowing while the other decides whether an
     /// installation is complete. That counterpart is named by its file rather
-    /// than linked, because `giwri-exec` depends on this crate and not the
+    /// than linked, because `giwri-engine` depends on this crate and not the
     /// other way about, so nothing reachable from here can stand for it and a
     /// dependency added to carry a documentation link would invert the
     /// layering it describes.

@@ -67,7 +67,7 @@ use crate::object_store::{
     ObjectStat, ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore, PutOutcome,
 };
 use crate::store_error::{LocatedIo, StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{EnginePrivateRoot, StorageObjectId};
+use giwri_domain::{EnginePrivateRoot, StorageObjectId};
 use std::fs::{self, DirEntry, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -414,7 +414,7 @@ mod tests {
     use crate::content::physical_identity;
     use crate::durability::RecordingDurability;
     use crate::store_error::assert_kind;
-    use giwri_core::{ContentDigest, DigestDomain};
+    use giwri_domain::{ContentDigest, DigestDomain};
     use std::sync::Arc;
     use tempfile::TempDir;
 

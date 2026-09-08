@@ -26,7 +26,7 @@ use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_definition::ProjectConfig;
 use giwri_definition::grammar::documents::PROJECT_MANIFEST;
-use giwri_exec::{CaptureFailure, ProjectAnchor};
+use giwri_engine::{CaptureFailure, ProjectAnchor};
 use std::path::{Path, PathBuf};
 
 /// The initialized project root this invocation operates on.

@@ -421,7 +421,7 @@ impl std::error::Error for NixInstallableError {}
 /// The longest authored installable this surface accepts.
 ///
 /// It is the bound a durable provider-stated value carries
-/// (`giwri_exec::PROVIDER_TEXT_LIMIT`), stated here rather than imported
+/// (`giwri_engine::PROVIDER_TEXT_LIMIT`), stated here rather than imported
 /// because the crate holding that constant depends on this one and not the
 /// other way round. The two agree on purpose: an authored source longer than
 /// a provider fact can hold would be a source whose realization could not

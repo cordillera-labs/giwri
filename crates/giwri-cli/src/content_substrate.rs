@@ -9,7 +9,7 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use giwri_exec::ProjectAnchor;
+use giwri_engine::ProjectAnchor;
 use giwri_store::{
     ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex, LocalObjectStore,
 };
@@ -73,7 +73,7 @@ pub(crate) fn open_content_substrate(
 /// `.giwri` and the layout below — are still composed and created as ordinary
 /// pathnames by the store, so the guarantee is that they are created beneath
 /// this project rather than that no component of them may be a link.
-/// [`giwri_exec::EnginePrivateLocation`] is where that stronger question is
+/// [`giwri_engine::EnginePrivateLocation`] is where that stronger question is
 /// asked, and the storage layout does not yet ask it.
 ///
 /// # Errors

@@ -56,12 +56,12 @@
 
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
 use crate::lore_store::LoreStore;
-use giwri_core::{
+use giwri_definition::SchemaVersion;
+use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, ContentDigest, DigestDomain, EnginePrivateRoot,
     Interface, InvocationCause, ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse,
     RecordId, RecordKind, SelectionSource,
 };
-use giwri_definition::SchemaVersion;
 use giwri_history::{
     Ancestry, Bloodline, BloodlineAdvance, BloodlineAdvanceId, BloodlineId, Grimoire, GrimoireId,
     HistoryClosure, HistoryIdentity, HistoryName, HistoryRecord, NormalizedDomains,

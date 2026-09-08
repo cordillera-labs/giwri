@@ -99,7 +99,7 @@ use crate::graph::{
 use crate::name::Name;
 use crate::record_members;
 use crate::ritual::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
-use giwri_core::{ContentDigest, DigestDomain};
+use giwri_domain::{ContentDigest, DigestDomain};
 
 /// The canonical record of the elaborated graph `graph` describes, digested
 /// under [`DigestDomain::ElaboratedGraph`] by [`elaborated_graph_digest`].

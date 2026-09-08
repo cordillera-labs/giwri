@@ -38,7 +38,7 @@ use crate::record_registry::{
     RegistryCapabilities, RegistryProperty,
 };
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{DigestDomain, RecordId, RecordKind};
+use giwri_domain::{DigestDomain, RecordId, RecordKind};
 use std::fmt;
 
 /// How many independent transactions race in the concurrency case.

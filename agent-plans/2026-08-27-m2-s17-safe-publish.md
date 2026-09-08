@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-27
 **Status:** Complete
-**Scope:** Add `giwri-exec`'s Publish boundary: a single create-only egress operation that materializes a preserved tree onto an external mutable filesystem, refuses every collision before touching anything, and records one `PublishAttempt` whose outcome states what actually happened. Adds the `PublishAttempt` digest domain, reuses the materialization cache for content, and extracts the existing alias walk so the no-alias law has one implementation.
+**Scope:** Add `giwri-engine`'s Publish boundary: a single create-only egress operation that materializes a preserved tree onto an external mutable filesystem, refuses every collision before touching anything, and records one `PublishAttempt` whose outcome states what actually happened. Adds the `PublishAttempt` digest domain, reuses the materialization cache for content, and extracts the existing alias walk so the no-alias law has one implementation.
 
 **Consumes:** `capture_walk` / `materialization_cache` / `record_encoding` (S9), CAS + tree store + record registry (S7), `execution_view`'s alias walk (S10).
 **Unblocks:** S16's CLI `publish` surface.
@@ -42,7 +42,7 @@ Read together with §18 ("If process/system failure leaves the external effect o
 
 - [x] Extract `ExecutionView::aliases`' body into a crate-visible `aliases_beneath(root, engine_root)` and have the method call it, so Publish's no-alias proof reuses the walk rather than restating it.
 
-### 4. `crates/giwri-exec/src/publish.rs`
+### 4. `crates/giwri-engine/src/publish.rs`
 
 - [x] Plan the egress: load the source tree recursively into an ordered parents-before-children plan of directories, files (with the executable bit), and symlinks.
 - [x] Pre-flight every planned path plus the destination's own missing ancestors, collecting collisions.

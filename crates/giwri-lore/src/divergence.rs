@@ -27,8 +27,8 @@
 //! neither is squeezed into a `Divergence` — [`RitualStatus`] reports them as
 //! what they are.
 
-use giwri_core::ContentDigest;
 use giwri_definition::DocumentIdentity;
+use giwri_domain::ContentDigest;
 use giwri_history::{BloodlineId, GrimoireId, RitualRevision, RitualRevisionId};
 use std::fmt;
 
@@ -361,7 +361,7 @@ mod tests {
         assert!(format!("{untracked:?}").contains("Untracked"));
         assert_eq!(
             scion.document_snapshot().domain(),
-            giwri_core::DigestDomain::DefinitionText
+            giwri_domain::DigestDomain::DefinitionText
         );
     }
 }

@@ -34,7 +34,7 @@ use crate::durability::{DurabilityObservation, FailPoint};
 use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
 use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, ContentRef, DigestDomain, StorageObjectId, render_bare_hex};
+use giwri_domain::{ContentDigest, ContentRef, DigestDomain, StorageObjectId, render_bare_hex};
 use std::sync::Arc;
 
 /// Hex characters in the shard segment of a deterministic placement.

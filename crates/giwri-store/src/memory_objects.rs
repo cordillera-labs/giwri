@@ -15,7 +15,7 @@ use crate::object_store::{
     ObjectStat, ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore, PutOutcome,
 };
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::StorageObjectId;
+use giwri_domain::StorageObjectId;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 

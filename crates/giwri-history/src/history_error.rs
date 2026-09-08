@@ -17,7 +17,7 @@
 //! write an ordinary local operation must refuse and a converged history must
 //! nevertheless be able to hold. Absorption therefore never raises them.
 
-use giwri_core::{DigestDomain, RecordId, RecordKind};
+use giwri_domain::{DigestDomain, RecordId, RecordKind};
 use std::fmt;
 
 /// Why one history operation was refused.
@@ -296,7 +296,7 @@ pub type HistoryResult<T> = Result<T, HistoryError>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_core::RecordId;
+    use giwri_domain::RecordId;
 
     /// Every kind this crate can raise, one instance each. The list is the
     /// enumeration's own inventory: a new kind that is not added here has no

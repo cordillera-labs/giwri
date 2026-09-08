@@ -27,7 +27,7 @@ use crate::record_registry::{
     RegistryProperty, converges,
 };
 use crate::store_error::StoreResult;
-use giwri_core::{RecordId, RecordKind};
+use giwri_domain::{RecordId, RecordKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
@@ -235,7 +235,7 @@ mod tests {
     use crate::record_registry::PreservedContent;
     use crate::registry_conformance::run_record_registry_conformance;
     use crate::store_error::StoreErrorKind;
-    use giwri_core::DigestDomain;
+    use giwri_domain::DigestDomain;
     use std::sync::Arc;
 
     fn bodies() -> ContentStore<AssumedDurable<MemoryObjectStore>> {

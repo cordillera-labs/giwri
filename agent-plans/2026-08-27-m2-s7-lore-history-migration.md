@@ -13,7 +13,7 @@ the old layout survives only as a one-way `legacy_import`. Project binding moves
 **Consumes:** `giwri-history` (S6), `giwri-store` CAS + RecordRegistry + recovery (S1–S5),
 the `giwri_schema` 0.1.0 row reserving `project: 0.1.0` (S8).
 
-**Unblocks:** removal of the transitional M1 history vocabulary from `giwri-core`;
+**Unblocks:** removal of the transitional M1 history vocabulary from `giwri-domain`;
 Grimoire/Bloodline CLI vocabulary once the authority split has been exercised.
 
 **Does not implement:** Grimoire/Bloodline CLI vocabulary (`ritual {track,status,record,

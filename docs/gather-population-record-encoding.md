@@ -55,16 +55,16 @@ encodes as RFC 8785 canonical JSON (JCS) and is digested with BLAKE3 in
 key-derivation mode under the reserved `gather-population` domain. The
 implemented encoder is `crates/giwri-definition/src/canonical_json.rs`; the
 domain and its context string already exist in
-`crates/giwri-core/src/digest.rs` and require no addition.
+`crates/giwri-domain/src/digest.rs` and require no addition.
 
 **[Settled 2026-08-25]** The workspace has exactly one JCS encoder, ever: the
 `CanonicalJson` implementation above. No crate may introduce a second RFC 8785
 implementation, in whole or in part, for any record family — identity bytes
 that drift between two encoders are undetectable until they disagree. The
 population-record encoder is implemented in its own dedicated crate that
-depends on both `giwri-core` (digest domains, identity types) and
+depends on both `giwri-domain` (digest domains, identity types) and
 `giwri-definition` (`CanonicalJson`), rather than moving `canonical_json.rs`
-into `giwri-core`: the separate crate keeps each existing crate's
+into `giwri-domain`: the separate crate keeps each existing crate's
 responsibility narrow and couples the population encoding to exactly the two
 things it actually needs.
 
@@ -343,7 +343,7 @@ population content.
 `<domain>:<algorithm>:<hex>` — for example
 `file-content:b3:296091c5…`. The algorithm token is `b3` and the digest is
 exactly 64 lowercase hexadecimal characters, per `ContentDigest`'s implemented
-rendering and parsing in `crates/giwri-core/src/digest.rs`. (The earlier sketch
+rendering and parsing in `crates/giwri-domain/src/digest.rs`. (The earlier sketch
 wrote `blake3:` in its illustrations; that spelling does not parse.)
 
 **[Derived]** The legal digest domain for a slot value follows the slot's
@@ -664,8 +664,8 @@ preserved as **S1**–**S8** so earlier references stay traceable.
 - **S2. Which crate owns the encoder — settled 2026-08-25.** The workspace
   records to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
   and the population encoder lives in its own dedicated crate depending on
-  both `giwri-core` and `giwri-definition` — chosen over moving
-  `canonical_json.rs` into `giwri-core` for narrower responsibilities and less
+  both `giwri-domain` and `giwri-definition` — chosen over moving
+  `canonical_json.rs` into `giwri-domain` for narrower responsibilities and less
   coupling. See
   [Encoding contract inherited from requirement 6](#encoding-contract-inherited-from-requirement-6).
 - **S3. Non-duplication between `resolution` and `evidence` — settled

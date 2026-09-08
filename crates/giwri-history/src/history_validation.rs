@@ -54,7 +54,7 @@ use crate::record_body::{
 };
 use crate::ritual_revision::{Ancestry, RitualRevision};
 use crate::tether::TetherResolution;
-use giwri_core::{DigestDomain, RecordId, RecordKind};
+use giwri_domain::{DigestDomain, RecordId, RecordKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, Preserved, RecordRegistry, RecordTransaction,
     RegisteredRecord, StoreError, VerificationReport, verify,
@@ -1523,8 +1523,11 @@ mod tests {
         let (content, _) = fixture::memory_store();
         let unencodable = Grimoire::new(
             fixture::identity_at(GRIMOIRE),
-            giwri_core::AuthorityContext::new(
-                giwri_core::ObservationTimestamp::new(i64::MAX, giwri_core::ClockQuality::Unknown),
+            giwri_domain::AuthorityContext::new(
+                giwri_domain::ObservationTimestamp::new(
+                    i64::MAX,
+                    giwri_domain::ClockQuality::Unknown,
+                ),
                 fixture::authority().principal().clone(),
                 fixture::authority().invocation().clone(),
             ),

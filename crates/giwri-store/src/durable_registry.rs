@@ -101,7 +101,7 @@ use crate::record_registry::{
     RegistryCapabilities, RegistryProperty, converges,
 };
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, EnginePrivateRoot, RecordId, RecordKind};
+use giwri_domain::{ContentDigest, EnginePrivateRoot, RecordId, RecordKind};
 use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -562,7 +562,7 @@ mod tests {
     use crate::local_objects::LocalObjectStore;
     use crate::registry_conformance::run_record_registry_conformance;
     use crate::store_error::assert_kind;
-    use giwri_core::DigestDomain;
+    use giwri_domain::DigestDomain;
     use tempfile::TempDir;
 
     /// A project with a durable content store and a durable registry over it.

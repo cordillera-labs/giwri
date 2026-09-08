@@ -15,7 +15,7 @@
 //! constructor, parameterized by those two dimensions, rather than two envelopes
 //! that could disagree about the rest.
 
-use giwri_core::{
+use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
     ExecutorInstanceId, Interface, InvocationCause, ObservationTimestamp, PrincipalRef,
     PrincipalUse, SelectionSource,

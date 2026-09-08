@@ -241,7 +241,7 @@ enum DocumentCommand<'a> {
 )]
 fn report_awaken(
     json: bool,
-    anchored: &giwri_exec::ProjectAnchor,
+    anchored: &giwri_engine::ProjectAnchor,
     path: &Path,
     entry: &[String],
     events: bool,
@@ -445,7 +445,7 @@ fn render_awaken_result(
 /// envelope's as much as the success envelope's — under `--json`.
 fn report_capture(
     json: bool,
-    anchored: &giwri_exec::ProjectAnchor,
+    anchored: &giwri_engine::ProjectAnchor,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -472,7 +472,7 @@ fn report_capture(
 /// engine substrate lives beneath rather than as that file.
 fn report_recorded_why(
     json: bool,
-    anchored: &giwri_exec::ProjectAnchor,
+    anchored: &giwri_engine::ProjectAnchor,
     question: crate::why_execution_command::RecordedQuestion,
     id: &str,
     out: &mut dyn Write,
@@ -568,7 +568,7 @@ fn resolved_project(
     cli: &Cli,
     out: &mut dyn Write,
     err: &mut dyn Write,
-) -> Result<giwri_exec::ProjectAnchor, ExitCode> {
+) -> Result<giwri_engine::ProjectAnchor, ExitCode> {
     crate::project_resolution::resolve_anchored_project(cli.project.as_deref())
         .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
 }

@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-giwri-core = { path = "../giwri-core" }
+giwri-domain = { path = "../giwri-domain" }
 giwri-definition = { path = "../giwri-definition" }
 giwri-history = { path = "../giwri-history" }
 giwri-store = { path = "../giwri-store" }
