@@ -674,6 +674,30 @@ mod tests {
         command
     }
 
+    /// How long a beat that was already in flight is given to land.
+    ///
+    /// Fifteen heartbeat intervals, which is generous, because being generous
+    /// costs a fraction of a second and being stingy costs a flake.
+    const SETTLING: Duration = Duration::from_millis(300);
+
+    /// Reads the beat count once the payload has been given [`SETTLING`] to
+    /// stop, then asserts that no further beat arrives in another such window.
+    ///
+    /// The baseline is deliberately read *after* termination rather than
+    /// before it. A beat written between a pre-termination read and the
+    /// kernel's delivery of the signal is one the payload was still entitled
+    /// to write, and counting it as survival fails a correct implementation on
+    /// timing alone. What no correct implementation may do is beat again once
+    /// the group is gone, and that is what a settled baseline witnesses: an
+    /// unterminated payload beats every 20ms, so a payload that survived
+    /// cannot hold this assertion however the earlier race came out.
+    fn beats_stop_dead(beats: &Path, why: &str) {
+        std::thread::sleep(SETTLING);
+        let settled = std::fs::read(beats).unwrap().len();
+        std::thread::sleep(SETTLING);
+        assert_eq!(std::fs::read(beats).unwrap().len(), settled, "{why}");
+    }
+
     #[test]
     fn ending_a_group_reaches_a_descendant_the_child_forked_away() {
         let scratch = tempfile::tempdir().unwrap();
@@ -682,20 +706,17 @@ mod tests {
         // not outlive the end of the group its parent led.
         let leader = start_leading_group(&mut heartbeating(&beats)).unwrap();
         std::thread::sleep(Duration::from_millis(200));
-        let at_end = std::fs::read(&beats).unwrap().len();
         assert!(
-            at_end > 0,
+            !std::fs::read(&beats).unwrap().is_empty(),
             "the grandchild must have been running, or this proves nothing"
         );
 
         leader.group().end();
         leader.reap().unwrap();
 
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            std::fs::read(&beats).unwrap().len(),
-            at_end,
-            "heartbeats stop dead at the group's end and never resume"
+        beats_stop_dead(
+            &beats,
+            "heartbeats stop dead at the group's end and never resume",
         );
     }
 
@@ -706,9 +727,8 @@ mod tests {
         let leader = start_leading_group(&mut heartbeating(&beats)).unwrap();
         let child = identifier(&leader);
         std::thread::sleep(Duration::from_millis(200));
-        let at_drop = std::fs::read(&beats).unwrap().len();
         assert!(
-            at_drop > 0,
+            !std::fs::read(&beats).unwrap().is_empty(),
             "the payload must have been running, or this proves nothing"
         );
 
@@ -717,12 +737,10 @@ mod tests {
         // in the type system required the caller to get any further than this.
         drop(leader);
 
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            std::fs::read(&beats).unwrap().len(),
-            at_drop,
+        beats_stop_dead(
+            &beats,
             "an uncollected leader still ends the group it led, so the payload \
-             cannot outlive it and escape the caller's ceiling"
+             cannot outlive it and escape the caller's ceiling",
         );
         assert_eq!(
             waitid(
