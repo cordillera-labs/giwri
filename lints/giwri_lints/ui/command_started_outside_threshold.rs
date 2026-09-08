@@ -41,6 +41,40 @@ fn status(command: &mut Command, arguments: &[&str]) -> u8 {
     0
 }
 
+/// An extension trait of this file's own, with a method whose name collides
+/// with an execution verb and which is implemented for `Command` itself.
+///
+/// This is the mirror of the free function above, and the receiver's type
+/// cannot tell them apart: the receiver here *is* a `Command`. Only the
+/// resolved method can, and rustc has already resolved it.
+///
+/// The trait is kept in a module of its own because it is in scope wherever it
+/// is imported, and `Ext::status` takes `&self` where the inherent operation
+/// takes `&mut self` — so an import at file scope would win `main`'s ordinary
+/// `command.status()` too, and quietly delete the very case this fixture is
+/// mostly here to hold. That the ascription below compiles at all is the proof
+/// that it wins here: the inherent `status` returns an `io::Result`.
+mod extended {
+    use std::process::Command;
+
+    pub trait Ext {
+        fn status(&self) -> u8;
+    }
+
+    impl Ext for Command {
+        fn status(&self) -> u8 {
+            0
+        }
+    }
+
+    /// Not flagged: the receiver is a `Command`, the name is an execution
+    /// verb, and the resolved method still touches no process.
+    pub fn asked(command: &Command) -> u8 {
+        let extended: u8 = command.status();
+        extended
+    }
+}
+
 /// A wrapper macro over each forbidden operation.
 ///
 /// An expansion is not an exemption. A rule a `macro_rules!` can hide is a rule
@@ -49,6 +83,12 @@ fn status(command: &mut Command, arguments: &[&str]) -> u8 {
 macro_rules! started {
     ($command:expr) => {
         $command.spawn()
+    };
+}
+
+macro_rules! became {
+    ($command:expr) => {
+        $command.exec()
     };
 }
 
@@ -91,6 +131,19 @@ fn main() {
     let _ = signalled!(Pid::from_raw(-1));
     let _ = asked!(Pid::from_raw(1));
 
+    // Replacing this process's image is the fourth way `std` starts a
+    // process with a `Command`, and the only one that leaves no child behind.
+    let _refused = command.exec();
+    let _refused = CommandExt::exec(&mut command);
+    let _refused = became!(command);
+
+    // A receiver rustc dereferences on the way to the method. Method
+    // resolution finds `std::process::Command::spawn` through the `Box` just
+    // as it does through a reference, so a rule reading the type the author
+    // wrote rather than the method the compiler chose would let this through.
+    let mut boxed = Box::new(Command::new("/bin/true"));
+    let _child = boxed.spawn();
+
     // The domain type: not flagged, because the receiver is not a Command.
     let answered = NixStatus;
     let _ = answered.status();
@@ -99,4 +152,9 @@ fn main() {
     // The free function: not flagged either, because `status` here is owned by
     // nobody but this file, whatever its first argument happens to be.
     let _ = status(&mut command, &["--version"]);
+
+    // The extension trait, from the module that owns it: not flagged
+    // either. Its receiver is a `Command`, its name is an execution verb, and
+    // only the resolved method says it is neither of this rule's concerns.
+    let _extended = extended::asked(&command);
 }

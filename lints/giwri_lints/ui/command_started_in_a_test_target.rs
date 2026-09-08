@@ -31,6 +31,12 @@ macro_rules! started {
     };
 }
 
+macro_rules! became {
+    ($command:expr) => {
+        $command.exec()
+    };
+}
+
 macro_rules! signalled {
     ($pid:expr) => {
         kill($pid, Signal::SIGKILL)
@@ -66,4 +72,13 @@ fn a_witness_may_reach_the_operating_system_itself() {
     let _hidden = started!(command);
     let _ = signalled!(Pid::from_raw(-1));
     let _ = asked!(Pid::from_raw(1));
+
+    // Replacing this process's image, in every spelling, and a receiver rustc
+    // dereferences on the way to the method: the same crossings the sibling
+    // fixture is flagged for, silent here.
+    let _refused = command.exec();
+    let _refused = CommandExt::exec(&mut command);
+    let _refused = became!(command);
+    let mut boxed = Box::new(Command::new("/bin/true"));
+    let _child = boxed.spawn();
 }

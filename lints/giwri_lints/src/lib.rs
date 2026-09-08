@@ -212,11 +212,14 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint! {
     /// ### What it does
     ///
-    /// Flags a `std::process::Command` being started — `spawn`, `status` or
-    /// `output` — or being given a process group with `process_group`, anywhere
-    /// outside `giwri-threshold`, the crate that owns the operating-system
-    /// boundary. Test targets are outside the rule's scope; see "Known
-    /// problems".
+    /// Flags a `std::process::Command` being started — `spawn`, `status`,
+    /// `output`, or the Unix `exec` that replaces this process's image — or
+    /// being given a process group with `process_group`, anywhere outside
+    /// `giwri-threshold`, the crate that owns the operating-system boundary.
+    /// The five are every way `std` has of starting a process from a
+    /// `Command`; [`instead_of_command_start`] says how that set is closed and
+    /// what would have to change for it to grow. Test targets are outside the
+    /// rule's scope; see "Known problems".
     ///
     /// ### Why is this bad?
     ///
@@ -243,11 +246,14 @@ rustc_session::declare_lint! {
     /// because then it would be asserting about that crate instead of about the
     /// kernel. `docs/engineering-rules.md` records the reasoning.
     ///
-    /// The receiver is resolved by type, so a domain type of GIWRI's own with a
-    /// `status` or an `output` method is untouched. `NixStatus` is the live
-    /// example: `hermetic_store_resolution.rs` calls `.status()` on one in
-    /// production, and a rule matching on the method name alone would refuse
-    /// shipped code that has nothing to do with a process.
+    /// The call is classified by the method rustc resolved, so a domain type
+    /// of GIWRI's own with a `status` or an `output` method is untouched.
+    /// `NixStatus` is the live example: `hermetic_store_resolution.rs` calls
+    /// `.status()` on one in production, and a rule matching on the method name
+    /// alone would refuse shipped code that has nothing to do with a process.
+    /// The same holds for an extension trait of a caller's own implemented for
+    /// `Command` itself, where even the receiver's type would not tell the two
+    /// apart.
     ///
     /// ### Example
     ///
@@ -264,30 +270,33 @@ rustc_session::declare_lint! {
     /// ```
     /// ### Why this is mechanically recognizable
     ///
-    /// The condition is a resolved receiver type, an owner that is
-    /// `std::process::Command` or the trait it implements, and an operation
-    /// name from a closed set of four. Nothing about it depends on how the
-    /// author spelled the type, imported it, or aliased it, and the ambiguity
-    /// the names carry on their own — `status` and `output` are ordinary
-    /// English — is removed entirely by resolving both the receiver and the
-    /// owner. There is no heuristic here and no judgement about intent.
+    /// The condition is one resolved `DefId`: an owner that is
+    /// `std::process::Command` or the trait it implements, and an item name
+    /// from a closed set of five. Nothing about it depends on how the author
+    /// spelled the type, imported it, or aliased it, and the ambiguity the
+    /// names carry on their own — `status` and `output` are ordinary English —
+    /// is removed entirely by asking who owns the item rather than what it is
+    /// called. There is no heuristic here and no judgement about intent, and
+    /// no path through the rule that consults a textual name attached to
+    /// anything but a resolved definition.
     ///
-    /// The owner comes free in the method-call spelling and has to be resolved
-    /// in the universal-call one, which is not an inconsistency but the same
-    /// question asked of two different HIR nodes. A method call has been
-    /// through rustc's method resolution, so the name is already known to
-    /// belong to the receiver's type; a call of a path has not, and its name
-    /// and first argument alone would convict a free
-    /// `fn status(command: &mut Command, ..)` of an operation it does not
-    /// perform.
+    /// Both spellings of every operation are the same rule, and the same code.
+    /// `command.spawn()` is a method call and `Command::spawn(&mut command)` is
+    /// a call of an associated function; they compile to the same call, and the
+    /// arms differ only in where the callee's `DefId` is read from — rustc's
+    /// recorded method resolution for the first, the callee path for the
+    /// second. A rule that saw only the first would be evaded by a
+    /// transcription any author could make without knowing they had evaded
+    /// anything.
     ///
-    /// Both spellings of every operation are the same rule. `command.spawn()`
-    /// is a method call and `Command::spawn(&mut command)` is a call of an
-    /// associated function; they compile to the same call, and the receiver is
-    /// the first argument in the second form. A rule that saw only the first
-    /// would be evaded by a transcription any author could make without
-    /// knowing they had evaded anything, so the classification is shared
-    /// between the two arms rather than written twice.
+    /// Reading the resolved method rather than the receiver's written type is
+    /// what makes the rule hold in both directions. Rust dereferences a
+    /// receiver on the way to a method, so `Box<Command>` and
+    /// `MutexGuard<Command>` reach `Command::spawn` while being no kind of
+    /// `Command` themselves; and a caller's own extension trait implemented for
+    /// `Command` has a receiver that *is* a `Command` while resolving to a
+    /// method that touches no process. The receiver's type is wrong about both.
+    /// The resolved method is wrong about neither.
     ///
     /// Expanded code is checked too, and the diagnostic is placed at the call
     /// site. See [`RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD`] for why.
@@ -295,21 +304,27 @@ rustc_session::declare_lint! {
     /// ### Fixtures
     ///
     /// `ui/command_started_outside_threshold.rs` is the forbidden case: all
-    /// four operations flagged in both spellings, a macro expansion of one
-    /// flagged at its call site, plus a domain type whose `status` and `output`
-    /// must not be flagged at all, and a free function named `status` taking a
-    /// `Command`, which must not be flagged either. `ui/giwri_threshold.rs` is
-    /// the valid case
-    /// for the location exemption — a dylint ui fixture's crate name is its
-    /// file stem, so that file compiles as the boundary crate and the identical
-    /// code is silent. `ui/command_started_in_a_test_target.rs` is the valid
-    /// case for the test exemption, taken with a `--test` header. All three
-    /// carry the same boundary-crossing lines — every operation in both
-    /// spellings, including the macro expansions, in the same order — so an
+    /// five operations flagged in both spellings, macro expansions flagged at
+    /// their call sites, and a `Box<Command>` receiver flagged through the
+    /// dereference rustc inserts. Against those it holds three cases that must
+    /// *not* be flagged, one for each way a name could be mistaken for an
+    /// operation: a domain type whose `status` and `output` belong to it, a
+    /// free function named `status` taking a `Command`, and an extension trait
+    /// of the file's own with a `status` implemented for `Command` itself. The
+    /// last is the sharpest, because its receiver really is a `Command`; the
+    /// fixture ascribes the result to `u8`, so it would not compile if the
+    /// standard-library method had been the one resolved.
+    ///
+    /// `ui/giwri_threshold.rs` is the valid case for the location exemption — a
+    /// dylint ui fixture's crate name is its file stem, so that file compiles
+    /// as the boundary crate and the identical code is silent.
+    /// `ui/command_started_in_a_test_target.rs` is the valid case for the test
+    /// exemption, taken with a `--test` header. All three carry the same
+    /// boundary-crossing lines — every operation in both spellings, the macro
+    /// expansions, and the dereferenced receiver, in the same order — so an
     /// exemption cannot quietly become narrower than the rule it exempts. What
-    /// the exempt two leave out is only what is about receiver resolution
-    /// rather than about location: the domain type, and the free function whose
-    /// name collides with an operation.
+    /// the exempt two leave out is only what is about resolving a name rather
+    /// than about location: the three must-not-flag cases.
     ///
     /// ### Repository hits, and why no ratchet
     ///
@@ -323,10 +338,13 @@ rustc_session::declare_lint! {
     ///
     /// ### Cost
     ///
-    /// One type resolution per call or method-call expression, on a pass that
-    /// is already resolving receiver types for three other lints. Maintenance
-    /// is the closed set of operation names: a new way to start a `Command`
-    /// would need a line here, and `std` has not added one in a decade.
+    /// One parent lookup per call and method-call expression, and a
+    /// `def_path_str` on the ones that lookup does not claim — on a pass that
+    /// is already resolving types for three other lints. Maintenance is the
+    /// closed set of operation names in [`instead_of_command_start`], which
+    /// documents what would have to happen for it to grow: `std` would have to
+    /// add a sixth way to start a process from a `Command`, and it has added
+    /// none in a decade.
     pub COMMAND_STARTED_OUTSIDE_THRESHOLD,
     Deny,
     "a process is started, or given a group, outside the crate that owns the operating-system boundary"
@@ -489,8 +507,46 @@ fn instead_of_raw_syscall(path: &str) -> Option<&'static str> {
     }
 }
 
-/// What to do instead, when `operation` is one of the four `Command` verbs that
+/// What to do instead, when `operation` is one of the `Command` verbs that
 /// start a process or arrange its group.
+///
+/// # The set, and why it is closed
+///
+/// Everything `std` offers for turning a configured `Command` into a running
+/// process is here, and the enumeration is checkable rather than hopeful:
+///
+/// - `std::process::Command` starts a process three ways, and only three —
+///   [`spawn`](std::process::Command::spawn) (a handle),
+///   [`status`](std::process::Command::status) (a handle, waited on) and
+///   [`output`](std::process::Command::output) (a handle, waited on, with its
+///   streams captured). Every other inherent method on the type configures the
+///   command and returns `&mut Self`; none of them reaches the kernel.
+/// - `std::os::unix::process::CommandExt` adds two that matter here:
+///   [`exec`](std::os::unix::process::CommandExt::exec), which replaces this
+///   process's image, and
+///   [`process_group`](std::os::unix::process::CommandExt::process_group),
+///   which is configuration but is the configuration this boundary exists to
+///   own. Its remaining methods — `uid`, `gid`, `groups`, `pre_exec`,
+///   `arg0` — configure the child that one of the five above will start.
+///
+/// So the set grows only if `std` grows a new way to start a process, which it
+/// has not done in a decade. A reader checking this set should read
+/// `Command`'s inherent methods and `CommandExt`'s, and ask of each whether it
+/// reaches the kernel or only records intent; the five here are the ones that
+/// reach it. Adding a sixth is a line in this function, a line in each of the
+/// three fixtures, and a blessed `.stderr`.
+///
+/// # Why `exec` is refused rather than redirected
+///
+/// The other four name a counterpart in `giwri-threshold`. `exec` has none,
+/// and the absence is structural rather than an omission to be filled in
+/// later: every operation the boundary crate offers returns a handle to a
+/// child the caller then supervises, and a successful `exec` returns nothing
+/// to anybody, because the caller has ceased to exist. A boundary whose whole
+/// subject is supervising what it started cannot wrap an operation that
+/// abolishes the supervisor. So the diagnostic says the boundary owns no such
+/// crossing and names what the author should do about it, rather than pointing
+/// at a function that would not do the job.
 fn instead_of_command_start(operation: &str) -> Option<&'static str> {
     match operation {
         "spawn" => Some(
@@ -502,6 +558,13 @@ fn instead_of_command_start(operation: &str) -> Option<&'static str> {
             "ask for leadership at the start, with \
              `giwri_threshold::process::start_leading_group`",
         ),
+        "exec" => Some(
+            "`giwri-threshold` owns no image replacement, because a process \
+             that replaces its own image has nothing left to supervise it: \
+             start a child with `giwri_threshold::process::start` instead, or \
+             take the crossing to `giwri-threshold` and give it a supervised \
+             meaning there",
+        ),
         _ => None,
     }
 }
@@ -509,16 +572,27 @@ fn instead_of_command_start(operation: &str) -> Option<&'static str> {
 /// Flags `expr` if it crosses the operating-system boundary outside the crate
 /// that owns the crossing.
 ///
-/// Both spellings of every operation are one rule here rather than two, because
-/// they are one operation. `command.spawn()` is a [`ExprKind::MethodCall`] and
-/// `Command::spawn(&mut command)` is a [`ExprKind::Call`]; they compile to the
-/// same call, and a rule that saw only the first would be evaded by a
-/// transcription any author could make without knowing they had evaded
-/// anything. The classification — a name from a closed set, owned by
-/// `std::process::Command`, on a receiver whose resolved type is the same — is
-/// shared between the two arms so that the two spellings cannot drift apart.
-/// What differs is only how much of it the compiler has already established:
-/// see [`is_owned_by_command`].
+/// One classification, reached two ways. `command.spawn()` is an
+/// [`ExprKind::MethodCall`] and `Command::spawn(&mut command)` is an
+/// [`ExprKind::Call`]; they compile to the same call, and a rule that saw only
+/// the first would be evaded by a transcription any author could make without
+/// knowing they had evaded anything. So the two arms of the match below differ
+/// in one thing only — how the callee's [`DefId`] is obtained — and everything
+/// after that is shared, which is what keeps the two spellings from drifting
+/// apart.
+///
+/// The classification is the resolved callee and nothing else: who owns it
+/// ([`is_owned_by_command`]) and what it is called
+/// ([`instead_of_command_start`]). Deciding from the *receiver's* written type
+/// instead is wrong in both directions, and the fixtures hold both. A
+/// `Box<Command>` or a `MutexGuard<Command>` is not a `Command` and rustc
+/// dereferences it anyway, so a receiver test lets a real crossing through; and
+/// an extension trait of the caller's own with a method named `status`,
+/// implemented for `Command` itself, has a receiver that *is* a `Command`
+/// while resolving to a method that touches no process at all, so a receiver
+/// test convicts code that crosses nothing. Method resolution has already
+/// answered the question both tests were approximating, and the answer is the
+/// `DefId`.
 ///
 /// The diagnostic is placed at the call site rather than at the expression's
 /// own span. In ordinary code they are the same span. In expanded code the
@@ -529,66 +603,45 @@ fn check_process_boundary<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) 
     if boundary_rules_suspended(cx) {
         return;
     }
+    let resolved = match &expr.kind {
+        // A path call: an associated function spelled as one, or a raw
+        // syscall, whose callee is a path the lint resolves itself.
+        ExprKind::Call(callee, _) => callee_def_id(cx, callee),
+        // A method call: rustc has already resolved it, through however many
+        // dereferences the receiver needed, and this is where it recorded the
+        // answer.
+        ExprKind::MethodCall(..) => cx.typeck_results().type_dependent_def_id(expr.hir_id),
+        _ => return,
+    };
+    let Some(did) = resolved else {
+        return;
+    };
     let at = expr.span.source_callsite();
-    let (lint, message, instead) = match &expr.kind {
-        // A process-lifecycle syscall reached for directly, or a `Command`
-        // verb spelled as the associated function it is. The syscalls are
-        // matched on the resolved callee rather than on anything about the
+    // A `Command` operation is tested for first, because its test is a parent
+    // lookup where the syscall test is a path string. The two sets do not
+    // overlap: the syscalls are free functions in `nix` and no method of any
+    // type resolves to one, so the order is a cost decision and not a
+    // precedence.
+    let (lint, message, instead) = if is_owned_by_command(cx, did)
+        && let Some(instead) = instead_of_command_start(cx.tcx.item_name(did).as_str())
+    {
+        (
+            COMMAND_STARTED_OUTSIDE_THRESHOLD,
+            COMMAND_START_MESSAGE,
+            instead,
+        )
+    } else if let Some(instead) = instead_of_raw_syscall(cx.tcx.def_path_str(did).as_str()) {
+        // Matched on the resolved callee rather than on anything about the
         // argument, because what makes a signal a group signal — a negated
         // identifier — is a shape, and a shape is evaded by binding the
         // negation to a local.
-        ExprKind::Call(callee, arguments) => {
-            let Some(did) = callee_def_id(cx, callee) else {
-                return;
-            };
-            if let Some(instead) = instead_of_raw_syscall(cx.tcx.def_path_str(did).as_str()) {
-                (
-                    RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
-                    "a process-lifecycle syscall is made outside `giwri-threshold`",
-                    instead,
-                )
-            } else {
-                // `Command::spawn(&mut command)` and
-                // `CommandExt::process_group(&mut command, 0)`: the receiver is
-                // the first argument, and it is resolved by type exactly as the
-                // method-call arm resolves its own, so a domain type of GIWRI's
-                // with a `status` or an `output` of its own is untouched here
-                // too. The owner is resolved as well, because nothing has
-                // established it here: a path is not a method, so a free
-                // function of the same name taking a `Command` would otherwise
-                // be convicted of an operation it never performs.
-                let Some(receiver) = arguments.first() else {
-                    return;
-                };
-                if !is_process_command(cx, cx.typeck_results().expr_ty(receiver))
-                    || !is_owned_by_command(cx, did)
-                {
-                    return;
-                }
-                let Some(instead) = instead_of_command_start(cx.tcx.item_name(did).as_str()) else {
-                    return;
-                };
-                (
-                    COMMAND_STARTED_OUTSIDE_THRESHOLD,
-                    COMMAND_START_MESSAGE,
-                    instead,
-                )
-            }
-        }
-        ExprKind::MethodCall(segment, receiver, _, _) => {
-            if !is_process_command(cx, cx.typeck_results().expr_ty(receiver)) {
-                return;
-            }
-            let Some(instead) = instead_of_command_start(segment.ident.as_str()) else {
-                return;
-            };
-            (
-                COMMAND_STARTED_OUTSIDE_THRESHOLD,
-                COMMAND_START_MESSAGE,
-                instead,
-            )
-        }
-        _ => return,
+        (
+            RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
+            "a process-lifecycle syscall is made outside `giwri-threshold`",
+            instead,
+        )
+    } else {
+        return;
     };
     span_lint_and_help(cx, lint, at, message, None, instead);
 }
@@ -599,16 +652,15 @@ const COMMAND_START_MESSAGE: &str = "a process is started outside `giwri-thresho
 
 /// Whether `did` is an operation `std::process::Command` owns.
 ///
-/// The two arms of [`check_process_boundary`] have to establish the same thing,
-/// and only one of them gets it for free. In a method call, rustc's own method
-/// resolution has already decided that the name belongs to the receiver's type,
-/// so the name plus the resolved receiver *is* the ownership question, answered
-/// by the compiler before the lint ran. A universal call has no such guarantee:
-/// the callee is an arbitrary path, and its name and the type of its first
-/// argument say nothing about who defined it. Without this, a free
+/// This is the whole of the ownership question, for both spellings, and it is
+/// asked of the resolved callee rather than of the receiver. Two shapes make
+/// that necessary and neither is exotic: a free
 /// `fn status(command: &mut Command, ..)` — the wrapper this rule invites an
-/// author to write — would be denied for a coincidence of English, with no
-/// escape but an `allow` on code that crosses no boundary.
+/// author to write — and an extension trait of the caller's own with a method
+/// named `status` implemented for `Command`. Both have a `Command` in the
+/// receiver position; neither performs the operation whose name they borrow.
+/// Judging them by that name would deny code that crosses no boundary, with no
+/// escape but an `allow`.
 ///
 /// Ownership is read from the callee's parent. An inherent operation's parent
 /// is an `impl` whose self type is the one under test; a trait operation's is
@@ -639,10 +691,12 @@ fn is_owned_by_command(cx: &LateContext<'_>, did: DefId) -> bool {
 
 /// Whether `ty` is `std::process::Command`, however the author spelled it.
 ///
-/// Resolved rather than matched on the receiver's text, because the whole
-/// reason this is a lint and not a `scripts/rules-check.sh` grep is that
-/// `status` and `output` are ordinary English words that GIWRI's own domain
-/// types use. `NixStatus::status` is the live example, in production.
+/// Asked only of an `impl`'s self type, by [`is_owned_by_command`], and never
+/// of a receiver: a receiver's written type is not what a method call resolved
+/// through. Resolved rather than matched on text, because the whole reason
+/// this is a lint and not a `scripts/rules-check.sh` grep is that `status` and
+/// `output` are ordinary English words that GIWRI's own domain types use.
+/// `NixStatus::status` is the live example, in production.
 fn is_process_command(cx: &LateContext<'_>, ty: Ty<'_>) -> bool {
     ty.peel_refs()
         .ty_adt_def()
