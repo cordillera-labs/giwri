@@ -50,6 +50,8 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/ritual-revision-tethering-semantics.md` — tethered/untethered ancestry placement
 - `docs/principal-and-invocation-provenance.md` — principal identity, invocation cause, attribution strength
 - `docs/operation-message-semantics.md` — operation messages as annotation, not control
+- `docs/semantic-value-and-slot-model.md` — proposed generic semantic values/slots including canonical JSON
+- `docs/vigil-interaction-contract.md` — proposed transport-neutral Manual Gate/Vigil interaction envelope
 - `docs/observation-timing-semantics.md` — wall-clock timestamps, clock quality, duration model
 - `docs/decentralized-project-state.md` — project state convergence, evidence merge
 - `docs/project-state-lineage-and-selection.md` — project-state lineage and experimental ancestry
