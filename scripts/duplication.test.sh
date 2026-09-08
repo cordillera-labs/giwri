@@ -1633,8 +1633,10 @@ if ! grep -q 'exec ./scripts/pre-commit.sh' "${repo_root}/.githooks/pre-commit";
     fail 'hook: .githooks/pre-commit does not exec scripts/pre-commit.sh'
 fi
 # The first stage check.sh runs (a `bash ./scripts/...`, `./scripts/...`, or
-# `cargo ...` line, past the preflight) must be the hook script itself.
-if [[ "$(grep -E -m1 '^(bash |\./|cargo )' "${repo_root}/scripts/check.sh")" != 'bash ./scripts/pre-commit.sh' ]]; then
+# `cargo ...` line, past the preflight) must be the hook script itself. The
+# gate passes it --all, which forces every witness harness rather than the
+# subset the change's own paths oblige; the stage is still the hook.
+if [[ ! "$(grep -E -m1 '^(bash |\./|cargo )' "${repo_root}/scripts/check.sh")" =~ ^bash\ \./scripts/pre-commit\.sh(\ --all)?$ ]]; then
     fail 'hook: scripts/check.sh does not begin with scripts/pre-commit.sh (the hook must be a prefix of the gate)'
 fi
 if ! grep -q 'scripts/duplication.sh' "${repo_root}/scripts/pre-commit.sh"; then

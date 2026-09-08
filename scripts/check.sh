@@ -12,7 +12,11 @@ if [ "$(git config --get core.hooksPath || true)" != ".githooks" ]; then
     echo "         Run scripts/bootstrap-dev.sh, or: git config core.hooksPath .githooks" >&2
 fi
 
-bash ./scripts/pre-commit.sh
+# --all: the hook runs a witness harness only when its subject changed, which
+# is a hook-time economy and not a narrowing of what the repository is held
+# to. The gate runs every one of them, and the hook's own witness after.
+bash ./scripts/pre-commit.sh --all
+bash ./scripts/pre-commit.test.sh
 bash ./scripts/ci-classify.test.sh
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 bash ./scripts/require-git-floor.sh
