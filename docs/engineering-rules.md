@@ -96,6 +96,97 @@ comment — inert under ordinary builds and greppable. New lints follow the same
 loop the rules check uses: incident, rule citing the incident, valid
 and forbidden fixtures under `lints/giwri_lints/ui/`.
 
+Two more join the corpus with the OS-boundary crate:
+`command_started_outside_threshold` (a `std::process::Command` started with
+`spawn`/`status`/`output`, or given a group with `process_group`, outside
+`giwri-threshold`) and `raw_process_syscall_outside_threshold` (a direct
+`nix::sys::signal::kill` or `nix::sys::wait::waitid` outside it). Both carry the
+full evidence package `docs/engineering-rules.md`'s rule-creation section asks
+for, in their own documentation, and both exempt test targets — see the section
+below for why that is a scope statement rather than a ratchet in disguise.
+
+## The operating-system boundary has one home
+
+`giwri-threshold` owns the mechanism of touching the operating system: the start
+that waits out an `ETXTBSY` from an image somebody is still writing, the group
+end that reaches a descendant the child forked away, and the non-reaping
+question that keeps the identifier valid long enough for that end to be safe.
+Every production execution of a `std::process::Command` goes through it. The
+crate owns *how*; when a ceiling fires, whether a group is the right unit, and
+what a breach is worth stay with the engine and the sandbox.
+
+Group leadership is a parameter of starting rather than a property of it,
+because `docs/execution-sandbox-isolation.md` records that GIWRI's two sandbox
+backends end a Waking by different mechanisms on purpose. Only a
+leadership-requesting start returns something that can name a group; a start
+that declines leadership hands back a plain child that cannot name one at all,
+which is what the helper's second stage and its payload need, since both must
+stay reachable by the signal the engine's ceiling sends.
+
+### Why a lint rather than a ratchet or a review habit
+
+The invariant was already written down. It was documented in prose at 01:07 on
+2026-09-08, and at 01:31 the same day — twenty-four minutes later — it was
+re-implemented anyway, by #95, which was the fix for the very defect class the
+prose described. That fix resolved a `SIGKILL` addressed to an
+already-collected process identifier by copying the engine's non-reaping
+`waitid` question into the sandbox rather than reaching for it, because there
+was nowhere to reach. The duplication ratchet did not report it: the two bodies
+are semantically identical and differ only in that one path-qualifies through
+`posix::sys::wait::` where the other uses imported names, which is exactly the
+difference a clone detector cannot be asked to see.
+
+So prose was tried and failed inside half an hour, and the ratchet is
+structurally blind to this shape. What is left is a rule the compiler holds. It
+is not a ratchet in the sense `docs/engineering-rules.md` prefers, because there
+is nothing to burn down: every production site moved in the change that
+introduced the rule, and the workspace run reports one hit, sanctioned beside
+itself.
+
+### Why test targets are exempt
+
+Three dispositions were possible for the twenty-two test call sites that start a
+`Command` deliberately: exempt test targets in the lint, annotate every site
+with the sanctioned `allow`, or ratchet a baseline and burn it down.
+
+The ratchet is the repository's default preference and is wrong here, because
+its baseline could never reach zero. Some of those sites *must not* route
+through the boundary crate: the `/bin/true` capability probe in
+`crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs` is asking what this
+host can do, and routed through GIWRI's own wrapper it would be asserting about
+the wrapper instead. A baseline that can only ever be partly paid is the
+permanently ignored wall this document forbids.
+
+Annotating each site is honest and greppable, and it is the repository's
+existing idiom — but it would encode a false premise. An `allow` says "this is
+an exception to a rule that applies here". The rule does not apply to a witness:
+the invariant is about what GIWRI *ships*, and a test that reaches the kernel
+directly is exercising the boundary rather than crossing it carelessly.
+
+Exempting test targets states the rule's real scope in one place instead of
+twenty-two, and it is, as the plan behind this section put it, the ratchet's
+outcome reached in one step: it lands immediately on the steady state a
+burn-down would have converged to, without recording a debt nobody intends to
+pay. It costs less than it looks like, too — `--all-targets` compiles a library
+twice, once ordinarily and once as a test harness, so production code in a crate
+that also has unit tests is still seen by the ordinary compilation. What the
+exemption gives up is only code that exists nowhere else: `#[cfg(test)]` modules
+and `tests/` targets.
+
+The two exemptions are different predicates and are implemented separately. A
+crate-name check exempts the boundary crate but not test targets, because a
+crate's unit tests share its crate name and an integration test compiles under a
+name of its own; a session `--test` check exempts test targets but not the
+boundary crate's ordinary compilation. Each has its own ui fixture.
+
+### What the lint still does not reach
+
+A fourth copy of a mechanism written against `libc` rather than `nix`, or a
+`fork`/`exec` pair assembled by hand, resolves to neither rule. Those are
+guarded by review and by the crate existing — which is the weaker guard, and is
+recorded here so that a later reader knows it is the guard rather than assuming
+the lint covers the class.
+
 ## Supply-chain gate
 
 Dependency additions are reviewed mechanically rather than by an honour-system

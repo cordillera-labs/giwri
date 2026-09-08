@@ -93,6 +93,20 @@ qualification and skips green with a printed reason rather than passing quietly.
 | core-file production | `RLIMIT_CORE` | **the crashing process's dump.** At zero, an aborting payload left nothing beside it | the crash signal is unchanged; no dump is written | the ceiling is checked before `core_pattern` is consulted, so zero suppresses the dump whether the pattern names a file or a pipe (the R0 host's is an apport pipe). No value a workflow could choose changes anything a Waking can observe |
 | engine-owned STDIO capture | engine-side bounded reader (`crates/giwri-sandbox/src/capture.rs`) | **the whole Waking's stream**, per stream, backend-independently | `execution_failed/stdio_capture_limit_exceeded`; `capture_unenforceable` when the transport cannot be established before launch | none; the mechanism is the engine's own and does not depend on the kernel. Landed 2026-09-05 |
 
+The per-backend split in the wall-clock row is now something the code says as
+well as something this document says. Both mechanisms are reached through
+`giwri-threshold`, the crate that owns the operating-system boundary, and
+leadership of a process group is a parameter of starting there rather than an
+assumption of it: only a start that asks for a group returns a handle that can
+name one, and a start that declines returns a plain child that cannot name a
+group at all. The sandbox helper's second stage and the payload it execs both
+decline, deliberately, because each has to stay inside the group the engine's
+ceiling addresses; the helper's own `kill(-1)` stays a namespace-wide signal
+rather than a group end, and states beside itself why no group primitive could
+express it. Which mechanism a Waking ends by therefore remains a property of the
+recorded `SandboxKind`, and it is now impossible to name the wrong one by
+accident.
+
 Two further measurements govern R5 rather than a dimension of their own.
 
 **A Landlock rule anchored on a node narrows the grant and costs nothing.** The

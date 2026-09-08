@@ -845,6 +845,7 @@ dependencies = [
  "giwri-domain",
  "giwri-sandbox",
  "giwri-store",
+ "giwri-threshold",
  "nix",
  "oci-client",
  "ocirender",
@@ -898,6 +899,7 @@ version = "0.1.0"
 dependencies = [
  "caps",
  "giwri-definition",
+ "giwri-threshold",
  "landlock",
  "nix",
  "rcgen",
