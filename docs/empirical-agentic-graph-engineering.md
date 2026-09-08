@@ -201,6 +201,26 @@ GIWRI should make it possible to distinguish several concepts that are often hid
 
 A recovery branch that is never observed under ordinary workload is not necessarily useless. It may exist for a rare but important failure. That is where controlled perturbation becomes necessary.
 
+
+### Visualization as a derived empirical projection
+
+The same longitudinal measurements may support graph visualizations in addition to tables and dedicated statistical plots.
+
+Examples include:
+
+- region overlays derived from gate reachability, authority, rank, Expansion/Gather structure, or other static graph analyses;
+- edge ornament or annotation derived from traversal probability;
+- node ornament derived from completion/failure/retry/reuse statistics;
+- background strata derived from parallel/topological rank;
+- historical "ghost" geometry derived from statistics over earlier Ritual revisions;
+- current execution motion layered over the static and longitudinal projections.
+
+These visualizations remain **derived analytical views**. They do not become execution state and must not replace the underlying numerical/statistical evidence.
+
+A graph surface that encodes failure rate, route probability, or resource demand should make the projection method, cohort, support, and uncertainty inspectable. Aesthetic encoding should not turn a noisy point estimate into apparent certainty.
+
+This is particularly relevant to GIWRI's long-term GUI direction: visual ornament can be data-derived rather than invented, so dense interface "greebling" can carry real empirical meaning while remaining rebuildable from retained evidence.
+
 ## Controlled perturbation and fault campaigns
 
 GIWRI's fault engine should allow the graph to become an experimental treatment subject without rewriting the Ritual itself.
