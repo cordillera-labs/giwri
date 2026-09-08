@@ -6,6 +6,7 @@ members = [
     "crates/giwri-history",
     "crates/giwri-engine",
     "crates/giwri-sandbox",
+    "crates/giwri-threshold",
     "crates/giwri-lore",
     "crates/giwri-fault",
     "crates/giwri-protocol",
