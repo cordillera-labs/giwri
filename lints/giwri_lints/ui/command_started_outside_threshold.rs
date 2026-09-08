@@ -9,7 +9,7 @@ extern crate nix;
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use nix::unistd::Pid;
-use std::os::unix::process::CommandExt as _;
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 /// A domain type of GIWRI's own whose methods happen to share the names of two
@@ -28,6 +28,29 @@ impl NixStatus {
     }
 }
 
+/// A wrapper macro over each forbidden operation.
+///
+/// An expansion is not an exemption. A rule a `macro_rules!` can hide is a rule
+/// that holds only until somebody writes the wrapper, and the wrapper is the
+/// obvious thing to write when the rule is in the way.
+macro_rules! started {
+    ($command:expr) => {
+        $command.spawn()
+    };
+}
+
+macro_rules! signalled {
+    ($pid:expr) => {
+        kill($pid, Signal::SIGKILL)
+    };
+}
+
+macro_rules! asked {
+    ($pid:expr) => {
+        waitid(Id::Pid($pid), WaitPidFlag::WEXITED)
+    };
+}
+
 fn main() {
     let mut command = Command::new("/bin/true");
 
@@ -42,6 +65,18 @@ fn main() {
     // Reaching for the lifecycle syscalls directly: flagged.
     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
+
+    // Universal call syntax spells every one of them, compiles the same, and
+    // is a different HIR node — so the rule has to reach it there too.
+    let _child = Command::spawn(&mut command);
+    let _status = Command::status(&mut command);
+    let _output = Command::output(&mut command);
+    CommandExt::process_group(&mut command, 0);
+
+    // And a macro expansion hides none of them.
+    let _hidden = started!(command);
+    let _ = signalled!(Pid::from_raw(-1));
+    let _ = asked!(Pid::from_raw(1));
 
     // The domain type: not flagged, because the receiver is not a Command.
     let answered = NixStatus;

@@ -264,22 +264,36 @@ rustc_session::declare_lint! {
     /// ```
     /// ### Why this is mechanically recognizable
     ///
-    /// The condition is a resolved receiver type and a method name from a
+    /// The condition is a resolved receiver type and an operation name from a
     /// closed set of four. Nothing about it depends on how the author spelled
-    /// the type, imported it, or aliased it, and the ambiguity the method names
-    /// carry on their own — `status` and `output` are ordinary English — is
-    /// removed entirely by resolving the receiver. There is no heuristic here
-    /// and no judgement about intent.
+    /// the type, imported it, or aliased it, and the ambiguity the names carry
+    /// on their own — `status` and `output` are ordinary English — is removed
+    /// entirely by resolving the receiver. There is no heuristic here and no
+    /// judgement about intent.
+    ///
+    /// Both spellings of every operation are the same rule. `command.spawn()`
+    /// is a method call and `Command::spawn(&mut command)` is a call of an
+    /// associated function; they compile to the same call, and the receiver is
+    /// the first argument in the second form. A rule that saw only the first
+    /// would be evaded by a transcription any author could make without
+    /// knowing they had evaded anything, so the classification is shared
+    /// between the two arms rather than written twice.
+    ///
+    /// Expanded code is checked too, and the diagnostic is placed at the call
+    /// site. See [`RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD`] for why.
     ///
     /// ### Fixtures
     ///
     /// `ui/command_started_outside_threshold.rs` is the forbidden case: all
-    /// four shapes flagged, plus a domain type whose `status` and `output` must
-    /// not be. `ui/giwri_threshold.rs` is the valid case for the location
-    /// exemption — a dylint ui fixture's crate name is its file stem, so that
-    /// file compiles as the boundary crate and the identical code is silent.
-    /// `ui/command_started_in_a_test_target.rs` is the valid case for the test
-    /// exemption, taken with a `--test` header.
+    /// four operations flagged in both spellings, a macro expansion of one
+    /// flagged at its call site, plus a domain type whose `status` and `output`
+    /// must not be flagged at all. `ui/giwri_threshold.rs` is the valid case
+    /// for the location exemption — a dylint ui fixture's crate name is its
+    /// file stem, so that file compiles as the boundary crate and the identical
+    /// code is silent. `ui/command_started_in_a_test_target.rs` is the valid
+    /// case for the test exemption, taken with a `--test` header. The three
+    /// fixtures carry the same body, so an exemption cannot quietly become
+    /// narrower than the rule it exempts.
     ///
     /// ### Repository hits, and why no ratchet
     ///
@@ -293,10 +307,10 @@ rustc_session::declare_lint! {
     ///
     /// ### Cost
     ///
-    /// One type resolution per method call expression, on a pass that is
-    /// already resolving receiver types for three other lints. Maintenance is
-    /// the closed set of method names: a new way to start a `Command` would
-    /// need a line here, and `std` has not added one in a decade.
+    /// One type resolution per call or method-call expression, on a pass that
+    /// is already resolving receiver types for three other lints. Maintenance
+    /// is the closed set of operation names: a new way to start a `Command`
+    /// would need a line here, and `std` has not added one in a decade.
     pub COMMAND_STARTED_OUTSIDE_THRESHOLD,
     Deny,
     "a process is started, or given a group, outside the crate that owns the operating-system boundary"
@@ -333,6 +347,20 @@ rustc_session::declare_lint! {
     /// at all. So the rule is the blunt one, every `kill` outside the crate,
     /// and that one call states its exception beside itself.
     ///
+    /// ### Why expansion is not an exemption
+    ///
+    /// The other lints in this library return on `from_expansion`, because they
+    /// are rules about how a human wrote a line and generated code is rightly
+    /// outside them. The two boundary rules are not rules about writing: they
+    /// are rules about which crate is allowed to touch the operating system,
+    /// and a `macro_rules!` wrapper reaches the kernel exactly as the bare call
+    /// does. A rule that stopped at the expansion boundary would hold only
+    /// until somebody wrote the wrapper — and writing the wrapper is the
+    /// obvious move when the rule is in the way. So these two run on expanded
+    /// code, and report at `source_callsite`: an expression's own span points
+    /// inside the macro definition, which may be in another crate and is in any
+    /// case not the line the author has to change.
+    ///
     /// ### Example
     ///
     /// ```rust,ignore
@@ -353,7 +381,8 @@ rustc_session::declare_lint! {
     /// ### Fixtures
     ///
     /// The same three files as [`COMMAND_STARTED_OUTSIDE_THRESHOLD`], each of
-    /// which exercises both rules. They call the real `nix` rather than a
+    /// which exercises both rules, in both the direct and the macro-expanded
+    /// form. They call the real `nix` rather than a
     /// stand-in auxiliary: `rustc-dev` ships `nix` in the sysroot, so an
     /// auxiliary of that name would be ambiguous against it — and matching the
     /// crate the rule is actually about is the better test anyway.
@@ -429,6 +458,121 @@ fn boundary_rules_suspended(cx: &LateContext<'_>) -> bool {
     cx.tcx.sess.opts.test
         || cx.tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str() == THRESHOLD_CRATE
 }
+
+/// What to do instead, when `path` is one of the two raw lifecycle syscalls.
+fn instead_of_raw_syscall(path: &str) -> Option<&'static str> {
+    match path {
+        "nix::sys::signal::kill" => {
+            Some("end a group through `giwri_threshold::process::GroupLeader::group`")
+        }
+        "nix::sys::wait::waitid" => Some(
+            "ask whether a child ended through \
+             `giwri_threshold::process::GroupLeader::has_ended`",
+        ),
+        _ => None,
+    }
+}
+
+/// What to do instead, when `operation` is one of the four `Command` verbs that
+/// start a process or arrange its group.
+fn instead_of_command_start(operation: &str) -> Option<&'static str> {
+    match operation {
+        "spawn" => Some(
+            "start it with `giwri_threshold::process::start`, or with \
+             `start_leading_group` when the caller will end its group",
+        ),
+        "status" | "output" => Some("run it with `giwri_threshold::process::collect_output`"),
+        "process_group" => Some(
+            "ask for leadership at the start, with \
+             `giwri_threshold::process::start_leading_group`",
+        ),
+        _ => None,
+    }
+}
+
+/// Flags `expr` if it crosses the operating-system boundary outside the crate
+/// that owns the crossing.
+///
+/// Both spellings of every operation are one rule here rather than two, because
+/// they are one operation. `command.spawn()` is a [`ExprKind::MethodCall`] and
+/// `Command::spawn(&mut command)` is a [`ExprKind::Call`]; they compile to the
+/// same call, and a rule that saw only the first would be evaded by a
+/// transcription any author could make without knowing they had evaded
+/// anything. The classification — a name from a closed set, on a receiver whose
+/// resolved type is `std::process::Command` — is shared between the two arms so
+/// that the two spellings cannot drift apart.
+///
+/// The diagnostic is placed at the call site rather than at the expression's
+/// own span. In ordinary code they are the same span. In expanded code the
+/// expression's span points inside a macro definition, which may be in another
+/// crate and is in any case not the line the author has to change; the call
+/// site is.
+fn check_process_boundary<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+    if boundary_rules_suspended(cx) {
+        return;
+    }
+    let at = expr.span.source_callsite();
+    let (lint, message, instead) = match &expr.kind {
+        // A process-lifecycle syscall reached for directly, or a `Command`
+        // verb spelled as the associated function it is. The syscalls are
+        // matched on the resolved callee rather than on anything about the
+        // argument, because what makes a signal a group signal — a negated
+        // identifier — is a shape, and a shape is evaded by binding the
+        // negation to a local.
+        ExprKind::Call(callee, arguments) => {
+            let Some(did) = callee_def_id(cx, callee) else {
+                return;
+            };
+            if let Some(instead) = instead_of_raw_syscall(cx.tcx.def_path_str(did).as_str()) {
+                (
+                    RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
+                    "a process-lifecycle syscall is made outside `giwri-threshold`",
+                    instead,
+                )
+            } else {
+                // `Command::spawn(&mut command)` and
+                // `CommandExt::process_group(&mut command, 0)`: the receiver is
+                // the first argument, and it is resolved by type exactly as the
+                // method-call arm resolves its own, so a domain type of GIWRI's
+                // with a `status` or an `output` of its own is untouched here
+                // too.
+                let Some(receiver) = arguments.first() else {
+                    return;
+                };
+                if !is_process_command(cx, cx.typeck_results().expr_ty(receiver)) {
+                    return;
+                }
+                let Some(instead) = instead_of_command_start(cx.tcx.item_name(did).as_str()) else {
+                    return;
+                };
+                (
+                    COMMAND_STARTED_OUTSIDE_THRESHOLD,
+                    COMMAND_START_MESSAGE,
+                    instead,
+                )
+            }
+        }
+        ExprKind::MethodCall(segment, receiver, _, _) => {
+            if !is_process_command(cx, cx.typeck_results().expr_ty(receiver)) {
+                return;
+            }
+            let Some(instead) = instead_of_command_start(segment.ident.as_str()) else {
+                return;
+            };
+            (
+                COMMAND_STARTED_OUTSIDE_THRESHOLD,
+                COMMAND_START_MESSAGE,
+                instead,
+            )
+        }
+        _ => return,
+    };
+    span_lint_and_help(cx, lint, at, message, None, instead);
+}
+
+/// The one sentence both spellings of a forbidden start are reported with.
+const COMMAND_START_MESSAGE: &str = "a process is started outside `giwri-threshold`, the crate that owns the operating-system \
+     boundary";
 
 /// Whether `ty` is `std::process::Command`, however the author spelled it.
 ///
@@ -675,76 +819,24 @@ impl<'tcx> LateLintPass<'tcx> for GiwriLints {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        // The boundary rules run first, and they run on expanded code too.
+        // Everything below this call is a rule about how a human wrote a line,
+        // and generated code is rightly outside it; the boundary rules are not
+        // rules about writing, they are rules about which crate is allowed to
+        // touch the operating system. A `macro_rules!` wrapper around
+        // `command.spawn()` reaches the kernel exactly as the bare call does,
+        // so a rule that stopped at the expansion boundary would hold only
+        // until somebody wrote the wrapper — and writing the wrapper is the
+        // obvious move when the rule is in the way.
+        check_process_boundary(cx, expr);
+
         if expr.span.from_expansion() {
             return;
-        }
-
-        // A process-lifecycle syscall reached for directly. Matched on the
-        // resolved callee rather than on anything about the argument, because
-        // what makes a signal a group signal — a negated identifier — is a
-        // shape, and a shape is evaded by binding the negation to a local.
-        if !boundary_rules_suspended(cx)
-            && let ExprKind::Call(callee, _) = &expr.kind
-            && let Some(did) = callee_def_id(cx, callee)
-        {
-            let path = cx.tcx.def_path_str(did);
-            let instead = match path.as_str() {
-                "nix::sys::signal::kill" => {
-                    Some("end a group through `giwri_threshold::process::GroupLeader::group`")
-                }
-                "nix::sys::wait::waitid" => Some(
-                    "ask whether a child ended through \
-                     `giwri_threshold::process::GroupLeader::has_ended`",
-                ),
-                _ => None,
-            };
-            if let Some(instead) = instead {
-                span_lint_and_help(
-                    cx,
-                    RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
-                    expr.span,
-                    "a process-lifecycle syscall is made outside `giwri-threshold`",
-                    None,
-                    instead,
-                );
-            }
         }
 
         let ExprKind::MethodCall(segment, receiver, args, _) = &expr.kind else {
             return;
         };
-
-        // A process started, or given a group, somewhere other than the crate
-        // that knows how to do either.
-        if !boundary_rules_suspended(cx)
-            && is_process_command(cx, cx.typeck_results().expr_ty(receiver))
-        {
-            let instead = match segment.ident.as_str() {
-                "spawn" => Some(
-                    "start it with `giwri_threshold::process::start`, or with \
-                     `start_leading_group` when the caller will end its group",
-                ),
-                "status" | "output" => {
-                    Some("run it with `giwri_threshold::process::collect_output`")
-                }
-                "process_group" => Some(
-                    "ask for leadership at the start, with \
-                     `giwri_threshold::process::start_leading_group`",
-                ),
-                _ => None,
-            };
-            if let Some(instead) = instead {
-                span_lint_and_help(
-                    cx,
-                    COMMAND_STARTED_OUTSIDE_THRESHOLD,
-                    expr.span,
-                    "a process is started outside `giwri-threshold`, the crate that owns the \
-                     operating-system boundary",
-                    None,
-                    instead,
-                );
-            }
-        }
 
         if is_env_read(cx, receiver) {
             let empty = match (segment.ident.as_str(), args) {
