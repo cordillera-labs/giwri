@@ -762,6 +762,110 @@ Revenance:
 
 A future replay/realized graph view should show those as structurally different visual relations.
 
+
+### 13.4 Derived ritual-schema overlays
+
+The graph surface may reveal **derived schema overlays** computed from graph structure. These overlays are analysis projections, not decorative backgrounds and not new authoritative state.
+
+Useful structural overlays include:
+
+- **Vigil jurisdiction / gate reachability** — which graph regions can be reached only after one or more specific Vigils, and which effectful/permanent operations are reachable without required human judgment;
+- **authority regions** — which subgraphs can eventually exercise particular external-effect or boundary authority;
+- **parallel execution strata** — a topological/rank-like projection showing nodes that can become independently runnable under the declared graph;
+- **critical-path or bottleneck structure** — structurally constraining paths and reconvergence points;
+- **Expansion/Gather basins** — mapped multiplicity regions and their reconvergence structure;
+- **failure influence / containment regions** — where failure, conflict, or missing values can propagate under declared connectivity;
+- **reuse influence regions** — subgraphs whose execution is commonly bypassed or causally affected by exact substitution.
+
+Different analyzers may induce incompatible partitions. The GUI must not pretend there is one canonical sacred partition of a Ritual.
+
+Instead, the editor/viewer may expose multiple named overlays that can be toggled, compared, or blended. Their projection method/version and evidence basis must remain inspectable where interpretation matters.
+
+> **The background geometry may be theatrical; the region boundary must come from an explainable analysis.**
+
+A useful rendering hierarchy is:
+
+- broad background geometry for static structural projections;
+- node/edge construction for longitudinal empirical projections;
+- light and motion for current execution state.
+
+This lets the interface feel like a ritual schema without making decorative geometry indistinguishable from actual graph analysis.
+
+### 13.5 Longitudinal statistics as data-derived ornament
+
+EAGE longitudinal statistics may influence both explicit analytical overlays and the low-level visual construction of the graph.
+
+Examples of derived metrics include:
+
+- Summon completion / terminal-disposition rates;
+- branch-selection and edge-traversal probabilities;
+- node/edge coverage;
+- realized path distributions;
+- retry recovery;
+- revenance frequency/depth;
+- exact-reuse frequency;
+- duration distributions;
+- resource-use distributions;
+- fault-campaign outcomes;
+- cohort differences;
+- change across Ritual revisions.
+
+The GUI may render these in two layers.
+
+**Explicit analytical overlays** show the actual numbers, uncertainty, cohort definition, sample support, and analysis method.
+
+**Ambient empirical encoding** may alter otherwise decorative graph detail so that the "greebling" is derived from real evidence rather than invented texture.
+
+Possible ambient encodings include:
+
+- fractured/disjoint contours for elevated failure rates;
+- phase-jittered or doubled contours for high outcome variance;
+- sparse/incomplete inscription for weak sample support;
+- denser settled linework for well-supported estimates;
+- edge ornament cadence derived from routing probability;
+- concentric load rings or field density derived from resource demand;
+- violet echo structures derived from exact-reuse or revenance frequency;
+- nested attempt marks derived from retry behavior;
+- faint displaced "ghost architecture" derived from earlier longitudinal regimes.
+
+These mappings are visual hypotheses, not frozen semantics. They must be documented and interrogable rather than relying on occult-looking ambiguity.
+
+#### Support and uncertainty
+
+Point estimates alone are insufficient for ambient encoding.
+
+A visual treatment derived from a longitudinal metric should conceptually have access to at least:
+
+- estimate;
+- sample/support size;
+- uncertainty or dispersion where meaningful;
+- cohort/projection definition;
+- analysis revision/method.
+
+A node with one failure in two observations must not automatically look more catastrophically unstable than a node with a well-estimated 8% failure rate over twenty thousand observations.
+
+The visual system may encode **epistemic solidity** separately from the metric itself, for example:
+
+- weak support -> incomplete/dotted construction;
+- strong support -> firmly etched construction;
+- high uncertainty -> displaced/doubled geometry;
+- low uncertainty -> tight registration.
+
+#### Ambient encoding profiles
+
+Do not drive every decorative channel from every metric simultaneously.
+
+A surface may expose named profiles such as:
+
+- **Reliability** — completion, failure class, retry recovery, outcome variance;
+- **Performance** — duration, critical-path contribution, resource use;
+- **Traversal** — branch probability, coverage, path concentration, recurrence;
+- **Reuse** — substitution frequency, historical-source patterns, avoided work.
+
+The default profile should remain restrained enough that the graph is readable without consulting a legend.
+
+> **Structure determines the sacred geometry. History weatherizes the instrument. Current computation animates it.**
+
 ---
 
 ## 14. Anti-slop rejection checklist
@@ -815,6 +919,8 @@ Useful findings so far:
 - mobile requires a dedicated product surface;
 - the strongest current visual direction is anti-real magitek with purple/green GIWRI identity and restrained gold/blue secondary magic;
 - removing rounded-card defaults and industrial hazard motifs improves specificity.
+- Escher-like interlocking geometry and sacred-geometry scaffolds are promising when they are tied to real graph structure rather than used as arbitrary decoration;
+- derived schema regions and longitudinal statistics can provide data-driven "greebling" whose visual complexity remains explainable from analysis;
 
 The next prototypes should test whether this visual grammar remains coherent under:
 
