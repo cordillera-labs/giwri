@@ -165,6 +165,8 @@ The storage abstraction must not pretend every backend has identical guarantees.
 
 A backend suitable for immutable physical objects is not automatically suitable for transactional RecordRegistry admission.
 
+The V1 local store derives these properties from POSIX primitives on a local filesystem: `O_EXCL` creation, atomic `rename`, honoured `fsync`, and `openat2` scope resolution. A network filesystem mounted at the store's path (NFS, SMB, sshfs, a FUSE client) presents the same calls with a different — and per-implementation — subset of those guarantees: exclusive creation and rename atomicity are not universal, `fsync` may acknowledge nothing, and a disconnect can turn an in-flight write into `EIO` after the bytes left. Such a mount is an **unvalidated backend**, not a local one that happens to be slow: until the store probes and qualifies the filesystem it sits on, running the authority store there is outside the durability contract. The probe, and the refusal or qualification it should yield, is deferred (see `DEFERRED.md`, "Network filesystems beneath the local store"). Payload *replication* to such storage is a different role and is governed by [`decentralized-project-state.md`](decentralized-project-state.md), "Transport is not authority".
+
 ### 2.5 The rebuildable content index and the representation descriptor
 
 The mapping from logical identity to physical representation is explicit metadata: a **content index** from the bare 64-hex spelling of a `ContentDigest` to one versioned **representation descriptor**:

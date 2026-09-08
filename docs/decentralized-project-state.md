@@ -263,6 +263,8 @@ The first implementation does not need a hosted synchronization service. A porta
 
 Later fetch/push/clone-style interfaces should move immutable objects and references without changing identities.
 
+Because every object moved is immutable and self-verifying and every reference exchange is an idempotent union, the exchange is set reconciliation, not a filesystem over the wire: no rename, no partial write, no cache to keep coherent, and any operation may be retried without a retry policy. What the transport must be good at is instead the shape of the traffic — many thousands of small objects, a few very large ones, and no reason for one slow object to hold the others back. That argues for a multiplexed transport with independent streams (QUIC, or a batching/packing layer over one stream, as git's packfile is) rather than one ordered byte stream per exchange; the choice is open and is not an authority question.
+
 ## Artifact data and full logical state
 
 The semantic baseline is a complete logical project history. Large artifact payloads may dominate physical storage, so later implementations may distinguish complete authoritative object/history state from whether every retained physical artifact payload is resident locally at a particular moment.
