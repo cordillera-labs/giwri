@@ -233,6 +233,85 @@ A Waking must not gain the authoring protocol merely because the protocol is mac
 
 Agents operating as host-level authoring clients may use the same protocol as humans and GUI tools. That is distinct from a running Ritual mutating itself.
 
+## Speculative future authored-surface direction
+
+**This section is exploratory only.** It does not commit GIWRI to a custom `.giwri` syntax, to replacing TOML, or to any particular grammar. The point is to record what the structured authoring protocol changes about that future design space.
+
+### Three audiences
+
+GIWRI authoring has at least three materially different audiences:
+
+1. **Humans** need readability, reviewability, locality, understandable diffs, and eventually a useful visual representation of graph structure.
+2. **Agents** benefit from the same compact semantic readability humans do when inspecting and reasoning about a Ritual, but benefit from structured mutation when making changes so intent such as rename, split, merge, replacement, dataflow, and control routing does not have to be reconstructed from a text diff.
+3. **Tooling** needs exact schemas, typed operations, versioning, diagnostics, transactional behavior, and stable machine interfaces. It does not need a pleasant textual notation.
+
+These audiences should share one semantic model without requiring one surface to be optimal for all three.
+
+Conceptually:
+
+```text
+                     typed GIWRI model
+                           |
+             +-------------+-------------+
+             |             |             |
+          humans         agents        tooling
+             |             |             |
+      text / GUI / CLI   text/inspect   JSON protocol
+                          + protocol      typed Rust API
+```
+
+The authoring protocol is therefore useful partly because it removes pressure from the textual Ritual format. Tooling does not need to edit or generate source text as its primary interface, and a GUI does not need to become a text-rewriting frontend. Both can operate through semantic authoring operations and ask GIWRI to emit or update a textual projection.
+
+Agents are the middle case: a readable textual or graph projection may be the best surface for understanding a Ritual globally, while the structured authoring protocol may be the better surface for changing it.
+
+### Possible future `.giwri` format
+
+GIWRI has previously left open the possibility of learning from real TOML Rituals before designing a purpose-built textual format. If that transition is ever justified, the protocol suggests a narrower objective for it:
+
+> **A future `.giwri` format should primarily optimize the textual projection for human and agent comprehension, not serve as GIWRI's universal machine interchange format.**
+
+The safest first form would likely remain declarative and map closely to the same typed authored Ritual model that TOML currently parses into. A custom syntax could make domain distinctions more visually explicit — for example semantic slot/input dataflow, stdin sourcing, terminal-disposition control routing, and pure ordering — without turning those relationships into one generic edge syntax.
+
+Several broad syntax families remain possible and intentionally unfrozen:
+
+- a purpose-built block syntax closely bijective with the current authored model;
+- an HCL-like block notation without inheriting a general expression/evaluation language;
+- a graph-oriented notation that visually distinguishes typed dataflow and control relationships;
+- a deliberately minimal line-oriented syntax.
+
+A programmable embedded language such as Starlark/Lua/Rhai, or adding loops/macros/functions directly to Ritual, is less compelling if ordinary languages can instead construct Rituals through the authoring protocol. In that model, Python or another general-purpose language supplies abstraction; the recorded Ritual remains static and inspectable.
+
+### Identity constraint on future syntax sugar
+
+The current normalization contract preserves what was explicitly authored before semantic elaboration. A future surface that is merely alternate notation for the same typed authored value can plausibly coexist with TOML while producing the same normalized Ritual identity.
+
+A richer convenience such as:
+
+```text
+pipeline build -> test -> package
+```
+
+that desugars into several independently authored relationships is a different question. GIWRI would need to decide explicitly whether the sugar and its expanded form are:
+
+- alternate representations of the same authored value and therefore normalize identically; or
+- distinct authored definitions that happen to elaborate to the same graph.
+
+That decision belongs to the normalization/authoring model, not to parser implementation.
+
+For this reason, an initial custom format should probably avoid semantic sugar that cannot map directly into the settled authored model until the normalization contract is deliberately revisited.
+
+### Empirical selection rather than syntax taste
+
+TOML should remain the observation period rather than being treated as a temporary mistake. Real Rituals can show which problems are genuinely caused by the serialization format and which expose semantic-model problems instead.
+
+A future format experiment should be evaluated separately against the three audiences:
+
+- **human:** can an engineer understand, review, and safely edit a nontrivial Ritual?
+- **agent:** can weaker/cheaper models reconstruct, explain, diagnose, and propose correct changes from the representation?
+- **tooling:** can the representation parse and emit losslessly into the typed authored model? Tooling ergonomics beyond that belong primarily to the structured protocol.
+
+This extends the naive-author reconstruction work already used to settle the V1 TOML surface into an explicit empirical criterion for any later `.giwri` design.
+
 ## Non-goals
 
 This sketch does not commit GIWRI to:
