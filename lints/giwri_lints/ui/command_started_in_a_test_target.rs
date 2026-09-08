@@ -50,7 +50,8 @@ fn a_witness_may_reach_the_operating_system_itself() {
     let _status = command.status();
     let _output = command.output();
     command.process_group(0);
-    // Reaching for the lifecycle syscalls directly: flagged.
+    // Reaching for the lifecycle syscalls directly: not flagged here,
+    // because this compiles as a test target.
     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
 
