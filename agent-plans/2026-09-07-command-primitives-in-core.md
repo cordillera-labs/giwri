@@ -82,7 +82,7 @@ A convention that states itself plainly in a doc comment and is then violated tw
 - [ ] `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` green.
 - [ ] `cargo test --workspace --all-features` green.
 - [ ] `scripts/coverage.sh` green at the documented thresholds.
-- [ ] `scripts/dylint.sh` green, and observed to fail on a deliberately reintroduced direct `Command` start before that change is reverted.
+- [ ] `scripts/dylint.sh` green, and observed to fail on **each** call site this plan migrated, reintroduced one at a time and reverted. A lint that recognizes a toy violation and not the shapes the workspace actually had — a `&mut Command` receiver, a command built in one function and started in another — would pass its own tests while guarding nothing, which is worse than no lint at all.
 - [ ] Long runs launched detached, and `cargo clean` in the worktree once the revision is recorded.
 
 ## Review history
