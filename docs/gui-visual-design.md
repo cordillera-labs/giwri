@@ -416,6 +416,25 @@ Useful effects include:
 
 Effects should follow shared scene geometry rather than discovering DOM geometry on every frame.
 
+### 9.2 Effects must share the transformed coordinate space
+
+A GPU or Canvas overlay attached to DOM objects must move in the same coordinate space as those objects.
+
+This matters especially for:
+
+- horizontally scrollable causal bands;
+- mobile momentum scrolling;
+- pannable graph scenes;
+- zoom transforms;
+- virtualized lists;
+- nested inspectors.
+
+A traveling pulse drawn between two DOM nodes is wrong if the nodes scroll while the pulse remains screen-fixed. The same is true of a containment halo that stays behind when its card moves.
+
+Preferred implementations share camera/scroll transforms directly. Where DOM geometry must be measured, every transform owner that can move the element — not only the window — must invalidate the renderer. Small bounded surfaces may re-measure on scroll; large graph surfaces should share model/world coordinates rather than repeatedly sampling layout.
+
+> **If an effect belongs to an object, it must remain registered to that object through pan, scroll, zoom, resize, and animation.**
+
 ---
 
 ## 10. Rendering architecture
@@ -470,7 +489,7 @@ Use SVG/Canvas/WebGPU for:
 
 ### 10.3 Shared geometry
 
-The UI model owns node position and size.
+The UI model owns node position and size wherever the surface itself owns layout.
 
 Do not call `getBoundingClientRect()` on every node every animation frame.
 
@@ -482,7 +501,9 @@ scene model
   `- GPU transform
 ```
 
-Use resize observation only when card dimensions materially change.
+For DOM-owned layouts such as a small mobile causal strip, the renderer may measure DOM bounds, but it must also subscribe to the strip's own scroll/transform state. A window-level scroll listener is insufficient because element scrolling does not reliably produce a window scroll event.
+
+Use resize observation only when card dimensions materially change, and treat nested scroll/pan containers as first-class transform owners.
 
 ### 10.4 The view is not the history
 
@@ -536,7 +557,7 @@ A phone should be optimized for:
 - selected-object inspection;
 - `why` / Mori's Index;
 - pending Vigils;
-- approve/reject/defer decisions;
+- named human decision/branch selections;
 - small parameter changes;
 - failure evidence;
 - concise lineage/history;
@@ -552,18 +573,23 @@ The Vigil is a particularly strong phone surface because it is naturally an oper
 
 The screen should feel like a **handheld judgment instrument**, not a mobile dashboard.
 
+The architecture is intentionally generic. A Vigil is not inherently an approval gate, publication gate, safety gate, or binary yes/no gate. It durably suspends graph progress for structured human judgment and then selects or supplies one of the Ritual's **declared outcomes/continuations**.
+
+A publication approval is one valid specimen, not the product definition.
+
 ### 12.1 Structure
 
 A good Vigil phone surface has:
 
-1. identity and pending state;
+1. Vigil identity, authored name, and pending state;
 2. one dominant integrated decision chamber;
-3. concise request summary;
-4. causal context band;
-5. why/reason chain;
-6. exact proposed consequence or diff;
-7. explicit decision actions;
-8. evidence/history available by progressive disclosure.
+3. concise request/intent summary;
+4. bound input/evidence values and their provenance;
+5. optional operation-message annotation;
+6. causal context band;
+7. declared outcome/continuation choices;
+8. structured response fields when the future gate contract declares them;
+9. evidence/history available by progressive disclosure.
 
 Do not show desktop palette + graph + inspector + console at the same time.
 
@@ -580,31 +606,70 @@ Prefer one main framed surface subdivided into chambers by:
 - shared geometry;
 - small apertures.
 
-The causal context can be a horizontal strip or scrollable band embedded inside that surface.
+The causal context can be a horizontal strip or scrollable band embedded inside that surface. GPU conduits, traveling marks, and selection fields must remain registered to the actual scrolling node geometry.
 
-### 12.3 Decision actions
+### 12.3 Request and evidence presentation
 
-The actions should remain technically explicit.
+A Vigil may be reached because an ordinary Summon produced a result that requires human judgment. The GUI should therefore be able to present **the values that actually reached the gate**, rather than reducing every request to a hard-coded "reason" field.
 
-**Approve**
-- selects the declared approval continuation;
-- green emphasis;
-- visually reads as opening/authorizing a path.
+Useful presentation affordances include:
 
-**Reject**
-- selects the declared rejection continuation;
-- purple/magenta emphasis;
-- visually reads as closure/containment;
-- must not imply deleting evidence.
+- bound upstream slot name;
+- producer / Activation identity;
+- immutable value identity;
+- human-readable preview where a safe renderer exists;
+- provenance / `why` expansion;
+- operation message, clearly labeled as annotation rather than policy;
+- typed-result-envelope fields once that architecture is implemented;
+- explicit presentation schema chosen by the workflow author or a typed harness.
 
-**Defer / inspect**
-- leaves the gate unresolved;
-- neutral/cyan or gold treatment;
-- should not resemble a weak third CTA merely added for layout symmetry.
+The accepted operation-message semantics are especially useful here: an agent or other Summon may compute explanatory text as ordinary immutable data, which can later annotate an authority-bearing observation. The UI may surface that text prominently while keeping it visually distinct from machine-readable decision state.
+
+**Current-schema caution:** GIWRI's implemented command-Summon slot kinds are presently `file`, `tree`, and `collection`; there is not yet a first-class arbitrary JSON-object slot in the authored surface. A prototype may render JSON contained in a file value when an explicit presentation contract says it is JSON, but must not imply that a generic `json/object` slot already exists. The typed result-envelope contract is also reserved for future policy predicates rather than implemented V1 syntax.
+
+A future structured-value or typed-harness design could make an agent-produced decision request look conceptually like:
+
+```json
+{
+  "summary": "Candidate B is stronger on correctness but slower.",
+  "recommended_outcome": "promote",
+  "alternatives": ["revise", "retain"],
+  "evidence": {
+    "quality_score": 0.91,
+    "runtime_delta": 0.18
+  }
+}
+```
+
+That object is a **proposal for presentation/dataflow shape**, not frozen GIWRI syntax.
+
+### 12.4 Named decision outcomes
+
+The action surface is generated from the Vigil's declared outcomes. Do not hard-code Approve / Reject as the generic gate UI.
+
+Examples of valid named outcomes:
+
+- Promote candidate
+- Return for revision
+- Retain as evidence
+- Increase budget
+- Continue without optional stage
+- Route to specialist review
+- Select A / Select B / Select C
+- Accept / decline, where the workflow genuinely is binary
+
+Each action should show both:
+
+- a human-facing label;
+- the exact declared continuation/outcome identity available in technical detail.
+
+If the gate accepts structured human input in addition to outcome selection, those fields belong to the declared gate contract and are submitted atomically with the selected outcome.
+
+A secondary **Defer / inspect** control may leave the gate unresolved and open evidence/history, but it is not itself a semantic outcome unless the Ritual explicitly declares one.
 
 The visual ceremony may be strong, but the consequence must remain unambiguous.
 
-### 12.4 GPU treatment
+### 12.5 GPU treatment
 
 The pending Vigil may justify the strongest mobile GPU treatment on the screen:
 
@@ -614,7 +679,7 @@ The pending Vigil may justify the strongest mobile GPU treatment on the screen:
 - short pulses along the causal context band;
 - one selected gate halo.
 
-The animation must stop, change, or resolve when the state changes.
+The animation must stop, change, or resolve when the state changes, and all object-bound effects must share the same scroll/pan/zoom transform as the objects they decorate.
 
 ---
 
