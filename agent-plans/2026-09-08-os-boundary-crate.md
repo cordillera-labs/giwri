@@ -1,7 +1,7 @@
 # Plan: `giwri-threshold`, a crate that owns the operating-system boundary
 
 **Date:** 2026-09-08
-**Status:** In Progress
+**Status:** Complete
 **Scope:** GIWRI acquires one crate, `giwri-threshold`, whose subject is touching the operating system correctly. It owns the *mechanism* of the short process lifecycle — a child that leads its own group when its backend wants one, a start that waits out a transient `ETXTBSY`, an end that reaches everything the child started, and the non-reaping question that keeps the identifier valid long enough to address — and later the filesystem mechanisms that carry the same kind of rule. Every production execution of a `std::process::Command` moves behind it, the parallel copies in the engine and the sandbox are deleted, and a type-aware dylint lint refuses a `Command` started anywhere else. The crate is reached by `scripts/portable-check.sh`'s cross-compiled graph as a `giwri-sandbox` dependency, so it carries `nix` under `[target.'cfg(target_os = "linux")'.dependencies]` and gates its own body exactly as `giwri-sandbox` does.
 **Consumes:** `crates/giwri-sandbox/src/supervision.rs` (`spawn_past_transient_busy`, `BUSY_ATTEMPTS`, `BUSY_INTERVAL`, `Supervised::terminate_group`, `StreamDrain::settle`, `exited`), `crates/giwri-engine/src/hermetic_store_tooling.rs` (`spawn_through_busy`, `BUSY_GRACE`, `terminate_group`, `exited`), `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs`, `crates/giwri-engine/src/git_provenance.rs`, `crates/giwri-sandbox/src/unsandboxed.rs` and `crates/giwri-sandbox/src/linux_namespaces.rs` (both *construct* a `Command` and reach the start through `Supervised::start`/`start_telling`; the phase-3 audit expects them to remain), `Cargo.toml` (workspace `members`), `lints/giwri_lints/src/lib.rs`, `scripts/dylint.sh`, `scripts/portable-check.sh`, `docs/engineering-rules.md`, `docs/execution-sandbox-isolation.md`.
 **Unblocks:** a home for the filesystem mechanisms that keep producing the same class of defect, and for any later launch-time property — a cgroup applied at spawn, a descriptor sweep before exec, an audit record of what the engine started — as one edit rather than a search for every call site.
@@ -106,10 +106,10 @@ It cannot be `giwri-domain`. That crate carries no I/O — `std::fs`, `std::io`,
 
 ### 6. Validation
 
-- [ ] `scripts/check.sh` green, in full rather than by enumerated stage.
-- [ ] `scripts/portable-check.sh` green, run separately — `scripts/check.sh` does not include it, and for a new Linux-gated crate it is the gate most likely to catch a mistake. It prints no verdict line, so capture its exit code.
-- [ ] `scripts/dylint.sh` green, and observed to fail on each call site this plan migrated, reintroduced one at a time and reverted. A lint that recognizes a toy violation and not the shapes the workspace actually had would pass its own tests while guarding nothing.
-- [ ] Long runs launched detached, and `cargo clean` in the worktree once the revision is recorded.
+- [x] `scripts/check.sh` green, in full rather than by enumerated stage.
+- [x] `scripts/portable-check.sh` green, run separately — `scripts/check.sh` does not include it, and for a new Linux-gated crate it is the gate most likely to catch a mistake. It prints no verdict line, so capture its exit code.
+- [x] `scripts/dylint.sh` green, and observed to fail on each call site this plan migrated, reintroduced one at a time and reverted. A lint that recognizes a toy violation and not the shapes the workspace actually had would pass its own tests while guarding nothing.
+- [x] Long runs launched detached, and `cargo clean` in the worktree once the revision is recorded.
 
 ## Review history
 
@@ -188,3 +188,61 @@ Nine new findings: 0 blocking, 4 major, 5 minor. Six of the nine were second-ord
 **Answered: yes.** A `dylint_testing::ui_test` fixture's crate name is its file stem, so `ui/giwri_threshold.rs` compiles as crate `giwri_threshold` and a `crate_name(LOCAL_CRATE)` exemption fires inside it; a `// compile-flags: --crate-name=` header works as an alternative. Measured with a throwaway lint and three fixtures: the control produced the diagnostic, both exempt fixtures produced nothing, `8 passed; 0 failed`. Phase 4's exemption stays a location rule.
 
 The spike also established a negative the plan needed: a `LOCAL_CRATE` name check does **not** exempt test targets — a crate's unit tests share its name, but an integration test compiles as its own crate — so phase 4's test-target disposition remains open and is a different predicate. That is now its own phase-4 item.
+
+## Execution record — 2026-09-08
+
+Branch `feat/os-boundary-crate`, from `origin/main` at `a6b3ed0`.
+
+A preflight pass came first, and its record is
+`agent-plans/2026-09-08-os-boundary-crate-preflight.md`. Every citation, symbol,
+constant and count this plan states was re-derived against the snapshot before
+any code was written; almost all held, three citation-level discrepancies did
+not, and one fact the plan does not have was found — the twelfth `.status()` on
+`NixStatus` is production code, in `hermetic_store_resolution.rs:800`, which
+makes the type-aware requirement load-bearing for the shipped sources rather
+than only for the suite.
+
+**The test-target disposition, decided.** Exempt test targets in the lint,
+through a session `--test` check. The reasoning is written out in
+`docs/engineering-rules.md` under "Why test targets are exempt": the ratchet's
+baseline could never reach zero because some witnesses *must* reach the kernel
+directly, and annotating twenty-two sites would encode the false premise that a
+witness is an exception to a rule that applies to it. It is the ratchet's
+outcome reached in one step, and the document says so in as many words. The two
+exemptions are separate predicates with separate fixtures, as the spike's
+negative result requires.
+
+**The budget encoding, decided.** A deadline. What is waited out is a stretch of
+setup measured in wall-clock time, and a deadline keeps saying that on a host
+where each attempt costs more than it does here; a count of attempts would bound
+syscalls instead, which is not a property anything here needs.
+
+**One thing the plan warned about, measured.** Phase 2's caution that a `Debug`
+nobody calls fails the coverage gate is true of a *hand-written* impl and false
+of a derived one: an unused derive is elided before it reaches the coverage map.
+Writing `Supervised`'s `Debug` out by hand — to spare `giwri-threshold` a trait
+it did not need — cost a gate failure at one missed function, and the fix was to
+derive it in both places. Recorded because the distinction is not obvious and
+the gate is the only thing that reveals it.
+
+**Gate results.** `scripts/check.sh` exit 0, with functions 100.00% (7809/7809),
+regions 99.23% (against the documented 99% floor), and the authoritative lcov
+line pass reporting zero uncovered lines. `scripts/portable-check.sh` exit 0 —
+run separately, as this plan requires, since `check.sh` does not include it. Two
+warnings appear in that cross-compile (`boundary.rs`'s unused imports and
+`StreamCapture::observed` never used off Linux); both predate this change.
+`scripts/dylint.sh` exit 0 with zero diagnostics.
+
+**The lint observed to bite.** Each migrated site was reintroduced on its own and
+`scripts/dylint.sh` run against it, eight times: the sandbox start, its group end
+inside `settle`, its exit question, the engine tooling's start and group end, the
+helper's payload launch, the helper's stage-2 re-exec, and the provenance output
+call. Every one produced the expected diagnostic and was reverted. The one
+standing hit in the clean workspace is the helper's namespace-wide `kill(-1)`,
+which states its justification beside itself.
+
+**The duplication baseline, re-recorded — and the number that did not move.**
+Production clone lines stayed at 375 across the deletion of two wait-outs, three
+group ends and two non-reaping exit questions. That is this plan's central claim
+measured rather than argued: the detector never saw those pairs as clones, so
+removing them frees nothing it was counting.
