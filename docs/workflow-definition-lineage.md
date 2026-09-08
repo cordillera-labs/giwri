@@ -98,7 +98,7 @@ Versions should form a history graph rather than assuming a single linear sequen
 
 ### Revision identity — settled
 
-The identity scheme for definition revisions is settled. It follows the uniform durable identity law and the observation/content split already realized in `giwri-core`.
+The identity scheme for definition revisions is settled. It follows the uniform durable identity law and the observation/content split already realized in `giwri-domain`.
 
 **A definition revision is an independently created durable historical fact.** Creating one is an authoring event, and it receives its own opaque UUIDv7 observation identity, `DefinitionRevisionId`, joining the reserved observation namespaces. Two authors independently recording byte-identical content remain two distinct historical events; the revision record is not content-addressed.
 

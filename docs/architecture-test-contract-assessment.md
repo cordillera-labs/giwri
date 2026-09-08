@@ -117,11 +117,11 @@ reference, and a rename that orphans an entry here is a documentation defect.
 ### 5.2 Semantic opacity of node purpose
 
 - **Owner:** `technical-spec.md` (graph model); `control-execution-semantics.md`.
-- **Evidence:** `crates/giwri-exec/src/runtime_realization.rs` —
+- **Evidence:** `crates/giwri-engine/src/runtime_realization.rs` —
   `provider_ecosystem_vocabulary_stays_out_of_the_generic_executor`,
   `one_root_filesystem_is_not_the_sandboxs_vocabulary_either`,
   `a_weak_identity_never_establishes_that_two_realizations_are_one`;
-  `crates/giwri-exec/src/provider_neutrality_conformance.rs` —
+  `crates/giwri-engine/src/provider_neutrality_conformance.rs` —
   `equivalent_workloads_run_the_identical_generic_lifecycle_under_both_providers`.
 - **Class:** static repository rule (in-crate identifier scan) + behavioral execution fixture.
 - **Layer:** direct for the executor's provider vocabulary; proxy for node *purpose*.
@@ -138,21 +138,21 @@ reference, and a rename that orphans an entry here is a documentation defect.
 
 - **Owner:** `state-transition-and-dataflow-semantics.md`;
   `control-execution-semantics.md` (Activation input resolution).
-- **Evidence:** `crates/giwri-exec/src/input_resolution.rs` —
+- **Evidence:** `crates/giwri-engine/src/input_resolution.rs` —
   `coherent_projections_become_one_resolved_input_set`,
   `contradictory_projections_never_produce_a_resolved_input_set`,
   `a_retry_executes_against_the_recorded_set_not_a_fresh_resolution`,
   `a_binding_only_accepts_the_value_it_declares`,
   `a_value_must_arrive_through_the_source_class_that_can_supply_it`,
   `a_resolved_input_set_body_is_pinned_to_exactly_these_bytes`;
-  `crates/giwri-exec/src/input_conflict.rs` —
+  `crates/giwri-engine/src/input_conflict.rs` —
   `a_conflict_and_its_disposition_finalize_together_or_not_at_all`,
   `a_group_that_would_not_be_one_truthful_fact_is_refused_before_anything_is_preserved`,
   `a_witness_is_byte_identical_across_independent_runs`;
-  `crates/giwri-exec/src/slot_observation.rs` —
+  `crates/giwri-engine/src/slot_observation.rs` —
   `a_file_slot_resolves_to_the_canonical_value_of_its_bytes`,
   `a_collection_slot_resolves_to_the_canonical_array_rather_than_its_bytes`;
-  `crates/giwri-exec/src/waking.rs` —
+  `crates/giwri-engine/src/waking.rs` —
   `a_zero_exit_with_an_unsatisfied_slot_is_not_a_resolved_activation`.
 - **Class:** behavioral execution fixture + pure/encoding conformance.
 - **Layer:** direct.
@@ -169,20 +169,20 @@ reference, and a rename that orphans an entry here is a documentation defect.
 
 - **Owner:** `state-transition-and-dataflow-semantics.md` §"Observation is not
   authority"; `technical-spec.md`; `persistence-schema-freeze-requirements.md`.
-- **Evidence:** `crates/giwri-exec/src/observation_authority_conformance.rs` (the
+- **Evidence:** `crates/giwri-engine/src/observation_authority_conformance.rs` (the
   cross-cutting fixture, backlog item 22); and the per-domain evidence it
   composes rather than replaces —
-  `crates/giwri-exec/src/slot_observation.rs`
+  `crates/giwri-engine/src/slot_observation.rs`
   (`an_unreadable_declared_path_is_infrastructure_rather_than_a_contract_outcome`),
-  `crates/giwri-exec/src/waking.rs`
+  `crates/giwri-engine/src/waking.rs`
   (`a_real_unreadable_slot_after_a_real_process_is_unobserved_not_invented`,
   `a_real_unreadable_harvest_candidate_after_a_real_process_is_unobserved_not_invented`),
-  `crates/giwri-exec/src/harvest.rs` (`scratch_contributes_nothing_however_much_is_written_to_it`),
-  `crates/giwri-exec/src/instance_recovery.rs`
+  `crates/giwri-engine/src/harvest.rs` (`scratch_contributes_nothing_however_much_is_written_to_it`),
+  `crates/giwri-engine/src/instance_recovery.rs`
   (`a_terminal_disposition_without_a_resolution_has_no_semantic_value`,
   `an_acknowledged_value_that_disappeared_fails_closed`,
   `a_waking_result_that_only_projects_is_refused_rather_than_recovered`),
-  `crates/giwri-exec/src/capture.rs` and `crates/giwri-exec/src/publish.rs`
+  `crates/giwri-engine/src/capture.rs` and `crates/giwri-engine/src/publish.rs`
   (`an_interrupted_capture_leaves_residue_rather_than_unsupported_authority`,
   `an_interrupted_publish_leaves_residue_rather_than_unsupported_authority`).
 - **Class:** behavioral execution fixture + restart/recovery fixture.
@@ -201,18 +201,18 @@ reference, and a rename that orphans an entry here is a documentation defect.
 
 - **Owner:** `control-execution-semantics.md` §"Launch-phase taxonomy" and
   §"Known non-launch, and why it is not a spawn failure".
-- **Evidence:** `crates/giwri-exec/src/launch_taxonomy_conformance.rs` (the
+- **Evidence:** `crates/giwri-engine/src/launch_taxonomy_conformance.rs` (the
   canonical four-state fixture, backlog item 21); and the per-state evidence it
-  composes — `crates/giwri-exec/src/waking.rs`
+  composes — `crates/giwri-engine/src/waking.rs`
   (`no_user_process_is_started_when_the_waking_cannot_be_made_authoritative`,
   `a_view_that_cannot_be_staged_produces_no_waking_and_no_process`,
   `an_unresolvable_secret_is_a_known_never_launched_result_with_no_invented_evidence`,
   `a_waking_the_engine_cannot_observe_is_left_ambiguous_rather_than_failed`,
   `every_terminal_class_is_reached_through_a_real_process`),
-  `crates/giwri-exec/src/instance_recovery.rs`
+  `crates/giwri-engine/src/instance_recovery.rs`
   (`an_activation_with_no_waking_and_no_disposition_has_authorized_no_attempt`,
   `a_waking_with_no_result_is_ambiguous_rather_than_failed`),
-  `crates/giwri-exec/src/terminal.rs`
+  `crates/giwri-engine/src/terminal.rs`
   (`a_pre_launch_secret_refusal_records_only_its_closed_reason`).
 - **Class:** behavioral execution fixture + restart/recovery fixture.
 - **Layer:** direct.
@@ -226,20 +226,20 @@ reference, and a rename that orphans an entry here is a documentation defect.
 ### 5.6 Summon / Activation / Waking separation; retry is not revenance
 
 - **Owner:** `control-execution-semantics.md`; `execution-identity-and-environment.md`.
-- **Evidence:** `crates/giwri-exec/src/activation.rs` —
+- **Evidence:** `crates/giwri-engine/src/activation.rs` —
   `each_attempt_mints_its_own_durable_identity`,
   `attempt_coordinates_record_the_relationship_rather_than_a_budget`,
   `a_plan_derives_its_envelope_from_the_pinned_summon`;
-  `crates/giwri-exec/src/waking.rs` —
+  `crates/giwri-engine/src/waking.rs` —
   `two_wakings_of_one_instance_may_name_different_strong_realization_results`,
   `every_attempt_names_the_runtime_resolution_result_it_actually_used`;
-  `crates/giwri-exec/src/ambiguous.rs` — `the_successor_follows_the_recorded_attempt_ordinal`;
-  `crates/giwri-exec/src/input_resolution.rs` —
+  `crates/giwri-engine/src/ambiguous.rs` — `the_successor_follows_the_recorded_attempt_ordinal`;
+  `crates/giwri-engine/src/input_resolution.rs` —
   `a_retry_executes_against_the_recorded_set_not_a_fresh_resolution`.
 - **Class:** behavioral execution fixture.
 - **Layer:** direct for the retry half.
 - **Environment:** Linux.
-- **Challenge:** identity-collision negatives in `crates/giwri-core/src/observation.rs`
+- **Challenge:** identity-collision negatives in `crates/giwri-domain/src/observation.rs`
   (`independent_generation_never_collides`).
 - **Gap:** revenance itself is unimplemented — no recurrence construct exists in
   the authored surface or the executor — so "retry is not revenance" is proven
@@ -251,7 +251,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
 
 - **Owner:** `control-execution-semantics.md` (reuse planning);
   `state-transition-and-dataflow-semantics.md`.
-- **Evidence:** `crates/giwri-exec/src/activation.rs` —
+- **Evidence:** `crates/giwri-engine/src/activation.rs` —
   `reuse_planning_is_reached_and_always_misses`;
   `crates/giwri-definition/src/ritual/tests.rs` —
   `an_explicit_never_reuse_is_preserved_rather_than_collapsed`,
@@ -302,11 +302,11 @@ reference, and a rename that orphans an entry here is a documentation defect.
 ### 5.9 Runtime provider neutrality
 
 - **Owner:** `runtime-environment-and-secret-semantics.md`.
-- **Evidence:** `crates/giwri-exec/src/provider_neutrality_conformance.rs` — all
+- **Evidence:** `crates/giwri-engine/src/provider_neutrality_conformance.rs` — all
   four laws, driven through one generic `drive` monomorphized over both adapters;
-  `crates/giwri-exec/src/hermetic_conformance.rs` and
-  `crates/giwri-exec/src/hermetic_store_conformance.rs` (the two ecosystems'
-  own realization suites); `crates/giwri-exec/src/runtime_realization.rs`
+  `crates/giwri-engine/src/hermetic_conformance.rs` and
+  `crates/giwri-engine/src/hermetic_store_conformance.rs` (the two ecosystems'
+  own realization suites); `crates/giwri-engine/src/runtime_realization.rs`
   (identifier scans).
 - **Class:** cross-adapter/provider conformance + static repository rule.
 - **Layer:** direct.
@@ -358,7 +358,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `expansion_wiring_participates_in_cycle_detection`;
   `crates/giwri-definition/src/ritual/tests.rs` —
   `gather_slots_are_constrained_to_the_v0_0_1_population_shape`;
-  `crates/giwri-exec/src/scheduler.rs` — `an_expansion_template_is_not_visited`,
+  `crates/giwri-engine/src/scheduler.rs` — `an_expansion_template_is_not_visited`,
   `a_gather_is_a_producer_this_traversal_cannot_route_through`.
 - **Class:** pure/encoding conformance + behavioral execution fixture (refusal only).
 - **Layer:** proxy. The authored surface and the population encoding are proven;
@@ -375,11 +375,11 @@ reference, and a rename that orphans an entry here is a documentation defect.
 ### 5.12 Ambiguous external effect recovery
 
 - **Owner:** `effect-ambiguity-and-retry-semantics.md`; `effect-authority-semantics.md`.
-- **Evidence:** `crates/giwri-exec/src/instance_recovery.rs` — `ar_01` through
+- **Evidence:** `crates/giwri-engine/src/instance_recovery.rs` — `ar_01` through
   `ar_06`, `the_effective_policy_is_the_recorded_one_and_not_a_recomputed_one`,
   `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor`,
   `provider_ambiguity_is_recovered_separately_from_waking_ambiguity`;
-  `crates/giwri-exec/src/ambiguous.rs` —
+  `crates/giwri-engine/src/ambiguous.rs` —
   `safe_fences_the_ambiguous_attempt_and_names_it_from_the_successor`,
   `unsafe_blocks_automatic_replay_and_says_why`.
 - **Class:** restart/recovery fixture + behavioral execution fixture.
@@ -399,10 +399,10 @@ reference, and a rename that orphans an entry here is a documentation defect.
 
 - **Owner:** `execution-identity-and-environment.md`; `decentralized-project-state.md`;
   `causal-history-and-convergence-semantics.md`.
-- **Evidence:** `crates/giwri-exec/src/instance_recovery.rs` —
+- **Evidence:** `crates/giwri-engine/src/instance_recovery.rs` —
   `concurrent_resumes_of_one_frontier_create_sibling_continuations`,
   `truthful_partial_completion_is_preserved_rather_than_rolled_back`;
-  `crates/giwri-core/src/observation.rs` —
+  `crates/giwri-domain/src/observation.rs` —
   `copied_observations_retain_identity_exactly`,
   `independent_generation_never_collides`,
   `every_reserved_observation_namespace_generates_version_7`;
@@ -468,7 +468,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
 ### 5.16 Every Waking is bounded work
 
 - **Owner:** `waking-resource-ceiling-semantics.md`; `control-execution-semantics.md`.
-- **Evidence:** `crates/giwri-exec/src/activation.rs` —
+- **Evidence:** `crates/giwri-engine/src/activation.rs` —
   `an_undeclared_runtime_leaves_a_recorded_effective_ceiling_rather_than_none`
   (the finite default) and `a_plan_derives_its_envelope_from_the_pinned_summon`;
   `crates/giwri-sandbox/src/supervision.rs` —
@@ -485,19 +485,19 @@ reference, and a rename that orphans an entry here is a documentation defect.
   descendant reach, including
   `the_unsandboxed_backend_ignores_every_ceiling_it_is_given` and
   `wall_clock_on_the_group_backend_does_not_reach_a_session_escapee`.
-  **[Added 2026-09-06]** `crates/giwri-exec/src/resource_ceilings.rs` — the
+  **[Added 2026-09-06]** `crates/giwri-engine/src/resource_ceilings.rs` — the
   closed vocabulary as one value with one encoder, its whole-set test, its
   closed member-name assertion, and the backend conversion carrying exactly the
-  one admitted `setrlimit` slot; `crates/giwri-exec/src/waking.rs` —
+  one admitted `setrlimit` slot; `crates/giwri-engine/src/waking.rs` —
   `two_wakings_of_one_activation_carry_byte_identical_effective_ceilings`
   (retry, and reconstruction from the record rather than from this build's
   constants), `the_specification_carries_exactly_the_ceilings_the_envelope_records`
   and `a_configured_ceiling_an_observed_use_and_the_payloads_prose_stay_three_things`;
-  `crates/giwri-exec/src/reuse_key.rs` — `every_envelope_member_moves_the_key`,
+  `crates/giwri-engine/src/reuse_key.rs` — `every_envelope_member_moves_the_key`,
   per dimension, and `a_constant_engine_ceiling_costs_no_substitution`;
-  `crates/giwri-exec/src/reuse_lookup.rs` —
+  `crates/giwri-engine/src/reuse_lookup.rs` —
   `an_unsandboxed_consumer_shares_no_contract_with_a_sandboxed_source`;
-  `crates/giwri-exec/src/terminal.rs` —
+  `crates/giwri-engine/src/terminal.rs` —
   `a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause`
   and `a_refusal_to_establish_a_ceiling_is_not_a_payload_failure`;
   `crates/giwri-definition/src/ritual/tests.rs` —
@@ -528,7 +528,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
   authoring resolves from — is still a build constant rather than a pinned
   execution policy: `DEFAULT_CEILING`, `DEFAULT_CAPTURE_LIMIT`, and the
   writable-scratch pair `DEFAULT_SCRATCH_BYTES`/`DEFAULT_SCRATCH_ENTRIES`, all
-  behind the one resolver seam in `crates/giwri-exec/src/resource_ceilings.rs`.
+  behind the one resolver seam in `crates/giwri-engine/src/resource_ceilings.rs`.
   The effective value each produces is recorded on every envelope, so no later
   binary's constants are needed to explain a history; what stays open is §11
   item 3, that the default come from a pinned policy an executor cannot
@@ -546,16 +546,16 @@ reference, and a rename that orphans an entry here is a documentation defect.
 
 - **Owner:** `boundary-summon-semantics.md`;
   `boundary-summon-expansion-template-decision.md`.
-- **Evidence:** `crates/giwri-exec/src/capture.rs` (23 cases, including
+- **Evidence:** `crates/giwri-engine/src/capture.rs` (23 cases, including
   `a_standalone_capture_preserves_its_content_and_records_one_observation`,
   `an_interrupted_capture_leaves_residue_rather_than_unsupported_authority`,
   `a_refined_capture_whose_root_pathname_was_swapped_is_refused_rather_than_recorded`);
-  `crates/giwri-exec/src/publish.rs` (the safe, displacing, merge, and settlement
+  `crates/giwri-engine/src/publish.rs` (the safe, displacing, merge, and settlement
   families, including `only_an_invoked_publish_creates_a_publish_attempt`,
   `a_refusal_after_the_first_creation_is_a_truthful_partial`,
   `force_preserves_the_whole_destination_before_it_replaces_anything`);
-  `crates/giwri-exec/src/boundary_failure.rs` (the recorded-crossing vocabulary
-  and its refusals); `crates/giwri-exec/src/instance_recovery.rs` —
+  `crates/giwri-engine/src/boundary_failure.rs` (the recorded-crossing vocabulary
+  and its refusals); `crates/giwri-engine/src/instance_recovery.rs` —
   `a_completed_boundary_capture_is_resolved_by_its_own_observation`,
   `every_unresolved_boundary_terminal_round_trips_without_a_waking`,
   `a_capture_with_no_boundary_cause_belongs_to_no_activation`; and the
@@ -594,20 +594,20 @@ alone; nothing here rewrites it.
 | 1 | adaptive finite map from runtime collection | `control-execution-semantics.md`, `gather-projection-and-materialization-semantics.md` | **missing** — expansion has no executor path (5.11) |
 | 2 | stable-key map with reorder and duplicate content | `gather-population-record-encoding.md` | **partly satisfied** — the population slot's frozen shape is proven by `crates/giwri-definition/src/ritual/tests.rs`'s `gather_slots_are_constrained_to_the_v0_0_1_population_shape` and `a_gather_names_engine_produced_population_slots`; the runtime reorder and duplicate-content cases are missing |
 | 3 | hybrid semantic + deterministic decomposition | `control-execution-semantics.md` | **missing** — depends on 1 |
-| 4 | scoped visibility miss | `state-transition-and-dataflow-semantics.md`, `waking-host-filesystem-boundary.md` | **satisfied under another name** — `crates/giwri-exec/src/harvest.rs`'s `a_nested_read_subpath_is_not_observed_as_a_product` and `crates/giwri-sandbox/tests/kernel_isolation.rs`'s `criterion_3_the_payload_sees_only_its_execution_view` |
-| 5 | partial mapped contract failure | `control-execution-semantics.md` | **missing** — the single-Summon half is satisfied by `crates/giwri-exec/src/waking.rs`'s `a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own`; the mapped half depends on 1 |
-| 6 | map + interruption + resume | `control-execution-semantics.md` | **missing** — the unmapped half is satisfied by `crates/giwri-exec/src/instance_recovery.rs`'s `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor` |
+| 4 | scoped visibility miss | `state-transition-and-dataflow-semantics.md`, `waking-host-filesystem-boundary.md` | **satisfied under another name** — `crates/giwri-engine/src/harvest.rs`'s `a_nested_read_subpath_is_not_observed_as_a_product` and `crates/giwri-sandbox/tests/kernel_isolation.rs`'s `criterion_3_the_payload_sees_only_its_execution_view` |
+| 5 | partial mapped contract failure | `control-execution-semantics.md` | **missing** — the single-Summon half is satisfied by `crates/giwri-engine/src/waking.rs`'s `a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own`; the mapped half depends on 1 |
+| 6 | map + interruption + resume | `control-execution-semantics.md` | **missing** — the unmapped half is satisfied by `crates/giwri-engine/src/instance_recovery.rs`'s `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor` |
 | 7 | expansion crash matrix around collection and membership record | `control-execution-semantics.md`, `gather-population-record-encoding.md` | **missing** — depends on 1 |
 | 8 | deterministic collection producer exact reuse | `control-execution-semantics.md` | **missing** — no substitution exists (5.7) |
 | 9 | stochastic collection producer fresh rerun | `control-execution-semantics.md` | **missing** — depends on 8 |
 | 10 | mixed per-item child reuse | `control-execution-semantics.md` | **missing** — depends on 1 and 8 |
 | 11 | map inside bounded recurrence | `control-execution-semantics.md` | **missing** — recurrence is unimplemented and unauthored (5.6) |
-| 12 | ambiguous external effect with automatic retry forbidden | `effect-ambiguity-and-retry-semantics.md` | **satisfied under another name** — `crates/giwri-exec/src/instance_recovery.rs`'s `ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay` and `ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects` |
+| 12 | ambiguous external effect with automatic retry forbidden | `effect-ambiguity-and-retry-semantics.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay` and `ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects` |
 | 13 | explicit idempotency key permitting effect retry | `effect-ambiguity-and-retry-semantics.md` | **premise superseded in part** — the authored surface has no idempotency key; the same permission is expressed by an explicit `safe` declaration, proven by `ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded`. The keyed form remains a later authored-surface question rather than an unmet obligation of the current surface |
 | 14 | activation publication crash after CAS durability but before authoritative metadata record | `crash-and-power-loss-durability-contract.md` | **satisfied under another name** — `crates/giwri-store/tests/process_death.rs`'s `a_group_killed_after_its_barrier_survives_and_a_retry_converges` and `crates/giwri-store/src/crash_conformance.rs`'s `every_named_boundary_leaves_a_state_the_contract_permits`; the device tier stays open (5.8) |
 | 15 | definition migration with partially completed expansion | `definition-revision-store.md`, `workflow-definition-lineage.md` | **missing** — the migration half is satisfied by `crates/giwri-lore/src/legacy_import.rs`; the expansion half depends on 1 |
-| 16 | divergent continuation from the same unfinished graph frontier | `execution-identity-and-environment.md`, `decentralized-project-state.md` | **satisfied under another name** — `crates/giwri-exec/src/instance_recovery.rs`'s `concurrent_resumes_of_one_frontier_create_sibling_continuations` |
-| 17 | copied observation identity versus independent comparable execution | `execution-identity-and-environment.md` | **partly satisfied** — `crates/giwri-core/src/observation.rs`'s `copied_observations_retain_identity_exactly` and `crates/giwri-store/src/record_registry.rs`'s `identical_bodies_never_merge_two_independently_created_observations` own the identity half; the comparison half has no executable form (5.13) |
+| 16 | divergent continuation from the same unfinished graph frontier | `execution-identity-and-environment.md`, `decentralized-project-state.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `concurrent_resumes_of_one_frontier_create_sibling_continuations` |
+| 17 | copied observation identity versus independent comparable execution | `execution-identity-and-environment.md` | **partly satisfied** — `crates/giwri-domain/src/observation.rs`'s `copied_observations_retain_identity_exactly` and `crates/giwri-store/src/record_registry.rs`'s `identical_bodies_never_merge_two_independently_created_observations` own the identity half; the comparison half has no executable form (5.13) |
 
 Eleven of the seventeen are blocked on mapped expansion, reuse substitution, or
 recurrence — three unimplemented constructs, not three untested ones. Recording
@@ -665,13 +665,13 @@ These stand beside the seventeen rather than renumbering them.
     authorized known-never-launched, authorized/no-result ambiguity, and
     authorized terminal-result history; no fixture may infer process launch
     merely from missing or present incidental observations. **Satisfied** by
-    `crates/giwri-exec/src/launch_taxonomy_conformance.rs` — see 5.5.
+    `crates/giwri-engine/src/launch_taxonomy_conformance.rs` — see 5.5.
 22. **Observation is not authority:** preserve capture candidate bytes,
     telemetry, and other observations without the owning authority record and
     prove they cannot become semantic outputs, successful results,
     resource-limit causes, or effect conclusions. **Satisfied for the three
     families that exist** by
-    `crates/giwri-exec/src/observation_authority_conformance.rs`; the telemetry
+    `crates/giwri-engine/src/observation_authority_conformance.rs`; the telemetry
     clause has no durable family to exercise — see 5.4.
 23. **Sandbox scope-binding TOCTOU:** first measure the unmodified helper
     against a real-kernel pathname/symlink race and retain the exploit witness
@@ -706,7 +706,7 @@ discharged them.
 | unsupported enforcement refuses before launch | **already true for wall clock** — `crates/giwri-sandbox/src/spec.rs`'s `a_ceiling_that_cannot_be_enforced_is_refused` is the existing precedent the generalization must preserve per dimension |
 | resource-limit cause is typed only where backend evidence establishes it | **[2026-09-06] discharged, by adding no code** — `a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause` pins that the registry's only resource-caused codes are the engine's own bounded reader's, and that no footprint, CPU or memory code exists. A footprint breach's attributability is unmeasured, so it keeps ordinary signal and exit classification |
 | aggregate writable-storage specimens | **[2026-09-06] partly discharged, and the remainder named** — R0's `file_size_bounds_one_file_and_not_the_footprint` demonstrated the bypass: 512 individually legal files under a per-file ceiling. R5 built the answer for the engine-provided scratch surface, and `criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries` measures it on a host that grants namespaces — the byte half held at exactly the mount's bound and the entry half stopped a payload no per-file ceiling could. A host-backed writable scope takes no mount option and stays open; so does the engine-owned spill, bounded by author choice alone until an operator maximum exists |
-| enabled STDIO capture is finitely bounded | **closed 2026-09-05** — the STDIO slice landed the bound as an engine-side reader that stops at `limit + 1` bytes, so the ceiling is enforced by the transport rather than measured afterwards; the terminal spelling `stdio_capture_limit_exceeded` and the pre-launch `capture_unenforceable` refusal are both registered in `crates/giwri-exec/src/terminal.rs`, and the two plans agreed on the ceiling plan owning the refusal |
+| enabled STDIO capture is finitely bounded | **closed 2026-09-05** — the STDIO slice landed the bound as an engine-side reader that stops at `limit + 1` bytes, so the ceiling is enforced by the transport rather than measured afterwards; the terminal spelling `stdio_capture_limit_exceeded` and the pre-launch `capture_unenforceable` refusal are both registered in `crates/giwri-engine/src/terminal.rs`, and the two plans agreed on the ceiling plan owning the refusal |
 | no machine-concurrency assertions | **respected** — the plan's non-goals exclude admission, scheduling, and aggregate capacity explicitly |
 
 **What this table does not review, and why it is still open.** The obligations
@@ -732,7 +732,7 @@ result measured on a named environment is evidence about that environment.
 | Family | Evidence | Qualification | Present handling |
 | --- | --- | --- | --- |
 | Linux namespace/Landlock isolation | `crates/giwri-sandbox/tests/kernel_isolation.rs` | unprivileged user namespaces, Landlock, seccomp | probes the host and prints a skip; `criterion_2_availability_is_established_by_launching_a_real_sandbox` always asserts, so the suite cannot be entirely vacuous — but see the reporting defect below |
-| provider-specific realization | `crates/giwri-exec/src/hermetic_conformance.rs`, `crates/giwri-exec/src/hermetic_store_conformance.rs` | Linux, in-repository hermetic fixtures | the cases outside the measured library suite are `#[ignore]`d and print why |
+| provider-specific realization | `crates/giwri-engine/src/hermetic_conformance.rs`, `crates/giwri-engine/src/hermetic_store_conformance.rs` | Linux, in-repository hermetic fixtures | the cases outside the measured library suite are `#[ignore]`d and print why |
 | packaging and host integration | `crates/giwri-sandbox/tests/packaged_helper.rs` | a clean host with the installed profile | needs an ephemeral runner; a developer host cannot establish it |
 | durability at the device tier | none | reset- or power-loss-capable storage | **open gap.** Process death is not power loss and this document does not let it stand in |
 | cgroup-v2 enforcement and accounting | none | a host with a delegated cgroup tree | **open gap**, and the prerequisite for the two dimensions R0 measured and refused: `cpu.max` and `memory.max` bound the whole Waking's process tree, which `RLIMIT_CPU` and `RLIMIT_AS` cannot |

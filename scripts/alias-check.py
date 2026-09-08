@@ -2,7 +2,7 @@
 """Validate the workspace's canonical/alias platform-crate dependency pair.
 
 The platform crate is declared twice in the root workspace manifest on purpose:
-`giwri-exec` is the generic executor and its vocabulary rule keeps its sources
+`giwri-engine` is the generic executor and its vocabulary rule keeps its sources
 clear of every provider ecosystem's physical model, which the platform crate's
 own name collides with, so that one crate names it `posix` instead. Cargo cannot
 inherit a workspace dependency under a second key, so the alias has to be a

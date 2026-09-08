@@ -28,7 +28,7 @@
 use crate::content::physical_identity;
 use crate::object_store::{ObjectStat, ObjectStoreProperty, PhysicalObjectStore, PutOutcome};
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+use giwri_domain::{ContentDigest, DigestDomain, StorageObjectId};
 use std::fmt;
 
 /// How many writers race for one identity in the concurrency case.

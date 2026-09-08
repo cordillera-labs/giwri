@@ -464,22 +464,22 @@ mod tests {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (
                 DefinitionErrorKind::InvalidTrackedPath(
-                    giwri_core::LogicalPath::new("/absolute").unwrap_err(),
+                    giwri_domain::LogicalPath::new("/absolute").unwrap_err(),
                 ),
                 "invalid_tracked_path",
             ),
             (
                 DefinitionErrorKind::MalformedRecordReference(
                     "not-an-identity"
-                        .parse::<giwri_core::RecordId>()
+                        .parse::<giwri_domain::RecordId>()
                         .unwrap_err(),
                 ),
                 "malformed_record_reference",
             ),
             (
                 DefinitionErrorKind::UnexpectedRecordKind {
-                    expected: giwri_core::RecordKind::Grimoire,
-                    found: giwri_core::RecordKind::Bloodline,
+                    expected: giwri_domain::RecordKind::Grimoire,
+                    found: giwri_domain::RecordKind::Bloodline,
                 },
                 "unexpected_record_kind",
             ),
@@ -867,13 +867,13 @@ mod tests {
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),
             (CliErrorKind::PathOutsideProject, "path_outside_project"),
             (
-                CliErrorKind::MalformedTrackedPath(giwri_core::LogicalPath::new("").unwrap_err()),
+                CliErrorKind::MalformedTrackedPath(giwri_domain::LogicalPath::new("").unwrap_err()),
                 "malformed_tracked_path",
             ),
             (
                 CliErrorKind::MalformedRevisionId(
                     "not-an-identity"
-                        .parse::<giwri_core::RecordId>()
+                        .parse::<giwri_domain::RecordId>()
                         .unwrap_err(),
                 ),
                 "malformed_revision_id",
@@ -884,7 +884,7 @@ mod tests {
             ),
             (
                 CliErrorKind::InvalidProvenanceNote(
-                    giwri_core::OperationMessage::new("").unwrap_err(),
+                    giwri_domain::OperationMessage::new("").unwrap_err(),
                 ),
                 "invalid_provenance_note",
             ),

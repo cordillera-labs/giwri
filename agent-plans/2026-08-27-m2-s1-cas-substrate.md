@@ -7,7 +7,7 @@
 on acknowledgement, over a deliberately narrow physical object-adapter contract,
 plus the durability-observation hook every later failpoint test depends on.
 
-**Consumes:** `giwri-core` identities (`ContentDigest`, `DigestDomain`,
+**Consumes:** `giwri-domain` identities (`ContentDigest`, `DigestDomain`,
 `StorageObjectId`, `EnginePrivateRoot`).
 
 **Unblocks:** S2 record registry (`RecordId -> ContentDigest` admission), trees,

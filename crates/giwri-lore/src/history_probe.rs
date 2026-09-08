@@ -6,11 +6,11 @@
 //! so a fixture can never establish a history the engine itself could not.
 
 use crate::lore_store::{IdenticalContentPolicy, LoreStore, RecordIntent, RivalPolicy};
-use giwri_core::{
+use giwri_definition::{DocumentIdentity, Name, RitualBinding};
+use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, ObservationTimestamp,
     PrincipalRef, PrincipalUse, SelectionSource,
 };
-use giwri_definition::{DocumentIdentity, Name, RitualBinding};
 use giwri_history::{
     BloodlineId, GrimoireId, HistoryIdentity, RitualRevision, RitualRevisionId, scion,
 };
@@ -104,7 +104,7 @@ impl Probe {
     /// The binding a project would declare to consume this Grimoire.
     pub(crate) fn binding(&self) -> RitualBinding {
         RitualBinding {
-            path: giwri_core::LogicalPath::new("ci.toml").expect("a portable path"),
+            path: giwri_domain::LogicalPath::new("ci.toml").expect("a portable path"),
             grimoire: self.grimoire.as_record_id(),
             default_bloodline: Some(self.bloodline.as_record_id()),
         }

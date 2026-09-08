@@ -90,8 +90,8 @@ rm -f "${report}"
 # jscpd is invoked with the relative path "crates" from repo_root (this
 # script's cwd, above), so the file names inside its report are relative to
 # repo_root, not to SOURCE_ROOT ("${repo_root}/crates") below. REPORT_ROOT
-# tells the judge that, so a reported "crates/giwri-exec/src/foo.rs" resolves
-# to the same source-tree entry as SOURCE_ROOT's own "giwri-exec/src/foo.rs"
+# tells the judge that, so a reported "crates/giwri-engine/src/foo.rs" resolves
+# to the same source-tree entry as SOURCE_ROOT's own "giwri-engine/src/foo.rs"
 # rather than missing the lookup and silently counting as production.
 scan=("${jscpd}" "crates" --min-lines "${min_lines}" --min-tokens "${min_tokens}" \
     --mode mild --format rust --reporters json --output "${work}" --silent)

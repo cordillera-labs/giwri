@@ -41,13 +41,13 @@ use crate::cli::RitualCommand;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::error_code;
 use crate::execute::render_success;
-use giwri_core::{
-    Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
-    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, SelectionSource,
-};
 use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use giwri_definition::grammar::project_config::ritual_binding;
 use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
+use giwri_domain::{
+    Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
+    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, SelectionSource,
+};
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
     AdvanceOutcome, BoundRitual, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
@@ -1522,8 +1522,8 @@ mod tests {
         let file = project.file();
         project.track();
 
-        let stale = giwri_store::ContentDescriptor::whole(giwri_core::ContentDigest::compute(
-            giwri_core::DigestDomain::FileContent,
+        let stale = giwri_store::ContentDescriptor::whole(giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::FileContent,
             b"never preserved here",
         ));
         let index = giwri_store::DurableContentIndex::create(project.directory.path()).unwrap();
@@ -1891,15 +1891,15 @@ mod tests {
     fn scion_fixture() -> giwri_history::RitualRevision {
         let project = Project::new();
         let mut store = giwri_lore::LoreStore::initialize(project.directory.path()).unwrap();
-        let authority = giwri_core::AuthorityContext::new(
-            giwri_core::ObservationTimestamp::new(0, giwri_core::ClockQuality::Unknown),
-            giwri_core::PrincipalUse::new(
-                giwri_core::PrincipalRef::unknown(),
-                giwri_core::SelectionSource::Unknown,
-                giwri_core::Assurance::Asserted,
+        let authority = giwri_domain::AuthorityContext::new(
+            giwri_domain::ObservationTimestamp::new(0, giwri_domain::ClockQuality::Unknown),
+            giwri_domain::PrincipalUse::new(
+                giwri_domain::PrincipalRef::unknown(),
+                giwri_domain::SelectionSource::Unknown,
+                giwri_domain::Assurance::Asserted,
             ),
-            giwri_core::InvocationCause::Direct {
-                interface: giwri_core::Interface::Cli,
+            giwri_domain::InvocationCause::Direct {
+                interface: giwri_domain::Interface::Cli,
             },
         );
         *store

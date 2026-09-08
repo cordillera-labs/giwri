@@ -15,7 +15,7 @@
 
 - A durable **initiating-instance attribution** on in-flight records, so "mine to resume" is decided by recorded identity, not by which disk the record sits on. Reconcile with `docs/execution-identity-and-environment.md` (run identity, environment cohorts) and `docs/principal-and-invocation-provenance.md` before inventing a new identifier; the future distributed-worker case is the sizing test — a worker must recognize its own records after reconnecting.
 - Recovery-path changes: inherited in-flight operations classify as abandoned-ambiguous rather than resumable; local recovery of one's own records is unchanged.
-- Reconciliation of `docs/effect-ambiguity-and-retry-semantics.md` (unchanged obligations, narrowed resumption), `docs/decentralized-project-state.md`, and the provider-recovery prose in `giwri-exec`.
+- Reconciliation of `docs/effect-ambiguity-and-retry-semantics.md` (unchanged obligations, narrowed resumption), `docs/decentralized-project-state.md`, and the provider-recovery prose in `giwri-engine`.
 
 ## 3. What was considered and declined
 

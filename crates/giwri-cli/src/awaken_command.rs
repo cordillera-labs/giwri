@@ -2,13 +2,13 @@
 //! execute a Ritual root document's declared entries against the project's
 //! shared engine substrate.
 //!
-//! This is the first real caller that composes [`giwri_exec::traverse`],
-//! [`giwri_exec::resolve_inputs`], and the Waking [`giwri_exec::Executor`]
+//! This is the first real caller that composes [`giwri_engine::traverse`],
+//! [`giwri_engine::resolve_inputs`], and the Waking [`giwri_engine::Executor`]
 //! end to end. Composing those into one Activation-by-Activation
-//! [`giwri_exec::ActivationDecider`] is exactly what this module does, and
+//! [`giwri_engine::ActivationDecider`] is exactly what this module does, and
 //! nothing here duplicates any rule those crates already enforce: entry
 //! selection (one declared entry auto-selects, several require `--entry`,
-//! an unknown name is refused) is [`giwri_exec::traverse`]'s own settled
+//! an unknown name is refused) is [`giwri_engine::traverse`]'s own settled
 //! behavior, reached by passing the selected set straight through.
 //!
 //! # Deliberately not resolved by this slice
@@ -44,14 +44,14 @@ use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
-use giwri_core::{
-    ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
-};
 use giwri_definition::{
     BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
     SlotRef, ValidatedRitual, ValueSource,
 };
-use giwri_exec::{
+use giwri_domain::{
+    ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
+};
+use giwri_engine::{
     ActivationDecider, ActivationPlan, ActivationResolution, BoundScope, BoundaryCrossing,
     BoundaryFailure, ExecutionFailure, Executor, ImmutableValue, MaterializationCache,
     MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure, Resolution,
@@ -379,7 +379,7 @@ struct EventFact {
     /// waking`'s whole rendering into every NDJSON line: the full Runtime
     /// realization, payload-secret status, and weak-enforcement warning for
     /// this attempt are one `giwri why waking <id>` call away.
-    waking: Option<giwri_core::WakingId>,
+    waking: Option<giwri_domain::WakingId>,
     /// What a boundary Activation did at the mutable filesystem. Absent for
     /// every ordinary Waking terminal and every skip.
     boundary: Option<BoundaryProgress>,
@@ -435,7 +435,7 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
 #[derive(Debug, Clone, Copy)]
 struct AdmissionCapture {
     observation: RecordId,
-    tree: giwri_core::ContentDigest,
+    tree: giwri_domain::ContentDigest,
 }
 
 /// Performs the one Capture that admits this `GraphInstance`, before any entry
@@ -466,7 +466,7 @@ fn admit_graph_instance(
     // walking a freshly resolved pathname here would put the one stage that
     // decides what the instance's pinned project state *is* on a different
     // directory than the authority that permitted it.
-    let outcome = giwri_exec::capture_at(
+    let outcome = giwri_engine::capture_at(
         anchored,
         config,
         crate::provenance::invocation_authority(),
@@ -651,7 +651,7 @@ struct Decided {
     /// The Waking the Activation was attempted under — absent for an input
     /// conflict, which is decided before any Waking exists, and for every
     /// boundary Activation, which creates none at all.
-    waking: Option<giwri_core::WakingId>,
+    waking: Option<giwri_domain::WakingId>,
     /// Present exactly when this was a boundary Activation.
     boundary: Option<BoundaryProgress>,
 }
@@ -673,7 +673,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     /// three call sites that used to state `self.continuation` and
     /// `self.executor_instance` themselves are the same fact repeated three
     /// times rather than three different facts.
-    fn boundary_authority(&self, activation: ActivationId) -> giwri_core::AuthorityContext {
+    fn boundary_authority(&self, activation: ActivationId) -> giwri_domain::AuthorityContext {
         crate::provenance::boundary_authority(self.continuation, activation, self.executor_instance)
     }
 
@@ -873,7 +873,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
     fn view_spec(
         summon: &giwri_definition::Summon,
-        resolved: &giwri_exec::ResolvedInputSet,
+        resolved: &giwri_engine::ResolvedInputSet,
     ) -> ViewSpec {
         let mut scopes = Vec::new();
         for input in resolved.inputs() {
@@ -883,7 +883,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             // actually produced here; a boolean choice between them needs no
             // arm for the wider Merkle-entry kinds this module never hands
             // back.
-            let source = if matches!(input.value().kind(), giwri_core::TreeEntryKind::Directory) {
+            let source = if matches!(input.value().kind(), giwri_domain::TreeEntryKind::Directory) {
                 MaterializationSource::Tree(input.value().content())
             } else {
                 MaterializationSource::File {
@@ -1138,7 +1138,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
 
         let authority = self.boundary_authority(activation);
-        match giwri_exec::capture_within_at(
+        match giwri_engine::capture_within_at(
             self.anchor,
             self.config,
             capture,
@@ -1233,8 +1233,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
         let destination = self.project_root.join(publish.destination.path().as_str());
         let authority = self.boundary_authority(activation);
-        let applied = if matches!(source.kind(), giwri_core::TreeEntryKind::Directory) {
-            giwri_exec::publish_safe(
+        let applied = if matches!(source.kind(), giwri_domain::TreeEntryKind::Directory) {
+            giwri_engine::publish_safe(
                 &source.content(),
                 &destination,
                 authority,
@@ -1243,7 +1243,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 self.registry,
             )
         } else {
-            giwri_exec::publish_safe_file(
+            giwri_engine::publish_safe_file(
                 source.content(),
                 &destination,
                 authority,
@@ -1420,7 +1420,10 @@ fn map_execution_failure(name: &Name, error: &ExecutionFailure) -> ExecError {
 /// projection is being walked, or cannot make the resolved set durable), not
 /// a shape this module's own input construction can provoke by declaring
 /// something wrong.
-fn map_input_resolution_error(name: &Name, error: &giwri_exec::InputResolutionError) -> ExecError {
+fn map_input_resolution_error(
+    name: &Name,
+    error: &giwri_engine::InputResolutionError,
+) -> ExecError {
     ExecError::new(
         format!("ritual.summon.{name}"),
         ExecErrorKind::InputResolution(error.to_string()),
@@ -1430,7 +1433,7 @@ fn map_input_resolution_error(name: &Name, error: &giwri_exec::InputResolutionEr
 /// Maps a failure to record a witnessed input conflict as the Activation's
 /// terminal disposition — a genuine infrastructure fault in the record path
 /// itself, distinct from the conflict being recorded.
-fn map_input_conflict_error(name: &Name, error: &giwri_exec::ConflictGroupOutcome) -> ExecError {
+fn map_input_conflict_error(name: &Name, error: &giwri_engine::ConflictGroupOutcome) -> ExecError {
     ExecError::new(
         format!("ritual.summon.{name}"),
         ExecErrorKind::InputConflicted(error.to_string()),
@@ -1569,7 +1572,7 @@ fn parse_secret_selection(
 ) -> Result<
     (
         giwri_definition::Name,
-        giwri_exec::InvocationEnvironmentSelection,
+        giwri_engine::InvocationEnvironmentSelection,
     ),
     GiwriError,
 > {
@@ -1603,7 +1606,7 @@ fn parse_secret_selection(
     })?;
     Ok((
         reference,
-        giwri_exec::InvocationEnvironmentSelection::named(variable),
+        giwri_engine::InvocationEnvironmentSelection::named(variable),
     ))
 }
 
@@ -1614,8 +1617,10 @@ fn parse_secret_selection(
 /// # Errors
 ///
 /// Returns [`GiwriError`] naming the first malformed selection.
-fn secret_source(selections: &[String]) -> Result<giwri_exec::InvocationSecretSource, GiwriError> {
-    let mut source = giwri_exec::InvocationSecretSource::new();
+fn secret_source(
+    selections: &[String],
+) -> Result<giwri_engine::InvocationSecretSource, GiwriError> {
+    let mut source = giwri_engine::InvocationSecretSource::new();
     for value in selections {
         let (reference, selection) = parse_secret_selection(value)?;
         source = source.selecting(reference, selection);
@@ -1820,14 +1825,14 @@ fn run_observed(
 /// only the boundary entry launches nothing — so deciding from every declared
 /// Summon would let the unselected branch's requirements fail a crossing that
 /// never had any, on a host with no helper at all. The reach comes from
-/// [`giwri_exec::reachable_from`], which resolves the selection by the
+/// [`giwri_engine::reachable_from`], which resolves the selection by the
 /// traversal's own rule, so this asks about exactly the Summons the traversal
 /// is about to walk.
 fn launches_a_payload(
     graph: &ValidatedRitual,
     selected: &std::collections::BTreeSet<Name>,
 ) -> bool {
-    let reachable = giwri_exec::reachable_from(graph, selected);
+    let reachable = giwri_engine::reachable_from(graph, selected);
     graph
         .ritual()
         .summons
@@ -1839,7 +1844,7 @@ fn launches_a_payload(
 /// canonical name order: the deduplicated selected set when one was given,
 /// and otherwise the declared set — which a traversal that has already
 /// succeeded without a selection guarantees is the sole, auto-selected
-/// entry, by `giwri-exec`'s own selection rule. The terminal payload
+/// entry, by `giwri-engine`'s own selection rule. The terminal payload
 /// reports this rather than echoing the raw `--entry` argv, so an implicit
 /// selection and a repeated flag both read as what actually executed.
 fn effective_entries(
@@ -1956,7 +1961,7 @@ mod tests {
     /// An executed Waking assembles a read-only execution view under this
     /// root, and a read-only directory refuses the removal of its own
     /// children — so a bare `TempDir` cannot delete one, and reports nothing
-    /// when it fails to. The disposal is `giwri_exec::discard_tree`, the same
+    /// when it fails to. The disposal is `giwri_engine::discard_tree`, the same
     /// primitive the engine discards a view with: write authority is restored
     /// first so read scopes cannot refuse their own disposal.
     pub(super) struct Project(TempDir);
@@ -1971,7 +1976,7 @@ mod tests {
         fn drop(&mut self) {
             // Relaxed, not removed: `TempDir` still owns the removal, and a
             // failure here is not worth a panic while a test is unwinding.
-            drop(giwri_exec::discard_tree(self.0.path()));
+            drop(giwri_engine::discard_tree(self.0.path()));
         }
     }
 
@@ -2064,7 +2069,7 @@ mod tests {
     /// `--secret` resolves a declared requirement from the named invocation
     /// variable. `CARGO_PKG_NAME` is real and always set for a test binary,
     /// so this is a real read of the real invoking environment rather than a
-    /// value the test fabricated — the same fixture discipline `giwri-exec`'s
+    /// value the test fabricated — the same fixture discipline `giwri-engine`'s
     /// own secret tests use.
     #[test]
     fn a_declared_secret_resolves_through_the_secret_flag() {
@@ -2532,7 +2537,7 @@ mod tests {
         let objects_directory = project
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )
@@ -2688,7 +2693,7 @@ mod tests {
         let store_directory = project
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )
@@ -2720,7 +2725,7 @@ mod tests {
         let store_directory = project
             .path()
             .join(
-                giwri_core::EnginePrivateRoot::giwri_state()
+                giwri_domain::EnginePrivateRoot::giwri_state()
                     .location()
                     .as_str(),
             )
@@ -3101,7 +3106,7 @@ mod tests {
             index.as_ref(),
         );
         let captures = registry
-            .enumerate(Some(giwri_core::RecordKind::Capture))
+            .enumerate(Some(giwri_domain::RecordKind::Capture))
             .unwrap();
         assert_eq!(
             captures.len(),
@@ -3383,12 +3388,12 @@ mod tests {
         assert_eq!(crate::error_code::code(&error), "execution_unobserved");
     }
 
-    /// This crate links its own compiled copy of `giwri_exec`'s generic
+    /// This crate links its own compiled copy of `giwri_engine`'s generic
     /// `Executor` and the `Attempt`/`ExecutionFailure` surface it returns.
     /// The production code above only ever pattern-matches
     /// `ExecutionFailure`'s variants and reads `Attempt::disposition()`/
     /// `fate()`; it never calls the other accessors those types expose. This
-    /// test calls `giwri_exec::Executor` the same direct way `giwri_exec`'s
+    /// test calls `giwri_engine::Executor` the same direct way `giwri_engine`'s
     /// own tests do, and exercises the rest of that surface, so this crate's
     /// separately linked copy of it is exercised too.
     #[test]
@@ -3448,8 +3453,8 @@ mod tests {
         assert!(!attempt.left_activation_unresolved());
         assert_eq!(attempt.waking().waking().as_uuid().get_version_num(), 7);
         assert!(registry.lookup(attempt.result().id()).unwrap().is_some());
-        assert_eq!(giwri_exec::observed_slots(&attempt).len(), 1);
-        let _ = giwri_exec::retained_evidence(&attempt);
+        assert_eq!(giwri_engine::observed_slots(&attempt).len(), 1);
+        let _ = giwri_engine::retained_evidence(&attempt);
 
         // A second attempt, whose own registry transaction (the third
         // crossing, after the bootstrap Runtime's two admissions) is
@@ -3502,7 +3507,7 @@ mod tests {
     }
 
     /// `giwri-cli` links its own compiled copy of the private
-    /// `ObservationFailure` conversion path `giwri_exec::waking::Executor`
+    /// `ObservationFailure` conversion path `giwri_engine::waking::Executor`
     /// reports a genuinely unreadable slot through. This drives a real
     /// process — through this crate's own linked `Executor::execute` — that
     /// really exits `0` and really leaves its declared slot unreadable, so
@@ -4118,7 +4123,7 @@ mod tests {
 
         let resolution_error = map_input_resolution_error(
             &name,
-            &giwri_exec::InputResolutionError::Storage(giwri_store::StoreError::new(
+            &giwri_engine::InputResolutionError::Storage(giwri_store::StoreError::new(
                 "somewhere",
                 giwri_store::StoreErrorKind::MissingContent,
             )),
@@ -4130,8 +4135,8 @@ mod tests {
 
         let conflict_error = map_input_conflict_error(
             &name,
-            &giwri_exec::ConflictGroupOutcome::Resolution(
-                giwri_exec::InputResolutionError::Storage(giwri_store::StoreError::new(
+            &giwri_engine::ConflictGroupOutcome::Resolution(
+                giwri_engine::InputResolutionError::Storage(giwri_store::StoreError::new(
                     "somewhere",
                     giwri_store::StoreErrorKind::MissingContent,
                 )),
@@ -4152,13 +4157,15 @@ mod tests {
     #[test]
     fn resolve_inputs_itself_fails_when_a_broader_overlapping_tree_is_unavailable() {
         let content = ContentStore::new(giwri_store::MemoryObjectStore::new());
-        let never_preserved =
-            giwri_core::ContentDigest::compute(giwri_core::DigestDomain::Tree, b"never preserved");
+        let never_preserved = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::Tree,
+            b"never preserved",
+        );
 
         let broad_value = ImmutableValue::tree(never_preserved).unwrap();
         let narrow_value = ImmutableValue::tree(never_preserved).unwrap();
         let provenance =
-            giwri_core::RecordId::generate(giwri_core::RecordKind::ActivationResolution);
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::ActivationResolution);
 
         let broad = RoutedInput::new(
             giwri_definition::EdgeBinding {
@@ -4388,8 +4395,8 @@ mod boundary_tests {
     fn held(root: &Path) -> ProjectAnchor {
         ProjectAnchor::open(root).expect("a fixture project root opens")
     }
-    use giwri_core::{InvocationCause, RecordKind};
-    use giwri_exec::{CaptureRecord, PublishAttempt, recorded_family};
+    use giwri_domain::{InvocationCause, RecordKind};
+    use giwri_engine::{CaptureRecord, PublishAttempt, recorded_family};
     use giwri_store::{
         DurabilityObservation, DurableRecordRegistry, RecordRegistry, RegistryFailPoint,
     };
@@ -4468,7 +4475,7 @@ mod boundary_tests {
     fn recorded<T>(
         project: &Path,
         kind: RecordKind,
-        decode: impl Fn(&[u8]) -> Result<T, giwri_exec::RecordDecodeError>,
+        decode: impl Fn(&[u8]) -> Result<T, giwri_engine::RecordDecodeError>,
     ) -> Vec<T> {
         let (content, index) =
             open_content_substrate(project, &DurabilityObservation::unobserved())
@@ -4483,7 +4490,7 @@ mod boundary_tests {
 
     /// The Activation a boundary-caused record names, and the continuation it
     /// ran under.
-    fn caused_by(authority: &giwri_core::AuthorityContext) -> Option<(String, String)> {
+    fn caused_by(authority: &giwri_domain::AuthorityContext) -> Option<(String, String)> {
         match authority.invocation() {
             InvocationCause::Boundary {
                 continuation,
@@ -4813,7 +4820,7 @@ mod boundary_tests {
             let details = recorded(
                 project.path(),
                 RecordKind::BoundaryFailure,
-                giwri_exec::BoundaryFailure::decode,
+                giwri_engine::BoundaryFailure::decode,
             );
             assert!(
                 details
@@ -5030,7 +5037,7 @@ mod boundary_tests {
             !enclosing.path().join("live").exists(),
             "the fixture really did move the root out from under the run"
         );
-        drop(giwri_exec::discard_tree(&moved));
+        drop(giwri_engine::discard_tree(&moved));
     }
 
     /// §18 and `docs/effect-ambiguity-and-retry-semantics.md`: a Publish that
@@ -5311,13 +5318,13 @@ mod boundary_tests {
         // The one refusal this surface cannot construct directly is the
         // staging one, whose error type is the assembler's own; it is reached
         // through the assembler, which is where it is honest anyway.
-        let staged = giwri_exec::assemble(
-            &giwri_exec::ViewSpec::new([giwri_exec::BoundScope::inheriting(
+        let staged = giwri_engine::assemble(
+            &giwri_engine::ViewSpec::new([giwri_engine::BoundScope::inheriting(
                 giwri_definition::BindingKind::Read,
                 giwri_definition::ViewPath::new("/app").expect("an absolute view path"),
-                giwri_exec::MaterializationSource::File {
-                    content: giwri_core::ContentDigest::compute(
-                        giwri_core::DigestDomain::FileContent,
+                giwri_engine::MaterializationSource::File {
+                    content: giwri_domain::ContentDigest::compute(
+                        giwri_domain::DigestDomain::FileContent,
                         b"nothing preserved this",
                     ),
                     executable: false,
@@ -5329,7 +5336,7 @@ mod boundary_tests {
                 )
                 .expect("an object store"),
             ),
-            &giwri_exec::MaterializationCache::under(
+            &giwri_engine::MaterializationCache::under(
                 tempfile::tempdir().expect("a temporary root").path(),
             ),
             &tempfile::tempdir()
@@ -5338,12 +5345,12 @@ mod boundary_tests {
                 .join("view"),
         )
         .expect_err("nothing preserved that value");
-        let unreadable = giwri_exec::LookupFailure::Storage(giwri_store::StoreError::new(
+        let unreadable = giwri_engine::LookupFailure::Storage(giwri_store::StoreError::new(
             "the registry is unreachable",
             giwri_store::StoreErrorKind::UnreadableObjectStore("no such registry".to_owned()),
         ));
-        let refused = giwri_exec::SubstitutionError::Group(
-            giwri_exec::SubstitutionGroupError::NotASubstitution,
+        let refused = giwri_engine::SubstitutionError::Group(
+            giwri_engine::SubstitutionGroupError::NotASubstitution,
         );
         let cases = [
             (
@@ -5360,7 +5367,7 @@ mod boundary_tests {
             ),
             (
                 ExecutionFailure::Unobserved {
-                    waking: giwri_core::WakingId::generate(),
+                    waking: giwri_domain::WakingId::generate(),
                     cause: "the view could not be walked".into(),
                 },
                 "execution_unobserved",

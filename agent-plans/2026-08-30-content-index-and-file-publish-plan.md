@@ -92,7 +92,7 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 ### C2 — `ContentRef` on the CLI
 
 - [ ] Write failing tests first: bare hex and canonical digest both parse to the same reference; malformed hex, wrong length, uppercase, and a canonical digest with an unknown domain are located errors; `why waking`, `why runtime-resolution`, `capture --json`, and `--events` render bare hex by default with the canonical form available under an explicit flag; the examples' READMEs are updated to the bare form. _(deferred: the explicit canonical-rendering flag only — see `DEFERRED.md`. Everything else landed with two recorded decisions: machine payloads stay canonical rather than going bare — `capture --json`'s tree field and the `--events` envelopes keep the self-describing digest while the operator summary lines and `why` value renderings print bare — and the examples' READMEs contain no content-reference spellings, so no README change was needed.)_
-- [x] Implement `ContentRef` parsing and rendering once in `giwri-core`, used by every surface.
+- [x] Implement `ContentRef` parsing and rendering once in `giwri-domain`, used by every surface.
 - [x] Run the slice gate.
 
 ### C3 — file-or-tree Publish

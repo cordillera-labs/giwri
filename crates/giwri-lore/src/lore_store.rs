@@ -51,8 +51,8 @@
 
 use crate::divergence::{BoundRitual, Divergence, RitualStatus};
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
-use giwri_core::{AuthorityContext, ContentDigest, DigestDomain, EnginePrivateRoot, RecordId};
 use giwri_definition::{DocumentIdentity, Name, RitualBinding, SchemaVersion};
+use giwri_domain::{AuthorityContext, ContentDigest, DigestDomain, EnginePrivateRoot, RecordId};
 use giwri_history::{
     Ancestry, Bloodline, BloodlineAdvance, BloodlineAdvanceId, BloodlineId, Grimoire, GrimoireId,
     HistoryClosure, HistoryError, HistoryErrorKind, HistoryIdentity, HistoryName, HistoryRecord,
@@ -739,7 +739,7 @@ impl LoreStore {
 
     fn require_held(&self, alias: &str, id: RecordId) -> LoreResult<()> {
         let held = match id.kind() {
-            giwri_core::RecordKind::Grimoire => GrimoireId::adopt(alias, id)
+            giwri_domain::RecordKind::Grimoire => GrimoireId::adopt(alias, id)
                 .is_ok_and(|grimoire| self.history.grimoire(grimoire).is_some()),
             _ => BloodlineId::adopt(alias, id)
                 .is_ok_and(|bloodline| self.history.bloodline(bloodline).is_some()),

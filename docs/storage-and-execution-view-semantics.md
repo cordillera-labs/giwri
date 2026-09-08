@@ -573,14 +573,14 @@ module that discharges it. Milestone 2 landed all twelve.
 | 2 | simple physical object-store adapter(s) | **DONE** | `giwri-store::object_store` (the `PhysicalObjectStore` contract and its capability declaration) with `local_objects` and `memory_objects`, both passing the one `conformance` suite |
 | 3 | backend-neutral `RecordRegistry` abstraction and first portable/local adapter | **DONE** | `giwri-store::record_registry` with `durable_registry` and `memory_registry`, both passing the one `registry_conformance` suite |
 | 4 | Preserve-before-Record durability ordering and registry transaction conformance | **DONE** | `giwri-store::durability` (the `FailPoint` / `DurabilityObserver` seam), `crash_conformance`, and `recovery`. Structural: admission consumes a `Preserved` token constructible nowhere but a completed preserve. Device-level power-loss validation of the barrier itself remains open — see `DEFERRED.md` |
-| 5 | ordinary local materialization cache | **DONE** | `giwri-exec::materialization_cache` |
-| 6 | reflink-if-available, ordinary-copy fallback | **DONE** | `giwri-exec::materialization_cache`, with the canonical tree digest of the assembled view identical under both paths |
-| 7 | slash-insensitive node-and-descendant path scopes | **DONE** | `giwri-core::path` and `giwri-definition::scope` |
+| 5 | ordinary local materialization cache | **DONE** | `giwri-engine::materialization_cache` |
+| 6 | reflink-if-available, ordinary-copy fallback | **DONE** | `giwri-engine::materialization_cache`, with the canonical tree digest of the assembled view identical under both paths |
+| 7 | slash-insensitive node-and-descendant path scopes | **DONE** | `giwri-domain::path` and `giwri-definition::scope` |
 | 8 | binding overlap validation | **DONE** | `giwri-definition::path_overlap`, reached through `graph_structural` and `project`, so an invalid overlap fails at definition time rather than at view assembly |
-| 9 | terminal harvesting, Preserve, and authoritative Record | **DONE** | `giwri-exec::harvest`, `slot_observation`, `terminal`, and `waking`, recording through `exec_records` as one atomic registry group |
-| 10 | resolved immutable-value dataflow between Activations | **DONE** | `giwri-exec::projection`, `input_resolution`, and `input_conflict` |
-| 11 | standalone Capture | **DONE** | `giwri-exec::capture` and `capture_walk`, with optional `git_provenance` |
-| 12 | preservation-first Publish boundary | **DONE** for the safe/create-only mode | `giwri-exec::publish`. `PublicationMode` names only `Safe`; the merge and force modes of §13, which displace destination state and therefore inherit §15's preservation obligation, are deferred |
+| 9 | terminal harvesting, Preserve, and authoritative Record | **DONE** | `giwri-engine::harvest`, `slot_observation`, `terminal`, and `waking`, recording through `exec_records` as one atomic registry group |
+| 10 | resolved immutable-value dataflow between Activations | **DONE** | `giwri-engine::projection`, `input_resolution`, and `input_conflict` |
+| 11 | standalone Capture | **DONE** | `giwri-engine::capture` and `capture_walk`, with optional `git_provenance` |
+| 12 | preservation-first Publish boundary | **DONE** for the safe/create-only mode | `giwri-engine::publish`. `PublicationMode` names only `Safe`; the merge and force modes of §13, which displace destination state and therefore inherit §15's preservation obligation, are deferred |
 
 The V1 storage substrate should prove the local durability contract before richer execution semantics accumulate on top of it. Backend mechanics remain replaceable as long as CAS identity, RecordRegistry authority, and acknowledgement behavior satisfy the normative contracts.
 

@@ -8,6 +8,22 @@ violations=()
 # shellcheck source=lib/docs-paths.sh
 source "${script_dir}/lib/docs-paths.sh"
 
+# A crate directory name is checked against the same generic-attractor list
+# as a module component. The crate stem drops only a leading "giwri-": a
+# crate named plain "giwri-core" or "giwri-manager" is exactly the kind of
+# vague name that misleads people into treating it as a dumping ground, same
+# as a module named "core.rs" would.
+while IFS= read -r -d '' path; do
+    crate_dir="${path%/Cargo.toml}"
+    crate_stem="${crate_dir#crates/}"
+    crate_stem="${crate_stem#giwri-}"
+    case "${crate_stem}" in
+        util|utils|helper|helpers|core|common|misc|shared|base|manager|handler)
+            violations+=("${crate_dir}: generic crate name '${crate_stem}' is forbidden")
+            ;;
+    esac
+done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
+
 while IFS= read -r -d '' path; do
     in_src=false
     IFS='/' read -r -a components <<< "${path}"
@@ -24,7 +40,7 @@ while IFS= read -r -d '' path; do
         # Strip all extensions so utils.rs, utils.test.rs, etc. are equivalent.
         stem="${component%%.*}"
         case "${stem}" in
-            util|utils|helper|helpers)
+            util|utils|helper|helpers|core|common|misc|shared|base|manager|handler)
                 violations+=("${path}: generic module component '${stem}' is forbidden")
                 break
                 ;;
@@ -234,7 +250,7 @@ scan_production_region any_crate_source code_outside_comments_naming \
     'the project manifest name is spelled in code; import giwri_definition::grammar::documents::PROJECT_MANIFEST'
 
 # The platform crate is declared twice in the workspace manifest on purpose:
-# `giwri-exec` is the generic executor and its vocabulary rule keeps its
+# `giwri-engine` is the generic executor and its vocabulary rule keeps its
 # sources clear of every provider ecosystem's physical model, which the
 # platform crate's name collides with, so that one crate names it `posix`.
 # Cargo cannot inherit a workspace dependency under a different key, so the

@@ -42,7 +42,7 @@ use crate::document_normalization::runtime_definition_record;
 use crate::graph::ValidatedRitual;
 use crate::name::Name;
 use crate::ritual::RuntimeDefinition;
-use giwri_core::{ContentDigest, DigestDomain};
+use giwri_domain::{ContentDigest, DigestDomain};
 
 /// The exact Runtime definition one Summon of a pinned graph executes under:
 /// the name elaboration resolved to, that name's definition, and the
@@ -158,7 +158,7 @@ pub fn effective_runtime<'graph>(
 mod tests {
     use super::*;
     use crate::document::RitualDocument;
-    use giwri_core::DigestDomain;
+    use giwri_domain::DigestDomain;
 
     fn graph(text: &str) -> ValidatedRitual {
         let document = RitualDocument::parse(text).expect("fixture must parse");

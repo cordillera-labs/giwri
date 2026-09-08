@@ -803,9 +803,9 @@ version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
- "giwri-core",
  "giwri-definition",
- "giwri-exec",
+ "giwri-domain",
+ "giwri-engine",
  "giwri-history",
  "giwri-lore",
  "giwri-protocol",
@@ -817,7 +817,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "giwri-core"
+name = "giwri-definition"
+version = "0.1.0"
+dependencies = [
+ "giwri-domain",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "giwri-domain"
 version = "0.1.0"
 dependencies = [
  "blake3",
@@ -827,22 +838,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "giwri-definition"
+name = "giwri-engine"
 version = "0.1.0"
 dependencies = [
- "giwri-core",
- "serde",
- "serde_json",
- "toml",
- "unicode-normalization",
-]
-
-[[package]]
-name = "giwri-exec"
-version = "0.1.0"
-dependencies = [
- "giwri-core",
  "giwri-definition",
+ "giwri-domain",
  "giwri-sandbox",
  "giwri-store",
  "nix",
@@ -864,8 +864,8 @@ version = "0.1.0"
 name = "giwri-history"
 version = "0.1.0"
 dependencies = [
- "giwri-core",
  "giwri-definition",
+ "giwri-domain",
  "giwri-store",
  "serde",
  "serde_json",
@@ -876,8 +876,8 @@ dependencies = [
 name = "giwri-lore"
 version = "0.1.0"
 dependencies = [
- "giwri-core",
  "giwri-definition",
+ "giwri-domain",
  "giwri-history",
  "giwri-store",
  "tempfile",
@@ -911,7 +911,7 @@ dependencies = [
 name = "giwri-store"
 version = "0.1.0"
 dependencies = [
- "giwri-core",
+ "giwri-domain",
  "redb",
  "serde_json",
  "tempfile",

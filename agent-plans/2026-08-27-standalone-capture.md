@@ -10,9 +10,9 @@ admitted afterwards. Git provenance rides along as an observation and never
 substitutes for content identity.
 
 **Consumes:** `giwri-definition`'s `Capture`/`CapturePattern` scope algebra and
-`CaptureWarning` surface; `giwri-core`'s `TreeRecord`/`TreeEntry`/`RecordId`;
+`CaptureWarning` surface; `giwri-domain`'s `TreeRecord`/`TreeEntry`/`RecordId`;
 `giwri-store`'s `ContentStore::preserve`/`preserve_tree`, `Preserved`, and
-`RecordRegistry` transactions; `giwri-exec`'s shared canonical record-body frame.
+`RecordRegistry` transactions; `giwri-engine`'s shared canonical record-body frame.
 
 **Unblocks:** S16 (`giwri capture` CLI), S17 (Publish), project-state lineage.
 
@@ -48,10 +48,10 @@ provenance.
 ## 3. Implementation
 
 - [x] `DigestDomain::Capture` (`giwri:v1:capture`).
-- [x] `crates/giwri-exec/src/capture_walk.rs`: the boundary decision and the
+- [x] `crates/giwri-engine/src/capture_walk.rs`: the boundary decision and the
       deterministic bottom-up walk that Preserves as it goes.
-- [x] `crates/giwri-exec/src/git_provenance.rs`: the optional Git observation.
-- [x] `crates/giwri-exec/src/capture.rs`: `CaptureRecord`, `CaptureOutcome`, and
+- [x] `crates/giwri-engine/src/git_provenance.rs`: the optional Git observation.
+- [x] `crates/giwri-engine/src/capture.rs`: `CaptureRecord`, `CaptureOutcome`, and
       the `capture` operation composing Preserve then Record.
 
 ## 4. Validation

@@ -58,12 +58,12 @@ FAIL: 2 production clone occurrences have no clone-accepted marker; 1 marker is 
     12 lines  giwri-store/src/conformance.rs:88-100
               clone of giwri-store/src/registry_conformance.rs:40-52 (marked)
               let sealed = registry.seal(&identity)?;
-    25 lines  giwri-exec/src/runtime_fixture.rs:224-248
-              clone of giwri-exec/src/hermetic_provider.rs:196-220 (marked),
-                       giwri-exec/src/runtime_fixture.rs:162-186 (marked)
+    25 lines  giwri-engine/src/runtime_fixture.rs:224-248
+              clone of giwri-engine/src/hermetic_provider.rs:196-220 (marked),
+                       giwri-engine/src/runtime_fixture.rs:162-186 (marked)
               impl RuntimeRealization for OciRealization {
   stale
-    giwri-exec/src/publish.rs:310  // clone-accepted: mirrors capture's arm order
+    giwri-engine/src/publish.rs:310  // clone-accepted: mirrors capture's arm order
               no clone touches the item this marker heads; remove the marker.
 
 A clone is not a defect. Two sites that read alike are often the clearer
@@ -89,7 +89,7 @@ Then re-run. A reason is required; "accepted" alone is not one.
 
 ### 4. Adoption: triage every current clone for real
 
-The first run under the new judge reports every current production clone occurrence as untriaged. In the check's own units at `8af3118`: **33 production records, 60 distinct production occurrences**, of which 3 occurrences lie in test-gated code (mixed records, §1), 4 same-file overlapping pairs, and **4 records crossing crate boundaries** (`giwri-cli`↔`giwri-exec`, `giwri-exec`↔`giwri-sandbox`, `giwri-history`↔`giwri-lore` ×2). There is no adoption *mode* and no placeholder reason (owner decision 2026-09-06: triage for real). Phase 4 reads each record — both sides, in context — and decides it the way any new clone will be decided from now on:
+The first run under the new judge reports every current production clone occurrence as untriaged. In the check's own units at `8af3118`: **33 production records, 60 distinct production occurrences**, of which 3 occurrences lie in test-gated code (mixed records, §1), 4 same-file overlapping pairs, and **4 records crossing crate boundaries** (`giwri-cli`↔`giwri-engine`, `giwri-engine`↔`giwri-sandbox`, `giwri-history`↔`giwri-lore` ×2). There is no adoption *mode* and no placeholder reason (owner decision 2026-09-06: triage for real). Phase 4 reads each record — both sides, in context — and decides it the way any new clone will be decided from now on:
 
 - **extract**, when a shared abstraction is genuinely clearer than the repetition — a real code change, gated like any other, and the record is gone. **Same-crate only.** The four cross-crate records are a dependency-direction decision (`docs/engineering-rules.md` lists dependency direction as its own future ratchet), not triage: an agent may not add an inter-crate dependency or a shared crate on its own. They are marked with a reason that states the shared shape and the dependency question, prefixed `owner-decision:`, and listed in the completion report for the owner;
 - **mark**, with a specific reason that names why *this* copy is the better design (which abstraction was considered and what it would obscure, or which planned divergence makes sharing premature). "Parallel by design" alone is not a reason; the marker says what it is parallel to and why that is deliberate. When the marker sits well above the span it covers (34 of 60 do), the reason names the inner shape it justifies. A mixed record's test side takes the `mirrors …` shape from §1;

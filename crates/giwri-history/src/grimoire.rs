@@ -15,7 +15,7 @@ use crate::history_error::HistoryResult;
 use crate::record_body::{
     BodyReader, BodyWriter, GrimoireId, HistoryName, read_authority, read_identity,
 };
-use giwri_core::{AuthorityContext, DigestDomain};
+use giwri_domain::{AuthorityContext, DigestDomain};
 
 /// One Grimoire-creation authority observation.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -11,7 +11,7 @@
 ## 0. Merge the down-stack fix waves
 
 - [x] Merge `origin/agent/merge-force-publish` and resolve the `anchored_walk.rs` conflict preserving both intents.
-- [x] Build the workspace and run the `giwri-exec` suite before starting fixes.
+- [x] Build the workspace and run the `giwri-engine` suite before starting fixes.
 
 ## 1. Tests first (red)
 

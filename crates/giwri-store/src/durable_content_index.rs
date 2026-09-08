@@ -11,7 +11,7 @@
 use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::durable_registry::{REGISTRY_DIRECTORY, REGISTRY_FILE, written_table};
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
-use giwri_core::EnginePrivateRoot;
+use giwri_domain::EnginePrivateRoot;
 use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
 use std::path::Path;
 use std::sync::Arc;
@@ -192,7 +192,7 @@ impl ContentIndex for DurableContentIndex {
 mod tests {
     use super::*;
     use crate::ContentKind;
-    use giwri_core::{ContentDigest, DigestDomain};
+    use giwri_domain::{ContentDigest, DigestDomain};
     use tempfile::TempDir;
 
     #[test]

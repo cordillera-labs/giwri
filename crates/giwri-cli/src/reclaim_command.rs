@@ -25,8 +25,8 @@
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp};
-use giwri_exec::{
+use giwri_domain::{ClockQuality, EnginePrivateRoot, ObservationTimestamp};
+use giwri_engine::{
     EnginePrivateLocation, IdleThreshold, ProjectAnchor, ReclamationDisposition, ReclamationEntry,
     ReclamationError, ReclamationReport, plan_reclamation, provider_cache_root_anchored,
     stage_reclamation,
@@ -174,7 +174,7 @@ fn empty(form: Form, threshold: IdleThreshold) -> ReclamationReport {
     match form {
         Form::Plan => plan_reclamation(&content, &registry, &nowhere, threshold, now),
         Form::Apply => stage_reclamation(&content, &registry, &nowhere, threshold, now)
-            .map(giwri_exec::StagedReclamation::remove),
+            .map(giwri_engine::StagedReclamation::remove),
     }
     .expect("an empty in-memory history always reads")
 }
@@ -355,7 +355,7 @@ mod tests {
     use super::*;
     use crate::content_substrate::open_content_substrate;
     use crate::error_code::code;
-    use giwri_exec::provider_cache_root;
+    use giwri_engine::provider_cache_root;
     use std::fs;
 
     /// A project root that is initialized and nothing more.
@@ -439,12 +439,12 @@ mod tests {
                 index.as_ref(),
             );
             let preserved = content
-                .preserve(giwri_core::DigestDomain::Waking, b"{\"schema\":1}")
+                .preserve(giwri_domain::DigestDomain::Waking, b"{\"schema\":1}")
                 .expect("an available store");
             let mut transaction = registry.begin().expect("an open registry");
             transaction
                 .admit(
-                    giwri_core::RecordId::generate(giwri_core::RecordKind::Waking),
+                    giwri_domain::RecordId::generate(giwri_domain::RecordKind::Waking),
                     preserved,
                 )
                 .expect("a fresh identity");
@@ -496,7 +496,7 @@ mod tests {
     fn unreadable_history_is_its_own_refusal() {
         let error = unreadable(
             Path::new("/project"),
-            &ReclamationError::from(giwri_exec::RecoveryFailure::Integrity(
+            &ReclamationError::from(giwri_engine::RecoveryFailure::Integrity(
                 giwri_store::IntegrityFailureKind::PartiallyVisibleGroup,
             )),
         );

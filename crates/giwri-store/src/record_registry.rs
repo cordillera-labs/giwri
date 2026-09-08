@@ -44,7 +44,7 @@
 
 use crate::content::Preserved;
 use crate::store_error::StoreResult;
-use giwri_core::{ContentDigest, DigestDomain, RecordId, RecordKind};
+use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use std::fmt;
 
 /// One authoritative admission: a durable record identity and the canonical
@@ -453,7 +453,7 @@ pub trait RecordTransaction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_core::DigestDomain;
+    use giwri_domain::DigestDomain;
 
     fn digest(bytes: &[u8]) -> ContentDigest {
         ContentDigest::compute(DigestDomain::FileContent, bytes)

@@ -3,7 +3,7 @@
 **Date:** 2026-08-27
 **Status:** Complete
 **Scope:** Select the first durable `RecordRegistry` backend for GIWRI M2 by evaluating candidate embedded stores against the explicit backend-guarantee list in `docs/storage-and-execution-view-semantics.md` §2.4 and the finalization guarantee in `docs/crash-and-power-loss-durability-contract.md` §3–§4. The decision binds one adapter module, never the domain contract: `RecordRegistry` stays backend-neutral and the same conformance suite runs against every adapter.
-**Consumes:** `giwri-store` S1 substrate (`ContentStore`, `Preserved`, `DurabilityObserver`), `giwri-core` S3 record identity (`RecordId`, `RecordKind`).
+**Consumes:** `giwri-store` S1 substrate (`ContentStore`, `Preserved`, `DurabilityObserver`), `giwri-domain` S3 record identity (`RecordId`, `RecordKind`).
 **Unblocks:** S5 recovery orchestration, history-model migration off the transitional `giwri-lore` file layout.
 **Does not implement:** domain record families or bodies, recovery orchestration, cross-replica absorption, history migration, CLI surface.
 

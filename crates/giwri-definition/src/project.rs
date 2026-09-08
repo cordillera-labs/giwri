@@ -26,7 +26,7 @@ use crate::grammar::project_config::{capture, project, ritual_binding};
 use crate::path_overlap::{Containment, capture_containment};
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
-use giwri_core::{LogicalPath, RecordId, RecordKind};
+use giwri_domain::{LogicalPath, RecordId, RecordKind};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -378,7 +378,7 @@ mod tests {
     use crate::document::SCHEMA_VERSION;
     use crate::error::DefinitionErrorKind;
     use crate::scope::CapturePatternError;
-    use giwri_core::LogicalPathError;
+    use giwri_domain::LogicalPathError;
 
     /// The `giwri.toml` example of `docs/authored-surface-schema.md`.
     const EXAMPLE: &str = r#"giwri_schema = "0.3.1"

@@ -21,15 +21,15 @@
 
 ### 1. Red-first tests, then fixes, grouped by crate
 - [x] `giwri-definition`: duplicate-member panic test, `integral()` range tests (both bounds, `1e20` via `parse`), then the constructor assert and checked conversion.
-- [x] `giwri-core`: pre-epoch `i64::MIN` regression test, then the `Before`-branch fix.
+- [x] `giwri-domain`: pre-epoch `i64::MIN` regression test, then the `Before`-branch fix.
 - [x] `giwri-history`: raw-control-character sweep and `-0` rejection tests, then the scanner fixes.
-- [x] `giwri-exec`: `after(0, ..)` panic test and decode refusal test; `replays()`-false-at-`u32::MAX` test; two-distinct-results→`record_terminal`-refusal tests (absent Waking, mismatched Activation); then the coordinate, replay, and terminal-authorization fixes.
+- [x] `giwri-engine`: `after(0, ..)` panic test and decode refusal test; `replays()`-false-at-`u32::MAX` test; two-distinct-results→`record_terminal`-refusal tests (absent Waking, mismatched Activation); then the coordinate, replay, and terminal-authorization fixes.
 - [x] `giwri-sandbox` + `giwri-cli`: `authenticated()` unit tests (ownership, writability, symlink); CLI selection tests for the three origins (packaged-unauthenticated refuses, override/development warn); nested-scope mount-order test (kernel test where available); non-Linux stub compile; then the fixes.
 - [x] `docs/roadmap.md` wording.
 
 ### 2. Mechanical detectors
 - [x] `clippy.toml` `disallowed-methods` ban on `u32::saturating_add` citing ERE-F1.
-- [x] CI step and `scripts/portable-check.sh` cross-check `giwri-sandbox` for a non-Linux target (`aarch64-apple-darwin`). `cargo check` does not link, and blake3 uses its pure-Rust backend off Linux (`crates/giwri-core/Cargo.toml` per-target dependency), so no cross C toolchain is needed; the check is scoped to the sandbox crate to avoid the OCI provider's C crypto deps. The kernel integration tests are `#![cfg(target_os = "linux")]`-gated so `--all-targets` compiles them to nothing off Linux.
+- [x] CI step and `scripts/portable-check.sh` cross-check `giwri-sandbox` for a non-Linux target (`aarch64-apple-darwin`). `cargo check` does not link, and blake3 uses its pure-Rust backend off Linux (`crates/giwri-domain/Cargo.toml` per-target dependency), so no cross C toolchain is needed; the check is scoped to the sandbox crate to avoid the OCI provider's C crypto deps. The kernel integration tests are `#![cfg(target_os = "linux")]`-gated so `--all-targets` compiles them to nothing off Linux.
 - [x] `DEFERRED.md` entry for SHI-S2.
 
 ### 3. Validation and propagation

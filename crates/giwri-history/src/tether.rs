@@ -28,7 +28,7 @@ use crate::record_body::{
     BodyReader, BodyWriter, RitualRevisionId, TetherResolutionId, read_authority, read_identity,
 };
 use crate::ritual_revision::ParentSet;
-use giwri_core::{AuthorityContext, DigestDomain};
+use giwri_domain::{AuthorityContext, DigestDomain};
 
 /// One ancestry-resolution authority observation.
 #[derive(Debug, Clone, PartialEq, Eq)]

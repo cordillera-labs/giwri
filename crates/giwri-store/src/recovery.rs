@@ -62,7 +62,7 @@ use crate::memory_objects::MemoryObjectStore;
 use crate::object_store::PhysicalObjectStore;
 use crate::record_registry::{RecordRegistry, RegisteredRecord};
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, RecordId, StorageObjectId};
+use giwri_domain::{ContentDigest, RecordId, StorageObjectId};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -580,7 +580,7 @@ mod tests {
     use crate::object_store::{ObjectStat, ObjectStoreCapabilities, PutOutcome};
     use crate::record_registry::RecordTransaction;
     use crate::store_error::assert_kind;
-    use giwri_core::{DigestDomain, RecordKind};
+    use giwri_domain::{DigestDomain, RecordKind};
     use std::fs;
     use tempfile::TempDir;
 
@@ -1165,7 +1165,7 @@ mod tests {
 
         fn enumerate(
             &self,
-            _kind: Option<giwri_core::RecordKind>,
+            _kind: Option<giwri_domain::RecordKind>,
         ) -> StoreResult<Vec<RegisteredRecord>> {
             Err(StoreError::new(
                 "registry",

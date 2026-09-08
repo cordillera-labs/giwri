@@ -10,7 +10,7 @@
 
 **ASD-S1 resolution:** the cross-identity replacement case is not a design gap; `docs/portable-tree-and-effect-semantics.md:100` already rules that publishing over a node the process does not own is a recorded refusal, never a `chown`. Preservation-first replacement necessarily creates a new inode owned by the publisher, so the only way to honour "ownership is never touched" is to refuse before displacing when the found node's `st_uid` is not this process's euid (root not exempted). The replacement's gid is restored to the found node's `st_gid` by `fchown` on the staged node before the rename where the process belongs to that group (an owner may set a file's group to any group it belongs to — preserving, not exercising authority); otherwise refusal. Under this rule every preserved setuid/setgid bit names the identity it always named, so the §2.4 "asymmetry" paragraph and the wrong "could not write the destination" sentence are replaced by the constructive statement.
 
-## Slice A — publish and acquisition (`giwri-exec`, Opus)
+## Slice A — publish and acquisition (`giwri-engine`, Opus)
 
 1. Tests first:
    - [x] `name_acquisition.rs`: mock whose `identity()` succeeds at the contested name and fails at the private name after the rename; assert the occupant is restored at `contested` and a clean refusal is returned; second variant where the restore rename is also refused → "retained at" refusal (BCAW-F1).
@@ -22,7 +22,7 @@
    - [x] PMA-F1: `displaced: std::mem::take(&mut self.residue)` on the `Unestablished` settle path.
    - [x] ASD-S1 ownership refusal + gid restoration at the `access_bits` read, before `displace`; rewrite the `publish_mutation.rs` setuid comment; replace §2.4's asymmetry paragraph and delete the wrong sentence; keep line 100.
    - [x] PMA-M5 drop `mode` from `reach()`; PMA-M10 drop `ops` from `sweep()`; PMA-M3 `const _` assertions tying `PublicationMode::ALL` and the `node_state_of` array to variant counts; PMA-M11 rename `is` → `is_directory` in the test double.
-3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
+3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-engine`, `cargo test -p giwri-engine`; `cargo clean`.
 
 ## Slice B — CLI diagnostics and plans (`giwri-cli`, `giwri-definition`, Sonnet)
 
@@ -48,7 +48,7 @@
    - [x] HPRC-F1 `collect::<Result<_, _>>()`; HPRC-M1 collapse the two whitespace runs.
    - [x] BCAW-M6 `leaf()` doc; BCAW-M5 `string_array` helper beside `path_array`; BCAW-M8 named `Evidence` struct for `record_disposition`; ERRP-M1 shared git baseline settings; BCAW-F3 depth note in `remove_tree`'s doc.
    - [x] DEFERRED.md entries: materialization-cache expanded-entry anchoring (BCAW-S1, pre-existing); `test_item` closed-body sibling (PMA-M2); fold PMA-M1, BCAW-M4, CCD-M10 into the existing decomposition entries; ASD-S2 documented as path-based in `packaging-and-host-integration.md`. FUTURE_SCALING_CONCERNS.md: `WakingAdmissions` growth with its trigger (ERRP-F1).
-3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-exec`, `cargo test -p giwri-exec`; `cargo clean`.
+3. - [x] `cargo fmt`, pedantic clippy `-D warnings` for `giwri-engine`, `cargo test -p giwri-engine`; `cargo clean`.
 
 ## Coordinator
 

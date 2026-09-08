@@ -1037,7 +1037,7 @@ const STORE_TRUST_PATH: &str = "etc/ssl/certs/ca-certificates.crt";
 /// no host userspace.
 ///
 /// It stands in for the same thing [`Realization`] does, one physical model
-/// over: `giwri_exec`'s Nix provider states a realized output and the closure
+/// over: `giwri_engine`'s Nix provider states a realized output and the closure
 /// Nix reports for it, and GIWRI binds each member read-only at the absolute
 /// path Nix named it by. What is assembled here is that *shape*, from this
 /// host's own files, with GIWRI stating on the command line the loader and
@@ -1093,7 +1093,7 @@ impl StoreRealization {
     }
 
     /// The absolute path the executable environment's `bin` has, which is what
-    /// `giwri_exec`'s Nix realization contributes to `PATH`.
+    /// `giwri_engine`'s Nix realization contributes to `PATH`.
     fn executables() -> PathBuf {
         member_at(STORE_ENVIRONMENT).join("bin")
     }

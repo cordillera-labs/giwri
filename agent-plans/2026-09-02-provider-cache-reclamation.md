@@ -38,7 +38,7 @@ redb offers no read-only open, so **both** forms take the exclusive registry han
 - **Nix:** all links for the releasable output go; the host's GC reclaims bytes on its own schedule (no JSON field claims bytes "freed" — the verb releases holds). The next Waking re-realizes from the authored reference via the ordinary production path.
 - **OCI:** `roots/<M>` goes; the next Waking re-materializes from cached blobs or re-pulls from the authored reference; a registry that no longer serves M refuses truthfully.
 
-### 1.5 API shape (all in `giwri-exec` as new public surface; the CLI is a thin caller)
+### 1.5 API shape (all in `giwri-engine` as new public surface; the CLI is a thin caller)
 
 Every name the sweep needs is currently crate-private, so Phase 5 adds deliberate public API rather than letting the CLI re-spell cache layout: the enumeration/eligibility/release functions; `Waking::authorized_at()` and `RuntimeResolution::authorized_at()`; a **tolerant per-operation enumeration** beside `provider_operations` that yields per-operation states (all claimant results, unauthorized and undecodable marked as such) instead of failing the scan — the canonical machinery extended, not forked, and the mode M3's wider reclamation will need; the incomplete-Waking primitive exported from `instance_recovery` and used by both callers. Scan cost is O(all history) per invocation — correct at present scale, recorded in `FUTURE_SCALING_CONCERNS.md` beside the rewritten roots entry, along with the invariant that the scan's completeness depends on the per-project cache root sitting beside the one per-project registry (the shared-cache migration must preserve or replace it).
 
@@ -53,70 +53,70 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 
   **Confirmed, 2026-09-02, at 40eb341.**
   - *Resolution durable before realization* is type-enforced, not conventional:
-    `ProviderAuthority` (`crates/giwri-exec/src/runtime_realization.rs:601`) can only
+    `ProviderAuthority` (`crates/giwri-engine/src/runtime_realization.rs:601`) can only
     be built from a `Finalized` token, and `granted`
-    (`crates/giwri-exec/src/runtime_realization.rs:606-629`) asserts the exact
+    (`crates/giwri-engine/src/runtime_realization.rs:606-629`) asserts the exact
     `RuntimeResolution` identity is among that transaction's durable admissions.
-    `resolve_runtime` (`crates/giwri-exec/src/runtime_resolution.rs:578-591`) records
+    `resolve_runtime` (`crates/giwri-engine/src/runtime_resolution.rs:578-591`) records
     the resolution first and only then calls `provider.realize(&authority)`.
   - *Waking durable before payload start* is observed by R-series test
-    `crates/giwri-exec/src/waking.rs:1692-1696` — the Waking transaction's
+    `crates/giwri-engine/src/waking.rs:1692-1696` — the Waking transaction's
     finalization barrier precedes the sandbox launch entry on the timeline.
     The module header states the same law at
-    `crates/giwri-exec/src/waking.rs:73-80`.
+    `crates/giwri-engine/src/waking.rs:73-80`.
   - *The root filename is the resolution id*: `NixRuntimeProvider::realize` passes
     `authority.resolution().to_string()` as `held_as`
-    (`crates/giwri-exec/src/hermetic_provider.rs:611-617`), and `held`
-    (`crates/giwri-exec/src/hermetic_store_resolution.rs:288-299`) returns
+    (`crates/giwri-engine/src/hermetic_provider.rs:611-617`), and `held`
+    (`crates/giwri-engine/src/hermetic_store_resolution.rs:288-299`) returns
     `roots.join(held_as)`. `roots` is `provider_root.join("nix-held-roots")`
-    (`crates/giwri-exec/src/hermetic_provider.rs:524`, `:558-563`), and
+    (`crates/giwri-engine/src/hermetic_provider.rs:524`, `:558-563`), and
     `provider_root` is `<project>/.giwri/runtime`
-    (`crates/giwri-exec/src/waking.rs:388-391`;
-    `crates/giwri-exec/src/materialization_cache.rs:211-219`;
-    `crates/giwri-core/src/authority.rs:94-96`).
+    (`crates/giwri-engine/src/waking.rs:388-391`;
+    `crates/giwri-engine/src/materialization_cache.rs:211-219`;
+    `crates/giwri-domain/src/authority.rs:94-96`).
   - *`readlink` yields O in all three states*: the link is created by
     `nix build --out-link <root>`
-    (`crates/giwri-exec/src/hermetic_store_resolution.rs:307-322`), which runs
+    (`crates/giwri-engine/src/hermetic_store_resolution.rs:307-322`), which runs
     **before** the closure and provenance queries
-    (`crates/giwri-exec/src/hermetic_store_resolution.rs:263-271`) — so a
+    (`crates/giwri-engine/src/hermetic_store_resolution.rs:263-271`) — so a
     failed-after-build operation leaves a healthy link whose target no record
     names. A host collection of O later leaves the link dangling but its target
     text intact. The host measurement of the root's registration as an indirect
     GC root is already recorded at
-    `crates/giwri-exec/src/hermetic_store_resolution.rs:44-52`.
+    `crates/giwri-engine/src/hermetic_store_resolution.rs:44-52`.
   - *No cross-Waking reuse in production*, as `**Consumes:**` states: production
     `Executor` calls `resolve_runtime` per Waking
-    (`crates/giwri-exec/src/waking.rs:392-394`), which never reuses;
+    (`crates/giwri-engine/src/waking.rs:392-394`), which never reuses;
     `HeldRuntimes::obtain` has no production call site (only conformance tests),
     and the only provider it could reuse for answers `available` `false`
-    (`crates/giwri-exec/src/bootstrap_runtime.rs:32-45`).
+    (`crates/giwri-engine/src/bootstrap_runtime.rs:32-45`).
 - [x] Confirm identity queryability for both providers via `RealizationFacts` (class + identity), and the flattening relation for OCI.
 
   **Confirmed, 2026-09-02.** `RealizationFacts` carries `class` and `identity`
   and is what a `RuntimeResolutionResult` records
-  (`crates/giwri-exec/src/runtime_realization.rs:481-500`;
-  `crates/giwri-exec/src/runtime_resolution.rs:597-604`), decodable from a
-  durable body (`crates/giwri-exec/src/runtime_realization.rs:decode`).
+  (`crates/giwri-engine/src/runtime_realization.rs:481-500`;
+  `crates/giwri-engine/src/runtime_resolution.rs:597-604`), decodable from a
+  durable body (`crates/giwri-engine/src/runtime_realization.rs:decode`).
   - Nix: class `nix-environment`
-    (`crates/giwri-exec/src/hermetic_provider.rs:368`), identity
+    (`crates/giwri-engine/src/hermetic_provider.rs:368`), identity
     `RealizationIdentity::Strong(<realized output store path>)`
-    (`crates/giwri-exec/src/hermetic_provider.rs:394-404`) — exactly the `O` a
+    (`crates/giwri-engine/src/hermetic_provider.rs:394-404`) — exactly the `O` a
     healthy link's `readlink` yields, so record and link corroborate directly.
   - OCI: class `oci-rootfs`
-    (`crates/giwri-exec/src/hermetic_provider.rs:100`), identity
+    (`crates/giwri-engine/src/hermetic_provider.rs:100`), identity
     `Strong(<platform manifest digest>)`
-    (`crates/giwri-exec/src/hermetic_provider.rs:133-167`).
+    (`crates/giwri-engine/src/hermetic_provider.rs:133-167`).
   - Flattening is one line: `digest.as_str().replace(':', "-")`
-    (`crates/giwri-exec/src/hermetic_blob_cache.rs:325-327`), used by
+    (`crates/giwri-engine/src/hermetic_blob_cache.rs:325-327`), used by
     `root_filesystem` to name `roots/<flattened M>`
-    (`crates/giwri-exec/src/hermetic_blob_cache.rs:147-149`, `ROOTS` at `:82`).
+    (`crates/giwri-engine/src/hermetic_blob_cache.rs:147-149`, `ROOTS` at `:82`).
     Comparison flattens the identity, never un-flattens the dirname, as §1.2
     requires.
   - `BlobCache::open` does sweep `.partial.` residue
-    (`crates/giwri-exec/src/hermetic_blob_cache.rs:107-133`), so §1.3's
+    (`crates/giwri-engine/src/hermetic_blob_cache.rs:107-133`), so §1.3's
     prohibition on the plan form constructing a `BlobCache` is a real
     constraint, and `is_dead_residue`
-    (`crates/giwri-exec/src/hermetic_blob_cache.rs:345-355`) is the residue
+    (`crates/giwri-engine/src/hermetic_blob_cache.rs:345-355`) is the residue
     predicate to reuse rather than re-spell.
 - [x] Confirm a CLI verb can take the exclusive handle via the existing open path without disturbing recovery semantics, and what a busy registry looks like to it.
 
@@ -283,7 +283,7 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 - [x] `.partial.` entries live via the reused residue predicate; plan form performs no destructive open sweep (test observes residue untouched); reconstruction-class annotation for both spellings; sweep fenced to `roots/`.
 
 ### Phase 5 — implementation
-- [x] The public `giwri-exec` API of §1.5, the two sweeps, the verb, envelopes and error codes — to green, exactly as the tests state.
+- [x] The public `giwri-engine` API of §1.5, the two sweeps, the verb, envelopes and error codes — to green, exactly as the tests state.
 
 ### Phase 6 — documentation and bookkeeping
 - [x] Rewrite `FUTURE_SCALING_CONCERNS.md`'s roots entry per §1.1 (attributed), adding the scan-cost note and the per-project-cache-root completeness invariant.
@@ -386,7 +386,7 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 - [x] OCI half against the hermetic fixture registry: release, re-materialize, blobs-absent re-pull, registry-gone refusal. Record it here.
 
   **Measured, 2026-09-03**, by
-  `crates/giwri-exec/src/hermetic_conformance.rs`'s
+  `crates/giwri-engine/src/hermetic_conformance.rs`'s
   `a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_they_are_not`,
   which runs in the ordinary gate rather than by hand: it is a real
   `oci-client` speaking the real distribution protocol over a loopback socket

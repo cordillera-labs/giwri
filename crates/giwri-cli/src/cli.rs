@@ -159,7 +159,7 @@ pub enum Command {
 
 /// The publication mode a `publish` invocation asks for.
 ///
-/// A separate spelling from `giwri_exec::PublicationMode` because this one is
+/// A separate spelling from `giwri_engine::PublicationMode` because this one is
 /// the *operator surface* — it is what `--mode` accepts and what `--help`
 /// prints — and the two are kept in agreement by one total conversion rather
 /// than by a derive that would make a rename of either silently rename the
@@ -175,7 +175,7 @@ pub enum PublicationModeArgument {
     Force,
 }
 
-impl From<PublicationModeArgument> for giwri_exec::PublicationMode {
+impl From<PublicationModeArgument> for giwri_engine::PublicationMode {
     fn from(argument: PublicationModeArgument) -> Self {
         match argument {
             PublicationModeArgument::Safe => Self::Safe,
@@ -241,7 +241,7 @@ pub struct IdleArgs {
     /// content may be released. `0` is refused: releasing content the moment
     /// nothing is using it is the automatic reclamation this surface exists
     /// not to perform.
-    #[arg(long = "idle-days", default_value_t = giwri_exec::IdleThreshold::DEFAULT_DAYS)]
+    #[arg(long = "idle-days", default_value_t = giwri_engine::IdleThreshold::DEFAULT_DAYS)]
     pub idle_days: u32,
 }
 
@@ -502,7 +502,7 @@ mod tests {
             asked(&planned.command),
             Some((
                 crate::reclaim_command::Form::Plan,
-                giwri_exec::IdleThreshold::DEFAULT_DAYS
+                giwri_engine::IdleThreshold::DEFAULT_DAYS
             ))
         );
         assert_eq!(

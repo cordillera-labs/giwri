@@ -36,7 +36,7 @@
 //! reading that announcement, so the durable state at the moment of death is
 //! exactly the state the boundary describes.
 
-use giwri_core::RecordId;
+use giwri_domain::RecordId;
 use giwri_store::{
     Continue, CrashProject, DurabilityObservation, DurabilityObserver, FailPoint, Promised,
     RecordRegistry as _, RecordTransaction as _, RecoveryState, RegistryFailPoint,
@@ -289,8 +289,8 @@ fn crash_subject() {
     };
     let root = Path::new(&root);
 
-    let grimoire = RecordId::generate(giwri_core::RecordKind::Grimoire);
-    let revision = RecordId::generate(giwri_core::RecordKind::RitualRevision);
+    let grimoire = RecordId::generate(giwri_domain::RecordKind::Grimoire);
+    let revision = RecordId::generate(giwri_domain::RecordKind::RitualRevision);
     std::fs::write(root.join(IDENTITIES), format!("{grimoire}\n{revision}\n"))
         .expect("records the identities before anything durable happens");
 

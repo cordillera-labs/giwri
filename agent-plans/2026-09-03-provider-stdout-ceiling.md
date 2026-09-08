@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-03
 **Status:** Complete
-**Scope:** The Nix provider transport in `crates/giwri-exec/src/hermetic_store_tooling.rs` reads a located tool's standard output with an unbounded `read_to_end`. The wall-clock ceiling bounds how long a tool may run, not how much it may say, so an operator-supplied executable reached through `GIWRI_NIX` can exhaust this process's memory before the ceiling has any opinion. This slice adds a stated byte ceiling to the same transport, alongside the wall-clock one and argued in the same voice: a tool that says more than the transport accepts is ended — whole process group, promptly, not an hour later — and becomes its own typed refusal rather than a truncated statement anything downstream might read as complete.
+**Scope:** The Nix provider transport in `crates/giwri-engine/src/hermetic_store_tooling.rs` reads a located tool's standard output with an unbounded `read_to_end`. The wall-clock ceiling bounds how long a tool may run, not how much it may say, so an operator-supplied executable reached through `GIWRI_NIX` can exhaust this process's memory before the ceiling has any opinion. This slice adds a stated byte ceiling to the same transport, alongside the wall-clock one and argued in the same voice: a tool that says more than the transport accepts is ended — whole process group, promptly, not an hour later — and becomes its own typed refusal rather than a truncated statement anything downstream might read as complete.
 
 **Consumes:** The existing ceiling machinery — `terminate_group`, the poll loop in `HostInstallation::wait`, and the `NixStatus`/`Unrealized` refusal vocabulary.
 **Unblocks:** Closes `DEFERRED.md` "Bounded transport for provider tool stdout" (PR #65 EPR-S1).
