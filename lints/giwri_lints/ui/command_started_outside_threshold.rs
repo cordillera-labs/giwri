@@ -28,6 +28,19 @@ impl NixStatus {
     }
 }
 
+/// A free function whose name collides with an execution verb and whose first
+/// argument is a `Command`.
+///
+/// This is the shape the boundary rule invites an author to write: a helper
+/// that configures a command and hands it on. Nothing about it crosses the
+/// boundary, so a rule that classified a universal call by the callee's name
+/// and the type of its first argument — rather than by which type owns the
+/// callee — would break the build over a coincidence of English.
+fn status(command: &mut Command, arguments: &[&str]) -> u8 {
+    command.args(arguments);
+    0
+}
+
 /// A wrapper macro over each forbidden operation.
 ///
 /// An expansion is not an exemption. A rule a `macro_rules!` can hide is a rule
@@ -82,4 +95,8 @@ fn main() {
     let answered = NixStatus;
     let _ = answered.status();
     let _ = answered.output();
+
+    // The free function: not flagged either, because `status` here is owned by
+    // nobody but this file, whatever its first argument happens to be.
+    let _ = status(&mut command, &["--version"]);
 }

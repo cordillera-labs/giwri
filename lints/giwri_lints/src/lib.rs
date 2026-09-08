@@ -27,7 +27,7 @@ extern crate rustc_span;
 
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_ast::LitKind;
-use rustc_hir::def::Res;
+use rustc_hir::def::{DefKind, Res};
 use rustc_hir::{Expr, ExprKind, Item, ItemKind, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, LintStore};
 use rustc_middle::ty::Ty;
@@ -264,12 +264,22 @@ rustc_session::declare_lint! {
     /// ```
     /// ### Why this is mechanically recognizable
     ///
-    /// The condition is a resolved receiver type and an operation name from a
-    /// closed set of four. Nothing about it depends on how the author spelled
-    /// the type, imported it, or aliased it, and the ambiguity the names carry
-    /// on their own — `status` and `output` are ordinary English — is removed
-    /// entirely by resolving the receiver. There is no heuristic here and no
-    /// judgement about intent.
+    /// The condition is a resolved receiver type, an owner that is
+    /// `std::process::Command` or the trait it implements, and an operation
+    /// name from a closed set of four. Nothing about it depends on how the
+    /// author spelled the type, imported it, or aliased it, and the ambiguity
+    /// the names carry on their own — `status` and `output` are ordinary
+    /// English — is removed entirely by resolving both the receiver and the
+    /// owner. There is no heuristic here and no judgement about intent.
+    ///
+    /// The owner comes free in the method-call spelling and has to be resolved
+    /// in the universal-call one, which is not an inconsistency but the same
+    /// question asked of two different HIR nodes. A method call has been
+    /// through rustc's method resolution, so the name is already known to
+    /// belong to the receiver's type; a call of a path has not, and its name
+    /// and first argument alone would convict a free
+    /// `fn status(command: &mut Command, ..)` of an operation it does not
+    /// perform.
     ///
     /// Both spellings of every operation are the same rule. `command.spawn()`
     /// is a method call and `Command::spawn(&mut command)` is a call of an
@@ -287,13 +297,19 @@ rustc_session::declare_lint! {
     /// `ui/command_started_outside_threshold.rs` is the forbidden case: all
     /// four operations flagged in both spellings, a macro expansion of one
     /// flagged at its call site, plus a domain type whose `status` and `output`
-    /// must not be flagged at all. `ui/giwri_threshold.rs` is the valid case
+    /// must not be flagged at all, and a free function named `status` taking a
+    /// `Command`, which must not be flagged either. `ui/giwri_threshold.rs` is
+    /// the valid case
     /// for the location exemption — a dylint ui fixture's crate name is its
     /// file stem, so that file compiles as the boundary crate and the identical
     /// code is silent. `ui/command_started_in_a_test_target.rs` is the valid
-    /// case for the test exemption, taken with a `--test` header. The three
-    /// fixtures carry the same body, so an exemption cannot quietly become
-    /// narrower than the rule it exempts.
+    /// case for the test exemption, taken with a `--test` header. All three
+    /// carry the same boundary-crossing lines — every operation in both
+    /// spellings, including the macro expansions, in the same order — so an
+    /// exemption cannot quietly become narrower than the rule it exempts. What
+    /// the exempt two leave out is only what is about receiver resolution
+    /// rather than about location: the domain type, and the free function whose
+    /// name collides with an operation.
     ///
     /// ### Repository hits, and why no ratchet
     ///
@@ -498,9 +514,11 @@ fn instead_of_command_start(operation: &str) -> Option<&'static str> {
 /// `Command::spawn(&mut command)` is a [`ExprKind::Call`]; they compile to the
 /// same call, and a rule that saw only the first would be evaded by a
 /// transcription any author could make without knowing they had evaded
-/// anything. The classification — a name from a closed set, on a receiver whose
-/// resolved type is `std::process::Command` — is shared between the two arms so
-/// that the two spellings cannot drift apart.
+/// anything. The classification — a name from a closed set, owned by
+/// `std::process::Command`, on a receiver whose resolved type is the same — is
+/// shared between the two arms so that the two spellings cannot drift apart.
+/// What differs is only how much of it the compiler has already established:
+/// see [`is_owned_by_command`].
 ///
 /// The diagnostic is placed at the call site rather than at the expression's
 /// own span. In ordinary code they are the same span. In expanded code the
@@ -535,11 +553,16 @@ fn check_process_boundary<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) 
                 // the first argument, and it is resolved by type exactly as the
                 // method-call arm resolves its own, so a domain type of GIWRI's
                 // with a `status` or an `output` of its own is untouched here
-                // too.
+                // too. The owner is resolved as well, because nothing has
+                // established it here: a path is not a method, so a free
+                // function of the same name taking a `Command` would otherwise
+                // be convicted of an operation it never performs.
                 let Some(receiver) = arguments.first() else {
                     return;
                 };
-                if !is_process_command(cx, cx.typeck_results().expr_ty(receiver)) {
+                if !is_process_command(cx, cx.typeck_results().expr_ty(receiver))
+                    || !is_owned_by_command(cx, did)
+                {
                     return;
                 }
                 let Some(instead) = instead_of_command_start(cx.tcx.item_name(did).as_str()) else {
@@ -573,6 +596,46 @@ fn check_process_boundary<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) 
 /// The one sentence both spellings of a forbidden start are reported with.
 const COMMAND_START_MESSAGE: &str = "a process is started outside `giwri-threshold`, the crate that owns the operating-system \
      boundary";
+
+/// Whether `did` is an operation `std::process::Command` owns.
+///
+/// The two arms of [`check_process_boundary`] have to establish the same thing,
+/// and only one of them gets it for free. In a method call, rustc's own method
+/// resolution has already decided that the name belongs to the receiver's type,
+/// so the name plus the resolved receiver *is* the ownership question, answered
+/// by the compiler before the lint ran. A universal call has no such guarantee:
+/// the callee is an arbitrary path, and its name and the type of its first
+/// argument say nothing about who defined it. Without this, a free
+/// `fn status(command: &mut Command, ..)` — the wrapper this rule invites an
+/// author to write — would be denied for a coincidence of English, with no
+/// escape but an `allow` on code that crosses no boundary.
+///
+/// Ownership is read from the callee's parent. An inherent operation's parent
+/// is an `impl` whose self type is the one under test; a trait operation's is
+/// the trait itself, which is how `CommandExt::process_group` is reached, since
+/// it has no inherent impl to be found in. Spelling it as the trait rather than
+/// as its implementing type is deliberate: `CommandExt` is implemented for
+/// `Command` alone, and the path is what the author wrote.
+fn is_owned_by_command(cx: &LateContext<'_>, did: DefId) -> bool {
+    let Some(owner) = cx.tcx.opt_parent(did) else {
+        return false;
+    };
+    match cx.tcx.def_kind(owner) {
+        // Normalization is skipped rather than forgotten: what is being asked
+        // is whether the impl's self type is one named ADT, and an alias that
+        // needed normalizing to become `Command` could not be the self type of
+        // the impl `Command` declares for itself.
+        DefKind::Impl { .. } => is_process_command(
+            cx,
+            cx.tcx
+                .type_of(owner)
+                .instantiate_identity()
+                .skip_normalization(),
+        ),
+        DefKind::Trait => cx.tcx.def_path_str(owner) == "std::os::unix::process::CommandExt",
+        _ => false,
+    }
+}
 
 /// Whether `ty` is `std::process::Command`, however the author spelled it.
 ///

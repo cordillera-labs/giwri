@@ -1,5 +1,5 @@
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:58:18
+  --> $DIR/command_started_outside_threshold.rs:71:18
    |
 LL |     let _child = command.spawn();
    |                  ^^^^^^^^^^^^^^^
@@ -8,7 +8,7 @@ LL |     let _child = command.spawn();
    = note: `#[deny(command_started_outside_threshold)]` on by default
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:59:19
+  --> $DIR/command_started_outside_threshold.rs:72:19
    |
 LL |     let _status = command.status();
    |                   ^^^^^^^^^^^^^^^^
@@ -16,7 +16,7 @@ LL |     let _status = command.status();
    = help: run it with `giwri_threshold::process::collect_output`
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:60:19
+  --> $DIR/command_started_outside_threshold.rs:73:19
    |
 LL |     let _output = command.output();
    |                   ^^^^^^^^^^^^^^^^
@@ -24,7 +24,7 @@ LL |     let _output = command.output();
    = help: run it with `giwri_threshold::process::collect_output`
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:63:5
+  --> $DIR/command_started_outside_threshold.rs:76:5
    |
 LL |     command.process_group(0);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -32,7 +32,7 @@ LL |     command.process_group(0);
    = help: ask for leadership at the start, with `giwri_threshold::process::start_leading_group`
 
 error: a process-lifecycle syscall is made outside `giwri-threshold`
-  --> $DIR/command_started_outside_threshold.rs:66:13
+  --> $DIR/command_started_outside_threshold.rs:79:13
    |
 LL |     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -41,7 +41,7 @@ LL |     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
    = note: `#[deny(raw_process_syscall_outside_threshold)]` on by default
 
 error: a process-lifecycle syscall is made outside `giwri-threshold`
-  --> $DIR/command_started_outside_threshold.rs:67:13
+  --> $DIR/command_started_outside_threshold.rs:80:13
    |
 LL |     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -49,7 +49,7 @@ LL |     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
    = help: ask whether a child ended through `giwri_threshold::process::GroupLeader::has_ended`
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:71:18
+  --> $DIR/command_started_outside_threshold.rs:84:18
    |
 LL |     let _child = Command::spawn(&mut command);
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -57,7 +57,7 @@ LL |     let _child = Command::spawn(&mut command);
    = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:72:19
+  --> $DIR/command_started_outside_threshold.rs:85:19
    |
 LL |     let _status = Command::status(&mut command);
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -65,7 +65,7 @@ LL |     let _status = Command::status(&mut command);
    = help: run it with `giwri_threshold::process::collect_output`
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:73:19
+  --> $DIR/command_started_outside_threshold.rs:86:19
    |
 LL |     let _output = Command::output(&mut command);
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -73,7 +73,7 @@ LL |     let _output = Command::output(&mut command);
    = help: run it with `giwri_threshold::process::collect_output`
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:74:5
+  --> $DIR/command_started_outside_threshold.rs:87:5
    |
 LL |     CommandExt::process_group(&mut command, 0);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -81,7 +81,7 @@ LL |     CommandExt::process_group(&mut command, 0);
    = help: ask for leadership at the start, with `giwri_threshold::process::start_leading_group`
 
 error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
-  --> $DIR/command_started_outside_threshold.rs:77:19
+  --> $DIR/command_started_outside_threshold.rs:90:19
    |
 LL |     let _hidden = started!(command);
    |                   ^^^^^^^^^^^^^^^^^
@@ -89,7 +89,7 @@ LL |     let _hidden = started!(command);
    = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
 
 error: a process-lifecycle syscall is made outside `giwri-threshold`
-  --> $DIR/command_started_outside_threshold.rs:78:13
+  --> $DIR/command_started_outside_threshold.rs:91:13
    |
 LL |     let _ = signalled!(Pid::from_raw(-1));
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -97,7 +97,7 @@ LL |     let _ = signalled!(Pid::from_raw(-1));
    = help: end a group through `giwri_threshold::process::GroupLeader::group`
 
 error: a process-lifecycle syscall is made outside `giwri-threshold`
-  --> $DIR/command_started_outside_threshold.rs:79:13
+  --> $DIR/command_started_outside_threshold.rs:92:13
    |
 LL |     let _ = asked!(Pid::from_raw(1));
    |             ^^^^^^^^^^^^^^^^^^^^^^^^
