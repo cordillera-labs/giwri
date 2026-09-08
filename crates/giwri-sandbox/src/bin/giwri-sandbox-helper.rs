@@ -899,7 +899,8 @@ mod linux {
             return HelperReport::Exited { code: 0 };
         };
 
-        let payload = Command::new(program)
+        let mut launching = Command::new(program);
+        launching
             .args(arguments)
             .stdin(streams.input)
             .stdout(streams.out)
@@ -911,8 +912,14 @@ mod linux {
                     .environment()
                     .iter()
                     .map(|(name, value)| (name, value.expose_for_delivery())),
-            )
-            .spawn();
+            );
+        // Through the shared primitive, not a bare spawn. This is the exec of a
+        // JUST-MATERIALIZED image, so it is the one most exposed to `ETXTBSY`:
+        // any process that forked while the engine was still writing the view
+        // holds an inherited descriptor to it until its own exec clears the
+        // close-on-exec flag. Refusing here would report that race as a Waking
+        // that could not be started.
+        let payload = giwri_sandbox::supervision::spawn_past_transient_busy(&mut launching);
         let payload = match payload {
             Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),
             Err(error) => {

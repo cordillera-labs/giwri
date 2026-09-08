@@ -93,7 +93,7 @@ mod capture;
 #[cfg(target_os = "linux")]
 mod linux_namespaces;
 #[cfg(target_os = "linux")]
-mod supervision;
+pub mod supervision;
 #[cfg(target_os = "linux")]
 mod unsandboxed;
 

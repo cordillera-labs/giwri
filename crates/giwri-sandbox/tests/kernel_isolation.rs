@@ -1824,3 +1824,49 @@ fn a_descendant_does_not_hold_a_stream_open_past_the_payload_namespace() {
          never reached: {took:?}"
     );
 }
+
+/// The exec that runs a just-materialized image is the one most exposed to
+/// `ETXTBSY`, and it is the stage-1 helper's, not the engine's.
+///
+/// The engine writes a payload into an execution view and the helper execs it.
+/// Any process that forked while that writing was still open holds an inherited
+/// descriptor to the image until its own `exec` clears the close-on-exec flag,
+/// and the kernel refuses to execute a file anybody still holds open for
+/// writing. That is a race, not a fault: reporting it would fail a Waking that
+/// nothing is wrong with. The engine's own spawn of the helper has waited this
+/// out for as long as the helper has existed; the helper's spawn of the payload
+/// did not, which is the more exposed of the two.
+#[test]
+fn a_payload_still_being_written_is_waited_out_rather_than_refused() {
+    let Some(sandbox) = kernel_sandbox("a transiently busy payload") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("a transiently busy payload") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    // The image the payload runs, held open for writing exactly as a fork that
+    // caught the engine mid-materialization would hold it. No truncation: the
+    // file stays whole, and only the open descriptor makes it unexecutable.
+    let shell = realization.root().join("bin/sh");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&shell)
+        .expect("the realization's own shell is writable by its owner");
+    // Longer than a bare fork/exec pair would hold it, so a budget calibrated
+    // on scheduling hiccups alone does not cover this.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(writer);
+    });
+
+    let outcome = run(&sandbox, &realized(&fixture, &realization, "printf 'ran'"));
+
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "a payload somebody is about to stop writing is not an unstartable one"
+    );
+    assert_eq!(fixture.said(), "ran");
+}
