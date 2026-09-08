@@ -209,12 +209,184 @@ rustc_session::declare_lint! {
     "a verification report computed and dropped without being consulted"
 }
 
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
+    /// Flags a `std::process::Command` being started — `spawn`, `status` or
+    /// `output` — or being given a process group with `process_group`, anywhere
+    /// outside `giwri-threshold`, the crate that owns the operating-system
+    /// boundary. Test targets are outside the rule's scope; see "Known
+    /// problems".
+    ///
+    /// ### Why is this bad?
+    ///
+    /// Starting a process correctly here is not one call. It is a call plus the
+    /// rules that make it safe: waiting out the `ETXTBSY` the kernel returns
+    /// for an image somebody is still writing, and deciding — rather than
+    /// assuming — whether the child leads a group of its own, because a child
+    /// that must stay reachable by its supervisor's signal is broken by being
+    /// moved out of that supervisor's group.
+    ///
+    /// GIWRI has five recorded defects of that shape, each found separately in
+    /// a different crate. The clearest is #92: the stage-1 sandbox helper
+    /// refused a payload with `ETXTBSY` because the wait-out it needed was
+    /// private to another crate, while the engine's own tooling had
+    /// independently grown a second copy of that same wait-out. A rule that
+    /// says "start it through the one crate that knows the rules" is the only
+    /// form of this that a compiler can hold.
+    ///
+    /// ### Known problems
+    ///
+    /// Test targets are exempt, which is a scope statement rather than a
+    /// concession: a test that starts `/bin/true` to discover whether this host
+    /// can do something at all must *not* route through the boundary crate,
+    /// because then it would be asserting about that crate instead of about the
+    /// kernel. `docs/engineering-rules.md` records the reasoning.
+    ///
+    /// The receiver is resolved by type, so a domain type of GIWRI's own with a
+    /// `status` or an `output` method is untouched. `NixStatus` is the live
+    /// example: `hermetic_store_resolution.rs` calls `.status()` on one in
+    /// production, and a rule matching on the method name alone would refuse
+    /// shipped code that has nothing to do with a process.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// let child = Command::new(tool).spawn()?;
+    /// ```
+    ///
+    /// Use instead:
+    ///
+    /// ```rust,ignore
+    /// let child = giwri_threshold::process::start(&mut command)?;
+    /// // or, when the child must lead a group the caller will end:
+    /// let leader = giwri_threshold::process::start_leading_group(&mut command)?;
+    /// ```
+    /// ### Why this is mechanically recognizable
+    ///
+    /// The condition is a resolved receiver type and a method name from a
+    /// closed set of four. Nothing about it depends on how the author spelled
+    /// the type, imported it, or aliased it, and the ambiguity the method names
+    /// carry on their own — `status` and `output` are ordinary English — is
+    /// removed entirely by resolving the receiver. There is no heuristic here
+    /// and no judgement about intent.
+    ///
+    /// ### Fixtures
+    ///
+    /// `ui/command_started_outside_threshold.rs` is the forbidden case: all
+    /// four shapes flagged, plus a domain type whose `status` and `output` must
+    /// not be. `ui/giwri_threshold.rs` is the valid case for the location
+    /// exemption — a dylint ui fixture's crate name is its file stem, so that
+    /// file compiles as the boundary crate and the identical code is silent.
+    /// `ui/command_started_in_a_test_target.rs` is the valid case for the test
+    /// exemption, taken with a `--test` header.
+    ///
+    /// ### Repository hits, and why no ratchet
+    ///
+    /// Zero, on the revision that introduced the rule. `docs/engineering-rules.md`
+    /// prefers a ratchet whenever legacy violations already exist, and this rule
+    /// is exempt from that preference for the only reason that is a good one:
+    /// there is nothing to ratchet. Every production site was migrated in the
+    /// same change, and the run that proves it is `scripts/dylint.sh` over the
+    /// whole workspace, which reported exactly one hit — the sandbox helper's
+    /// namespace-wide `kill`, which states its justification beside itself.
+    ///
+    /// ### Cost
+    ///
+    /// One type resolution per method call expression, on a pass that is
+    /// already resolving receiver types for three other lints. Maintenance is
+    /// the closed set of method names: a new way to start a `Command` would
+    /// need a line here, and `std` has not added one in a decade.
+    pub COMMAND_STARTED_OUTSIDE_THRESHOLD,
+    Deny,
+    "a process is started, or given a group, outside the crate that owns the operating-system boundary"
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
+    /// Flags a direct call to `nix`'s `kill` or `waitid` outside
+    /// `giwri-threshold`. Test targets are exempt, as for
+    /// [`COMMAND_STARTED_OUTSIDE_THRESHOLD`].
+    ///
+    /// ### Why is this bad?
+    ///
+    /// These two are the other half of the short process lifecycle, and they
+    /// are the half that has already been got wrong. #95 fixed a `SIGKILL`
+    /// addressed to a group derived from a process identifier `try_wait` had
+    /// already collected — an identifier the kernel was free to have handed to
+    /// an unrelated process — and it fixed it by writing a second copy of the
+    /// non-reaping `waitid` question that the engine already had. Twenty-four
+    /// minutes after the document describing that defect class merged.
+    ///
+    /// Neither leg of [`COMMAND_STARTED_OUTSIDE_THRESHOLD`] would have seen
+    /// that, because a third copy of the question is a `waitid` on a raw
+    /// identifier with no `Command` anywhere near it. This is the leg that
+    /// closes it.
+    ///
+    /// ### Known problems
+    ///
+    /// A group kill is not distinguishable from any other signal by shape: the
+    /// negation that makes an identifier a group is evaded by binding it to a
+    /// local, and the sandbox helper's `kill(-1)` — every process in its own
+    /// PID namespace — is a production counter-example that is not a group kill
+    /// at all. So the rule is the blunt one, every `kill` outside the crate,
+    /// and that one call states its exception beside itself.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// let _ = kill(Pid::from_raw(-group), Signal::SIGKILL);
+    /// ```
+    ///
+    /// Use instead:
+    ///
+    /// ```rust,ignore
+    /// leader.group().end();
+    /// ```
+    /// ### Why this is mechanically recognizable
+    ///
+    /// A resolved callee `DefId` compared against two paths. Where the first
+    /// rule has to resist ambiguous method names, this one has none to resist:
+    /// nothing else in the workspace is called `nix::sys::signal::kill`.
+    ///
+    /// ### Fixtures
+    ///
+    /// The same three files as [`COMMAND_STARTED_OUTSIDE_THRESHOLD`], each of
+    /// which exercises both rules. They call the real `nix` rather than a
+    /// stand-in auxiliary: `rustc-dev` ships `nix` in the sysroot, so an
+    /// auxiliary of that name would be ambiguous against it — and matching the
+    /// crate the rule is actually about is the better test anyway.
+    ///
+    /// ### Repository hits, and why no ratchet
+    ///
+    /// One, and it is sanctioned rather than owed: the sandbox helper's
+    /// `kill(-1)` as PID 1 of the payload's namespace, which carries a
+    /// `#[cfg_attr(dylint_lib = "giwri_lints", allow(..))]` and the reason it
+    /// is not a group signal. A ratchet freezes violations that ought
+    /// eventually to go; this one never will, so a baseline holding it would be
+    /// a debt nobody could pay and the "permanently ignored wall of warnings"
+    /// `docs/engineering-rules.md` forbids.
+    ///
+    /// ### Cost
+    ///
+    /// One `def_path_str` on call expressions whose callee resolves, which the
+    /// pass already computes for the environment-read and path-normalization
+    /// rules. Maintenance is the two paths: a `nix` reorganization would move
+    /// them, and would fail the fixtures loudly rather than silently.
+    pub RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
+    Deny,
+    "a process-lifecycle syscall is made outside the crate that owns the operating-system boundary"
+}
+
 declare_lint_pass!(GiwriLints => [
     DISCARDED_STORAGE_RESULT,
     ENV_EMPTY_FALLBACK,
     EFFECT_RESULT_SWALLOWED,
     DROPPED_VERIFICATION_REPORT,
     SECRET_VALUE_HYGIENE,
+    COMMAND_STARTED_OUTSIDE_THRESHOLD,
+    RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
 ]);
 
 #[unsafe(no_mangle)]
@@ -226,8 +398,48 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore)
         EFFECT_RESULT_SWALLOWED,
         DROPPED_VERIFICATION_REPORT,
         SECRET_VALUE_HYGIENE,
+        COMMAND_STARTED_OUTSIDE_THRESHOLD,
+        RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
     ]);
     lint_store.register_late_pass(|_| Box::new(GiwriLints));
+}
+
+/// The name the boundary crate compiles under.
+///
+/// The package is `giwri-threshold` and the crate is `giwri_threshold`: cargo
+/// spells a package with hyphens and rustc spells a crate with underscores, and
+/// the thing compared here is what `crate_name` returns, which is the second.
+const THRESHOLD_CRATE: &str = "giwri_threshold";
+
+/// Whether the boundary rules are suspended for the compilation in progress.
+///
+/// Two reasons, and they are different predicates rather than one written
+/// twice. Inside the boundary crate itself, the rules are the code, so a lint
+/// against them would forbid the implementation. And in a test target the rule
+/// does not apply at all: a witness that starts `/bin/true` to find out what
+/// this host can do must reach the kernel directly, or it is asserting about
+/// GIWRI's own wrapper rather than about the operating system.
+///
+/// The test exemption costs less than it looks like. `--all-targets` compiles a
+/// library twice — once ordinarily and once as a test harness — so production
+/// code inside a crate that also has unit tests is still seen by the ordinary
+/// compilation. What the exemption gives up is only the code that exists
+/// nowhere else: `#[cfg(test)]` modules and `tests/` targets.
+fn boundary_rules_suspended(cx: &LateContext<'_>) -> bool {
+    cx.tcx.sess.opts.test
+        || cx.tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str() == THRESHOLD_CRATE
+}
+
+/// Whether `ty` is `std::process::Command`, however the author spelled it.
+///
+/// Resolved rather than matched on the receiver's text, because the whole
+/// reason this is a lint and not a `scripts/rules-check.sh` grep is that
+/// `status` and `output` are ordinary English words that GIWRI's own domain
+/// types use. `NixStatus::status` is the live example, in production.
+fn is_process_command(cx: &LateContext<'_>, ty: Ty<'_>) -> bool {
+    ty.peel_refs()
+        .ty_adt_def()
+        .is_some_and(|adt| cx.tcx.def_path_str(adt.did()) == "std::process::Command")
 }
 
 /// Whether `did` is the item `name` defined in the crate `krate`.
@@ -466,9 +678,74 @@ impl<'tcx> LateLintPass<'tcx> for GiwriLints {
         if expr.span.from_expansion() {
             return;
         }
+
+        // A process-lifecycle syscall reached for directly. Matched on the
+        // resolved callee rather than on anything about the argument, because
+        // what makes a signal a group signal — a negated identifier — is a
+        // shape, and a shape is evaded by binding the negation to a local.
+        if !boundary_rules_suspended(cx)
+            && let ExprKind::Call(callee, _) = &expr.kind
+            && let Some(did) = callee_def_id(cx, callee)
+        {
+            let path = cx.tcx.def_path_str(did);
+            let instead = match path.as_str() {
+                "nix::sys::signal::kill" => {
+                    Some("end a group through `giwri_threshold::process::GroupLeader::group`")
+                }
+                "nix::sys::wait::waitid" => Some(
+                    "ask whether a child ended through \
+                     `giwri_threshold::process::GroupLeader::has_ended`",
+                ),
+                _ => None,
+            };
+            if let Some(instead) = instead {
+                span_lint_and_help(
+                    cx,
+                    RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
+                    expr.span,
+                    "a process-lifecycle syscall is made outside `giwri-threshold`",
+                    None,
+                    instead,
+                );
+            }
+        }
+
         let ExprKind::MethodCall(segment, receiver, args, _) = &expr.kind else {
             return;
         };
+
+        // A process started, or given a group, somewhere other than the crate
+        // that knows how to do either.
+        if !boundary_rules_suspended(cx)
+            && is_process_command(cx, cx.typeck_results().expr_ty(receiver))
+        {
+            let instead = match segment.ident.as_str() {
+                "spawn" => Some(
+                    "start it with `giwri_threshold::process::start`, or with \
+                     `start_leading_group` when the caller will end its group",
+                ),
+                "status" | "output" => {
+                    Some("run it with `giwri_threshold::process::collect_output`")
+                }
+                "process_group" => Some(
+                    "ask for leadership at the start, with \
+                     `giwri_threshold::process::start_leading_group`",
+                ),
+                _ => None,
+            };
+            if let Some(instead) = instead {
+                span_lint_and_help(
+                    cx,
+                    COMMAND_STARTED_OUTSIDE_THRESHOLD,
+                    expr.span,
+                    "a process is started outside `giwri-threshold`, the crate that owns the \
+                     operating-system boundary",
+                    None,
+                    instead,
+                );
+            }
+        }
+
         if is_env_read(cx, receiver) {
             let empty = match (segment.ident.as_str(), args) {
                 ("unwrap_or_default", []) => true,

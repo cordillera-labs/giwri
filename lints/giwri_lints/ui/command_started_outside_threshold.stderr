@@ -1,0 +1,52 @@
+error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:35:18
+   |
+LL |     let _child = command.spawn();
+   |                  ^^^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+   = note: `#[deny(command_started_outside_threshold)]` on by default
+
+error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:36:19
+   |
+LL |     let _status = command.status();
+   |                   ^^^^^^^^^^^^^^^^
+   |
+   = help: run it with `giwri_threshold::process::collect_output`
+
+error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:37:19
+   |
+LL |     let _output = command.output();
+   |                   ^^^^^^^^^^^^^^^^
+   |
+   = help: run it with `giwri_threshold::process::collect_output`
+
+error: a process is started outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:40:5
+   |
+LL |     command.process_group(0);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask for leadership at the start, with `giwri_threshold::process::start_leading_group`
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:43:13
+   |
+LL |     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: end a group through `giwri_threshold::process::GroupLeader::group`
+   = note: `#[deny(raw_process_syscall_outside_threshold)]` on by default
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:44:13
+   |
+LL |     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask whether a child ended through `giwri_threshold::process::GroupLeader::has_ended`
+
+error: aborting due to 6 previous errors
+
