@@ -273,7 +273,17 @@ where the job's log begins.
 
 The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the current local aggregate check; the intended long-term contributor interface is `giwri-dev check`. CI independently enforces merge invariants.
 
-Expensive or nonlocal checks should not be incorrectly narrowed merely to make a hook faster. A future duplication check, for example, generally needs both sides of a clone rather than only the staged side.
+The hook is the fast head of the gate, by construction rather than by assertion: `.githooks/pre-commit` runs `scripts/pre-commit.sh` — the repository rules, the duplication check with its witness, and `cargo fmt --all --check` — and `scripts/check.sh` runs that same script first and then everything that needs a build (clippy, tests, coverage). A hook that costs the full gate is a hook nobody installs; this one runs no cargo build. Measured on the workspace at `7247f20` (2026-09-07, four cores): alias witness 1.0 s, rules witness 1.8 s, rules check 2.3 s, duplication witness 13.2 s (it runs the pinned scanner some fifteen times over planted trees, the one place the scanner's own behaviour is pinned), duplication check 4.4 s (scan 0.5 s, judge 3.5 s), `cargo fmt --check` 1.6 s — about 25 s when every stage runs. `check.sh` warns when `core.hooksPath` is not `.githooks` (`scripts/bootstrap-dev.sh` sets it), so a checkout without the seatbelt says so where the gate begins. An untriaged production clone, an empty or stale `clone-accepted:` marker, or a rule violation refuses the change with the site printed; `--no-verify` remains the documented bypass, and CI is unchanged as the authority.
+
+The **checks** in that list are unconditional; the **witness harnesses** are not. A harness exists because a guard that silently stops recognizing its target is worse than no guard, and that risk arrives only when the guard itself is edited — so the hook runs a harness when its subject has changed, and everything else runs every time. `scripts/lib/pre-commit-witnesses.sh` is the mapping, a pure function of the changed paths that `scripts/pre-commit.test.sh` drives directly; editing the hook body or the mapping obliges all of them, since neither has a subject narrower than "the selection is still right". A change touching no checker pays about 8 s instead of 25 s. This narrows what a revision waits for, not what the repository is held to: `scripts/check.sh` passes `--all`, and CI runs every harness unconditionally, so nothing reaches `main` on the strength of a skipped witness.
+
+The hook also drops git's own environment before running anything. Git exports `GIT_DIR` and `GIT_INDEX_FILE` to its hooks — relative in a normal clone, but **absolute in a linked worktree** — and they outrank `git -C` on every nested invocation. The witness harnesses build scratch repositories and run `git add` inside them, so an inherited `GIT_INDEX_FILE` sends those writes into the developer's real index instead of the fixture's, after which the harness passes, the hook passes, and git records a tree nobody wrote. `scripts/pre-commit.sh` therefore unsets them at its head, and `scripts/pre-commit.test.sh` witnesses the property by running the hook with the absolute pair pointed at a scratch index and asserting that index is untouched. Anything else the hook grows must stay equally free of the invoking repository's environment.
+
+That witness runs `scripts/pre-commit.sh --witness rules-check.test.sh`, which runs exactly the named harness and nothing else. `rules-check.test.sh` is the only harness that runs nested git and so the only one that can exhibit the defect; a wider run would prove nothing further and would charge `check.sh` a second pass of the hook's whole body. Keeping it narrow also keeps the assertion about isolation alone, so an unrelated formatting diff or duplication verdict cannot surface under an isolation failure's name — and the run's output is reported when it fails, rather than discarded.
+
+The hook refuses an argument it does not recognize. Tolerating one would silently mean "the default", and the default obliges `pre-commit.test.sh` whenever the hook body has changed — which runs the hook again with the same tolerated argument, without bound. A `--witness` typo produced exactly that recursion before the check existed.
+
+Expensive or nonlocal checks should not be incorrectly narrowed merely to make a hook faster. The duplication check needs both sides of a clone rather than only the staged side, so the hook scans the whole working tree, not the index: a partially staged change is judged against files it does not include, which is the loud direction.
 
 ### A docs-only revision narrows what it is subject to, never what code is subject to
 
@@ -328,21 +338,85 @@ Complexity is now **measured** — as a report, not a gate — in three metrics 
 
 Classic cyclomatic alone is a size proxy: it charges one decision per `match` arm, so a flat dispatch table (an error-code map, a `Display`, a decoder's tag `match`) scores as high as deeply nested code. **Modified** cyclomatic — McCabe's variant, the same one adopted elsewhere in the org's tooling — counts a whole `match` as a single decision, which is the difference between measuring difficulty and measuring line count (`definition_code` drops from 38 to 2). **Cognitive** complexity penalises nesting rather than counting branches. Reading the report, the two to watch are modified cyclomatic and cognitive; a function high on both (for example `parse` in `ritual.rs`) is genuinely dense, while one high on classic alone is usually reasonable dispatch. No threshold is enforced yet; adopting one is a separate decision made against the report, and would be set from the measured distribution rather than a style-guide number.
 
-Duplication is now **measured and ratcheted** — as a report in CI, not yet a
-gate. `scripts/duplication.sh` runs jscpd 5 (its Rust engine) over `crates/` at
+Duplication is **gated** — blocking in CI and in the pre-commit hook since
+2026-09-07, under the evidence package at the end of this section.
+`scripts/duplication.sh` runs jscpd 5 (its Rust engine) over `crates/` at
 8 lines / 60 tokens in mild mode, and `scripts/duplication-judge.py` judges the
-resulting report against **two lines rather than one**. The ceiling fails the
-check. The baseline in `scripts/duplication-baseline.json` is the second line: a
+resulting report against **a per-occurrence obligation and two aggregate lines**.
+What fails the check is a production clone nobody decided about: an occurrence
+with no `clone-accepted:` marker beside it (below), a marker with no reason, or
+a marker whose clone is gone. The aggregate ceiling fails the check too. The
+baseline in `scripts/duplication-baseline.json` is the other aggregate line: a
 rise warns even far under the ceiling, so copy-paste creep has to be a sequence
-of deliberate decisions rather than something nobody ever said yes to. A rise
-warns rather than fails on purpose — two sites that read alike today may diverge
-tomorrow, and a check that forces premature abstraction is worse than the
-duplication it removes. A fall asks to be locked in. The ratchet turns one way:
-`--update` refuses to re-record a number the check does not accept, because a
-baseline names a state the check accepts. This is the freeze-new-violations,
-burn-the-baseline-down shape the ratchet paragraph above prescribes. The ceiling
-binds whether or not a baseline exists; an absent baseline disables the ratchet
-and never the ceiling.
+of deliberate decisions rather than something nobody ever said yes to. An
+aggregate rise still warns rather than fails, and on purpose — two sites that
+read alike today may diverge tomorrow, and a check that forces premature
+abstraction is worse than the duplication it removes — but every occurrence in
+that rise must now carry its reason, so the warning is the *sum* of decisions
+already made rather than a number nobody acted on. A fall asks to be locked in.
+The ratchet turns one way: `--update` refuses to re-record a number the check
+does not accept, and refuses while any occurrence is untriaged or any marker is
+empty or stale, because a baseline names a state the check accepts. This is the
+freeze-new-violations, burn-the-baseline-down shape the ratchet paragraph above
+prescribes. The ceiling binds whether or not a baseline exists; an absent
+baseline disables the ratchet and never the ceiling.
+
+**A marker beside every production clone occurrence.** A clone is not a defect;
+every production clone must have a reason to exist on record, and the reason
+lives in the source beside the code — the same greppable, justified, in-place
+shape the dylint corpus uses for its allow attributes — with no clone identity
+and no acceptance store, so it moves, merges, and dies with the code it explains:
+
+```rust
+// clone-accepted: protocol boilerplate; one adapter per transport reads straighter than a generic one
+```
+
+- **Lexeme.** A raw source line matching `^\s*//\s*clone-accepted:(.*)$`; the
+  reason (group 1, trimmed) is mandatory. `///` and `//!` lines and a trailing
+  `code; // clone-accepted: …` are not markers. The judge reads markers from
+  the raw lines, not from its comment-stripped projection, which would erase
+  them; the projection is what the anchor is computed over.
+- **Anchor: a marker covers the scope it heads.** Its range runs from the marker
+  line through the closing brace of the first `{` at or after it, at any
+  distance — above the function, `impl`, or block, anywhere in its
+  doc/attribute block. An occurrence is **covered when its reported span
+  intersects a marker's range** (spans are rounded outward to whole lines and
+  can start above the marker, so containment would miss them). Boundaries: a
+  marker above a brace-less item covers through the *next* brace scope's close;
+  a marker followed by no `{` in the file covers nothing and is stale; there is
+  no file-level marker — a whole file that is parallel by design goes in the
+  `ignore` array, whose files the judge does not read for markers. A marker
+  placed well above the span it covers (34 of the 60 adoption occurrences were)
+  must name the *inner* shape it justifies, not the item.
+- **Which occurrences are obliged.** Every occurrence — both sides — of every
+  production record (at least one non-test side, the classifier below). A mixed
+  record obliges its test-gated side too, in the shape
+  `// clone-accepted: mirrors <file>::<item>; <why the mirror is kept literal>`.
+  Test-only records are aggregate mass and never need a marker.
+- **The marker is scanned text, and the scan is told to look through it.**
+  jscpd matches comment lines in mild mode, so `duplication.sh` passes
+  `--ignore-pattern '(?m)^\s*//\s*clone-accepted:.*'`, chosen against three
+  measured properties of the option that each fail *silently*: the regex is
+  applied to the whole file text (a bare `^` anchors to the file start),
+  lookaround is unsupported, and the value is comma-separated (a `{0,8}`
+  quantifier splits into two dead patterns). The harness pins all three on
+  token counts. The residual is one line per marker that falls inside a
+  *sibling* occurrence's overlapping span: markers never create, destroy, or
+  split a record, and never extend the span of the occurrence they cover.
+- **Verdicts.** `untriaged` — a production occurrence no marker covers, printed
+  as `file:start-end` with its line count, the other side(s) and whether each is
+  covered, and the span's first code line; `empty` — a marker with no reason,
+  which covers nothing; `stale` — a marker covering no occurrence of any record,
+  printed with its text: the claim that a clone exists here is false, usually
+  because the other copy was extracted, and deleting the line is the fix. Any of
+  the three is exit 1 with the triage instructions inline. Covered occurrences
+  are one summary line.
+- **Concurrent branches.** Two branches marking their own clones merge as
+  source with no shared record. The one coupled case — branch A extracts copy
+  1 and deletes copy 2's now-stale marker while branch B keeps or multiplies
+  copy 2 — merges without conflict to a tree in which copy 2 is unmarked, and
+  `main` goes red from two green branches. That red is correct (an undecided
+  clone really exists) and the fix is one line at one printed site.
 
 **The ceiling binds production clones, and its denominator is production lines.**
 Four fifths of this workspace's duplicated mass is test-gated fixture prose,
@@ -371,16 +445,21 @@ the file", which misclassifies in both directions:
   classifier cannot read counts as production — the failure mode is loud, never
   a quiet exemption.
 
-Working with it: run `scripts/duplication.sh` (it is part of `scripts/check.sh`).
-When a rise is the right call — the two sites really will diverge — record it
-deliberately with `scripts/duplication.sh --update` and include
-`scripts/duplication-baseline.json` in the change, so the next rise is measured
-from there. When production duplication is genuinely parallel by design (a
-conformance harness is the plausible case), add the path to the `ignore` array in
-`scripts/duplication.sh` with its justification beside it — the same greppable,
-justified, in-place shape the dylint corpus uses for its allow attributes.
-**Raising the ceiling to make a run pass defeats the point of having one**, and
-is not an exit from either of the two above.
+Working with it: run `scripts/duplication.sh` (the pre-commit hook and
+`scripts/check.sh` both run it). For each occurrence the check prints, one of:
+extract the shared part, if an abstraction really is clearer; add
+`// clone-accepted: <why this copy is the better design>` above the enclosing
+function or impl — "parallel by design" alone is not a reason: the marker says
+what it is parallel to and why that is deliberate, or which abstraction was
+considered and what it would obscure; or, for a whole file that is parallel by
+design, add the path to the `ignore` array in `scripts/duplication.sh` with its
+justification beside it. A cross-crate clone is a dependency-direction decision,
+not triage: it is marked with the shared shape and the dependency question,
+prefixed `owner-decision:`, and left for the owner. When an aggregate rise is
+the right call, record it deliberately with `scripts/duplication.sh --update`
+and include `scripts/duplication-baseline.json` in the change, so the next rise
+is measured from there. **Raising the ceiling to make a run pass defeats the
+point of having one**, and is not an exit from any of the above.
 
 The scan's sensitivity flags live in `scripts/duplication.sh` and nowhere else.
 They match the corpbook repository's jscpd settings deliberately, so the two
@@ -405,12 +484,87 @@ exemption. Node is a host requirement named by
 `scripts/bootstrap-dev.sh` and by the check's own preflight, rather than
 something CI discovers is missing.
 
-The CI step is **report-only** (`continue-on-error`), with its witness test
-(`scripts/duplication.test.sh`) run immediately before it, the way the
-repository rules check's pair runs. Blocking authority is a separate, deliberate
-decision carrying the evidence this document requires of any rule: failure
-classes observed in the field, the classifier's known false-positive boundaries,
-current repository hits, the ratchet shape, and per-run cost.
+The CI step blocks, with its witness test (`scripts/duplication.test.sh`) run
+immediately before it, the way the repository rules check's pair runs, and the
+hook runs the same pair. The evidence package the section above requires of a
+blocking rule, from measured numbers:
+
+1. **Failure class observed in the field.** The report-only ratchet was not
+   read. From the 2026-09-05 overnight dispatch, PR #73 (STDIO adapters) took
+   production duplicate lines 388 → 405 and PR #75 (exact-reuse substitution)
+   405 → 423; both gates printed `WARNING: absolute production duplicate lines
+   rose … Under the 1.5% ceiling, so this does not fail.`, exited 0, and no
+   author, reviewer, or coordinator acted on it. A warning at the end of a
+   fifteen-minute gate listing the *largest* pairs rather than the *new* ones
+   gave an agent nothing to act on.
+2. **Why the condition is mechanically recognizable.** The predicate is "a
+   reported production occurrence whose span intersects no marker's scope
+   range": one line regex plus the judge's existing brace scan over the
+   scanner's own output, with the boundaries stated above (a brace-less item's
+   range runs to the next scope's close; no file-level marker; a sibling's
+   marker inside an overlapping span adds one line; a pair exactly at the
+   8-line floor could be carried in by a marker line — never observed live) and
+   the classifier's loud-side default.
+3. **Valid and forbidden fixtures.** The harness's *synthetic challenge
+   witnesses* are hand-authored reports over planted items: coverage (doc-block
+   marker with the span at the fn's `)`; a marker 28 lines up; two overlapping
+   occurrences under one marker; marker on item A with the clone in item B →
+   untriaged and stale; a marker inside a body before an `if`; a brace-less
+   `const` with no later scope → stale; `const` then `fn` → covered; the
+   `capture.rs` 11-line signature; whole-line rounding one line above the
+   marker; ignored paths; a judge-only `IGNORE` occurrence), stability (an
+   unmarked third copy, a partial third copy, a sibling edit, a 30-line move, a
+   rename), the three verdict texts, the mixed record, the covered summary,
+   test-only records, ceiling precedence and `--update`'s refusals, and the two
+   concurrent-branch cases; plus one real scan under the pinned scanner that
+   asserts token counts for the marker, `///`, trailing, and three
+   silently-failing patterns, the mid-span non-split, the sub-threshold pair,
+   and the three-copy chain. The *field witnesses* are #73 and #75 above.
+4. **Current repository hits.** At the adoption branch point (`7247f20`,
+   2026-09-07): 33 production records, 60 distinct production occurrences.
+   Triaged for real, one decision per record
+   (`agent-plans/2026-09-06-clone-triage-table.md`): 5 records / 9 occurrences
+   extracted within their crate (one serde string-deserialize macro in
+   `giwri-core`, one `converges()` in `giwri-store`, one command-field refusal
+   in `giwri-definition`), 24 records / 43 occurrences marked (3 of them
+   test-gated `mirrors` sides), 0 ignored paths, 4 cross-crate records / 8
+   occurrences marked `owner-decision:` (`giwri-cli`↔`giwri-exec` error
+   messages, `giwri-exec`↔`giwri-sandbox` zeroizing secret constructor,
+   `giwri-history`↔`giwri-lore` record-body cursor ×2). Three numbers —
+   production duplicate lines / production denominator / percentage: baseline
+   before, 423 / 78 873 / 0.54 %; after the extractions, 370 / 79 327 /
+   0.47 %; after the 48 markers, 375 / 79 372 / 0.47 %. The marker-induced
+   delta is +5 lines and +45 denominator lines (the other 3 markers sit in
+   test-gated code) with nothing duplicated more, so the marking revision
+   re-recorded the baseline; the extraction delta (−53) is reported separately.
+   The first pass covered 51 of 51 remaining occurrences; a second run wrote
+   nothing.
+5. **Ratchet shape.** The per-occurrence marker obligation, unconditional from
+   adoption on, plus the unchanged aggregate ceiling and one-way baseline.
+6. **Per-run execution cost.** The check is 4.4 s (scan 0.5 s, judge 3.5 s)
+   and its witness 13.2 s, inside a hook of about 25 s when every stage runs
+   (timings by stage in the seatbelt section). The witness is charged only to
+   changes that touch the duplication checker itself; the check is charged to
+   every one. The judge stays Python: it gained a line regex and a
+   scope pass over files it already reads, and caching the stripped projection
+   made the check faster with the obligation than without it.
+7. **Maintenance cost.** One marker line per accepted occurrence, one deletion
+   per extraction (the stale verdict names the site), and the harness's
+   real-scan test as the scanner-upgrade canary: a jscpd whose
+   `--ignore-pattern` semantics move breaks it on token counts.
+8. **Known false-positive boundary.** The anchor boundaries in item 2, and what
+   the adoption run left: 0 stale, 0 empty, 0 untriaged after one pass.
+
+Longitudinally: **the marker corpus is the variance/waiver register**, and
+`grep -rn 'clone-accepted:' crates` is the whole report (48 entries at
+adoption, 8 of them `owner-decision:`); exposure is production occurrences over
+production lines (51 / 79 372); a false-positive report is a `stale` or
+`untriaged` finding the author believes is wrong, filed as an issue against the
+rule with the printed site; a rule change is an edit to the marker lexeme, the
+anchor, or the scan flags, each requiring the harness to change with it; and
+the rule is narrowed or retired if the register shows markers accreting without
+decisions (reasons that restate the marker) or the aggregate ratchet shows
+extraction being forced where the reasons say it should not be.
 
 When persisted schema/store migrations arrive, transformations that claim reversibility or state preservation should be exercised against representative non-empty fixtures and compared after round trips. Destructive transformations should be explicit rather than smuggled into ordinary shape changes.
 

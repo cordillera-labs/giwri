@@ -2,6 +2,9 @@
 //! identities, digests, content refs, logical paths, principals, authority,
 //! observations, time, tree, and record.
 
+#[macro_use]
+mod serde_string;
+
 mod authority;
 mod content_ref;
 mod digest;

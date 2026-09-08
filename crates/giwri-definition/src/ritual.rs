@@ -1240,6 +1240,22 @@ impl Summon {
             }
         }
 
+        // The fields that describe running a command have no meaning on a
+        // boundary Summon: Capture and Publish are engine-performed crossings
+        // with no payload to run, so every command-shaped field is refused at
+        // once, ahead of the per-boundary slot rules below.
+        let has_command_fields = reuse.is_some()
+            || ambiguous_retry.is_some()
+            || runtime.is_some()
+            || timeout.is_some()
+            || stdin.is_some()
+            || diagnostic_capture.is_some()
+            || !inputs.is_empty()
+            || !bindings.is_empty();
+        if boundary.is_some() && has_command_fields {
+            return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
+        }
+
         match &boundary {
             None => {
                 let mut claimed: BTreeSet<StreamName> = BTreeSet::new();
@@ -1268,17 +1284,6 @@ impl Summon {
                 }
             }
             Some(BoundarySummon::Capture(_)) => {
-                if reuse.is_some()
-                    || ambiguous_retry.is_some()
-                    || runtime.is_some()
-                    || timeout.is_some()
-                    || stdin.is_some()
-                    || diagnostic_capture.is_some()
-                    || !inputs.is_empty()
-                    || !bindings.is_empty()
-                {
-                    return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
-                }
                 if slots.len() != 1 {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotCardinality));
                 }
@@ -1300,17 +1305,6 @@ impl Summon {
                 }
             }
             Some(BoundarySummon::Publish(_)) => {
-                if reuse.is_some()
-                    || ambiguous_retry.is_some()
-                    || runtime.is_some()
-                    || timeout.is_some()
-                    || stdin.is_some()
-                    || diagnostic_capture.is_some()
-                    || !inputs.is_empty()
-                    || !bindings.is_empty()
-                {
-                    return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
-                }
                 if !slots.is_empty() {
                     return Err(value.error(DefinitionErrorKind::PublishHasSlots));
                 }

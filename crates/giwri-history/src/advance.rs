@@ -141,6 +141,7 @@ impl BloodlineAdvance {
     }
 
     #[must_use]
+    // clone-accepted: the authority accessor and the record-body opening (doc, location, BodyWriter::body, id member) are the same in every history record; each body lists its members in one place so a frozen encoding is read whole, and a BodyWriter::record(id) opener would leave the doc and accessor parallel while splitting the encoding
     pub const fn authority(&self) -> &AuthorityContext {
         &self.authority
     }

@@ -176,6 +176,7 @@ pub enum TraversalError<E> {
     Decision(E),
 }
 
+// clone-accepted: owner-decision: giwri-cli's ExecErrorKind restates these two entry-selection messages; whether the CLI delegates to this Display or keeps its own wording is a cross-crate decision (giwri-cli already depends on giwri-engine)
 impl<E: fmt::Display> fmt::Display for TraversalError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

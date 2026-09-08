@@ -237,6 +237,7 @@ pub enum ExecErrorKind {
     ReclaimUnsynchronized(String),
 }
 
+// clone-accepted: owner-decision: the entry-selection messages (UndeclaredEntry, NoEntrySelected) are worded identically to giwri-engine's TraversalError; should the CLI's ExecErrorKind wrap or delegate to TraversalError's Display instead of restating it, or is the CLI wording meant to drift independently of the engine's?
 impl fmt::Display for ExecErrorKind {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

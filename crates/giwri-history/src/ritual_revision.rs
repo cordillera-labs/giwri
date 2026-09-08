@@ -307,6 +307,7 @@ impl RitualRevision {
     }
 
     #[must_use]
+    // clone-accepted: same body opening as Grimoire; the revision body diverges immediately into nested ancestry and is written out whole
     pub const fn source(&self) -> Option<&SourceEvidence> {
         self.source.as_ref()
     }

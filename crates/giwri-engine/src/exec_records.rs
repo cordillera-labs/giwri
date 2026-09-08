@@ -2535,6 +2535,7 @@ pub enum ExecutionRecordError {
     Storage(StoreError),
 }
 
+// clone-accepted: Display and source over a Group/Storage error pair; a macro generating both impls for ExecutionRecordError and SubstitutionError would hide that the two Group variants carry different group-error types with their own messages
 impl fmt::Display for ExecutionRecordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2544,6 +2545,7 @@ impl fmt::Display for ExecutionRecordError {
     }
 }
 
+// clone-accepted: source() over the same Group/Storage pair as the Display above; kept literal with it
 impl std::error::Error for ExecutionRecordError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

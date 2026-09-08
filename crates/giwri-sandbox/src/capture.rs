@@ -78,6 +78,16 @@ pub const COMPLETION_GRACE: Duration = Duration::from_secs(5);
 /// a bound on throughput.
 const READ_CHUNK: usize = 8_192;
 
+/// How many more turns a reader takes after the give-up before it stops.
+///
+/// The drain is what the payload had ALREADY said, not a pursuit of one that is
+/// still talking — and two of the three sinks never fill, so the sink's own
+/// ceiling cannot be what ends it. A pipe holds at most its own buffer, 64 KiB
+/// on Linux, so eight turns of [`READ_CHUNK`] empty what was waiting without
+/// following a writer that has not stopped. Turns rather than bytes because a
+/// turn that takes nothing must still bring the end nearer.
+const DRAIN_TURNS: usize = 64 * 1_024 / READ_CHUNK;
+
 /// Reads what a process says, until it stops saying it or this side stops
 /// waiting for it.
 ///
@@ -180,18 +190,49 @@ fn read_through<S: Read + AsFd>(
     // `poll` takes whole milliseconds, and the interval is stated in them. A
     // value it could not take would only make this ask more often than it
     // needs to, never wait longer than it says.
-    let asking =
+    let interval =
         nix::poll::PollTimeout::try_from(POLL_INTERVAL).unwrap_or(nix::poll::PollTimeout::ZERO);
     let mut chunk = [0_u8; READ_CHUNK];
-    while !give_up.load(Ordering::SeqCst) {
+    let mut turns_left = DRAIN_TURNS;
+    loop {
+        // A give-up ends the WAITING, not the reading. Whatever the payload
+        // already said is sitting readable in the pipe, and it is the evidence
+        // a failed Waking is diagnosed from — so once the flag is up this asks
+        // with no timeout and takes what is there, rather than testing the flag
+        // and walking away from bytes it could see. Reading the flag once per
+        // turn also keeps the two states one loop: a reader that drained in a
+        // second loop of its own would say all of this twice.
+        let giving_up = give_up.load(Ordering::SeqCst);
+        if giving_up {
+            // Bounded in turns rather than bytes, so that a turn which takes
+            // nothing still spends one. A read that answers nothing after a
+            // poll said otherwise — a signal took it, or the race went the
+            // other way — would otherwise leave the end no nearer, and a
+            // descriptor that stayed readable and unreadable would spin here
+            // forever. Counting turns makes every path through the loop
+            // advance the same bound, so the drain needs no second way out.
+            if turns_left == 0 {
+                return ReadOutcome::GaveUp;
+            }
+            turns_left -= 1;
+        }
+        let asking = if giving_up {
+            nix::poll::PollTimeout::ZERO
+        } else {
+            interval
+        };
         let mut watched = [nix::poll::PollFd::new(
             stream.as_fd(),
             nix::poll::PollFlags::POLLIN,
         )];
         // Nothing yet, or an ask the kernel would not answer, which is read as
-        // "nothing yet": the give-up flag remains the one thing that always
-        // ends this loop.
+        // "nothing yet". Before the give-up that means asking again; after it,
+        // nothing readable is the drain's own end — what was already said has
+        // all been taken.
         if !matches!(nix::poll::poll(&mut watched, asking), Ok(1..)) {
+            if giving_up {
+                return ReadOutcome::GaveUp;
+            }
             continue;
         }
         // Never past what the sink will take, so the length held is the
@@ -206,14 +247,23 @@ fn read_through<S: Read + AsFd>(
             continue;
         };
         if read == 0 {
-            return ReadOutcome::Ended;
+            // An end reached while giving up is still a give-up. The drain
+            // rescues what was said; it does not license a claim this side did
+            // not establish by waiting — and "complete" is what a semantic
+            // capture is judged exact by. A launch that never happened leaves a
+            // stream already at its end, and calling that complete would say a
+            // payload finished speaking when none ever started.
+            return if giving_up {
+                ReadOutcome::GaveUp
+            } else {
+                ReadOutcome::Ended
+            };
         }
         sink.take(&chunk[..read]);
         if sink.wants() == 0 {
             return ReadOutcome::Breached;
         }
     }
-    ReadOutcome::GaveUp
 }
 
 /// The mode a spill is created with: owner read/write only, matching the
@@ -586,6 +636,96 @@ mod tests {
             assert!(Instant::now() < deadline, "{or_else}");
             std::thread::sleep(POLL_INTERVAL);
         }
+    }
+
+    /// A give-up ends the waiting, not the reading.
+    ///
+    /// What the payload had already said is sitting readable in the pipe when
+    /// the flag goes up, and it is the evidence a failed Waking is diagnosed
+    /// from. A reader that tested the flag before looking would discard it and
+    /// — worse — report that nothing had been dropped, so whether a crash
+    /// explained itself would come down to thread scheduling.
+    #[test]
+    fn what_a_stream_already_said_is_kept_when_the_give_up_arrives() {
+        let scratch = tempfile::tempdir().unwrap();
+        let breached = Arc::new(AtomicBool::new(false));
+        // Already raised, which is what a reader that has not yet had its first
+        // turn observes.
+        let give_up = Arc::new(AtomicBool::new(true));
+        let (reader, mut writer) = std::io::pipe().expect("a pipe");
+        writer.write_all(b"so far").expect("a writable pipe");
+
+        let kept = capture(
+            reader,
+            CaptureMode::Semantic { limit: 1_024 },
+            scratch.path().join("kept"),
+            &breached,
+            &give_up,
+        )
+        .expect("nothing to spill");
+
+        assert_eq!(
+            captured(&kept),
+            b"so far",
+            "what was already said outlives the give-up"
+        );
+        assert_eq!(kept.retained(), 6);
+        assert!(
+            !kept.complete(),
+            "the stream did not reach its own end, it was let go of"
+        );
+        assert!(!kept.truncated(), "and nothing it said was dropped");
+        assert!(!kept.breached());
+    }
+
+    /// The drain is what was already said, not a pursuit of one still talking.
+    ///
+    /// A give-up exists for a payload that will not stop, so a reader that kept
+    /// taking whatever kept arriving would never end — and two of the three
+    /// sinks never fill, so the sink's own ceiling cannot be what stops it. The
+    /// pipe here is widened past what the drain will take and filled before the
+    /// read begins, so the turn budget is demonstrably what ends this and not a
+    /// writer that happened to pause.
+    #[test]
+    fn a_give_up_takes_what_was_waiting_and_no_more() {
+        let scratch = tempfile::tempdir().unwrap();
+        let breached = Arc::new(AtomicBool::new(false));
+        let give_up = Arc::new(AtomicBool::new(true));
+        let (reader, mut writer) = std::io::pipe().expect("a pipe");
+        // Past the drain's own bound, so the bound is what is being observed.
+        let held = 256 * 1_024;
+        nix::fcntl::fcntl(
+            writer.as_fd(),
+            nix::fcntl::FcntlArg::F_SETPIPE_SZ(i32::try_from(held).expect("a pipe size")),
+        )
+        .expect("a widened pipe");
+        writer.write_all(&vec![b'x'; held]).expect("a filled pipe");
+
+        let let_go = capture(
+            reader,
+            // A ceiling far above what the drain will take, so the sink cannot
+            // be what ends this and the turn budget demonstrably is.
+            CaptureMode::Semantic { limit: held as u64 },
+            scratch.path().join("still-waiting"),
+            &breached,
+            &give_up,
+        )
+        .expect("nothing to spill");
+
+        assert!(
+            !let_go.complete(),
+            "the payload never closed its end; this side let go"
+        );
+        assert!(
+            !let_go.breached(),
+            "and it stopped far short of the ceiling, so the sink did not end it"
+        );
+        assert_eq!(
+            let_go.retained(),
+            u64::try_from(DRAIN_TURNS * READ_CHUNK).expect("a drain bound"),
+            "exactly the turns the drain is bounded to, and not the whole pipe"
+        );
+        drop(writer);
     }
 
     /// The reader ends when the engine gives up on it, and not before.

@@ -123,7 +123,7 @@ giwri-dev rules report
 
 Run the repository's authoritative local pre-merge checks: formatting, linting, repository rules, applicable architecture-conformance tests, and coverage.
 
-The implementation may delegate to existing scripts while the project is young. Callers should not need to know that. `scripts/ci-classify.sh` -- the docs-only/full-gate decision CI's `classify` job runs before the Rust jobs -- is exactly this kind of script-while-young: it belongs behind a future `giwri-dev` subcommand once the launcher exists, not as a permanent standalone entry point.
+The implementation may delegate to existing scripts while the project is young. Callers should not need to know that. `scripts/pre-commit.sh` -- the fast head of `scripts/check.sh` that `.githooks/pre-commit` runs (repository rules, the duplication check with its witness, `cargo fmt --check`) -- should be absorbed by `giwri-dev check` when it exists, so the hook and the gate keep one head. `scripts/ci-classify.sh` -- the docs-only/full-gate decision CI's `classify` job runs before the Rust jobs -- is exactly this kind of script-while-young: it belongs behind a future `giwri-dev` subcommand once the launcher exists, not as a permanent standalone entry point.
 
 ### `coverage`
 

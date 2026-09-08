@@ -5,8 +5,7 @@
 //! observation identities, and not canonical immutable values, which use
 //! content-derived digests.
 
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::Serialize;
 use std::fmt;
 use std::str::FromStr;
 
@@ -85,15 +84,7 @@ macro_rules! define_id {
             }
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let value = String::deserialize(deserializer)?;
-                Self::new(value).map_err(D::Error::custom)
-            }
-        }
+        deserialize_from_string!($name);
     };
 }
 

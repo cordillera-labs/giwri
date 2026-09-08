@@ -554,6 +554,7 @@ impl From<StoreError> for CaptureFailure {
 /// [`CaptureFailure::Storage`] when preservation or admission did not complete.
 /// A useless authored narrowing is never among them: it is a warning on a
 /// Capture that succeeded.
+// clone-accepted: the anchor-open and its Unreadable translation are repeated in capture_within so each public entry reads root-to-outcome in one place; a shared open helper would leave the parallel generic signatures, which are the deliberate part, and hide which failure class an unreadable root lands in
 pub fn capture<P, R>(
     root: &Path,
     config: &ProjectConfig,
@@ -805,6 +806,7 @@ where
 /// Returns [`CaptureFailure::Refinement`] when the selection would widen past
 /// the project grant — refused before the filesystem is touched at all — and
 /// otherwise the same failures as [`capture`].
+// clone-accepted: same anchor-open as capture; the whole-project and selected-subtree entries share a signature and an opening step on purpose so a caller can swap one for the other by name alone
 pub fn capture_within<P, R>(
     root: &Path,
     config: &ProjectConfig,

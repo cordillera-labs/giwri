@@ -54,6 +54,7 @@ impl Grimoire {
 
     /// Human-facing display metadata, which never carries identity.
     #[must_use]
+    // clone-accepted: same body opening (doc, location, BodyWriter::body, id member) as every other history record; each body is written out whole
     pub const fn label(&self) -> Option<&HistoryName> {
         self.label.as_ref()
     }

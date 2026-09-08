@@ -515,6 +515,7 @@ impl PublishAttemptOutcome {
 
     /// Every destination path whose prior content this attempt replaced.
     #[must_use]
+    // clone-accepted: every PublishAttemptOutcome accessor lists all seven variants so adding a variant fails to compile in each one; a wildcard arm or an applied() helper would trade that for eight fewer lines
     pub fn replaced(&self) -> &[PathBuf] {
         match self {
             Self::Applied { replaced, .. } => replaced,
@@ -529,6 +530,7 @@ impl PublishAttemptOutcome {
 
     /// Every managed destination path this attempt removed.
     #[must_use]
+    // clone-accepted: exhaustive over PublishAttemptOutcome for the same reason as replaced: a new variant must be decided here, not defaulted to empty
     pub fn removed(&self) -> &[PathBuf] {
         match self {
             Self::Applied { removed, .. } => removed,
@@ -544,6 +546,7 @@ impl PublishAttemptOutcome {
     /// Everything an ambiguous outcome could not establish, in the order it
     /// was met.
     #[must_use]
+    // clone-accepted: exhaustive over PublishAttemptOutcome; the Ambiguous-only accessors list every other variant so a new one must be placed rather than defaulted to empty
     pub fn unresolved(&self) -> &[Refusal] {
         match self {
             Self::Ambiguous { unresolved, .. } => unresolved,
@@ -558,6 +561,7 @@ impl PublishAttemptOutcome {
 
     /// Every staging-shaped occupant this attempt reported and left in place.
     #[must_use]
+    // clone-accepted: exhaustive over PublishAttemptOutcome like replaced and removed; the Applied-only accessors are written out so a new variant is decided in each
     pub fn residue(&self) -> &[PathBuf] {
         match self {
             Self::Applied { residue, .. } => residue,
@@ -629,6 +633,7 @@ impl PublishAttemptOutcome {
 
     /// Every path whose displaced node is still under a staging name beside it.
     #[must_use]
+    // clone-accepted: exhaustive like unresolved: Ambiguous-only, every other variant named so a new variant is a compile error here
     pub fn displaced(&self) -> &[PathBuf] {
         match self {
             Self::Ambiguous { displaced, .. } => displaced,

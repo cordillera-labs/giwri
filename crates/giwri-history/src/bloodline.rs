@@ -71,6 +71,7 @@ impl Bloodline {
     }
 
     #[must_use]
+    // clone-accepted: same accessor and body opening as Advance; history record bodies are written out whole per record
     pub const fn authority(&self) -> &AuthorityContext {
         &self.authority
     }

@@ -1,33 +1,55 @@
 #!/usr/bin/env python3
-"""Judge a jscpd report against two lines: a ceiling and a recorded baseline.
+"""Judge a jscpd report: the marker obligation, a ceiling, and a recorded baseline.
 
 This is the verdict stage of the duplication check. It runs no scan of its own,
 so every outcome is exercisable from a hand-written report over a scratch source
 tree (see ``scripts/duplication.test.sh``). ``scripts/duplication.sh`` is the
 wrapper that produces the report and calls this.
 
-Python, deliberately: the scanner is where the work is and it is already
-compiled (jscpd 5's Rust engine); this stage is file classification and
-arithmetic over a few hundred clones, finished in milliseconds. Python is the
-repository's accepted shape for dev tooling that is not performance-bottlenecked
-— ``scripts/complexity.sh`` set the precedent — and a Rust judge would be a
-whole crate (build, deny policy, compile time inside the check) for ~200 lines
-of decisions. If the check ever earns blocking authority, that is the moment to
-revisit the trade.
+**The obligation.** Every occurrence of a production clone — both sides of every
+record with at least one non-test side — must be covered by a
+``// clone-accepted: <reason>`` marker in its file (``CLONE_MARKER``, the one
+home of the spelling). A marker covers the scope it heads: from its own line
+through the closing brace of the first ``{`` at or after it, at any distance,
+so a marker anywhere in the doc/attribute block above a function, impl, or
+block covers every occurrence touching that item. Coverage is intersection of
+the reported span with that range, because the scanner rounds spans outward to
+whole lines and a record can start above the marker. Three findings fail the
+run: an **untriaged** occurrence (no marker covers it), an **empty** marker
+(nothing after the colon), and a **stale** marker (its range touches no
+occurrence of any record — the copy it explained is gone; remove the line).
+Test-only records never oblige a marker, but their occurrences do keep a marker
+from being stale. A clone is not a defect; the check asks that the reason stand
+beside the code.
 
-Two lines rather than one. The **ceiling** fails the check. The **baseline**
-recorded in ``scripts/duplication-baseline.json`` is the second line: any rise
-is warned about even far under the ceiling, so copy-paste creep is a sequence of
-deliberate decisions rather than something nobody ever said yes to. A rise warns
-rather than fails, because two sites that read alike today may diverge tomorrow
-and a check that forces premature abstraction is worse than the duplication. A
-fall asks to be locked in. The ratchet turns one way: ``--update`` refuses to
-record a number the check does not accept.
+**Two aggregate lines besides.** The **ceiling** fails the check. The
+**baseline** recorded in ``scripts/duplication-baseline.json`` is the second
+line: any rise is warned about even far under the ceiling, so copy-paste creep
+is a sequence of deliberate decisions rather than something nobody ever said yes
+to. A fall asks to be locked in. The ratchet turns one way: ``--update`` refuses
+to record a number the check does not accept, and refuses while any occurrence
+is untriaged or any marker is stale or empty — nothing is locked in over an
+undecided clone.
 
 The ceiling binds the **production** percentage. Most of this workspace's
 duplicated mass is test-gated fixture prose, where parallel spellings are what
 make each test readable on its own; the total, the clone count, and the
 test-clone mass are always reported, but only production clones are gated.
+
+**Python, decided (2026-09-07).** This judge holds blocking authority in the
+pre-commit hook and in CI, and the trade was revisited at that moment as the
+earlier docstring said it would be. The marker obligation added a line regex
+and a ``scope_end`` range pass over files the judge already opens — no
+tokenizer, no clone identity — so the report analysis stays Python, the
+repository's accepted shape for dev tooling that is not the bottleneck
+(``scripts/complexity.sh`` set the precedent). It is not "milliseconds":
+measured on the workspace at ``7247f20`` (2026-09-07), the jscpd scan is
+~0.5 s and this judge ~3.5 s of ``duplication.sh``'s ~4.2 s, down from ~6.9 s
+before each file's stripped projection was computed once and cached on
+``SourceTree`` (it was recomputed three times). The remaining cost is
+``strip_non_code`` over ~80 000 lines; a Rust judge would be a whole crate
+(build, deny policy, compile time inside the check) to save three seconds of a
+hook whose harness costs more.
 
 Interface (environment, so tests can point it at a scratch tree):
 
@@ -42,9 +64,14 @@ Interface (environment, so tests can point it at a scratch tree):
                  SOURCE_ROOT directly is retried against this root. Defaults to
                  SOURCE_ROOT.
     IGNORE       optional newline-separated globs excluded from the scan, which
-                 must therefore also leave the production denominator
+                 must therefore also leave the production denominator; markers
+                 in ignored files are neither counted nor stale, and a reported
+                 occurrence in one is not obliged
 
-    --update     re-record the baseline from this run
+    --update           re-record the baseline from this run
+    --marker-pattern   print the scanner's --ignore-pattern for marker lines
+                       and exit; the wrapper asks this rather than spelling
+                       the lexeme a second time
 """
 
 from __future__ import annotations
@@ -67,6 +94,28 @@ STRING_LITERAL = re.compile(r'"[^"]*"')
 INLINE_MODULE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
 MODULE_DECLARATION = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 SKIPPABLE_BEFORE_ITEM = re.compile(r"^\s*(//|#\[|#!\[|$)")
+
+# The clone-accepted marker: the ONE home of its spelling. A marker is a raw
+# source line — a whole line, read before comments are blanked — that is a
+# line comment carrying the token; group 1 is the reason, which must be
+# non-empty once trimmed. `\s*` cannot consume a third `/` or a `!`, so `///`
+# and `//!` lines are not markers by construction, and neither is the token
+# trailing code on a line. The scanner is told to look through exactly these
+# lines: `scripts/duplication.sh` obtains its `--ignore-pattern` from this
+# expression via `--marker-pattern` (below), so scanner and judge cannot drift
+# apart on which lines are markers.
+CLONE_MARKER = re.compile(r"^\s*//\s*clone-accepted:(.*)$")
+
+
+def scanner_marker_pattern() -> str:
+    """The marker lexeme as jscpd's `--ignore-pattern` wants it.
+
+    jscpd applies the pattern to the whole file text, so it needs the multiline
+    flag for `^` and `$` to mean line boundaries; a bare `^` anchors to the
+    file start and drops nothing, silently. Measured on jscpd 5.1.1 and pinned
+    by the real-scan test in `scripts/duplication.test.sh`.
+    """
+    return "(?m)" + CLONE_MARKER.pattern
 
 # A raw string opener: an optional byte prefix, `r`, zero or more `#`, then the
 # opening quote. The same run of `#` closes it, so the count is captured.
@@ -328,7 +377,7 @@ def merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
-def test_regions(lines: list[str]) -> list[tuple[int, int]]:
+def test_regions(code_lines: list[str]) -> list[tuple[int, int]]:
     """The 1-based, inclusive line spans of a file that are test code.
 
     A test-gated inline module is test code for the length of its own braces and
@@ -348,8 +397,10 @@ def test_regions(lines: list[str]) -> list[tuple[int, int]]:
     Overlapping and nested regions are merged before being returned, so a
     caller summing span lengths never double-counts a line two gated modules
     both claim.
+
+    `code_lines` is the file's lexically stripped projection ([`strip_non_code`]),
+    computed once per file by `SourceTree` and shared with every other reader.
     """
-    code_lines = strip_non_code("\n".join(lines)).split("\n")
     attributes = find_cfg_attributes(code_lines)
     regions: list[tuple[int, int]] = []
     for start, (predicate, end_line) in attributes.items():
@@ -369,15 +420,16 @@ def test_regions(lines: list[str]) -> list[tuple[int, int]]:
     return merge_spans(regions)
 
 
-def gated_module_declarations(lines: list[str], gated_only: bool) -> list[str]:
+def gated_module_declarations(code_lines: list[str], gated_only: bool) -> list[str]:
     """Module names this file declares as separate files.
 
     With `gated_only`, only those a test gate stands over — the shape that makes
     a whole other file test code (`#[cfg(test)] mod runtime_fixture;`). Inside a
     file that is already test code, every module it declares is test code too,
     gate or no gate, so the caller asks for all of them.
+
+    `code_lines` is the file's stripped projection, as for `test_regions`.
     """
-    code_lines = strip_non_code("\n".join(lines)).split("\n")
     attributes = find_cfg_attributes(code_lines)
     names: list[str] = []
     gate_open = False
@@ -413,8 +465,62 @@ def gated_module_declarations(lines: list[str], gated_only: bool) -> list[str]:
     return names
 
 
+class Marker:
+    """One `clone-accepted:` line and the scope range it covers.
+
+    The range runs from the marker line through `scope_end` of the first `{`
+    at or after it in the stripped projection — at any distance, because a
+    reported span can start inside a multi-line signature whose body brace is
+    a dozen lines below the doc block the marker sits in. A marker followed by
+    no `{` anywhere in the file heads nothing (`range` is `None`) and is
+    stale. Lines are 1-based and inclusive, as the report's are.
+    """
+
+    def __init__(self, line: int, text: str, reason: str, range_: tuple[int, int] | None):
+        self.line = line
+        self.text = text
+        self.reason = reason
+        self.range = range_
+
+    def covers(self, start: int, end: int) -> bool:
+        """Whether a reported span (1-based, inclusive) intersects this range.
+
+        Intersection rather than containment: whole-line rounding puts the
+        start of a record above the marker when the shared run begins on the
+        marker's own line, and a marker that could not cover that record could
+        cover nothing at the exact-floor case.
+        """
+        if self.range is None or not self.reason:
+            return False
+        return self.range[0] <= end and start <= self.range[1]
+
+
+def read_markers(raw_lines: list[str], code_lines: list[str]) -> list[Marker]:
+    """Every marker in a file, read from the RAW lines.
+
+    `strip_non_code` blanks every comment to spaces, so the projection holds
+    no marker ever; the lexeme reads the raw line, and only the anchor is
+    computed over the projection, where a `{` inside a string or comment
+    cannot open a scope.
+    """
+    markers: list[Marker] = []
+    for index, raw in enumerate(raw_lines):
+        found = CLONE_MARKER.match(raw)
+        if not found:
+            continue
+        opens = next((at for at in range(index, len(code_lines)) if "{" in code_lines[at]), None)
+        range_ = None if opens is None else (index + 1, scope_end(code_lines, opens) + 1)
+        markers.append(Marker(index + 1, raw.strip(), found.group(1).strip(), range_))
+    return markers
+
+
 class SourceTree:
-    """Every `.rs` file under the scanned root, classified and line-counted."""
+    """Every `.rs` file under the scanned root, classified and line-counted.
+
+    Each file is read once and its stripped projection computed once, here;
+    the test classifier, the module-declaration walk, and the marker anchors
+    all read that one projection.
+    """
 
     def __init__(self, root: str, ignore: list[str], invocation_root: str | None = None):
         self.root = root
@@ -428,6 +534,8 @@ class SourceTree:
         self.invocation_root = invocation_root or root
         self.ignore = ignore
         self.lines: dict[str, list[str]] = {}
+        self.code: dict[str, list[str]] = {}
+        self.markers: dict[str, list[Marker]] = {}
         self.unreadable: set[str] = set()
         for name in self._walk():
             try:
@@ -442,10 +550,13 @@ class SourceTree:
                 # a guard may never do is report a smaller percentage because it
                 # could not look.
                 self.unreadable.add(name)
+        for name, content in self.lines.items():
+            self.code[name] = strip_non_code("\n".join(content)).split("\n")
+            self.markers[name] = read_markers(content, self.code[name])
         self.whole_file_test = self._whole_file_test()
         self.regions = {
-            name: test_regions(content)
-            for name, content in self.lines.items()
+            name: test_regions(code)
+            for name, code in self.code.items()
             if name not in self.whole_file_test
         }
 
@@ -476,16 +587,16 @@ class SourceTree:
         }
         pending = list(found)
         for name in self.lines:
-            for child in self._resolve(name, gated_module_declarations(self.lines[name], True)):
+            for child in self._resolve(name, gated_module_declarations(self.code[name], True)):
                 if child not in found:
                     found.add(child)
                     pending.append(child)
         while pending:
             name = pending.pop()
-            content = self.lines.get(name)
-            if content is None:
+            code = self.code.get(name)
+            if code is None:
                 continue
-            for child in self._resolve(name, gated_module_declarations(content, False)):
+            for child in self._resolve(name, gated_module_declarations(code, False)):
                 if child not in found:
                     found.add(child)
                     pending.append(child)
@@ -549,6 +660,17 @@ class SourceTree:
         return any(
             opens <= start <= closes for opens, closes in self.regions.get(resolved, [])
         )
+
+    def covered(self, name: str, start: int, end: int) -> bool:
+        """Whether some marker in `name` (a tree key) covers the span."""
+        return any(marker.covers(start, end) for marker in self.markers.get(name, []))
+
+    def first_code_line(self, name: str, start: int, end: int) -> str:
+        """The first non-blank raw line of the span, for the reader."""
+        for raw in self.lines[name][start - 1 : end]:
+            if raw.strip():
+                return raw.strip()
+        return ""
 
     def production_denominator(self) -> int:
         """Production (non-test) lines across the scanned tree.
@@ -642,6 +764,141 @@ def measure(report: dict, tree: SourceTree) -> tuple[dict, dict[str, int]]:
         },
         pairs,
     )
+
+
+class Triage:
+    """Every production clone occurrence against every marker, both ways.
+
+    An occurrence is one side of one record: `(file, start, end)`, distinct
+    across records, so an occurrence two records share (three copies chain to
+    the first) is obliged once. Obliged occurrences are both sides of every
+    record with at least one production side — `measure()`'s classifier, read
+    per side — that name a file this tree read. A side the walk never saw
+    (ignored, or named relative to neither root) is not obliged: no file the
+    judge read could carry its marker, and the wrapper hands the same ignore
+    list to the scanner, so through the wrapper such a side never arrives. A
+    test-only record's occurrences are never obliged, but they do keep a
+    marker from being stale: the predicate is one predicate, read both ways.
+    """
+
+    def __init__(self, report: dict, tree: SourceTree):
+        self.tree = tree
+        # (file, start, end) -> {"test": bool, "siblings": [(name, start, end)]}
+        self.obliged: dict[tuple[str, int, int], dict] = {}
+        touched: dict[str, list[tuple[int, int]]] = {}
+        for clone in report.get("duplicates", []):
+            sides = []
+            for side in (clone["firstFile"], clone["secondFile"]):
+                resolved = tree._resolve_report_name(side["name"])
+                is_test = tree.side_is_test(side["name"], side["start"])
+                sides.append((side["name"], resolved, side["start"], side["end"], is_test))
+                if resolved is not None:
+                    touched.setdefault(resolved, []).append((side["start"], side["end"]))
+            if all(is_test for _, _, _, _, is_test in sides):
+                continue
+            for name, resolved, start, end, is_test in sides:
+                if resolved is None:
+                    continue
+                entry = self.obliged.setdefault((resolved, start, end), {"test": is_test, "siblings": []})
+                for other_name, other_resolved, other_start, other_end, _ in sides:
+                    if (other_name, other_start, other_end) != (name, start, end):
+                        entry["siblings"].append((other_name, other_resolved, other_start, other_end))
+        self.untriaged = sorted(
+            key for key in self.obliged if not tree.covered(*key)
+        )
+        self.empty: list[tuple[str, Marker]] = []
+        self.stale: list[tuple[str, Marker]] = []
+        for name, markers in sorted(tree.markers.items()):
+            spans = touched.get(name, [])
+            for marker in markers:
+                if not marker.reason:
+                    self.empty.append((name, marker))
+                elif not any(marker.covers(start, end) for start, end in spans):
+                    self.stale.append((name, marker))
+
+    def clean(self) -> bool:
+        return not (self.untriaged or self.empty or self.stale)
+
+    def headline(self) -> str:
+        parts = []
+        if self.untriaged:
+            count = len(self.untriaged)
+            parts.append(
+                f"{count} production clone occurrence{'s have' if count != 1 else ' has'} "
+                "no clone-accepted marker"
+            )
+        for label, found in (("stale", self.stale), ("empty", self.empty)):
+            if found:
+                count = len(found)
+                parts.append(f"{count} marker{'s are' if count != 1 else ' is'} {label}")
+        return "; ".join(parts) + "."
+
+    def summary(self) -> str:
+        count = len(self.obliged)
+        if count == 0:
+            return "0 production clone occurrences"
+        return f"{count} production clone occurrence{'s' if count != 1 else ''}, all marked"
+
+    def sibling_status(self, resolved: str | None, start: int, end: int, is_test: bool) -> str:
+        if resolved is None:
+            status = "not scanned"
+        else:
+            status = "marked" if self.tree.covered(resolved, start, end) else "untriaged"
+        return f"({status}, test-gated)" if is_test else f"({status})"
+
+    def report(self, stream) -> None:
+        """The findings, in the order the reader needs them."""
+        tree = self.tree
+        if self.untriaged:
+            print("\n  untriaged", file=stream)
+            for name, start, end in self.untriaged:
+                entry = self.obliged[(name, start, end)]
+                gated = " (test-gated)" if entry["test"] else ""
+                print(f"    {end - start:4d} lines  {visible(name)}:{start}-{end}{gated}", file=stream)
+                siblings = []
+                for other_name, other_resolved, other_start, other_end in entry["siblings"]:
+                    other_test = tree.side_is_test(other_name, other_start)
+                    siblings.append(
+                        f"{visible(other_name)}:{other_start}-{other_end} "
+                        f"{self.sibling_status(other_resolved, other_start, other_end, other_test)}"
+                    )
+                print(f"              clone of {(',' + chr(10) + ' ' * 23).join(siblings)}", file=stream)
+                first = tree.first_code_line(name, start, end)
+                if first:
+                    print(f"              {visible(first)}", file=stream)
+        if self.stale:
+            print("\n  stale", file=stream)
+            for name, marker in self.stale:
+                print(f"    {visible(name)}:{marker.line}  {visible(marker.text)}", file=stream)
+                print(
+                    "              no clone touches the item this marker heads; remove the marker.",
+                    file=stream,
+                )
+        if self.empty:
+            print("\n  empty", file=stream)
+            for name, marker in self.empty:
+                print(f"    {visible(name)}:{marker.line}  {visible(marker.text)}", file=stream)
+                print(
+                    "              nothing follows the colon; a marker without a reason covers nothing.",
+                    file=stream,
+                )
+        print(TRIAGE_GUIDANCE, file=stream)
+
+
+# Owner direction on tone: a clone is not a defect. The moves are peers;
+# extraction is first only because it needs no marker.
+TRIAGE_GUIDANCE = """
+A clone is not a defect. Two sites that read alike are often the clearer
+design — interface and protocol boilerplate especially, where the shared
+abstraction would be harder to reason about than the repetition. What this
+check asks is that the reason stand beside the code, not that the clone go away.
+
+For each occurrence, one of:
+  extract the shared part, if an abstraction really is clearer;
+  add, above the enclosing function or impl:  // clone-accepted: <why this copy is the better design>
+  add an ignore path in scripts/duplication.sh when a whole file is parallel by design,
+    as in a conformance harness.
+Then re-run. A reason is required; "accepted" alone is not one."""
 
 
 def decide(raw_percentage: float, shown: float, previous: float | None, ceiling: float) -> str:
@@ -749,6 +1006,9 @@ def record_baseline(path: str, current: dict, shown: float) -> None:
 
 
 def main(argv: list[str]) -> int:
+    if "--marker-pattern" in argv[1:]:
+        print(scanner_marker_pattern())
+        return 0
     update = "--update" in argv[1:]
     ceiling_text = os.environ["CEILING"]
     try:
@@ -805,6 +1065,9 @@ def main(argv: list[str]) -> int:
     # The verdict is settled before the update branch, because --update has to
     # answer it too.
     verdict = decide(raw, shown, previous, ceiling)
+    triage = Triage(report, tree)
+    if triage.clean():
+        print(triage.summary())
 
     if update:
         if verdict == "over-ceiling":
@@ -816,6 +1079,16 @@ def main(argv: list[str]) -> int:
                 "justification.",
                 file=sys.stderr,
             )
+            return 1
+        if not triage.clean():
+            # Nothing is locked in over an undecided clone: a baseline names a
+            # state the check accepts, and an untriaged occurrence, a stale
+            # marker, or an empty one is not part of any such state.
+            print(
+                f"\nFAIL: {triage.headline()} The baseline is NOT re-recorded.",
+                file=sys.stderr,
+            )
+            triage.report(sys.stderr)
             return 1
         record_baseline(baseline_path, current, shown)
         print(
@@ -838,6 +1111,14 @@ def main(argv: list[str]) -> int:
             "Raising the ceiling to make this pass defeats the point of having one.",
             file=sys.stderr,
         )
+        if not triage.clean():
+            print(f"\nFAIL: {triage.headline()}", file=sys.stderr)
+            triage.report(sys.stderr)
+        return 1
+
+    if not triage.clean():
+        print(f"\nFAIL: {triage.headline()}", file=sys.stderr)
+        triage.report(sys.stderr)
         return 1
 
     if verdict == "no-baseline":

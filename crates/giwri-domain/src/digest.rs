@@ -10,8 +10,7 @@
 //! identity domain so equal bytes in different domains can never collide into
 //! one identity.
 
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
 
@@ -468,15 +467,7 @@ impl Serialize for ContentDigest {
     }
 }
 
-impl<'de> Deserialize<'de> for ContentDigest {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        value.parse().map_err(D::Error::custom)
-    }
-}
+deserialize_from_string!(ContentDigest);
 
 #[cfg(test)]
 mod tests {

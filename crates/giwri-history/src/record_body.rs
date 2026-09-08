@@ -551,6 +551,7 @@ impl Scanner<'_> {
         )
     }
 
+    // clone-accepted: owner-decision: the peek/eat char cursor is the same as giwri-lore's legacy_import Cursor; giwri-lore already depends on giwri-history, so the question is whether the legacy decoder may share this cursor or must stay frozen apart from the live record-body parser
     fn peek(&self) -> Option<char> {
         self.text[self.index..].chars().next()
     }
@@ -631,6 +632,7 @@ impl Scanner<'_> {
     }
 
     /// The entries of an array whose opening bracket has been consumed.
+    // clone-accepted: owner-decision: the string-array reader is the same as legacy_import's entries(); see the Cursor marker above for the dependency question
     fn list_entries(&mut self) -> HistoryResult<Vec<String>> {
         let mut values = Vec::new();
         if self.eat(']') {

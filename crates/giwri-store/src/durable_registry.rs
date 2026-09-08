@@ -98,7 +98,7 @@ use crate::durability::{DurabilityObservation, RegistryFailPoint};
 use crate::durable_content_index::DurableContentIndex;
 use crate::record_registry::{
     Finalized, PreservedContent, RecordRegistry, RecordTransaction, RegisteredRecord,
-    RegistryCapabilities, RegistryProperty,
+    RegistryCapabilities, RegistryProperty, converges,
 };
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
 use giwri_domain::{ContentDigest, EnginePrivateRoot, RecordId, RecordKind};
@@ -552,22 +552,6 @@ fn decode(key: &str, digest: &str) -> StoreResult<RegisteredRecord> {
         )
     })?;
     Ok(RegisteredRecord::new(id, digest))
-}
-
-/// Decides what an identity that is already spoken for means: convergence when
-/// it names the same record body, and an integrity failure otherwise.
-///
-/// This is the one place the identity law is decided for this adapter, so the
-/// answer cannot differ between the check an admission makes and the
-/// authoritative check inside the transaction that would finalize it.
-fn converges(existing: Option<&RegisteredRecord>, admitted: &RegisteredRecord) -> StoreResult<()> {
-    match existing {
-        Some(existing) if existing.digest() != admitted.digest() => Err(StoreError::new(
-            admitted.key(),
-            StoreErrorKind::RecordIdentityConflict,
-        )),
-        Some(_) | None => Ok(()),
-    }
 }
 
 #[cfg(test)]

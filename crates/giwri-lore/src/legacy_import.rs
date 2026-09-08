@@ -779,6 +779,7 @@ struct Cursor<'a> {
     index: usize,
 }
 
+// clone-accepted: owner-decision: mirrors giwri-history's record_body Cursor (peek/eat and the string-array reader); whether the legacy importer reuses the live parser's cursor across the crate boundary is the owner's call
 impl Cursor<'_> {
     fn peek(&self) -> Option<char> {
         self.text[self.index..].chars().next()

@@ -153,6 +153,7 @@ impl RegistryConformanceReport {
     }
 }
 
+// clone-accepted: same three-state rendering as ConformanceReport, kept as this suite's own public type rather than a shared generic one
 impl fmt::Display for RegistryConformanceReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for case in &self.cases {
@@ -262,6 +263,7 @@ where
     )
 }
 
+// clone-accepted: same claim-or-skip loop as the object-store suite, kept beside its own case table and its own two-argument case signature
 fn run_cases(
     new_registry: NewRegistry<'_>,
     bodies: &dyn PreservedContent,
@@ -701,6 +703,7 @@ fn finalized_admissions_survive_reopen(
     Ok(failures)
 }
 
+// clone-accepted: same spawn/join/died tally as the object-store racing case; the closure each writer runs (a whole transaction) is the case, and it stays in line
 fn racing_transactions_all_become_authoritative(
     new_registry: NewRegistry<'_>,
     bodies: &dyn PreservedContent,

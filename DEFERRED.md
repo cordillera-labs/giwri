@@ -639,3 +639,52 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The review-fix pass was scoped to the validated findings, and the per-record decision is exactly what the clone-triage hook is being built to hold; recording the number now without the decisions is the honest interim, since the ratchet's ceiling (1.5%) is nowhere near.
 - **Prerequisite:** The `clone-accepted:` marker and judge verdicts in `agent-plans/2026-09-06-duplication-clone-triage-hook.md`, so the decisions have somewhere to live in the source itself.
 - **Status:** Pending
+
+## POSIX conformance oracle for the Waking's private root (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 25 and row 5.10, added after reading how jackalopefs validates its FUSE surface (pjdfstest, fsstress, fsx, fio from one `scripts/validate/all.sh`).
+- **What was decided:** The engine-constructed private root is asserted today by the repository's own kernel specimens, which prove the composition (namespaces, Landlock, read-only remounts, bounded tmpfs) and not that a payload inside it observes a POSIX filesystem. An external suite is the honest oracle for the latter; the skip list it produces is the recorded delta between POSIX and what a Waking is given, and belongs in `docs/waking-host-filesystem-boundary.md` once measured.
+- **What remains:** A privileged-lane job that runs pjdfstest as a payload inside a real Waking against the scratch surface and a read-write output bind, and fsstress/fsx against the bounded scratch tmpfs up to and across its byte and entry ceilings; every skip names the sandbox rule that forbids it or is filed as a defect; a ceiling breach must surface as `ENOSPC` with a truthful ceiling record. fio is out of scope — GIWRI makes no throughput claim.
+- **Why deferred:** The private-root composition is still moving (scope-binding hardening, backlog item 23; the `EffectiveResourceCeilings` dimensions beyond wall clock and scratch), and a conformance skip list recorded against a moving surface would need re-measuring at each change. It is cheap once the sandbox freezes; the suites need a C toolchain and the helper, so the job lives beside the privileged validation lane, not the quality gate.
+- **Prerequisite:** The sandbox freeze; backlog item 23 landed.
+- **Status:** Pending
+
+## Network filesystems beneath the local store (2026-09-06)
+- **Deferred from:** `docs/storage-and-execution-view-semantics.md` §2.4, which requires a backend to be validated against the properties its role needs, and names a network-filesystem mount at the store path as an unvalidated backend.
+- **What was decided:** The V1 store takes atomic create-if-absent, no-overwrite, durability after acknowledgement, and concurrent-writer safety from local POSIX primitives. No code establishes that the filesystem beneath the store is local; a store placed on NFS, SMB, sshfs, or a FUSE client silently inherits whichever subset of those guarantees that implementation kept, and a lost write there becomes a mutable-state database with none of the contract's ordering.
+- **What remains:** A mount probe at store open — `statfs` type, an exclusive-creation and rename-atomicity check, and an `fsync`-honesty check where measurable — that refuses non-local filesystems for the authority store by default and records the qualification when an operator overrides it. The external POSIX suites named in the private-root conformance entry (pjdfstest above all) are the way to measure a given mount's actual subset if the refusal is ever relaxed per filesystem.
+- **Why deferred:** The durability contract's own device-tier validation is an open gap, and the probe's refusal shape belongs with that work rather than ahead of it; today no user has reported a store on a network mount.
+- **Prerequisite:** The device-tier durability validation environment; see the section-7 row in `docs/architecture-test-contract-assessment.md`.
+- **Status:** Pending
+
+## The Waking's process-visible surface, pinned by an outside probe (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 26 and row 5.10.
+- **What was decided:** The sandbox contract in `docs/execution-sandbox-isolation.md` is asserted criterion by criterion from inside this repository. An introspection probe written elsewhere — amicontained's capability, seccomp, and blocked-syscall enumeration; the OCI runtime-tools inside-view checks for masked and read-only paths and rlimits — run as a payload inside a real Waking, states the effective surface in one place, and pinning its output turns any drift in the surface into a failing fixture that must travel with a documentation change.
+- **What remains:** A privileged-lane job that runs the probe as a Waking payload and compares against the pinned output; later, gVisor's `test/syscalls` or LTP's syscall and `containers/` cases inside the Waking to find calls that break under the seccomp filter and Landlock rules rather than being denied by them.
+- **Why deferred:** Pinning is cheap but the surface is still moving with backlog item 23 and the remaining `EffectiveResourceCeilings` dimensions; a fixture pinned now would be re-pinned at each of those changes without saying anything new. The syscall suites are large builds (Bazel; autotools) that belong on the privileged runner, not the quality gate.
+- **Prerequisite:** For pinning, none beyond a capable runner; for the syscall suites, the sandbox freeze.
+- **Status:** Pending
+
+## Known container escapes as negative evidence (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 27 and row 5.10.
+- **What was decided:** The field maintains catalogues of container-escape vectors (deepce, CDK, BOtB) that enumerate and attempt each one. Run against GIWRI's own private root as a Waking payload, "every vector reports not exploitable" is the negative-specimen evidence 5.10 already uses for networking, extended to a list this repository did not write and will not keep current itself.
+- **What remains:** A privileged-lane job that runs the catalogues inside a real Waking; every vector must report not exploitable; a newly catalogued vector that succeeds is a defect, and a vector the tool cannot attempt in the private root (no shell, no package) is recorded as unmeasured, not passed.
+- **Why deferred:** Needs the privileged runner and a payload image carrying the tools; and the answer is only worth recording against a frozen composition, since backlog item 23 changes the scope-binding path the catalogues probe.
+- **Prerequisite:** The sandbox freeze; backlog item 23 landed.
+- **Status:** Pending
+
+## Resource ceilings held against a hostile payload (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 28 and row 5.16.
+- **What was decided:** Every ceiling specimen in `giwri-sandbox` uses a payload that cooperates with the test — it sleeps, forks a known number of times, or writes a known number of bytes. stress-ng exists to be the payload that does not: fork storms, memory growth, descriptor exhaustion, CPU pinning, and `--temp-path` fill of the scratch surface. Held against each `EffectiveResourceCeilings` dimension, the required outcome is the ceiling's own refusal with a truthful record — never a wedged supervisor, a partial capture the record calls whole, or a process that outlived its group.
+- **What remains:** A privileged-lane job running stress-ng as a Waking payload per ceiling dimension, asserting the recorded outcome; the wall-clock and scratch dimensions can run today, the cgroup-backed dimensions once the delegated-tree environment exists.
+- **Why deferred:** The scratch and wall-clock halves are cheap and could run now, but a stressor per dimension is one job, and the cgroup dimensions it needs are themselves an open environment gap (section 7).
+- **Prerequisite:** The delegated cgroup-tree environment for the dimensions beyond wall clock and scratch.
+- **Status:** Pending
+
+## Host kernel qualification by kselftests before the kernel specimens (2026-09-06)
+- **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 29 and section 7; the measured half of "A kernel-specimen suite that reports its unmeasured criteria" above.
+- **What was decided:** The kernel specimens probe the host themselves and skip when a probe fails. The kernel ships its own conformance for the mechanisms GIWRI composes — `tools/testing/selftests/landlock` and `seccomp` — and running those on a runner first makes "unsupported host" a measured fact about that host rather than a probe's inference, and separates a host that lacks Landlock from a host whose Landlock is broken.
+- **What remains:** A runner-setup step that builds the two kselftest directories for the running kernel and records their result as the host qualification the section-7 table reads; the specimen suite's reporting change (the entry above) then has a measured qualification to report against.
+- **Why deferred:** Runner provisioning work on the self-hosted hosts, which the CI-triggering agent cannot perform; the reporting change it pairs with is itself deferred.
+- **Prerequisite:** Shell access to the runners; the reporting mechanism in the entry above.
+- **Status:** Pending
+

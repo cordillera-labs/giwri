@@ -162,6 +162,7 @@ pub struct PredecessorValue {
     value: ImmutableValue,
 }
 
+// clone-accepted: source/provenance/slot accessors; PredecessorValue and ResolvedInput share three fields and diverge on value versus target and access, so a shared accessor trait would name a "resolved-ish value" concept neither the dataflow doc nor a caller has
 impl PredecessorValue {
     /// Names one value a predecessor supplies.
     ///
@@ -394,6 +395,7 @@ pub struct ResolvedInput {
     value: ImmutableValue,
 }
 
+// clone-accepted: same three accessors as PredecessorValue; the types are kept separate because one is what a predecessor supplies and the other is where it lands, and the accessors stay with their own struct
 impl ResolvedInput {
     /// Which durable source class supplied this value.
     #[must_use]
@@ -552,6 +554,7 @@ impl ResolvedInputSet {
 
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
+    // clone-accepted: same activation/id opening as InputConflict's body; each record body is written out whole rather than assembled from shared member helpers (docs/persistence-schema-freeze-requirements.md)
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         body(
             vec![
