@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>GIWRI — Generic Vigil anti-real mobile prototype</title>
+<style>
+:root{
+  --void:#020405;
+  --field:#04080b;
+  --plate:#071015;
+  --plate2:#09131a;
+  --ink:#f3f0e7;
+  --muted:#89979c;
+  --dim:#53646a;
+  --green:#a4ff67;
+  --green2:#4cf59a;
+  --purple:#c766ff;
+  --purple2:#844dff;
+  --cyan:#47dfff;
+  --blue:#6aa9ff;
+  --gold:#e0c474;
+  --gold2:#8a7440;
+  --red:#ff6470;
+  --mono:"SFMono-Regular","Roboto Mono","Liberation Mono",monospace;
+  --sans:"Arial Narrow","Roboto Condensed","Liberation Sans Narrow",Arial,sans-serif;
+  --serif:Georgia,"Times New Roman",serif;
+  --cut:11px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--void);color:var(--ink);font-family:var(--sans);overflow-x:hidden}
+body{background:linear-gradient(180deg,#020405,#040709 48%,#020405);padding-bottom:192px}
+button{font:inherit}
+#gpu-bg,#gpu-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#gpu-bg{z-index:0}#gpu-fx{z-index:50}
+body:before{content:"";position:fixed;inset:0;z-index:1;pointer-events:none;background:
+ repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 4px),
+ linear-gradient(90deg,transparent 0 12px,rgba(224,196,116,.08) 12px 13px,transparent 13px calc(100% - 13px),rgba(224,196,116,.08) calc(100% - 13px) calc(100% - 12px),transparent calc(100% - 12px));
+ mix-blend-mode:screen;opacity:.85}
+.app{position:relative;z-index:10;max-width:520px;margin:0 auto;padding:10px 10px 24px}
+
+/* hard-edged anti-real frame */
+.frame{position:relative;background:rgba(4,8,11,.90);border:1px solid rgba(224,196,116,.50);clip-path:polygon(0 0,calc(100% - 15px) 0,100% 15px,100% 100%,15px 100%,0 calc(100% - 15px));}
+.frame:before{content:"";position:absolute;left:8px;right:8px;top:6px;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent);opacity:.40}
+.frame:after{content:"";position:absolute;left:0;top:44%;width:16px;height:1px;background:var(--green);box-shadow:0 0 12px rgba(164,255,103,.65)}
+.header{padding:12px 12px 11px 18px;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start;overflow:hidden}
+.brandline{display:flex;align-items:center;gap:11px;min-width:0}
+.sigil{width:38px;height:38px;position:relative;flex:0 0 auto}
+.sigil:before{content:"";position:absolute;inset:2px;border:1px solid var(--gold);transform:rotate(45deg)}
+.sigil:after{content:"";position:absolute;left:10px;top:8px;width:17px;height:20px;border-left:1px solid var(--green);border-right:1px solid var(--green);border-bottom:1px solid var(--green);clip-path:polygon(50% 0,100% 100%,0 100%);filter:drop-shadow(0 0 6px rgba(164,255,103,.6))}
+.wordmark{font-family:var(--serif);font-size:25px;letter-spacing:.25em;line-height:1;white-space:nowrap}
+.micro{font-family:var(--mono);font-size:7px;letter-spacing:.18em;color:var(--cyan);text-transform:uppercase;margin-top:5px}
+.topstate{text-align:right;font-family:var(--mono);font-size:7px;letter-spacing:.13em;text-transform:uppercase;color:#b7c0c2;line-height:1.5;padding-right:5px}
+.topstate b{color:var(--green);font-weight:500}
+.titleline{grid-column:1/-1;border-top:1px solid rgba(224,196,116,.24);margin-top:2px;padding-top:11px;display:grid;grid-template-columns:1fr auto;align-items:end;gap:8px;position:relative}
+.titleline h1{margin:0;font-family:var(--serif);font-weight:500;font-size:30px;letter-spacing:.13em}
+.subtitle{font-family:var(--mono);font-size:8px;letter-spacing:.23em;text-transform:uppercase;color:var(--cyan);margin-top:5px}
+.pending{display:grid;grid-template-columns:23px auto;gap:7px;align-items:center;color:var(--gold);font-family:var(--mono);text-transform:uppercase;font-size:7px;letter-spacing:.14em;padding:0 2px 2px 0;text-align:left}
+.pending .seal{width:23px;height:23px;border:1px solid var(--gold);transform:rotate(45deg);position:relative;box-shadow:0 0 12px rgba(224,196,116,.12)}
+.pending .seal:after{content:"";position:absolute;inset:7px;background:var(--gold);transform:rotate(45deg)}
+.pending strong{display:block;font-size:9px;letter-spacing:.12em;font-weight:600}
+
+/* segmented rail, not pill tabs */
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);margin:8px 0 0;border-left:1px solid rgba(71,223,255,.26);border-top:1px solid rgba(71,223,255,.26);background:#04090d;clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%)}
+.tab{appearance:none;border:0;border-right:1px solid rgba(71,223,255,.26);border-bottom:1px solid rgba(71,223,255,.26);background:transparent;color:#8699a2;padding:10px 4px 9px;font-family:var(--mono);font-size:8px;letter-spacing:.12em;text-transform:uppercase;position:relative}
+.tab.active{color:var(--green);background:linear-gradient(180deg,rgba(164,255,103,.07),rgba(164,255,103,.01))}
+.tab.active:after{content:"";position:absolute;left:22%;right:22%;bottom:0;height:2px;background:var(--green);box-shadow:0 0 12px rgba(164,255,103,.8)}
+
+/* one decision instrument, subdivided rather than stacked cards */
+.instrument{margin-top:8px;position:relative;border:1px solid rgba(224,196,116,.44);background:rgba(4,9,12,.89);clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%);overflow:hidden}
+.instrument:before{content:"VIGIL / 07";position:absolute;right:-24px;top:175px;transform:rotate(90deg);font-family:var(--mono);font-size:6px;letter-spacing:.28em;color:rgba(224,196,116,.55);z-index:4}
+.instrument:after{content:"";position:absolute;inset:6px;border-left:1px solid rgba(224,196,116,.13);border-right:1px solid rgba(224,196,116,.13);pointer-events:none}
+.chamber{position:relative;padding:13px 14px 13px 17px;border-top:1px solid rgba(224,196,116,.20)}
+.chamber:first-child{border-top:0}
+.chamber:before{content:"";position:absolute;left:0;top:13px;width:8px;height:1px;background:var(--gold);opacity:.72}
+.chamber[data-tone="green"]:before{background:var(--green);box-shadow:0 0 8px rgba(164,255,103,.7)}
+.chamber[data-tone="purple"]:before{background:var(--purple);box-shadow:0 0 8px rgba(199,102,255,.7)}
+.chamber[data-tone="cyan"]:before{background:var(--cyan);box-shadow:0 0 8px rgba(71,223,255,.7)}
+
+.hero{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:start;padding-top:15px}
+.authority-glyph{width:42px;height:42px;border:1px solid rgba(224,196,116,.65);position:relative;display:grid;place-items:center;color:var(--gold);font-size:19px;clip-path:polygon(50% 0,100% 24%,100% 76%,50% 100%,0 76%,0 24%)}
+.authority-glyph:before{content:"";position:absolute;inset:7px;border:1px solid rgba(199,102,255,.42);transform:rotate(30deg)}
+.eyebrow{font-family:var(--mono);font-size:7px;letter-spacing:.21em;color:var(--gold);text-transform:uppercase;margin-bottom:3px}
+.hero h2{margin:0;font-family:var(--serif);font-size:23px;font-weight:500;letter-spacing:.025em}
+.hero p{margin:5px 0 0;font-size:11px;line-height:1.45;color:#b9c2c5;max-width:36ch}
+.rule{margin-top:11px;padding-top:9px;border-top:1px solid rgba(224,196,116,.14);font-family:var(--mono);font-size:8px;line-height:1.55;color:#c9d0d1;display:grid;grid-template-columns:12px 1fr;gap:7px}
+.rule i{color:var(--green);font-style:normal;font-size:14px;line-height:1}
+
+.meta{display:grid;grid-template-columns:1.16fr .84fr;border-top:1px solid rgba(71,223,255,.15);border-left:1px solid rgba(71,223,255,.15)}
+.meta .cell{padding:9px 10px 8px;border-right:1px solid rgba(71,223,255,.15);border-bottom:1px solid rgba(71,223,255,.15);min-height:48px;background:rgba(3,8,11,.50)}
+.label{font-family:var(--mono);font-size:6.5px;letter-spacing:.16em;text-transform:uppercase;color:#70858e;margin-bottom:4px}
+.value{font-family:var(--mono);font-size:9px;line-height:1.38;color:#dce5e6;word-break:break-word}.value.green{color:var(--green)}.value.purple{color:var(--purple)}.value.gold{color:var(--gold)}
+
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.section-title{font-family:var(--mono);font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:#dce3e3;display:flex;align-items:center;gap:7px}
+.section-title:before{content:"";width:9px;height:9px;border-left:1px solid var(--cyan);border-bottom:1px solid var(--cyan);transform:rotate(-45deg)}
+.section-note{font-family:var(--mono);font-size:6px;letter-spacing:.16em;text-transform:uppercase;color:#75888f;white-space:nowrap}
+
+.causal-wrap{position:relative;overflow-x:auto;overflow-y:hidden;margin:0 -4px;padding:12px 4px 10px;scrollbar-width:none}.causal-wrap::-webkit-scrollbar{display:none}
+.causal-wrap:before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:linear-gradient(90deg,transparent,rgba(71,223,255,.24),rgba(164,255,103,.4),rgba(199,102,255,.3),transparent)}
+.chain{display:flex;align-items:center;gap:17px;min-width:max-content;padding:0 5px}
+.node{width:104px;min-height:78px;position:relative;background:#061018;border:1px solid rgba(71,223,255,.46);clip-path:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,9px 100%,0 calc(100% - 9px));padding:9px 9px 8px 10px;box-shadow:inset 0 0 14px rgba(71,223,255,.02)}
+.node:before{content:"";position:absolute;left:0;top:10px;width:5px;height:1px;background:var(--cyan)}
+.node.selected{border-color:rgba(199,102,255,.86);background:linear-gradient(180deg,rgba(199,102,255,.07),#071017 55%)}
+.node.selected:before{background:var(--purple);box-shadow:0 0 8px rgba(199,102,255,.7)}
+.node .name{font-size:10px;font-weight:700;letter-spacing:.01em}.node .sub{font-family:var(--mono);font-size:6.5px;letter-spacing:.08em;text-transform:uppercase;color:#77909b;margin-top:4px;line-height:1.35}.node .state{position:absolute;right:6px;bottom:6px;width:9px;height:9px;border:1px solid var(--green);transform:rotate(45deg)}.node .state.done{background:var(--green);box-shadow:0 0 9px rgba(164,255,103,.65)}.node .state.pending{background:transparent;border-color:var(--gold);box-shadow:0 0 9px rgba(224,196,116,.65)}
+.port{position:absolute;width:6px;height:6px;border:1px solid var(--cyan);background:#061018;right:-4px;top:50%;transform:translateY(-50%) rotate(45deg)}.port.in{left:-4px;right:auto;border-color:var(--green)}
+
+.why-grid{display:grid;grid-template-columns:1fr 64px;gap:12px;align-items:center}.why-list{display:grid;gap:7px;margin:0;padding:0;list-style:none}.why-list li{font-size:10.5px;line-height:1.43;color:#c9d3d5;position:relative;padding-left:13px}.why-list li:before{content:"";position:absolute;left:0;top:.55em;width:5px;height:1px;background:var(--gold);box-shadow:0 0 7px rgba(224,196,116,.55)}
+.risk-meter{position:relative;width:60px;height:60px;display:grid;place-items:center;font-family:var(--serif);font-size:18px;color:var(--green)}
+.risk-meter:before,.risk-meter:after{content:"";position:absolute;inset:3px;border:1px solid rgba(164,255,103,.52);transform:rotate(45deg)}.risk-meter:after{inset:10px;border-color:rgba(199,102,255,.42);transform:rotate(0)}
+.risk-label{font-family:var(--mono);font-size:6px;letter-spacing:.13em;text-align:center;color:#84949a;margin-top:5px;text-transform:uppercase}
+
+.diff{display:grid;grid-template-columns:1fr 32px 1fr;gap:5px;align-items:stretch}.diff-col{border-left:1px solid rgba(71,223,255,.23);border-top:1px solid rgba(71,223,255,.23);padding:8px 8px 6px;background:rgba(3,8,11,.43)}.diff-col.proposed{border-color:rgba(164,255,103,.35);background:rgba(164,255,103,.025)}.diff-mid{display:grid;place-items:center;color:var(--green);font-size:22px;font-family:var(--mono)}.diff-row{display:grid;grid-template-columns:1fr auto;gap:5px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.035);font-family:var(--mono);font-size:7.5px}.diff-key{color:#73868e}.diff-val{color:#d2dcde}.proposed .diff-val{color:var(--green)}
+.binding-grid{display:grid;gap:1px;background:rgba(71,223,255,.16);border-left:1px solid rgba(71,223,255,.18);border-top:1px solid rgba(71,223,255,.18)}.binding{display:grid;grid-template-columns:92px 1fr auto;gap:8px;align-items:start;padding:8px 9px;background:rgba(3,8,11,.91);font-family:var(--mono)}.binding .slot{color:var(--cyan);font-size:8px}.binding .source{font-size:7px;color:#b7c3c6;line-height:1.4}.binding .kind{font-size:6px;letter-spacing:.09em;text-transform:uppercase;color:#788b92;text-align:right}.opmsg{margin-top:9px;border-left:1px solid rgba(224,196,116,.48);padding:8px 9px 8px 12px;background:linear-gradient(90deg,rgba(224,196,116,.045),transparent);font-family:var(--mono);font-size:8px;line-height:1.5;color:#d7d2c4;position:relative}.opmsg:before{content:"OPERATION MESSAGE / ANNOTATION";display:block;color:var(--gold);font-size:6px;letter-spacing:.16em;margin-bottom:5px}.opmsg:after{content:"NOT POLICY";position:absolute;right:8px;top:7px;color:#6f776f;font-size:5.5px;letter-spacing:.14em}.json-panel{position:relative;margin-top:8px;border:1px solid rgba(199,102,255,.30);border-left-color:rgba(199,102,255,.75);background:#04070c;padding:10px 10px 9px;clip-path:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,0 100%)}.json-panel .json-head{display:flex;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:6px;letter-spacing:.14em;text-transform:uppercase;color:var(--purple);margin-bottom:8px}.json-panel pre{margin:0;color:#c6d4d8;font-family:var(--mono);font-size:7.2px;line-height:1.55;white-space:pre-wrap;word-break:break-word}.json-panel .key{color:var(--cyan)}.json-panel .str{color:var(--green)}.outcomes{display:grid;gap:1px;background:rgba(224,196,116,.16);border-left:1px solid rgba(224,196,116,.18);border-top:1px solid rgba(224,196,116,.18)}.outcome-row{display:grid;grid-template-columns:84px 1fr;gap:9px;padding:8px 9px;background:rgba(3,8,11,.91);font-family:var(--mono)}.outcome-row b{font-size:7px;letter-spacing:.08em;color:var(--green);font-weight:500}.outcome-row:nth-child(2) b{color:var(--purple)}.outcome-row:nth-child(3) b{color:var(--gold)}.outcome-row span{font-size:7px;color:#aebdc0;line-height:1.35}.count-instrument{width:58px;height:58px;display:grid;place-items:center;border:1px solid rgba(224,196,116,.42);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);font-family:var(--serif);font-size:22px;color:var(--gold);position:relative}.count-label{text-align:center;font-family:var(--mono);font-size:5.5px;letter-spacing:.12em;text-transform:uppercase;color:#7d8b90;margin-top:5px;line-height:1.4}
+
+/* alternate tabs retain same integrated surface */
+.tabpanel{display:none}.tabpanel.active{display:block}
+.alt{min-height:380px}.alt p{font-size:11px;line-height:1.55;color:#bdc7ca}.timeline{display:grid;gap:9px}.event{display:grid;grid-template-columns:54px 1fr;gap:9px;font-family:var(--mono);font-size:8px}.event time{color:#71858d}.event div{padding-bottom:8px;border-bottom:1px solid rgba(224,196,116,.10);color:#c5d0d1;line-height:1.45}
+pre{white-space:pre-wrap;font-family:var(--mono);font-size:8px;color:#cfe0e2;line-height:1.5;margin:7px 0 0}
+
+/* action altar: angular and unequal */
+.dock{position:fixed;z-index:70;left:0;right:0;bottom:0;padding:12px max(10px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));background:linear-gradient(180deg,rgba(2,4,5,0),rgba(2,4,5,.94) 25%,#020405 70%)}
+.dock-inner{max-width:520px;margin:0 auto;display:grid;grid-template-columns:1.05fr .95fr;gap:5px;background:#04080b;border-top:1px solid rgba(224,196,116,.36);padding-top:6px;position:relative}.dock-inner:before{content:"SELECT DECLARED OUTCOME";position:absolute;top:-13px;left:0;font-family:var(--mono);font-size:6px;letter-spacing:.18em;color:var(--gold)}
+.action{appearance:none;position:relative;border:1px solid rgba(71,223,255,.30);background:#071017;color:#dce7e7;clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,10px 100%,0 calc(100% - 10px));min-height:48px;padding:8px 10px;text-align:left;text-transform:uppercase;font-family:var(--mono);font-size:9px;letter-spacing:.10em}.action small{display:block;font-size:5.8px;letter-spacing:.08em;margin-top:4px;color:#87989d}.action:before{content:"";position:absolute;left:0;top:11px;width:7px;height:1px;background:currentColor}.action.promote{border-color:rgba(164,255,103,.72);color:var(--green);box-shadow:inset 0 0 16px rgba(164,255,103,.035)}.action.revise{border-color:rgba(199,102,255,.72);color:#e6c3ff;box-shadow:inset 0 0 16px rgba(199,102,255,.035)}.action.retain{grid-column:1/-1;border-color:rgba(224,196,116,.54);color:var(--gold);min-height:40px}.action.secondary{grid-column:1/-1;min-height:28px;padding:6px 9px;border-color:rgba(71,223,255,.24);color:var(--cyan);font-size:6.5px}.action:active{transform:translateY(1px)}
+.toast{position:fixed;left:50%;bottom:116px;transform:translateX(-50%) translateY(12px);z-index:90;background:#050a08;border:1px solid rgba(164,255,103,.55);clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);color:var(--green);padding:8px 12px;font-family:var(--mono);font-size:7px;letter-spacing:.12em;text-transform:uppercase;opacity:0;transition:.18s;pointer-events:none;white-space:nowrap}.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+@media(min-width:600px){.app{padding-top:18px}.titleline h1{font-size:34px}}
+@media(prefers-reduced-motion:reduce){#gpu-bg,#gpu-fx{display:none}.toast{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="gpu-bg"></canvas>
+<div class="app">
+  <header class="frame header fx-frame" data-fx="gold">
+    <div class="brandline"><div class="sigil"></div><div><div class="wordmark">GIWRI</div><div class="micro">arcane computation / operator surface</div></div></div>
+    <div class="topstate"><b>● connected</b><br>ritual 7f3c2e<br>operator / you</div>
+    <div class="titleline">
+      <div><h1>VIGIL</h1><div class="subtitle">release_candidate · durable human judgment</div></div>
+      <div class="pending"><span class="seal"></span><span><strong>pending</strong>judgment</span></div>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="Vigil views">
+    <button class="tab active" data-tab="summary">Summary</button>
+    <button class="tab" data-tab="context">Context</button>
+    <button class="tab" data-tab="evidence">Evidence</button>
+    <button class="tab" data-tab="history">History</button>
+  </nav>
+
+  <main class="instrument fx-frame" data-fx="green">
+    <section class="tabpanel active" id="summary">
+      <section class="chamber hero" data-tone="gold">
+        <div class="authority-glyph">◇</div>
+        <div><div class="eyebrow">Human selection / 3 declared continuations</div><h2>Release candidate judgment</h2><p>A review Summon produced a structured decision request and bound evidence. Choose what the Ritual does next; the Vigil has no built-in notion of approval or rejection.</p></div>
+        <div class="rule" style="grid-column:1/-1"><i>›</i><span>The decision selects one declared continuation. Optional structured human response is recorded with that selection; no existing Waking gains authority.</span></div>
+      </section>
+
+      <section class="chamber" data-tone="cyan">
+        <div class="meta">
+          <div class="cell"><div class="label">Vigil name</div><div class="value gold">release_candidate</div></div>
+          <div class="cell"><div class="label">Decision shape</div><div class="value purple">promote · revise · retain</div></div>
+          <div class="cell"><div class="label">Requesting Summon</div><div class="value">review_candidate</div></div>
+          <div class="cell"><div class="label">Graph instance</div><div class="value">agent_repair_loop</div></div>
+          <div class="cell"><div class="label">Response field</div><div class="value">operator_note / text</div></div>
+          <div class="cell"><div class="label">Waiting</div><div class="value">02:14 / timeout 30m</div></div>
+        </div>
+      </section>
+
+      <section class="chamber" data-tone="cyan">
+        <div class="section-head"><div class="section-title">Bound request values</div><div class="section-note">ordinary immutable dataflow</div></div>
+        <div class="binding-grid">
+          <div class="binding"><span class="slot">candidate</span><span class="source">build_candidate.workspace<br>value:tree:93a…</span><span class="kind">tree slot</span></div>
+          <div class="binding"><span class="slot">review</span><span class="source">review_candidate.report<br>value:file:27c…</span><span class="kind">file slot</span></div>
+          <div class="binding"><span class="slot">decision_request</span><span class="source">review_candidate.decision_json<br>value:file:aa4…</span><span class="kind">file · json view</span></div>
+        </div>
+        <div class="opmsg">“Correctness gates pass. Candidate B is 18% slower; living judgment requested before promotion.”</div>
+        <div class="json-panel"><div class="json-head"><span>decision_request</span><span>presentation: JSON file</span></div><pre>{
+  <span class="key">"summary"</span>: <span class="str">"candidate B trades speed for correctness"</span>,
+  <span class="key">"recommended_outcome"</span>: <span class="str">"promote"</span>,
+  <span class="key">"alternatives"</span>: [<span class="str">"revise"</span>, <span class="str">"retain"</span>],
+  <span class="key">"evidence"</span>: { <span class="key">"tests"</span>: <span class="str">"pass"</span>, <span class="key">"runtime_delta"</span>: 0.18 }
+}</pre></div>
+      </section>
+
+      <section class="chamber" data-tone="purple">
+        <div class="section-head"><div class="section-title">Causal context</div><div class="section-note">realized path / focus</div></div>
+        <div class="causal-wrap"><div class="chain" id="causalChain">
+          <div class="node fx-node" data-node="candidate"><div class="name">Build Candidate</div><div class="sub">workspace + result values</div><span class="port"></span><span class="state done"></span></div>
+          <div class="node fx-node" data-node="review"><span class="port in"></span><div class="name">Review Summon</div><div class="sub">report + decision request</div><span class="port"></span><span class="state done"></span></div>
+          <div class="node fx-node" data-node="resolution"><span class="port in"></span><div class="name">ActivationResolution</div><div class="sub">bound values become authoritative</div><span class="port"></span><span class="state done"></span></div>
+          <div class="node fx-node selected" data-node="vigil"><span class="port in"></span><div class="name">Vigil</div><div class="sub">operator judgment pending</div><span class="state pending"></span></div>
+        </div></div>
+      </section>
+
+      <section class="chamber" data-tone="gold">
+        <div class="section-head"><div class="section-title">Why is judgment pending?</div><div class="section-note">Mori's Index / reason chain</div></div>
+        <div class="why-grid">
+          <ul class="why-list">
+            <li><strong>review_candidate</strong> resolved a decision request whose output policy routes here.</li>
+            <li>The Vigil consumes the bound candidate, review, and request values as evidence.</li>
+            <li>The pinned Ritual exposes three human-selected continuations; none is implicit.</li>
+          </ul>
+          <div><div class="count-instrument">3</div><div class="count-label">declared<br>outcomes</div></div>
+        </div>
+      </section>
+
+      <section class="chamber" data-tone="green">
+        <div class="section-head"><div class="section-title">Declared continuations</div><div class="section-note">human selection changes control flow</div></div>
+        <div class="outcomes">
+          <div class="outcome-row"><b>promote</b><span>candidate → integration_tests → release_candidate</span></div>
+          <div class="outcome-row"><b>revise</b><span>candidate + operator_note → repair_loop</span></div>
+          <div class="outcome-row"><b>retain</b><span>candidate → retained_evidence; no promotion path activated</span></div>
+        </div>
+      </section>
+    </section>
+
+    <section class="tabpanel alt" id="context">
+      <section class="chamber" data-tone="purple"><div class="section-head"><div class="section-title">Causal neighborhood</div><div class="section-note">technical rendering</div></div><p>This view expands the realized control/data neighborhood around the pending Vigil. A future implementation should obtain these relationships from recorded GIWRI facts and the declared continuation structure rather than reconstructing them from UI state.</p></section>
+      <section class="chamber" data-tone="cyan"><div class="label">Resolved gate inputs</div><pre>candidate        = value:tree:93a…
+review           = value:file:27c…
+decision_request = value:file:aa4…
+outcomes         = promote | revise | retain</pre></section>
+    </section>
+
+    <section class="tabpanel alt" id="evidence">
+      <section class="chamber" data-tone="cyan"><div class="section-head"><div class="section-title">Evidence</div><div class="section-note">immutable references</div></div><div class="timeline"><div class="event"><time>14:27:06</time><div>ActivationResolution recorded the review outputs now bound into the Vigil.</div></div><div class="event"><time>14:27:03</time><div>The candidate workspace and review artifacts were preserved as immutable values.</div></div><div class="event"><time>14:27:01</time><div>Producer output policy routed the resolved decision request to this Vigil.</div></div></div></section>
+    </section>
+
+    <section class="tabpanel alt" id="history">
+      <section class="chamber" data-tone="gold"><div class="section-head"><div class="section-title">Judgment history</div><div class="section-note">same Bloodline / related gates</div></div><div class="timeline"><div class="event"><time>R41</time><div>Earlier candidate was returned for revision after operator judgment.</div></div><div class="event"><time>R37</time><div>Earlier candidate was retained as evidence without promotion.</div></div><div class="event"><time>R29</time><div>First retained decision for this named Vigil on the Bloodline.</div></div></div></section>
+    </section>
+  </main>
+</div>
+
+<canvas id="gpu-fx"></canvas>
+<div class="dock"><div class="dock-inner">
+  <button class="action promote" data-outcome="promote">Promote candidate<small>promote → integration_tests</small></button>
+  <button class="action revise" data-outcome="revise">Return for revision<small>revise → repair_loop</small></button>
+  <button class="action retain" data-outcome="retain">Retain as evidence<small>retain → retained_evidence</small></button>
+  <button class="action secondary" id="defer">Inspect evidence / leave Vigil pending</button>
+</div></div>
+<div class="toast" id="toast">decision recorded</div>
+
+<script>
+(() => {
+  const tabs=[...document.querySelectorAll('.tab')];
+  const panels=[...document.querySelectorAll('.tabpanel')];
+  let dirty=true;
+  tabs.forEach(t=>t.addEventListener('click',()=>{
+    tabs.forEach(x=>x.classList.toggle('active',x===t));
+    panels.forEach(p=>p.classList.toggle('active',p.id===t.dataset.tab));
+    dirty=true;
+  }));
+  const toast=document.getElementById('toast');
+  function notify(msg,tone='green'){
+    toast.textContent=msg;
+    toast.style.borderColor=tone==='purple'?'rgba(199,102,255,.62)':'rgba(164,255,103,.62)';
+    toast.style.color=tone==='purple'?'#e7c8ff':'#a4ff67';
+    toast.classList.add('show');clearTimeout(notify.t);notify.t=setTimeout(()=>toast.classList.remove('show'),1600);
+  }
+  document.querySelectorAll('[data-outcome]').forEach(btn=>btn.addEventListener('click',()=>{
+    const outcome=btn.dataset.outcome;
+    notify(`outcome selected / ${outcome}`, outcome==='revise'?'purple':'green');
+  }));
+  document.getElementById('defer').onclick=()=>{document.querySelector('[data-tab="evidence"]').click();notify('evidence opened / Vigil remains pending');};
+
+  const dpr=Math.min(devicePixelRatio||1,2);
+  function sizeCanvas(c){const w=Math.floor(innerWidth*dpr),h=Math.floor(innerHeight*dpr);if(c.width!==w||c.height!==h){c.width=w;c.height=h;c.style.width=innerWidth+'px';c.style.height=innerHeight+'px';}}
+
+  // WebGL atmosphere: deliberately abstract and low-noise. No fake "thinking" motion.
+  const bg=document.getElementById('gpu-bg');
+  let gl=bg.getContext('webgl2',{alpha:true,antialias:false,premultipliedAlpha:false});
+  let drawBg;
+  if(gl){
+    const vs=`#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`;
+    const fs=`#version 300 es\nprecision highp float;out vec4 o;uniform vec2 r;uniform float t;
+      float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} 
+      float band(float d,float w){return 1.-smoothstep(0.,w,abs(d));}
+      void main(){vec2 uv=gl_FragCoord.xy/r;vec2 p=(gl_FragCoord.xy-.5*r)/min(r.x,r.y);float rad=length(p-vec2(0.,.13));float a=atan(p.y-.13,p.x);
+        vec3 col=vec3(.006,.012,.015);
+        float grid=(band(fract(uv.x*11.)-.5,.01)+band(fract(uv.y*19.)-.5,.008))*.018;col+=grid*vec3(.15,.33,.37);
+        for(int i=0;i<4;i++){float rr=.19+float(i)*.115;col+=band(rad-rr,.004)*vec3(.14,.11,.045);}
+        float v=band(sin(a*4.-t*.10)+rad*2.4,.055)*.040;col+=v*vec3(.36,.08,.45);
+        float g=band(sin(a*3.+t*.08)-rad*2.1,.055)*.033;col+=g*vec3(.07,.38,.12);
+        vec2 cell=floor(gl_FragCoord.xy/46.);float star=step(.992,hash(cell))*(.45+.25*sin(t*.6+hash(cell)*8.));col+=star*vec3(.45,.52,.50);
+        float vign=1.-smoothstep(.28,1.2,length(p));o=vec4(col*(.68+.32*vign),.95);}`;
+    function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s}
+    const prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,vs));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);gl.useProgram(prog);
+    const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);const loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);const ru=gl.getUniformLocation(prog,'r'),tu=gl.getUniformLocation(prog,'t');
+    drawBg=(now)=>{sizeCanvas(bg);gl.viewport(0,0,bg.width,bg.height);gl.useProgram(prog);gl.uniform2f(ru,bg.width,bg.height);gl.uniform1f(tu,now/1000);gl.drawArrays(gl.TRIANGLES,0,3);};
+  }else{
+    const c=bg.getContext('2d');drawBg=(now)=>{sizeCanvas(bg);c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,innerWidth,innerHeight);c.fillStyle='#020405';c.fillRect(0,0,innerWidth,innerHeight);c.strokeStyle='rgba(199,102,255,.10)';for(let i=0;i<5;i++){c.beginPath();c.arc(innerWidth*.5,innerHeight*.30,80+i*52+Math.sin(now/3000+i)*2,0,Math.PI*2);c.stroke();}};
+  }
+
+  // DOM-bound overlay: crisp state-linked geometry around real elements.
+  const fx=document.getElementById('gpu-fx'),ctx=fx.getContext('2d');let frames=[],nodes=[],causalClip=null;
+  const colors={green:'164,255,103',purple:'199,102,255',cyan:'71,223,255',gold:'224,196,116'};
+  function measure(){frames=[...document.querySelectorAll('.fx-frame')].filter(e=>e.offsetParent!==null).map(e=>({r:e.getBoundingClientRect(),tone:e.dataset.fx||'cyan'}));nodes=[...document.querySelectorAll('.fx-node')].map(e=>({r:e.getBoundingClientRect(),name:e.dataset.node}));const cw=document.querySelector('.causal-wrap');causalClip=cw&&cw.offsetParent!==null?cw.getBoundingClientRect():null;dirty=false;}
+  const ro=new ResizeObserver(()=>dirty=true);document.querySelectorAll('.fx-frame,.fx-node,.causal-wrap').forEach(e=>ro.observe(e));addEventListener('resize',()=>dirty=true,{passive:true});addEventListener('scroll',()=>dirty=true,{passive:true});document.querySelectorAll('.causal-wrap').forEach(scroller=>scroller.addEventListener('scroll',()=>dirty=true,{passive:true}));
+  function cutPath(c,r,p=4,cut=9){c.beginPath();c.moveTo(r.left+p,r.top-p);c.lineTo(r.right-p-cut,r.top-p);c.lineTo(r.right-p,r.top-p+cut);c.lineTo(r.right-p,r.bottom+p);c.lineTo(r.left+p+cut,r.bottom+p);c.lineTo(r.left+p,r.bottom+p-cut);c.closePath();}
+  function drawFx(now){sizeCanvas(fx);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,innerWidth,innerHeight);if(dirty)measure();const phase=now/1000;
+    frames.forEach(({r,tone},i)=>{if(r.bottom<0||r.top>innerHeight)return;const rgb=colors[tone]||colors.cyan;const pulse=.20+.07*Math.sin(phase*.8+i);ctx.save();ctx.strokeStyle=`rgba(${rgb},${.25+pulse})`;ctx.shadowBlur=12;ctx.shadowColor=`rgba(${rgb},.32)`;ctx.lineWidth=.8;cutPath(ctx,r,3,10);ctx.stroke();ctx.shadowBlur=0;
+      // sparse moving bracket mark, not glow around the whole card
+      const x=r.left+18+((phase*18+i*31)%(Math.max(30,r.width-54)));ctx.strokeStyle=`rgba(${rgb},.70)`;ctx.beginPath();ctx.moveTo(x,r.top-4);ctx.lineTo(x+7,r.top-4);ctx.lineTo(x+10,r.top-1);ctx.stroke();ctx.restore();});
+    if(causalClip){ctx.save();ctx.beginPath();ctx.rect(causalClip.left,causalClip.top,causalClip.width,causalClip.height);ctx.clip();
+      for(let i=0;i<nodes.length-1;i++){const a=nodes[i].r,b=nodes[i+1].r;if(a.bottom<causalClip.top||a.top>causalClip.bottom)continue;const x1=a.right,y1=a.top+a.height/2,x2=b.left,y2=b.top+b.height/2,cp=Math.max(14,(x2-x1)*.42);ctx.save();ctx.strokeStyle='rgba(71,223,255,.28)';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(x1,y1);ctx.bezierCurveTo(x1+cp,y1,x2-cp,y2,x2,y2);ctx.stroke();const u=(phase*.24+i*.17)%1,mt=1-u;const px=mt*mt*mt*x1+3*mt*mt*u*(x1+cp)+3*mt*u*u*(x2-cp)+u*u*u*x2;const py=mt*mt*mt*y1+3*mt*mt*u*y1+3*mt*u*u*y2+u*u*u*y2;ctx.fillStyle='rgba(164,255,103,.92)';ctx.shadowBlur=9;ctx.shadowColor='rgba(164,255,103,.75)';ctx.fillRect(px-1.5,py-1.5,3,3);ctx.restore();}
+      const v=nodes.find(n=>n.name==='vigil');if(v&&v.r.bottom>causalClip.top&&v.r.top<causalClip.bottom){const r=v.r,cx=r.left+r.width/2,cy=r.top+r.height/2;ctx.save();ctx.translate(cx,cy);ctx.rotate(phase*.08);ctx.strokeStyle='rgba(199,102,255,.30)';ctx.lineWidth=.8;for(let k=0;k<3;k++){const w=r.width*.64+k*7,h=r.height*.70+k*7;ctx.strokeRect(-w/2,-h/2,w,h);ctx.rotate(.22);}ctx.restore();}
+      ctx.restore();}
+  }
+  function frame(now){drawBg(now);drawFx(now);requestAnimationFrame(frame)}requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
