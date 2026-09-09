@@ -110,6 +110,36 @@ sudo install -m 644 packaging/apparmor/giwri-sandbox-helper \
 sudo apparmor_parser -r /etc/apparmor.d/giwri-sandbox-helper
 ```
 
+### Working on the sandbox from a development tree
+
+A helper in `target/debug` is at a path no profile names, so on a workstation
+with `kernel.apparmor_restrict_unprivileged_userns=1` it hits the denial above
+and every sandbox conformance test skips. `scripts/install-dev-helper.sh` builds
+the helper and installs it, root-owned, to the packaged path with the profile
+beside it, which is what makes a development `awaken` reach a real sandbox. It
+compares before it installs and exits without asking for root when the installed
+helper and the profile already match the tree, so it is a no-op in every loop
+that does not touch the helper. Root cannot be avoided for the install itself:
+a capability-granting profile attached to a path its own user can write would be
+a privilege-escalation primitive rather than a sandbox.
+
+CI takes the other route this profile's own header names — relaxing the sysctl,
+which is acceptable on an ephemeral runner and wrong on a workstation. The
+consequence is that the kernel-isolation suite is a CI-only measurement by
+default, and a regression in the helper's namespace setup is invisible until it
+gets there. One was, on 2026-09-08: a process-group call added to the stage-2
+re-exec, which cannot succeed inside a fresh PID namespace, passed every local
+gate and failed CI.
+
+The suite probes the installed helper when its bytes are identical to the one
+the test binary was built beside, and the build-tree helper otherwise. Identical
+bytes are the same artifact, so nothing is substituted by preferring the path
+that can run it; an installed copy that differs is a *stale* artifact, and the
+suite refuses it with a line naming this script rather than skipping silently.
+
+That closes the local gap but does not replace CI, which measures the same
+criteria on a host that reaches them by the other route.
+
 That permissiveness is deliberate. AppArmor is not the payload's confinement
 mechanism. What actually constrains a Waking is per-Waking and derived from its
 declared specification: the mount topology it sees (a pivoted private root over a

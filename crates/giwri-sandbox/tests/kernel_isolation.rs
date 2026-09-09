@@ -33,10 +33,10 @@
 use giwri_definition::{StreamName, ViewPath};
 use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
-    InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
-    ScratchBound, SecretDelivery, SetupStage, SetupStep, TerminalOutcome, UnavailableReason,
-    Writability, probe,
+    InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, PACKAGED_HELPER_PATH,
+    ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
+    SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
+    UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
@@ -63,7 +63,50 @@ use store_realization::{
 
 /// The helper this test binary was built alongside, which is the artifact under
 /// test.
-const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
+const BUILT_HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
+
+/// The artifact under test, at a path that can actually run it.
+///
+/// `AppArmor` attaches profiles by executable path, and the profile granting
+/// this helper the capabilities it needs inside its own user namespace names
+/// [`PACKAGED_HELPER_PATH`] exactly. A helper in `target/debug` is one no
+/// profile can confine, so on a host with
+/// `kernel.apparmor_restrict_unprivileged_userns=1` — Ubuntu 24.04 and later —
+/// every criterion below skips, and the whole suite becomes a measurement only
+/// CI performs. That is not hypothetical: a process-group call added to the
+/// stage-2 re-exec, which cannot succeed inside a fresh PID namespace, passed
+/// every local gate and failed CI on 2026-09-08.
+///
+/// So when an installed helper is *byte-identical* to the one this binary was
+/// built beside, the installed path is probed instead. Nothing is substituted
+/// by doing so: identical bytes are the same artifact, and only where it sits
+/// differs. An installed copy that differs is a stale artifact rather than this
+/// one, and is refused with a line saying how to refresh it — a wrong answer
+/// from the wrong binary would be worse than the skip it replaces.
+///
+/// `scripts/install-dev-helper.sh` is what makes the comparison succeed.
+fn helper() -> &'static str {
+    static RESOLVED: OnceLock<&'static str> = OnceLock::new();
+    RESOLVED.get_or_init(|| {
+        let Ok(built) = std::fs::read(BUILT_HELPER) else {
+            return BUILT_HELPER;
+        };
+        match std::fs::read(PACKAGED_HELPER_PATH) {
+            Ok(installed) if installed == built => PACKAGED_HELPER_PATH,
+            // Present and different. Say so once: this is the case a developer
+            // can fix, and the bare skip that follows would not tell them how.
+            Ok(_) => {
+                println!(
+                    "NOTE {PACKAGED_HELPER_PATH} is not this build's helper, so the profile that \
+                     would let these criteria run does not attach to what is under test. Run \
+                     scripts/install-dev-helper.sh to refresh it."
+                );
+                BUILT_HELPER
+            }
+            Err(_) => BUILT_HELPER,
+        }
+    })
+}
 
 /// Host directories a payload needs in order to be a payload at all. A sandbox
 /// grants nothing by default, so an executable and its loader have to be
@@ -71,7 +114,7 @@ const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
 const SYSTEM_SCOPES: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
 
 fn sandbox() -> LinuxNamespaceSandbox {
-    LinuxNamespaceSandbox::unconfined_at(HELPER)
+    LinuxNamespaceSandbox::unconfined_at(helper())
 }
 
 /// The one probe this test binary performs, on the real helper.

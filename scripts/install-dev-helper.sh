@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Puts a freshly built sandbox helper where an AppArmor profile can attach to
+# it, so the kernel-isolation suite can run on a workstation.
+#
+# WHY THIS IS NEEDED
+#
+# AppArmor attaches profiles by executable path, and the profile that grants
+# GIWRI's helper the capabilities it needs inside its own user namespace names
+# `/usr/lib/giwri/giwri-sandbox-helper` exactly. A helper reached out of
+# `target/debug` is a helper no profile can confine, so on a host with
+# `kernel.apparmor_restrict_unprivileged_userns=1` — Ubuntu 24.04 and later —
+# `unshare(CLONE_NEWUSER)` succeeds, AppArmor transitions the caller into the
+# stock `unprivileged_userns` profile whose first rule is `audit deny
+# capability`, and the write to `/proc/self/uid_map` fails with EPERM three
+# steps later. Every sandbox conformance test then skips, and a regression in
+# the helper's namespace setup reaches CI unmeasured. One did, on 2026-09-08.
+#
+# CI runners take the other route the profile's own comment names: they relax
+# the sysctl, which is acceptable on an ephemeral host and wrong on a
+# workstation. This script is the workstation route.
+#
+# WHAT IT COSTS YOU
+#
+# It grants a capability-bearing profile to a binary you built. The install is
+# root-owned and non-user-writable afterwards, which is the same trust model
+# the package has — but the bytes came from your working tree rather than from
+# a signed archive, so run this only against a tree you would run anyway.
+#
+# `docs/packaging-and-host-integration.md` is the authority on the layout and
+# on why the path is fixed.
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+packaged_helper=/usr/lib/giwri/giwri-sandbox-helper
+profile_source=packaging/apparmor/giwri-sandbox-helper
+profile_target=/etc/apparmor.d/giwri-sandbox-helper
+profile_name=giwri-sandbox-helper
+
+profile=""
+case "${1:-}" in
+    '') profile=debug ;;
+    --release) profile=release ;;
+    --debug) profile=debug ;;
+    *)
+        printf "install-dev-helper.sh: unrecognized argument '%s'\n" "$1" >&2
+        printf "usage: install-dev-helper.sh [--debug|--release]\n" >&2
+        exit 2
+        ;;
+esac
+
+if [ "$(uname -s)" != Linux ]; then
+    echo "The sandbox helper is Linux-only; there is nothing to install here." >&2
+    exit 2
+fi
+
+# Built first, so a compile error costs no sudo prompt.
+echo "Building the helper (${profile})..."
+if [ "${profile}" = release ]; then
+    cargo build --release -p giwri-sandbox --bin giwri-sandbox-helper
+    built=target/release/giwri-sandbox-helper
+else
+    cargo build -p giwri-sandbox --bin giwri-sandbox-helper
+    built=target/debug/giwri-sandbox-helper
+fi
+
+# Root is needed to write under /usr and to reload a profile, and that cannot be
+# designed away: a capability-granting profile attached to a path its user can
+# write would be a privilege-escalation primitive rather than a sandbox. What
+# can be avoided is asking for root when there is nothing to do — the helper
+# changes far less often than the tree around it, so an unchanged binary and an
+# unchanged profile mean this is already done.
+helper_current=false
+profile_current=false
+if [ -e "${packaged_helper}" ] && cmp -s "${built}" "${packaged_helper}"; then
+    helper_current=true
+fi
+if [ -e "${profile_target}" ] && cmp -s "${profile_source}" "${profile_target}"; then
+    profile_current=true
+fi
+
+if [ "${helper_current}" = true ] && [ "${profile_current}" = true ]; then
+    echo
+    echo "${packaged_helper} is already this build's helper, and the profile beside"
+    echo "it is current. Nothing to install, and no root needed."
+    echo
+    echo "    cargo test -p giwri-sandbox --test kernel_isolation"
+    exit 0
+fi
+
+echo
+if [ "${helper_current}" = true ]; then
+    echo "The installed helper is current; the profile is not. Reloading it (requires root)."
+elif [ "${profile_current}" = true ]; then
+    echo "The profile is current; the installed helper is not."
+fi
+echo "Installing ${built} to ${packaged_helper} (requires root)."
+echo "It will be owned by root and writable by nobody else, which is what makes"
+echo "the profile's capability grant safe to attach to it."
+sudo install -D -o root -g root -m 0755 "${built}" "${packaged_helper}"
+
+# The profile is a dpkg conffile in a real installation. Reinstalling it here
+# keeps a workstation's policy in step with the tree being tested, which is the
+# whole point: a profile older than the helper it names can deny a capability
+# the helper has since started needing, and the failure reads as a sandbox that
+# does not work rather than as policy that is out of date.
+echo "Installing and reloading the AppArmor profile..."
+sudo install -D -o root -g root -m 0644 "${profile_source}" "${profile_target}"
+sudo apparmor_parser -r -T -W "${profile_target}"
+
+echo
+if command -v aa-status >/dev/null 2>&1 && sudo aa-status --json 2>/dev/null | grep -q "\"${profile_name}\""; then
+    echo "Loaded: the ${profile_name} profile is in the kernel's policy."
+else
+    # Not fatal: aa-status may be absent, and apparmor_parser already succeeded.
+    echo "Note: could not confirm the profile through aa-status; apparmor_parser reported success." >&2
+fi
+
+echo
+echo "Installed. ${packaged_helper} now carries the profile's grant."
+echo
+echo "This makes \`giwri awaken\` work against a real sandbox on this host: the"
+echo "engine resolves the packaged path before the build layout, so a development"
+echo "run now reaches a helper a profile can attach to."
+echo
+echo "It also makes the kernel-isolation suite run. That suite probes the installed"
+echo "helper when it is byte-identical to the one it was built beside — identical"
+echo "bytes being the same artifact, at a path a profile can attach to — and says"
+echo "so when it is not."
+echo
+echo "    cargo test -p giwri-sandbox --test kernel_isolation"
+echo
+echo "Re-run this script whenever the helper changes; an installed copy older"
+echo "than your tree is a stale artifact that will disagree with it."
