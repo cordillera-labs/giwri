@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>GIWRI — Desktop Ritual Viewer v11 — Conjured Workstation</title>
+<title>GIWRI — Desktop Ritual Viewer v12 — Conjured Workstation</title>
 <style>
 :root{
   --void:#020405;--field:#04080b;--plate:#071015;--plate2:#09131a;
@@ -199,6 +199,53 @@ body.nav-open .left{transform:translateX(0) scale(1);opacity:1;visibility:visibl
 @media(max-width:1180px){
   .top .titlezone{top:18px!important;width:min(560px,48vw)!important}
   .viewport{inset:150px 18px 42px!important}
+}
+
+
+/* === v12 hard safe-area correction for top-center instrument ============ */
+body{perspective:none!important}
+.top .titlezone{
+  position:fixed!important;
+  left:50vw!important;
+  top:calc(48px + env(safe-area-inset-top, 0px))!important;
+  transform:translateX(-50%)!important;
+  width:min(660px,46vw)!important;
+  display:grid!important;
+  grid-auto-flow:row!important;
+  align-content:start!important;
+  justify-items:center!important;
+  gap:0!important;
+  padding:18px 24px 18px!important;
+  margin:0!important;
+  overflow:visible!important;
+  box-sizing:border-box!important;
+}
+.top .titlezone > *{
+  position:relative!important;
+  top:auto!important;
+  bottom:auto!important;
+  left:auto!important;
+  right:auto!important;
+  transform:none!important;
+  margin-left:auto!important;
+  margin-right:auto!important;
+}
+.top .titlezone .eyebrow{
+  display:block!important;
+  margin-top:0!important;
+  padding-top:0!important;
+  line-height:1.35!important;
+}
+.top .titlezone .title{margin-top:6px!important}
+.top .titlezone .subtitle{margin-top:6px!important}
+.top .titlezone .modebar{margin-top:11px!important}
+.viewport{inset:196px 22px 42px!important}
+@media(max-width:1180px){
+  .top .titlezone{
+    top:calc(42px + env(safe-area-inset-top, 0px))!important;
+    width:min(580px,50vw)!important;
+  }
+  .viewport{inset:188px 18px 42px!important}
 }
 
 </style>
