@@ -28,7 +28,7 @@ extern crate rustc_span;
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_ast::LitKind;
 use rustc_hir::def::{DefKind, Res};
-use rustc_hir::{Expr, ExprKind, Item, ItemKind, LetStmt, PatKind, Stmt, StmtKind};
+use rustc_hir::{Expr, ExprKind, Item, ItemKind, LetStmt, Node, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, LintStore};
 use rustc_middle::ty::Ty;
 use rustc_session::declare_lint_pass;
@@ -280,14 +280,20 @@ rustc_session::declare_lint! {
     /// no path through the rule that consults a textual name attached to
     /// anything but a resolved definition.
     ///
-    /// Both spellings of every operation are the same rule, and the same code.
-    /// `command.spawn()` is a method call and `Command::spawn(&mut command)` is
-    /// a call of an associated function; they compile to the same call, and the
-    /// arms differ only in where the callee's `DefId` is read from — rustc's
-    /// recorded method resolution for the first, the callee path for the
-    /// second. A rule that saw only the first would be evaded by a
-    /// transcription any author could make without knowing they had evaded
-    /// anything.
+    /// All three spellings of every operation are the same rule, and the same
+    /// code. `command.spawn()` is a method call, `Command::spawn(&mut command)`
+    /// is a call of an associated function, and `map(Command::spawn)` names the
+    /// operation without calling it here at all; the first two compile to the
+    /// same call, and the arms differ only in where the callee's `DefId` is
+    /// read from — rustc's recorded method resolution for the first, the callee
+    /// path for the second, the path's own resolution for the third. A rule
+    /// that saw only the first would be evaded by a transcription any author
+    /// could make without knowing they had evaded anything, and the third is
+    /// the one an author reaches for with the least thought of all: handing an
+    /// associated function to an iterator adapter is ordinary Rust. An indirect
+    /// call through the resulting value resolves to the local rather than to
+    /// what it holds, so the reference is where the definition is nameable and
+    /// the reference is what is reported.
     ///
     /// Reading the resolved method rather than the receiver's written type is
     /// what makes the rule hold in both directions. Rust dereferences a
@@ -305,8 +311,10 @@ rustc_session::declare_lint! {
     ///
     /// `ui/command_started_outside_threshold.rs` is the forbidden case: all
     /// five operations flagged in both spellings, macro expansions flagged at
-    /// their call sites, and a `Box<Command>` receiver flagged through the
-    /// dereference rustc inserts. Against those it holds three cases that must
+    /// their call sites, a `Box<Command>` receiver flagged through the
+    /// dereference rustc inserts, and the point-free spellings — an operation
+    /// handed to `Iterator::map`, and one bound to a `fn` pointer and called
+    /// through the local afterwards. Against those it holds three cases that must
     /// *not* be flagged, one for each way a name could be mistaken for an
     /// operation: a domain type whose `status` and `output` belong to it, a
     /// free function named `status` taking a `Command`, and an extension trait
@@ -338,9 +346,14 @@ rustc_session::declare_lint! {
     ///
     /// ### Cost
     ///
-    /// One parent lookup per call and method-call expression, and a
+    /// A parent lookup per call, method-call and path expression, and a
     /// `def_path_str` on the ones that lookup does not claim — on a pass that
-    /// is already resolving types for three other lints. Maintenance is the
+    /// is already resolving types for three other lints. Both halves of the
+    /// parent lookup are themselves `def_path_str` comparisons, so the steady
+    /// state is two path strings per resolved callee rather than one; that is
+    /// compile-time cost on `scripts/dylint.sh` runs and nothing else, and it
+    /// is stated here so the next reader deciding whether a sixth check is
+    /// affordable is deciding from what the code does. Maintenance is the
     /// closed set of operation names in [`instead_of_command_start`], which
     /// documents what would have to happen for it to grow: `std` would have to
     /// add a sixth way to start a process from a `Command`, and it has added
@@ -353,14 +366,16 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint! {
     /// ### What it does
     ///
-    /// Flags a direct call to `nix`'s `kill` or `waitid` outside
-    /// `giwri-threshold`. Test targets are exempt, as for
-    /// [`COMMAND_STARTED_OUTSIDE_THRESHOLD`].
+    /// Flags a direct call to one of `nix`'s process-lifecycle entry points —
+    /// `kill`, `killpg`, `waitid`, `waitpid`, `wait`, or the `execv` family —
+    /// outside `giwri-threshold`. Test targets are exempt, as for
+    /// [`COMMAND_STARTED_OUTSIDE_THRESHOLD`]. [`instead_of_raw_syscall`] holds
+    /// the set and the argument for where it stops.
     ///
     /// ### Why is this bad?
     ///
-    /// These two are the other half of the short process lifecycle, and they
-    /// are the half that has already been got wrong. #95 fixed a `SIGKILL`
+    /// These are the other half of the short process lifecycle, and they are
+    /// the half that has already been got wrong. #95 fixed a `SIGKILL`
     /// addressed to a group derived from a process identifier `try_wait` had
     /// already collected — an identifier the kernel was free to have handed to
     /// an unrelated process — and it fixed it by writing a second copy of the
@@ -379,7 +394,43 @@ rustc_session::declare_lint! {
     /// local, and the sandbox helper's `kill(-1)` — every process in its own
     /// PID namespace — is a production counter-example that is not a group kill
     /// at all. So the rule is the blunt one, every `kill` outside the crate,
-    /// and that one call states its exception beside itself.
+    /// and that call states its exception beside itself.
+    ///
+    /// The same helper's `waitpid(-1)` states one too, and for the same reason
+    /// rather than by analogy: an init's duty is to collect whatever is
+    /// reparented onto it, which is a set of children it holds no handle to and
+    /// could not name, so no `reap` in the boundary crate could express it.
+    ///
+    /// `nix::unistd::fork` is out of scope. It is an `unsafe fn` and the
+    /// workspace `forbid`s unsafe code, which is an earlier guard and a
+    /// stronger one — `forbid` cannot be lifted by the `allow` a `Deny` lint
+    /// can. [`instead_of_raw_syscall`] carries the full argument.
+    ///
+    /// The paths are matched against a definition path string, and the fixtures
+    /// resolve `nix` from the pinned nightly's sysroot rather than from the
+    /// workspace's own pin — the two have already drifted, 0.30 against 0.31.
+    /// So a `nix` upgrade that *moved* one of these definitions would stop the
+    /// rule matching production code while the fixtures went on passing. That
+    /// is a real hole in what the `Cost` section used to promise, and it is
+    /// recorded here rather than papered over: the mitigation available today
+    /// is that this list is read whenever `nix` is bumped.
+    ///
+    /// The exemption for the boundary crate is a crate-name comparison, and a
+    /// crate name is something a package author chooses. Any workspace member
+    /// could set `[lib] name = "giwri_threshold"` and suspend both rules for
+    /// all of its code. That is a deliberate manifest edit rather than a slip,
+    /// and blanket in-source suppression is already an accepted pattern with no
+    /// gate against it, so the rules are not held out as adversarial controls;
+    /// the difference that remains is visibility, since a manifest line is not
+    /// in the file a reviewer of the affected code is reading. See
+    /// [`boundary_rules_suspended`].
+    ///
+    /// The `giwri_threshold::process` items named in the help text are literal
+    /// strings. This crate is excluded from the root workspace and does not
+    /// depend on `giwri-threshold` in any form, so nothing fails if one of them
+    /// is renamed: the workspace builds, this crate builds, and the fixtures
+    /// record the stale string faithfully. The names are collected in the two
+    /// `instead_of_*` functions so a rename has one place to chase.
     ///
     /// ### Why expansion is not an exemption
     ///
@@ -408,9 +459,13 @@ rustc_session::declare_lint! {
     /// ```
     /// ### Why this is mechanically recognizable
     ///
-    /// A resolved callee `DefId` compared against two paths. Where the first
-    /// rule has to resist ambiguous method names, this one has none to resist:
-    /// nothing else in the workspace is called `nix::sys::signal::kill`.
+    /// A resolved callee `DefId` compared against a closed set of definition
+    /// paths. Where the first rule has to resist ambiguous method names, this
+    /// one has none to resist: nothing else in the workspace is called
+    /// `nix::sys::signal::kill`. Unlike that rule, these are free functions
+    /// with no method spelling, so the associated-function/method equivalence
+    /// has no content here — what they do share is the point-free spelling,
+    /// which the same third arm reaches for both.
     ///
     /// ### Fixtures
     ///
@@ -423,20 +478,31 @@ rustc_session::declare_lint! {
     ///
     /// ### Repository hits, and why no ratchet
     ///
-    /// One, and it is sanctioned rather than owed: the sandbox helper's
-    /// `kill(-1)` as PID 1 of the payload's namespace, which carries a
-    /// `#[cfg_attr(dylint_lib = "giwri_lints", allow(..))]` and the reason it
-    /// is not a group signal. A ratchet freezes violations that ought
-    /// eventually to go; this one never will, so a baseline holding it would be
-    /// a debt nobody could pay and the "permanently ignored wall of warnings"
-    /// `docs/engineering-rules.md` forbids.
+    /// Two, and both are sanctioned rather than owed. They are the same site
+    /// and the same argument: the sandbox helper's `kill(-1)` and its
+    /// `waitpid(-1)`, made as PID 1 of the payload's own namespace, each
+    /// carrying a `#[cfg_attr(dylint_lib = "giwri_lints", allow(..))]` and the
+    /// reason no boundary primitive could express it — a namespace-wide signal
+    /// reaches strictly more than a group end, and an init collects children it
+    /// never held a handle to. The second surfaced when the set was widened to
+    /// the reaping calls, which is the widening working: before it, one raw
+    /// lifecycle syscall in that loop was judged by the rule and its immediate
+    /// neighbour was invisible to it.
+    ///
+    /// A ratchet freezes violations that ought eventually to go; these never
+    /// will, so a baseline holding them would be a debt nobody could pay and
+    /// the "permanently ignored wall of warnings" `docs/engineering-rules.md`
+    /// forbids.
     ///
     /// ### Cost
     ///
-    /// One `def_path_str` on call expressions whose callee resolves, which the
-    /// pass already computes for the environment-read and path-normalization
-    /// rules. Maintenance is the two paths: a `nix` reorganization would move
-    /// them, and would fail the fixtures loudly rather than silently.
+    /// One `def_path_str` on call and path expressions whose callee resolves,
+    /// which the pass already computes for the environment-read and
+    /// path-normalization rules. Maintenance is the path set in
+    /// [`instead_of_raw_syscall`], which is read whenever the workspace's `nix`
+    /// pin moves — the fixtures compile against the sysroot copy and so cannot
+    /// be relied on to notice a reorganization there, as `Known problems`
+    /// records.
     pub RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
     Deny,
     "a process-lifecycle syscall is made outside the crate that owns the operating-system boundary"
@@ -488,20 +554,95 @@ const THRESHOLD_CRATE: &str = "giwri_threshold";
 /// code inside a crate that also has unit tests is still seen by the ordinary
 /// compilation. What the exemption gives up is only the code that exists
 /// nowhere else: `#[cfg(test)]` modules and `tests/` targets.
+///
+/// # Why a name is enough to identify the boundary crate, and where that stops
+///
+/// The comparison is against [`THRESHOLD_CRATE`] and nothing else: no
+/// source-root path, no manifest check, no marker item. That is what lets
+/// `ui/giwri_threshold.rs` exercise the exemption at all, a fixture's crate
+/// name being its file stem.
+///
+/// It also means the privileged identity is adoptable. A workspace member that
+/// set `[lib] name = "giwri_threshold"` would suspend both rules for all of its
+/// code, and `crates/giwri-threshold/Cargo.toml` does not even pin `[lib] name`
+/// — it inherits it from the package name — so the name is not asserted
+/// anywhere a reviewer would look. Cargo warns about the resulting
+/// output-filename collision, but warns is all it does.
+///
+/// This is recorded rather than closed, because closing it would not buy what
+/// it appears to. These rules catch accidental crossings; an author willing to
+/// edit a manifest is equally able to write an inner
+/// `#![cfg_attr(dylint_lib = "giwri_lints", allow(..))]`, which the repository
+/// already accepts elsewhere. The difference that survives is visibility — an
+/// inner attribute sits at the top of the file a reader is reading, and a
+/// `[lib] name` line sits in a manifest they never open — and the reader who
+/// needs to know that is reading this.
 fn boundary_rules_suspended(cx: &LateContext<'_>) -> bool {
     cx.tcx.sess.opts.test
         || cx.tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str() == THRESHOLD_CRATE
 }
 
-/// What to do instead, when `path` is one of the two raw lifecycle syscalls.
+/// What to do instead, when `path` is one of the raw lifecycle syscalls.
+///
+/// # The set, and why it stops where it does
+///
+/// The mechanism `giwri-threshold` owns is the short process lifecycle —
+/// signalling, asking, collecting — and every `nix` entry point into those
+/// three is here, rather than the subset an author happened to reach for first:
+///
+/// - **Signalling.** `kill` and `killpg`. A group kill cannot be told from any
+///   other signal by shape, so `kill` is matched bluntly; `killpg` needs no
+///   shape argument at all, being a group signal by name, and it is the one
+///   call an author blocked by the `kill` arm reaches by changing a single
+///   identifier.
+/// - **Asking.** `waitid`, which is the non-reaping question the boundary crate
+///   wraps.
+/// - **Collecting.** `waitpid` and `wait`. These are the sharpest omission the
+///   narrower set had, because the incident behind this rule turns on exactly
+///   them: #95 was a `SIGKILL` addressed to a group derived from an identifier
+///   a reaping wait had already collected, and reaping is the step that makes
+///   an identifier reusable. A rule covering the safe question while leaving
+///   the dangerous collections invisible would be guarding the wrong half.
+/// - **Replacing this process's image.** The `execv` family. This is the same
+///   crossing [`COMMAND_STARTED_OUTSIDE_THRESHOLD`] already refuses as
+///   `CommandExt::exec`, spelled through `nix`, and it is safe code an author
+///   blocked by that arm can reach without writing anything unusual. The
+///   guidance is the same refusal, for the same reason: a process that replaces
+///   its own image has nothing left to supervise it.
+///
+/// `nix::unistd::fork` is deliberately **not** here, and its absence is not an
+/// oversight. It is an `unsafe fn`, and the workspace sets
+/// `unsafe_code = "forbid"` in `[workspace.lints.rust]` — a guard that is both
+/// earlier than this one and stronger, since `forbid` cannot be lifted by an
+/// `allow` the way a `Deny` lint can. A rule here would add a second, weaker
+/// statement of something already held, and its fixture would have to write the
+/// very `unsafe` block the workspace exists to refuse. The same reasoning
+/// covers a raw `fork`/`exec` pair: the `fork` half cannot be written at all,
+/// which is why `docs/engineering-rules.md` now records the residual as `libc`
+/// rather than as anything reachable through `nix`.
 fn instead_of_raw_syscall(path: &str) -> Option<&'static str> {
     match path {
-        "nix::sys::signal::kill" => {
+        "nix::sys::signal::kill" | "nix::sys::signal::killpg" => {
             Some("end a group through `giwri_threshold::process::GroupLeader::group`")
         }
         "nix::sys::wait::waitid" => Some(
             "ask whether a child ended through \
              `giwri_threshold::process::GroupLeader::has_ended`",
+        ),
+        "nix::sys::wait::waitpid" | "nix::sys::wait::wait" => Some(
+            "collect a child through `giwri_threshold::process::GroupLeader::reap` or \
+             `GroupMember::reap`; a bare wait reaps, and a reaped identifier is one the \
+             kernel may hand to somebody else",
+        ),
+        "nix::unistd::execv"
+        | "nix::unistd::execve"
+        | "nix::unistd::execvp"
+        | "nix::unistd::execvpe"
+        | "nix::unistd::fexecve"
+        | "nix::unistd::execveat" => Some(
+            "`giwri-threshold` owns no image replacement, because a process that \
+             replaces its own image has nothing left to supervise it: start a child \
+             with `giwri_threshold::process::start` instead",
         ),
         _ => None,
     }
@@ -611,6 +752,17 @@ fn check_process_boundary<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) 
         // dereferences the receiver needed, and this is where it recorded the
         // answer.
         ExprKind::MethodCall(..) => cx.typeck_results().type_dependent_def_id(expr.hir_id),
+        // The operation named as a value rather than called here:
+        // `.map(Command::spawn)`, or a `fn` binding called later through a
+        // local. The crossing happens all the same, and this is the only place
+        // the definition is still nameable — an indirect call's callee resolves
+        // to the local, not to what the local holds.
+        ExprKind::Path(qpath) if !is_callee_of_parent(cx, expr) => {
+            match cx.qpath_res(qpath, expr.hir_id) {
+                Res::Def(DefKind::Fn | DefKind::AssocFn, did) => Some(did),
+                _ => None,
+            }
+        }
         _ => return,
     };
     let Some(did) = resolved else {
@@ -646,9 +798,15 @@ fn check_process_boundary<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) 
     span_lint_and_help(cx, lint, at, message, None, instead);
 }
 
-/// The one sentence both spellings of a forbidden start are reported with.
-const COMMAND_START_MESSAGE: &str = "a process is started outside `giwri-threshold`, the crate that owns the operating-system \
-     boundary";
+/// The one sentence every spelling of a forbidden crossing is reported with.
+///
+/// Worded to cover all five operations rather than only the four that start
+/// something: `CommandExt::process_group` is configuration, and a primary line
+/// telling an author their code started a process when it did not is a
+/// diagnostic they have to reconcile before they can act on the help text. This
+/// is the lint declaration's own sentence, verbatim.
+const COMMAND_START_MESSAGE: &str = "a process is started, or given a group, outside `giwri-threshold`, the crate that owns \
+     the operating-system boundary";
 
 /// Whether `did` is an operation `std::process::Command` owns.
 ///
@@ -767,6 +925,22 @@ fn is_discard_flagged(cx: &LateContext<'_>, ty: Ty<'_>) -> bool {
         }
     }
     is_verification_report(cx, ty)
+}
+
+/// Whether `expr` is the callee of the call it sits in.
+///
+/// A call's callee is itself a path expression, so the point-free arm would
+/// otherwise report every ordinary call a second time — once for the call and
+/// once for the path inside it. The [`ExprKind::Call`] arm is the one that
+/// owns that case, because it is the one whose span is the call.
+fn is_callee_of_parent(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    matches!(
+        cx.tcx.parent_hir_node(expr.hir_id),
+        Node::Expr(Expr {
+            kind: ExprKind::Call(callee, _),
+            ..
+        }) if callee.hir_id == expr.hir_id
+    )
 }
 
 /// The `DefId` a plain callee path resolves to, when it is one.

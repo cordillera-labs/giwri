@@ -6,9 +6,11 @@
 
 extern crate nix;
 
-use nix::sys::signal::{Signal, kill};
-use nix::sys::wait::{Id, WaitPidFlag, waitid};
-use nix::unistd::Pid;
+use nix::fcntl::AtFlags;
+use nix::sys::signal::{Signal, kill, killpg};
+use nix::sys::wait::{Id, WaitPidFlag, wait, waitid, waitpid};
+use nix::unistd::{Pid, execv, execve, execveat, execvp, execvpe, fexecve};
+use std::ffi::CStr;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -119,6 +121,26 @@ fn main() {
     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
 
+    // The siblings of those two, which are the same three mechanisms under
+    // different names: a group signal that needs no negation to be one, and the
+    // two reaping collections — the step that frees the identifier a later
+    // signal may still be addressed to, which is the incident behind the rule.
+    let _ = killpg(Pid::from_raw(1), Signal::SIGKILL);
+    let _ = waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG));
+    let _ = wait();
+
+    // Replacing this process's image, spelled through `nix` rather than
+    // through `CommandExt::exec`. Safe code, and the same crossing.
+    let program = CStr::from_bytes_with_nul(b"/bin/true\0").unwrap();
+    let argv = [program];
+    let env: [&CStr; 0] = [];
+    let _ = execv(program, &argv);
+    let _ = execve(program, &argv, &env);
+    let _ = execvp(program, &argv);
+    let _ = execvpe(program, &argv, &env);
+    let _ = fexecve(std::io::stdin(), &argv, &env);
+    let _ = execveat(std::io::stdin(), program, &argv, &env, AtFlags::empty());
+
     // Universal call syntax spells every one of them, compiles the same, and
     // is a different HIR node — so the rule has to reach it there too.
     let _child = Command::spawn(&mut command);
@@ -143,6 +165,18 @@ fn main() {
     // wrote rather than the method the compiler chose would let this through.
     let mut boxed = Box::new(Command::new("/bin/true"));
     let _child = boxed.spawn();
+
+    // The operation named as a value rather than called here. Passing an
+    // associated function to an iterator adapter is idiomatic Rust that an
+    // author writes with no thought of evasion, and an indirect call through a
+    // local resolves to the local rather than to what it holds — so this
+    // expression is the only place the definition is still nameable.
+    let mut prepared = [Command::new("/bin/true")];
+    let _started: Vec<_> = prepared.iter_mut().map(Command::spawn).collect();
+    let begin: fn(&mut Command) -> std::io::Result<std::process::Child> = Command::spawn;
+    let _child = begin(&mut command);
+    let signal: fn(Pid, Signal) -> nix::Result<()> = kill;
+    let _ = signal(Pid::from_raw(-1), Signal::SIGKILL);
 
     // The domain type: not flagged, because the receiver is not a Command.
     let answered = NixStatus;
