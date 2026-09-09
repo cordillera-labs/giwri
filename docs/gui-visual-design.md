@@ -648,6 +648,22 @@ Avoid:
 
 The current desktop design specimen implements this with a fixed browser build of **Astronomy Engine 2.1.19**. It computes the Moon phase/illumination, global lunar/solar eclipse events, and geocentric apparent Sun/Moon/planet vectors locally in the browser, then converts those vectors to true ecliptic-of-date coordinates. The external library dependency is prototype infrastructure, not a frozen production choice. If it does not load, the instrument reports the ephemeris as unavailable rather than substituting decorative state.
 
+A future execution-replay or simulation surface creates an especially strong interaction between the Ritual timeline and these astronomical flavor instruments. This is a **GUI time-binding proposal**, not currently frozen GIWRI execution semantics.
+
+The astronomical instruments should bind to the surface's explicit **display clock**:
+
+- **Live** — display clock follows real current UTC;
+- **Replay** — display clock follows the recorded historical execution timestamp being viewed;
+- **Simulation** — display clock follows the simulation's virtual timestamp.
+
+If playback is accelerated, the Moon, planets, retrograde states, conjunction geometry, eclipse markers, and other astronomical ornament should advance at the same accelerated display-clock rate. A 100× replay therefore makes the sky advance 100× as fast without inventing any celestial state: every rendered position is still computed from the ephemeris at the displayed timestamp.
+
+This can make long replays or simulations visually memorable — lunar phases visibly advancing, planetary cards drifting and reversing, eclipse geometry assembling and separating — while remaining semantically orthogonal to Ritual causality. An eclipse occurring during a replay is a timestamp coincidence, not an explanation for graph behavior.
+
+The time source must always be inspectable. Pausing or scrubbing execution should pause or scrub the astronomical instruments to the same displayed instant. Jumping between historical runs should immediately recompute the sky for the selected run time rather than animating through unrelated wall-clock time.
+
+> **The sky follows the clock, not the workflow.**
+
 **Summoned instruments**
 
 Most detailed work surfaces should appear only when needed:
