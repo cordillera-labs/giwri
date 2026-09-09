@@ -607,6 +607,18 @@ A small amount of stable interface may remain continuously available:
 
 These should act as anchors for orientation, not as heavy permanent sidebars.
 
+On desktop, the top orientation area may be composed as an **asymmetric cluster of interlocking blocks** rather than one centered title card plus a conventional toolbar. The Ritual's authored name should be the primary identity; generic view labels such as `RITUAL SCHEMA`, GraphInstance identity, mode, revision, and interaction hints are secondary instruments around it.
+
+Prefer:
+
+- the Ritual name as the dominant top label;
+- smaller schema/view labels as kickers or cartouches;
+- GraphInstance/revision/profile/help as offset blocks that visually register with the Ritual identity without forming one long horizontal toolbar;
+- irregular widths, stepped baselines, overlaps, and deliberate gaps that preserve the conjured-workstation posture;
+- one measured top cluster whose lower extent reserves graph space, so no block can clip above the viewport or disappear behind the graph.
+
+Avoid recentering every top element into a symmetrical dashboard header.
+
 **Summoned instruments**
 
 Most detailed work surfaces should appear only when needed:
