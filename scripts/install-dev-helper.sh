@@ -38,17 +38,76 @@ profile_source=packaging/apparmor/giwri-sandbox-helper
 profile_target=/etc/apparmor.d/giwri-sandbox-helper
 profile_name=giwri-sandbox-helper
 
-profile=""
+# Three jobs, and they are not the same job. The default puts the suite's own
+# helper where a profile can attach, which is what lets the kernel-isolation
+# criteria run. `--package` builds and installs the whole .deb from this tree,
+# which gives a coherent engine and helper for running workflows — and, because
+# a packaged helper is a release build while the suite compares against its own
+# debug build, sends the suite back to skipping. `--restore` puts the archive's
+# package back. Pick by what you are about to do.
+mode=helper
+profile=debug
 case "${1:-}" in
-    '') profile=debug ;;
+    '') ;;
+    --debug) ;;
     --release) profile=release ;;
-    --debug) profile=debug ;;
+    --package) mode=package ;;
+    --restore) mode=restore ;;
     *)
         printf "install-dev-helper.sh: unrecognized argument '%s'\n" "$1" >&2
-        printf "usage: install-dev-helper.sh [--debug|--release]\n" >&2
+        printf "usage: install-dev-helper.sh [--debug|--release|--package|--restore]\n" >&2
+        printf "  (default)   install this tree's test-built helper; the suite then runs\n" >&2
+        printf "  --package   build and install the .deb from this tree; workflows then run\n" >&2
+        printf "  --restore   reinstall the archive's giwri package\n" >&2
         exit 2
         ;;
 esac
+
+if [ "${mode}" = restore ]; then
+    echo "Reinstalling the archive's giwri package (requires root)."
+    sudo apt-get install --reinstall -y giwri
+    echo
+    echo "Restored. The packaged engine and its own helper are in step again, and"
+    echo "the kernel-isolation suite will skip until this script is run without"
+    echo "--restore."
+    exit 0
+fi
+
+if [ "${mode}" = package ]; then
+    for tool in cargo-deb cargo-about; do
+        if ! command -v "${tool}" >/dev/null 2>&1; then
+            printf "%s is required for --package. Install it with:\n" "${tool}" >&2
+            printf "    cargo install %s --locked\n" "${tool}" >&2
+            exit 2
+        fi
+    done
+    # The attribution bundle is a packaged asset, and a stale one is a licence
+    # obligation met with last week's answer. CI regenerates it in the packaging
+    # job for the same reason.
+    echo "Regenerating the third-party attribution bundle..."
+    bash ./scripts/attributions.sh
+    echo "Building the workspace in release..."
+    cargo build --release --workspace
+    echo "Packaging..."
+    cargo deb -p giwri-cli --no-build
+    package="$(ls -t target/debian/giwri_*.deb 2>/dev/null | head -1)"
+    if [ -z "${package}" ]; then
+        echo "cargo deb reported success but left no package under target/debian." >&2
+        exit 1
+    fi
+    echo
+    echo "Installing ${package} (requires root)."
+    echo "This replaces the packaged engine as well as its helper, so both come from"
+    echo "this tree and agree on the sandbox protocol."
+    sudo apt-get install -y "./${package}"
+    echo
+    echo "Installed. Workflows run against a coherent packaged GIWRI."
+    echo
+    echo "The kernel-isolation suite will now skip: a packaged helper is a release"
+    echo "build, and the suite compares against the helper it was built beside. Run"
+    echo "this script with no argument to put the suite's own helper back."
+    exit 0
+fi
 
 if [ "$(uname -s)" != Linux ]; then
     echo "The sandbox helper is Linux-only; there is nothing to install here." >&2

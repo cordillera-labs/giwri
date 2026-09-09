@@ -126,7 +126,20 @@ that does not touch the helper. Root cannot be avoided for the install itself:
 a capability-granting profile attached to a path its own user can write would be
 a privilege-escalation primitive rather than a sandbox.
 
-On a host that also has the package installed, this replaces half of it. The
+`--package` is the other half of the same script: it regenerates the attribution
+bundle, builds the workspace in release, packages with `cargo-deb` and installs
+the result, so the engine and the helper both come from this tree and cannot
+disagree at the handshake. `--restore` puts the archive's package back.
+
+The three modes are not interchangeable, and the tension is inherent rather than
+an oversight. A packaged helper is a **release** build; the suite compares
+against the helper it was built beside, which is a **debug** build. So a
+coherent packaged installation and a runnable kernel-isolation suite cannot both
+be true of one host at one moment. Install the suite's helper to measure the
+sandbox; install the package to run workflows against a packaged GIWRI; switch
+by re-running the script.
+
+On a host that also has the package installed, the default mode replaces half of it. The
 packaged `/usr/bin/giwri` then speaks to a helper from the development tree, and
 the two handshake on `PROTOCOL_VERSION` and a build fingerprint — so a
 disagreement is refused at the handshake rather than misunderstood, but the
