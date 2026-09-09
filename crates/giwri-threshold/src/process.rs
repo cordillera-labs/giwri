@@ -499,6 +499,14 @@ impl GroupLeader {
     /// group the identifier may no longer name. So `ECHILD` is read as ended.
     /// [`Self::reap`] will then refuse with `ECHILD` in its turn, which is the
     /// truthful report of an end whose status nobody can recover.
+    ///
+    /// Both halves of that are witnessed rather than argued, in
+    /// `tests/auto_reaped_children.rs`: a run of this test binary under a shell
+    /// that has ignored `SIGCHLD` sees `has_ended` become true and the
+    /// collection after it refuse. The witness needs its own process, because
+    /// the disposition it turns on is process-wide, and it needs no `unsafe`,
+    /// because an ignored disposition is inherited across `exec` — which is the
+    /// same inheritance the paragraph above rests on.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         // `WEXITED` states which transition is being asked about, `WNOWAIT`
@@ -1101,4 +1109,33 @@ mod tests {
              status, and did not overwrite it"
         );
     }
+}
+
+/// The compiled half of `raw_process_syscall_outside_threshold`.
+///
+/// The lint recognizes a raw lifecycle syscall by the definition-path string of
+/// the resolved callee, and its ui fixtures resolve `nix` from the pinned
+/// nightly's sysroot rather than from this workspace's pin. So the fixtures
+/// cannot notice a `nix` release that *moves* one of those definitions: the
+/// rule would stop matching production code and every fixture would go on
+/// passing.
+///
+/// This module is what notices. It imports the same paths — from the one file
+/// that lists them, which the lint expands into its match — against the `nix`
+/// this workspace actually builds. There is nothing to run and nothing to
+/// assert: a path that moved or was withdrawn does not resolve, and the failure
+/// is the compilation, naming the path.
+#[cfg(test)]
+mod every_named_syscall_still_resolves {
+    // The imports exist to be resolved, not used, which is what
+    // `unused_imports` is for the rest of the time.
+    #![allow(unused_imports)]
+
+    macro_rules! giwri_process_lifecycle_syscalls {
+        ($($group:ident { $($krate:ident $(:: $segment:ident)+ ),+ $(,)? })+) => {
+            $($( use $krate $(:: $segment)+ as _; )+)+
+        };
+    }
+
+    include!("../../../lints/process-lifecycle-syscalls.rs");
 }

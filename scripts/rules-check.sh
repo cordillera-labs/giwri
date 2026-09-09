@@ -24,6 +24,32 @@ while IFS= read -r -d '' path; do
     esac
 done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
 
+# `giwri-threshold` is the crate that owns the operating-system boundary, and
+# the two dylint rules that forbid process operations elsewhere identify it by
+# the name it compiles under. A crate name is something a package author
+# chooses, so any member could set `[lib] name = "giwri_threshold"` and suspend
+# both rules over all of its code — from a manifest line no reviewer opens.
+# Cargo notices the output-filename collision and warns; warning is all it does.
+#
+# This does not make the name unclaimable, and is not trying to: an author who
+# means to opt out can write the inner `#[cfg_attr(dylint_lib = ..., allow(..))]`
+# the repository already accepts, in the file being read. What it stops is the
+# quiet version.
+while IFS= read -r -d '' path; do
+    if [[ "${path}" == "crates/giwri-threshold/Cargo.toml" ]]; then
+        continue
+    fi
+    # Both TOML spellings of the same string: cargo's parser accepts a literal
+    # string exactly as it accepts a basic one, so a guard that read only the
+    # double-quoted form would be evaded by a manifest that is in no way
+    # unusual — which is the quiet adoption this exists to refuse.
+    if grep -Eq "^[[:space:]]*name[[:space:]]*=[[:space:]]*['\"]giwri_threshold['\"]" \
+        "${repo_root}/${path}"; then
+        violations+=("${path}: only crates/giwri-threshold may compile as \
+'giwri_threshold'; that name suspends the dylint boundary rules")
+    fi
+done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
+
 while IFS= read -r -d '' path; do
     in_src=false
     IFS='/' read -r -a components <<< "${path}"

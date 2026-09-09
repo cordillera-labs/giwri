@@ -8,6 +8,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# The two dylint boundary rules suspend themselves inside this crate, and they
+# identify it by the name it compiles under — `giwri_threshold`, cargo's package
+# name with the hyphen rustc does not allow. That name is stated here rather
+# than inherited silently from `[package] name`, because a rule's exemption
+# should be asserted somewhere a reader of this crate can see it. The other half
+# of the assertion is in `scripts/rules-check.sh`: no other workspace member may
+# claim this lib name. Neither half stops an author who means to take it — an
+# inner `allow` is available to them anyway — and neither is meant to. They stop
+# it happening quietly.
+[lib]
+name = "giwri_threshold"
+
 # Every mechanism this crate owns is a Linux mechanism, and there is no
 # non-Linux story for any of them: `nix` does not have one, and neither does a
 # process group. The dependency is therefore gated the way `giwri-sandbox`
@@ -22,6 +34,13 @@ nix = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# `tests/auto_reaped_children.rs` names an errno, and names it from the same
+# crate the code under test names it from rather than restating the number. The
+# gate matches the one above for the same reason: the test reaches
+# `giwri_threshold::process`, which does not exist off Linux either.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { workspace = true }
 
 [lints]
 workspace = true
