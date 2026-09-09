@@ -1099,6 +1099,27 @@ Hover should expose at least the exact p50 statistic, duration, logarithmic tran
 
 > **Static geometry says how long. Motion says how unstable the time is.**
 
+**Future live-Waking overlay**
+
+When GIWRI exposes live runtime execution in the desktop viewer, the same helix could become a direct comparison between historical expectation and the currently executing physical attempt.
+
+A promising presentation is:
+
+- a **greyed historical ghost helix** fixed at the selected cohort's p50 Waking execution duration;
+- a brighter **current-Waking helix** that accumulates outward from zero using the same logarithmic-seconds transform as elapsed execution time increases;
+- the live helix reaching the ghost helix exactly when the current Waking reaches historical p50;
+- continued winding beyond the ghost making a long-running outlier immediately visible without replacing the exact elapsed-time readout.
+
+The comparison is only valid when both geometries represent the **same timing quantity**. A current Waking's elapsed execution time should be compared with a historical Waking execution-duration distribution, not with queue time, graph-instance wall time, or a differently filtered cohort.
+
+The ghost must identify its cohort/projection and remain clearly historical rather than appearing to be a timeout or execution limit. The accumulating helix is current observed elapsed time, not a prediction of eventual completion.
+
+A later version could add faint percentile landmarks such as p90 or p99, but those should remain secondary to the p50 ghost and exact numerical inspection.
+
+This is intentionally deferred from the current static design specimen until live Waking lifecycle data is available.
+
+> **The ghost is expectation. The growing helix is observation. Neither is a deadline.**
+
 > **A strange empirical glyph is acceptable when its strangeness has a formula.**
 
 These mappings are visual hypotheses, not frozen semantics. They must be documented and interrogable rather than relying on occult-looking ambiguity.
