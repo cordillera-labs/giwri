@@ -1064,13 +1064,21 @@ This is intentionally simpler than the more expressive failure/variance weatheri
 
 Latency spans orders of magnitude, so a linear bar is a poor ambient encoding. A timing statistic such as median / p50 duration may instead be rendered as a compact logarithmic spiral or "temporal coil."
 
-For the current prototype, the reproducible mapping is:
+For the current prototype, the reproducible mapping uses **seconds** as the logarithmic unit and gives the sub-second decade its own first revolution:
 
 ```text
-turns = log10(max(duration_ms, 1))
+turns = max(0, 1 + log10(duration_seconds))
 ```
 
-One full revolution therefore means a ×10 increase in duration: 1 ms, 10 ms, 100 ms, 1 s, 10 s, 100 s, and so on. The exact reference unit and transform must be visible in the legend or hover surface. A production implementation may choose another explicit reference, but it must not silently rescale each node independently.
+Each full revolution still means a ×10 increase in duration, but the visual scale is less over-wound for ordinary workflow timings:
+
+- 100 ms -> 0 turns;
+- 1 s -> 1 turn;
+- 10 s -> 2 turns;
+- 100 s -> 3 turns;
+- 1000 s -> 4 turns.
+
+Equivalently, each revolution spans one base-10 exponent interval in seconds. The exact reference unit and transform must be visible in the legend or hover surface. A production implementation may choose another explicit reference, but it must not silently rescale each node independently.
 
 The coil can use impossible/interlocking construction language, but the measured quantity must remain reconstructible from the geometry. Hover should expose at least the exact statistic, duration, transform/reference, cohort/support, and available uncertainty or dispersion.
 
