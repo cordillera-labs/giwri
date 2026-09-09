@@ -646,6 +646,8 @@ Avoid:
 
 > **If the workstation shows the heavens, the heavens must be real.**
 
+The current desktop design specimen implements this with a fixed browser build of **Astronomy Engine 2.1.19**. It computes the Moon phase/illumination, global lunar/solar eclipse events, and geocentric apparent Sun/Moon/planet vectors locally in the browser, then converts those vectors to true ecliptic-of-date coordinates. The external library dependency is prototype infrastructure, not a frozen production choice. If it does not load, the instrument reports the ephemeris as unavailable rather than substituting decorative state.
+
 **Summoned instruments**
 
 Most detailed work surfaces should appear only when needed:
