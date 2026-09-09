@@ -941,15 +941,28 @@ The renderer should choose the side for the **family as a unit** from current ge
 
 After ports are assigned, edge routing should treat other node bodies as **hard visual obstacles with a clearance margin**. A conduit may bend around unrelated nodes, but it should not pass through them merely because a direct Bézier is shorter.
 
+Routing should separate **pathfinding** from **edge-shape rendering**. The router first finds a collision-free guide path; a presentation style then renders that same path family. This prevents obstacle avoidance from creating a second visual language that appears only when an edge happens to collide.
+
 A practical routing order is:
 
 1. determine any structural port-family constraints;
 2. assign source and destination sides and positions;
-3. try the simple direct/smooth route;
-4. if that route intersects another node's clearance envelope, compute a detour through free graph space;
-5. simplify and soften the detour so the result still reads as a deliberate conduit rather than raw router output.
+3. compute a collision-free guide path through graph space, using the simple direct route where it is valid and a detour where it is not;
+4. simplify the guide path;
+5. render it using the active edge-shape style.
 
-The source and destination nodes are not obstacles to their own edge after the edge has left its assigned port. Other nodes are. Clearance belongs to presentation and may depend on zoom/density, but it should remain large enough that labels, empirical shells, and selection framing are not visually pierced by unrelated edges.
+The desktop viewer may expose routing style as a **view preference**, not graph semantics. Useful styles include:
+
+- **Freeform** — continuous curves; obstacle detours become smooth curves through the collision-free guide points rather than suddenly changing to orthogonal corners;
+- **Rounded orthogonal** — horizontal/vertical runs with radius-softened corners;
+- **Beveled orthogonal** — horizontal/vertical runs with short diagonal chamfers, similar to circuit-board trace routing;
+- **Hard orthogonal** — horizontal/vertical runs with literal right-angle corners.
+
+All edges in one graph view should use the selected style consistently. Changing style must not change connectivity, port-family membership, or authoritative Ritual state. Obstacle avoidance must operate in every style, and the selected path should still clear the same node envelopes.
+
+> **The router chooses where the conduit may pass. The edge style chooses how that route is drawn.**
+
+The source and destination nodes are not obstacles to their own edge before the edge leaves its assigned port, but their bodies become obstacles to any later detour. Other nodes are always obstacles. Clearance belongs to presentation and may depend on zoom/density, but it should remain large enough that labels, empirical shells, and selection framing are not visually pierced by unrelated edges.
 
 Obstacle avoidance should recompute when nodes move. It should preserve the already-selected structural port family instead of solving a collision by silently scattering related Vigil, Expansion, or Gather ports across unrelated sides.
 
