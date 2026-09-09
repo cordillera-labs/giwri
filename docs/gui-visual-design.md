@@ -1052,6 +1052,30 @@ Possible ambient encodings include:
 - nested attempt marks derived from retry behavior;
 - faint displaced "ghost architecture" derived from earlier longitudinal regimes.
 
+Two node-local empirical instruments are particularly promising because their mappings can be both strange and exact:
+
+**Completion closure seal**
+
+A longitudinal completion estimate `c ∈ [0,1]` may be shown as a small closure seal whose bright perimeter covers `c` of a full revolution. The missing angular gap is therefore exactly `1-c`. The visual should read as a historically observed closure rate, not live task progress; it belongs only to an empirical projection and its hover/inspection text must name the metric explicitly.
+
+This is intentionally simpler than the more expressive failure/variance weathering. The closure seal answers one narrow question at a glance: **how often does this thing complete in the selected cohort?**
+
+**Logarithmic temporal coil**
+
+Latency spans orders of magnitude, so a linear bar is a poor ambient encoding. A timing statistic such as median / p50 duration may instead be rendered as a compact logarithmic spiral or "temporal coil."
+
+For the current prototype, the reproducible mapping is:
+
+```text
+turns = log10(max(duration_ms, 1))
+```
+
+One full revolution therefore means a ×10 increase in duration: 1 ms, 10 ms, 100 ms, 1 s, 10 s, 100 s, and so on. The exact reference unit and transform must be visible in the legend or hover surface. A production implementation may choose another explicit reference, but it must not silently rescale each node independently.
+
+The coil can use impossible/interlocking construction language, but the measured quantity must remain reconstructible from the geometry. Hover should expose at least the exact statistic, duration, transform/reference, cohort/support, and available uncertainty or dispersion.
+
+> **A strange empirical glyph is acceptable when its strangeness has a formula.**
+
 These mappings are visual hypotheses, not frozen semantics. They must be documented and interrogable rather than relying on occult-looking ambiguity.
 
 #### Support and uncertainty
