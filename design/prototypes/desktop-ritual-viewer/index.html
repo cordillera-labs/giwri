@@ -674,7 +674,7 @@ function orient(a,b,c){return(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)}
 function onSegment(a,b,p){return p.x>=Math.min(a.x,b.x)-1e-6&&p.x<=Math.max(a.x,b.x)+1e-6&&p.y>=Math.min(a.y,b.y)-1e-6&&p.y<=Math.max(a.y,b.y)+1e-6}
 function segmentsIntersect(a,b,c,d){const o1=orient(a,b,c),o2=orient(a,b,d),o3=orient(c,d,a),o4=orient(c,d,b);if(((o1>0&&o2<0)||(o1<0&&o2>0))&&((o3>0&&o4<0)||(o3<0&&o4>0)))return true;if(Math.abs(o1)<1e-7&&onSegment(a,b,c))return true;if(Math.abs(o2)<1e-7&&onSegment(a,b,d))return true;if(Math.abs(o3)<1e-7&&onSegment(c,d,a))return true;if(Math.abs(o4)<1e-7&&onSegment(c,d,b))return true;return false}
 function segmentHitsRect(a,b,r){if(pointInRect(a,r)||pointInRect(b,r))return true;const tl={x:r.l,y:r.t},tr={x:r.r,y:r.t},br={x:r.r,y:r.b},bl={x:r.l,y:r.b};return segmentsIntersect(a,b,tl,tr)||segmentsIntersect(a,b,tr,br)||segmentsIntersect(a,b,br,bl)||segmentsIntersect(a,b,bl,tl)}
-function edgeObstacles(sourceId,targetId){return data.nodes.filter(n=>n.id!==sourceId&&n.id!==targetId).map(n=>obstacleRect(n))}
+function edgeObstacles(sourceId,targetId,includeEndpoints=false){return data.nodes.filter(n=>includeEndpoints||n.id!==sourceId&&n.id!==targetId).map(n=>obstacleRect(n))}
 function curveHitsObstacles(source,target,kind,obstacles){const{c1,c2}=baseEdgeGeometry(source,target,kind);let prev=source;for(let i=1;i<=28;i++){const p=cubicPoint(source,c1,c2,target,i/28);if(obstacles.some(r=>segmentHitsRect(prev,p,r)))return true;prev=p}return false}
 function axisSegmentClear(a,b,obstacles){const eps=.01;if(Math.abs(a.y-b.y)<eps){const y=a.y,lo=Math.min(a.x,b.x),hi=Math.max(a.x,b.x);return !obstacles.some(r=>y>r.t+eps&&y<r.b-eps&&Math.max(lo,r.l)<Math.min(hi,r.r)-eps)}if(Math.abs(a.x-b.x)<eps){const x=a.x,lo=Math.min(a.y,b.y),hi=Math.max(a.y,b.y);return !obstacles.some(r=>x>r.l+eps&&x<r.r-eps&&Math.max(lo,r.t)<Math.min(hi,r.b)-eps)}return false}
 function uniqueCoords(values){return [...new Map(values.map(v=>[(Math.round(v*100)/100).toFixed(2),Math.round(v*100)/100])).values()].sort((a,b)=>a-b)}
@@ -703,7 +703,7 @@ function roundedRoutePath(points){const pts=simplifyRoute(points);if(pts.length<
 function edgePathFromPorts(source,target,kind,sourceId,targetId){
  const obstacles=edgeObstacles(sourceId,targetId),base=baseEdgeGeometry(source,target,kind),basePath='M '+source.x+' '+source.y+' C '+base.c1.x+' '+base.c1.y+', '+base.c2.x+' '+base.c2.y+', '+target.x+' '+target.y;
  if(!curveHitsObstacles(source,target,kind,obstacles))return{d:basePath,avoided:false};
- const start={x:source.x+source.normal.x*EDGE_STUB,y:source.y+source.normal.y*EDGE_STUB},goal={x:target.x+target.normal.x*EDGE_STUB,y:target.y+target.normal.y*EDGE_STUB},mid=orthogonalDetour(start,goal,obstacles);
+ const start={x:source.x+source.normal.x*EDGE_STUB,y:source.y+source.normal.y*EDGE_STUB},goal={x:target.x+target.normal.x*EDGE_STUB,y:target.y+target.normal.y*EDGE_STUB},routingObstacles=edgeObstacles(sourceId,targetId,true),mid=orthogonalDetour(start,goal,routingObstacles);
  if(!mid)return{d:basePath,avoided:false};
  return{d:roundedRoutePath([source,start,...mid.slice(1,-1),goal,target]),avoided:true}
 }
