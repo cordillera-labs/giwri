@@ -1080,7 +1080,24 @@ Each full revolution still means a ×10 increase in duration, but the visual sca
 
 Equivalently, each revolution spans one base-10 exponent interval in seconds. The exact reference unit and transform must be visible in the legend or hover surface. A production implementation may choose another explicit reference, but it must not silently rescale each node independently.
 
-The coil can use impossible/interlocking construction language, but the measured quantity must remain reconstructible from the geometry. Hover should expose at least the exact statistic, duration, transform/reference, cohort/support, and available uncertainty or dispersion.
+The coil can use impossible/interlocking construction language, but the measured quantity must remain reconstructible from the geometry. A promising form is a **double-strand temporal helix**: a cyan primary logarithmic strand, a phase-shifted violet strand, and alternating gold decade bridges that create an intentionally impossible over/under construction without changing the numerical mapping.
+
+Motion may carry a second empirical channel. The useful split is:
+
+- **static winding / number of turns** -> p50 duration;
+- **phase motion / precession frequency** -> temporal dispersion.
+
+The current prototype does not yet have a canonical dispersion statistic such as `p90 / p50`. It already carries an explicitly illustrative normalized `variance ∈ [0,1]` field, so the design specimen may use that field only to test the motion language:
+
+```text
+phase_hz = 0.15 + 0.85 * clamp(variance, 0, 1)
+```
+
+A stable node therefore phase-walks slowly while a high-variance node exhibits faster counter-running phase motion. This mapping is **prototype-only**; production must bind animation frequency to a named, reconstructible dispersion statistic before treating the motion as analytical evidence. A scale-free tail measure such as a documented `p90 / p50` transform is a likely candidate once the measurement projection actually supplies it.
+
+Hover should expose at least the exact p50 statistic, duration, logarithmic transform/reference, motion statistic and transform, cohort/support, and available uncertainty or dispersion. Reduced-motion presentation must preserve the same information textually or statically rather than discarding the metric.
+
+> **Static geometry says how long. Motion says how unstable the time is.**
 
 > **A strange empirical glyph is acceptable when its strangeness has a formula.**
 
