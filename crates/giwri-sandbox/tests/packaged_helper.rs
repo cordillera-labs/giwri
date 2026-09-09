@@ -185,7 +185,7 @@ fn a_packaged_installation_isolates_a_real_payload() {
         .launch(&fixture.running(
             "hostname; ls -a / | tr '\\n' ' '; printf packaged > /out/wrote; \
              printf ' uid=%s gid=%s ' \"$(id -u)\" \"$(id -g)\"; \
-             sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\):/\\1=/p' /proc/self/status \
+             sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\):[[:space:]]*/\\1=/p' /proc/self/status \
              | tr '\\n' ' '",
         ))
         .and_then(SandboxHandle::wait)

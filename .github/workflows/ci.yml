@@ -122,6 +122,13 @@ jobs:
     # compares as '', which is != 'true').
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux]
+    # These runners provide a real sandbox, so a skipped sandbox criterion here
+    # is a regression rather than a host that cannot measure. Without this the
+    # suites skip by early return, which cargo reports as passing: a suite that
+    # had silently stopped measuring anything would look exactly like one
+    # measuring everything.
+    env:
+      GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Host tooling the shell scripts need
@@ -265,6 +272,13 @@ jobs:
     # rule 1: a failed or skipped classify fails safe to the full gate.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' }}
     runs-on: [self-hosted, linux]
+    # These runners provide a real sandbox, so a skipped sandbox criterion here
+    # is a regression rather than a host that cannot measure. Without this the
+    # suites skip by early return, which cargo reports as passing: a suite that
+    # had silently stopped measuring anything would look exactly like one
+    # measuring everything.
+    env:
+      GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain

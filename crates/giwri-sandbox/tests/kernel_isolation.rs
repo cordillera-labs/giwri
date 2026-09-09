@@ -138,10 +138,33 @@ fn availability() -> &'static Availability {
 
 /// The sandbox to measure a criterion against, or `None` with a printed reason
 /// when this host will not create one.
+/// Whether a host that cannot sandbox is a failure here rather than a skip.
+///
+/// The skips below are early returns, so `cargo test` counts them as passes: a
+/// suite that has silently stopped measuring anything is indistinguishable, in
+/// a log, from one measuring everything. That is not hypothetical — these
+/// criteria skipped on every development machine for as long as they have
+/// existed, and the first anyone knew that CI was really running them was a
+/// failure, not a pass.
+///
+/// So a host that is *supposed* to sandbox says so, by setting
+/// `GIWRI_REQUIRE_SANDBOX`. Where it is set, an unavailable sandbox fails the
+/// run and names what refused; where it is not, the skip stands, because a
+/// contributor's machine legitimately may not sandbox and a test suite that
+/// refuses to run at all there would just be turned off.
+fn sandbox_is_required() -> bool {
+    std::env::var_os("GIWRI_REQUIRE_SANDBOX").is_some_and(|value| value != "0")
+}
+
 fn kernel_sandbox(criterion: &str) -> Option<LinuxNamespaceSandbox> {
     match availability() {
         Availability::Available => Some(sandbox()),
         Availability::Unavailable(unavailability) => {
+            assert!(
+                !sandbox_is_required(),
+                "GIWRI_REQUIRE_SANDBOX is set, so {criterion} may not be skipped: this host \
+                 provides no sandbox to measure — {unavailability}"
+            );
             println!(
                 "SKIPPED {criterion}: this host provides no sandbox to measure — {unavailability}"
             );

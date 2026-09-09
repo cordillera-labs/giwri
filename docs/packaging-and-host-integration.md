@@ -126,6 +126,41 @@ that does not touch the helper. Root cannot be avoided for the install itself:
 a capability-granting profile attached to a path its own user can write would be
 a privilege-escalation primitive rather than a sandbox.
 
+### The cheapest route on a dedicated development VM
+
+If the machine is a VM whose only job is GIWRI, relax the restriction and run the
+suite against the build-tree helper directly:
+
+```sh
+echo 'kernel.apparmor_restrict_unprivileged_userns = 0' |
+    sudo tee /etc/sysctl.d/99-giwri-dev.conf
+sudo sysctl --system
+```
+
+Measured on 2026-09-08: the kernel-isolation suite went from twenty-seven
+criteria skipped to **twenty-seven passed in 1.71 s**, with no install, no second
+binary carrying the capability grant, and no repository change at all.
+
+This is the same route CI takes, and the profile's own header states its
+condition: it is a host-wide relaxation affecting every process on the machine,
+"acceptable on an ephemeral CI runner and wrong on a workstation". A dedicated
+development VM is the first case, because the isolation boundary is the VM. A
+machine you also live on is the second, and the install below is for it.
+
+### A skipped criterion is not a passing one
+
+Both sandbox suites skip by early return, which `cargo test` reports as a pass.
+A suite that has silently stopped measuring anything is therefore
+indistinguishable, in a log, from one measuring everything — which is why these
+criteria skipped on every development machine for as long as they existed and
+nobody noticed.
+
+`GIWRI_REQUIRE_SANDBOX` closes that. Where it is set, an unavailable sandbox
+fails the run and names what refused; where it is not, the skip stands, because a
+contributor's machine legitimately may not sandbox and a suite that refused to
+run there would simply be turned off. CI sets it on the jobs that run these
+suites.
+
 `--package` is the other half of the same script: it regenerates the attribution
 bundle, builds the workspace in release, packages with `cargo-deb` and installs
 the result, so the engine and the helper both come from this tree and cannot
