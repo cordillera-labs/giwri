@@ -619,6 +619,33 @@ Prefer:
 
 Avoid recentering every top element into a symmetrical dashboard header.
 
+### 11.2.1 Astronomical flavor instruments
+
+The desktop workstation may carry a small amount of **real astronomical state** as environmental flavor, provided it is visually and semantically separate from Ritual state.
+
+A compact **lunar-cycle instrument** is a good candidate for an always-visible peripheral anchor because it can remain small while still communicating a real external cycle. It should use actual astronomical state rather than a decorative repeating animation. At minimum, the rendered phase should correspond to the real current lunar phase / illuminated fraction for the displayed time. If eclipse integration is added, eclipse markers must come from real predicted or observed astronomical events rather than being triggered decoratively.
+
+A larger **ecliptic / planetary instrument** should be summoned or toggleable rather than permanently consuming graph space. It may render real geocentric ecliptic positions of the Moon, Sun, and planets, conjunctions/oppositions, eclipse geometry, or other astronomical relationships, but the coordinate frame, epoch/time, and ephemeris source must be inspectable.
+
+These instruments are **flavor surfaces**, not GIWRI analytical projections. They must not imply workflow state, probability, execution health, or graph causality. Their value is that the workstation can be theatrically occult while still refusing to fabricate what the sky is doing.
+
+Prefer:
+
+- a tiny lunar phase seal or dial that can remain visible continuously;
+- eclipse state integrated into that lunar instrument when relevant;
+- a summonable ecliptic/orrery view for planetary positions and alignments;
+- explicit current time / reference frame / ephemeris provenance on inspection;
+- graceful fallback to “astronomical data unavailable” rather than invented celestial state.
+
+Avoid:
+
+- fake moon phases advanced by UI animation;
+- decorative eclipses;
+- planetary positions without a defined reference frame;
+- treating astronomical ornament as if it were derived from Ritual execution.
+
+> **If the workstation shows the heavens, the heavens must be real.**
+
 **Summoned instruments**
 
 Most detailed work surfaces should appear only when needed:
