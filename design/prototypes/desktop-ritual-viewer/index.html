@@ -1083,7 +1083,7 @@ const fx=document.getElementById('fxOver'),ctx=fx.getContext('2d');function resi
   }
   function shortUtc(d){return d.toISOString().slice(0,16).replace('T',' ')+'Z'}
   function dayKey(d){return d.toISOString().slice(0,10)}
-  function eclipseKind(x){return String(x||'eclipse').replace(/^EclipseKind\.?/,'').toUpperCase()}
+  function eclipseKind(x){const K=Astronomy.EclipseKind||{};return String(K[x]||x||'eclipse').replace(/^EclipseKind\.?/,'').toUpperCase()}
   function eventLabel(type,e){
     return type.toUpperCase()+' '+eclipseKind(e.kind)+' · '+e.peak.date.toISOString().slice(0,10)
   }
