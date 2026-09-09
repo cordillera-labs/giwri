@@ -116,9 +116,12 @@ A helper in `target/debug` is at a path no profile names, so on a workstation
 with `kernel.apparmor_restrict_unprivileged_userns=1` it hits the denial above
 and every sandbox conformance test skips. `scripts/install-dev-helper.sh` builds
 the helper and installs it, root-owned, to the packaged path with the profile
-beside it, which is what makes a development `awaken` reach a real sandbox. It
-compares before it installs and exits without asking for root when the installed
-helper and the profile already match the tree, so it is a no-op in every loop
+beside it, which is what makes a development `awaken` reach a real sandbox. It builds the helper
+the way the suite builds it — `cargo test --test kernel_isolation --no-run`,
+not `cargo build --bin`, because the test target's feature unification produces
+a different binary and installing the other one fails the comparison silently.
+It compares before it installs and exits without asking for root when the
+installed helper and the profile already match the tree, so it is a no-op in every loop
 that does not touch the helper. Root cannot be avoided for the install itself:
 a capability-granting profile attached to a path its own user can write would be
 a privilege-escalation primitive rather than a sandbox.

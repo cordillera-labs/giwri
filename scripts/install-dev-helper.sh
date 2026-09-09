@@ -55,13 +55,21 @@ if [ "$(uname -s)" != Linux ]; then
     exit 2
 fi
 
-# Built first, so a compile error costs no sudo prompt.
-echo "Building the helper (${profile})..."
+# Built the way the suite builds it, which is not the same as building the bin
+# on its own. `cargo test --test kernel_isolation` links the helper under the
+# test target's feature unification — dev-dependencies participate — and
+# produces a different binary from `cargo build --bin`. Measured on 2026-09-08:
+# the two differ by about eleven kilobytes and by every hash. Installing the
+# wrong one is silent: the suite compares bytes, finds a mismatch, and skips
+# exactly as it would have with nothing installed at all.
+#
+# Built first either way, so a compile error costs no sudo prompt.
+echo "Building the helper as the suite builds it (${profile})..."
 if [ "${profile}" = release ]; then
-    cargo build --release -p giwri-sandbox --bin giwri-sandbox-helper
+    cargo test --release -p giwri-sandbox --test kernel_isolation --no-run
     built=target/release/giwri-sandbox-helper
 else
-    cargo build -p giwri-sandbox --bin giwri-sandbox-helper
+    cargo test -p giwri-sandbox --test kernel_isolation --no-run
     built=target/debug/giwri-sandbox-helper
 fi
 
