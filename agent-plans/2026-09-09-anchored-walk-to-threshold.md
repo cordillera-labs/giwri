@@ -33,15 +33,39 @@ Every claim the plan rests on was measured on `c690984` rather than recalled. An
 
 The last two together are why the gating question below is a *declaration* of an existing constraint rather than a new restriction.
 
-## Decisions the owner should settle before execution
+## Decision record
 
-**D1 — the module's name in its new home.** `giwri_threshold::anchored_walk` keeps the name every consumer already spells and makes the sixteen import rewrites purely a crate-path change. The alternative, `filesystem`, matches `process` as a subject name but renames a thing whose current name already states its responsibility. *Recommendation: keep `anchored_walk`.*
+Ratified by the owner on 2026-09-09 in conversation, on the recommendations
+below. The reasoning is kept because a decision whose reason is lost is a
+decision that gets relitigated.
 
-**D2 — the platform gate.** `giwri-threshold` gates its body `#[cfg(target_os = "linux")]` because `scripts/portable-check.sh` reaches it through `giwri-sandbox`, and the moved module must be gated the same way or the portable check fails on `nix`. That gate is *broader* than the module's true constraint, which is linux-gnu, because of `renameat2` in `exchange_within`. Options: (a) gate the module as the crate does and record the residual; (b) gate `exchange_within` additionally on `target_env = "gnu"`, making a musl build possible for everything else. Nothing builds musl today. *Recommendation: (a), with the residual stated in the module doc — (b) invents a configuration nobody has asked for.*
+**D1 — the module keeps the name `anchored_walk`.** `giwri_threshold::anchored_walk`
+is what every consumer already spells, so the sixteen import rewrites are purely
+a crate-path change. `filesystem` would have matched `process` as a subject name
+at the cost of renaming something whose current name already states its
+responsibility.
 
-**D3 — whether the engine keeps a re-export.** A `pub use giwri_threshold::anchored_walk::…` in `crates/giwri-engine/src/lib.rs` would leave all sixteen consumers untouched. It would also leave the engine looking like the mechanism's owner, which is the confusion the move exists to end. *Recommendation: repoint all sixteen; the diff is mechanical and the ownership becomes legible. `lib.rs:332`'s public re-export of `NodeState` and `EnginePrivateLocation` is a separate question — those are the engine's own public surface and keep their spelling.*
+**D2 — the module is gated `#[cfg(target_os = "linux")]`, as the crate's other
+module is, and the residual is stated rather than solved.** The gate is required:
+`scripts/portable-check.sh` reaches `giwri-threshold` through `giwri-sandbox`, and
+an ungated module referencing `nix` fails that check. The gate is also *broader*
+than the module's true constraint, which is linux-gnu — `nix` gates `renameat2`,
+which `exchange_within` uses, on `all(target_os = "linux", target_env = "gnu")`.
+Gating that one method more narrowly would make a musl build possible for
+everything else, and nothing builds musl today; inventing a configuration nobody
+has asked for is the worse trade. The module's documentation states the residual
+so the next reader of a musl build failure finds the answer beside the cause.
 
-**D4 — order against the two live sibling plans.** Neither conflicts, and both are affected. See "Sibling plans" below.
+**D3 — all sixteen consumers are repointed; no re-export shim.** A
+`pub use giwri_threshold::anchored_walk::…` in the engine would leave the
+consumers untouched and leave the engine looking like the mechanism's owner,
+which is the confusion the move exists to end. `crates/giwri-engine/src/lib.rs:332`
+re-exports `NodeState` and `EnginePrivateLocation` as part of the engine's own
+public surface; those keep their spelling, because they are the engine's
+vocabulary rather than a redirect to somebody else's module.
+
+**D4 — this move is sequenced before the TOCTOU plan's T2, and independently of
+its T0 and T1.** See "Sibling plans" for what that changes and what it does not.
 
 ## Sibling plans
 
@@ -73,13 +97,13 @@ The moved behavior is guarded by tests that already exist and must not change. W
 - [ ] Create `crates/giwri-threshold/src/anchored_walk.rs` (D1) holding `Directory`, `HeldNode`, `NodeState`, `NodeIdentity`, `AccessState`, `Created`, `Exchanged`, `NodeCreation`, `AFTER_MKDIR`, `WITHOUT_OPENAT2` and the module documentation that argues for them.
 - [ ] Leave `ReservedNamePolicy` and its `giwri_definition` import in `giwri-engine`, in a module of its own, with the three tests that exercise it against the authored Capture vocabulary.
 - [ ] Decide `EnginePrivateLocation`'s home by the same rule — its name is engine vocabulary and its subject is `.giwri`, so it stays unless the split proves it is pure mechanism.
-- [ ] Gate the new module per D2 and state the residual in its documentation.
+- [ ] Gate the new module `#[cfg(target_os = "linux")]` (D2) and state the linux-gnu residual — `renameat2` behind `exchange_within` — in its documentation.
 - [ ] Declare the module in `crates/giwri-threshold/src/lib.rs` beside `process`, and extend the crate doc: the crate's subject was always "touching the operating system correctly", and a filesystem name resolved twice is the same class of defect as a process identifier reaped before it is signalled. Say that in one paragraph rather than leaving the second module unexplained.
 - [ ] Move the tests that belong to the moved types, and confirm against the invariant above that none of them needs a GIWRI crate. Add `tempfile` to `giwri-threshold`'s dev-dependencies if the moved tests need it — it is already there.
 
 ### 3. Repoint the consumers
 
-- [ ] Rewrite the imports in all sixteen consumer modules (D3), leaving `giwri-engine`'s own public re-exports at `lib.rs:332` spelled as they are.
+- [ ] Rewrite the imports in all sixteen consumer modules, adding no re-export shim (D3), and leave `giwri-engine`'s own public re-exports at `lib.rs:332` spelled as they are.
 - [ ] Delete `crates/giwri-engine/src/anchored_walk.rs`'s moved half; the file either becomes the policy module or is removed in favor of one.
 - [ ] Confirm the engine's `posix` alias is still needed by what remains, and drop the feature flags that only the moved code required if any become unused.
 - [ ] Confirm `giwri-threshold`'s `nix` feature list covers what the moved module uses — the engine enabled `fs`, `dir`, `user`; the threshold crate's set is narrower today.
