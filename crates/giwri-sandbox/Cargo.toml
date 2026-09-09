@@ -14,6 +14,15 @@ path = "src/bin/giwri-sandbox-helper.rs"
 
 [dependencies]
 giwri-definition = { path = "../giwri-definition" }
+# Unconditional on purpose, where the Linux mechanisms below are gated. This
+# crate reaches `giwri-threshold` only from Linux-only code, so gating it would
+# compile and would cost the non-Linux build nothing — but it would also take
+# the boundary crate out of the one graph that is ever cross-compiled. Off
+# Linux `giwri-threshold` has no dependencies of its own and an empty body, so
+# declaring the edge unconditionally is what makes `scripts/portable-check.sh`
+# compile that body for a foreign target and hold its `cfg` gating to a check
+# rather than to a promise.
+giwri-threshold = { path = "../giwri-threshold" }
 zeroize.workspace = true
 
 # Both crates are Linux-only, and so is every mechanism they provide. Gating
@@ -25,7 +34,6 @@ zeroize.workspace = true
 # and a CI step enforce it with `cargo check --target aarch64-apple-darwin` (no
 # cross C toolchain: blake3 goes pure off Linux, see crates/giwri-domain/Cargo.toml).
 [target.'cfg(target_os = "linux")'.dependencies]
-giwri-threshold = { path = "../giwri-threshold" }
 landlock = { workspace = true }
 nix = { workspace = true }
 caps = { workspace = true }

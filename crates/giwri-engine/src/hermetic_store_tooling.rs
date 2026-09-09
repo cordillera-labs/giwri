@@ -639,9 +639,6 @@ const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
 /// own transport is an authored surface.
 const SAID_CEILING: usize = 64 * 1024 * 1024;
 
-/// How long a tool whose file is busy at launch is retried before the launch
-/// is refused.
-///
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
 /// ambient environment" section; everything absent from this list is scrubbed

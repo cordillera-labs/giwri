@@ -59,6 +59,7 @@ mod linux {
         ScratchBound, SecretDelivery, SetupStage, SetupStep, Writability, decode_request,
         encode_payload_started, encode_report, encode_request, projected_entries,
     };
+    use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -187,7 +188,7 @@ mod linux {
     /// reflecting it, and whose death collapses it, is the next one — not this one.
     fn create_namespaces(spec: &SandboxSpec) -> ExitCode {
         match enter_namespaces(spec) {
-            Ok(mut stage_two) => match stage_two.wait() {
+            Ok(stage_two) => match stage_two.reap() {
                 // Stage 2 wrote its report onto the same standard output, so there
                 // is nothing to add here; its status is carried through so a
                 // supervisor sees one process tree end once.
@@ -206,7 +207,7 @@ mod linux {
         }
     }
 
-    fn enter_namespaces(spec: &SandboxSpec) -> Staged<std::process::Child> {
+    fn enter_namespaces(spec: &SandboxSpec) -> Staged<GroupMember> {
         at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
 
         // Read the identities before unsharing: afterwards the process sees the
@@ -270,8 +271,7 @@ mod linux {
         let mut pipe = at(
             SetupStep::ReExec,
             stage_two
-                .stdin
-                .take()
+                .take_stdin()
                 .ok_or("stage 2 was given no standard input to read"),
         )?;
         at(SetupStep::ReExec, pipe.write_all(request.as_bytes()))?;
@@ -934,7 +934,7 @@ mod linux {
         // own would put it beyond the only thing that can end it.
         let payload = giwri_threshold::process::start(&mut launching);
         let payload = match payload {
-            Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),
+            Ok(payload) => Pid::from_raw(i32::try_from(payload.pid()).unwrap_or(i32::MAX)),
             Err(error) => {
                 return HelperReport::SpawnFailed {
                     detail: error.to_string(),
@@ -973,7 +973,22 @@ mod linux {
     fn supervise(payload: Pid, limit: Duration) -> HelperReport {
         let deadline = Instant::now() + limit;
         loop {
-            match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+            // justification: this is not the collection of a child anything in
+            // `giwri-threshold` holds a handle to, and there is nothing there
+            // that could express it. `GroupMember::reap` and
+            // `GroupLeader::reap` each collect the one child their handle was
+            // started with; this process is PID 1 of the payload's own PID
+            // namespace and its duty is to collect whatever is reparented onto
+            // it — anything the payload orphaned, which it never held a handle
+            // to and could not name. Waiting on `-1` is what makes this an
+            // init, and the neighbouring `kill(-1)` states the same case for
+            // the same reason.
+            #[cfg_attr(
+                dylint_lib = "giwri_lints",
+                allow(raw_process_syscall_outside_threshold)
+            )]
+            let collected = waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG));
+            match collected {
                 Ok(WaitStatus::Exited(pid, code)) if pid == payload => {
                     return HelperReport::Exited { code };
                 }

@@ -69,11 +69,11 @@ impl RunOutcome {
 }
 
 /// A running child, the process group it leads, and the ceiling it runs under.
-#[derive(Debug)]
 ///
 /// The child is held as a [`GroupLeader`] rather than as a bare handle, so the
 /// group this module signals can only be named while the child is still
 /// uncollected. That was previously an ordering this file kept in prose.
+#[derive(Debug)]
 pub(crate) struct Supervised {
     payload: GroupLeader,
     limit: Duration,
