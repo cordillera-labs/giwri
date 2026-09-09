@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>GIWRI — Desktop Ritual Viewer v12 — Conjured Workstation</title>
+<title>GIWRI — Desktop Ritual Viewer v13 — Conjured Workstation</title>
 <style>
 :root{
   --void:#020405;--field:#04080b;--plate:#071015;--plate2:#09131a;
@@ -246,6 +246,79 @@ body{perspective:none!important}
     width:min(580px,50vw)!important;
   }
   .viewport{inset:188px 18px 42px!important}
+}
+
+
+/* === v13 visible graph-detail rail + instrument scrollbars ================ */
+:root{--ritual-title-bottom:184px}
+
+/* Keep the graph identity/mode/help rail explicitly below the measured
+   top-center Ritual instrument instead of relying on inherited graph-frame
+   positioning. */
+.graphtools{
+  position:fixed!important;
+  left:50vw!important;
+  right:auto!important;
+  top:calc(var(--ritual-title-bottom) + 10px)!important;
+  bottom:auto!important;
+  transform:translateX(-50%)!important;
+  width:min(820px,calc(100vw - 180px))!important;
+  min-height:38px!important;
+  height:auto!important;
+  padding:7px 12px!important;
+  box-sizing:border-box!important;
+  display:flex!important;
+  flex-wrap:wrap!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:8px 12px!important;
+  overflow:visible!important;
+  z-index:48!important;
+  background:rgba(2,8,10,.90)!important;
+  border-top:1px solid rgba(222,196,113,.18)!important;
+  border-bottom:1px solid rgba(73,223,255,.22)!important;
+  clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% 100%,0 100%,0 8px)!important;
+  backdrop-filter:blur(7px)
+}
+.graphtools .spacer{display:none!important}
+.graph-id{font-size:10.5px!important;line-height:1.35!important;white-space:normal!important}
+.profile,.hint{font-size:9.5px!important;line-height:1.3!important;white-space:nowrap!important}
+.viewport{
+  top:calc(var(--ritual-title-bottom) + 62px)!important;
+  right:22px!important;
+  bottom:42px!important;
+  left:22px!important
+}
+
+/* Scrollbars are part of the instrument language, not browser chrome. */
+.legend,.left,.right,.lens{
+  scrollbar-width:thin;
+  scrollbar-color:rgba(222,196,113,.68) rgba(3,10,13,.84);
+  scrollbar-gutter:stable
+}
+.legend::-webkit-scrollbar,.left::-webkit-scrollbar,.right::-webkit-scrollbar,.lens::-webkit-scrollbar{width:10px;height:10px}
+.legend::-webkit-scrollbar-track,.left::-webkit-scrollbar-track,.right::-webkit-scrollbar-track,.lens::-webkit-scrollbar-track{
+  background:rgba(3,10,13,.92);
+  border-left:1px solid rgba(73,223,255,.12)
+}
+.legend::-webkit-scrollbar-thumb,.left::-webkit-scrollbar-thumb,.right::-webkit-scrollbar-thumb,.lens::-webkit-scrollbar-thumb{
+  background:rgba(222,196,113,.54);
+  border:2px solid #030a0d;
+  border-radius:0;
+  box-shadow:inset 0 0 0 1px rgba(164,255,103,.12)
+}
+.legend::-webkit-scrollbar-thumb:hover,.left::-webkit-scrollbar-thumb:hover,.right::-webkit-scrollbar-thumb:hover,.lens::-webkit-scrollbar-thumb:hover{
+  background:rgba(164,255,103,.62)
+}
+.legend::-webkit-scrollbar-corner,.left::-webkit-scrollbar-corner,.right::-webkit-scrollbar-corner,.lens::-webkit-scrollbar-corner{background:#030a0d}
+
+@media(max-width:1180px){
+  .graphtools{
+    width:min(760px,calc(100vw - 120px))!important;
+    gap:6px 10px!important
+  }
+  .graph-id{flex-basis:100%;text-align:center}
+  .viewport{top:calc(var(--ritual-title-bottom) + 78px)!important}
 }
 
 </style>
@@ -497,6 +570,23 @@ const fx=document.getElementById('fxOver'),ctx=fx.getContext('2d');function resi
   viewport.addEventListener('wheel',()=>requestAnimationFrame(positionInspector),{passive:true});viewport.addEventListener('pointermove',()=>requestAnimationFrame(drawConnector));window.addEventListener('resize',()=>requestAnimationFrame(positionInspector));
   document.querySelectorAll('.mode').forEach(b=>b.addEventListener('click',()=>{document.getElementById('schemaLensMode').textContent=b.textContent.trim();if(b.dataset.mode==='schema')schemaSeal.classList.add('active');else if(!document.getElementById('schemaLens').classList.contains('open'))schemaSeal.classList.remove('active');if(b.dataset.mode==='empirical')empiricalSeal.classList.add('active');else if(!document.getElementById('empiricalLens').classList.contains('open'))empiricalSeal.classList.remove('active')}));
   setTimeout(()=>{updateLensData();positionInspector()},80)
+})();
+</script>
+
+
+<script>
+(()=>{
+  const title=document.querySelector('.top .titlezone');
+  if(!title)return;
+  const sync=()=>{
+    const r=title.getBoundingClientRect();
+    document.documentElement.style.setProperty('--ritual-title-bottom',Math.ceil(r.bottom)+'px');
+  };
+  const ro=new ResizeObserver(sync);
+  ro.observe(title);
+  window.addEventListener('resize',sync);
+  if(document.fonts&&document.fonts.ready)document.fonts.ready.then(sync);
+  requestAnimationFrame(sync);
 })();
 </script>
 
