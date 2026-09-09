@@ -98,6 +98,7 @@ Read the relevant documents below before changing architecture, semantics, termi
   ```
 
   Use `**Consumes:**`, `**Unblocks:**`, and `**Does not implement:**` when they materially clarify dependencies and boundaries.
+- **A plan that is sound but no longer needed moves to `agent-plans/shelved/`** rather than being deleted or left indistinguishable from active work. It keeps `**Status:** Not Started`, gains a `**Shelved:**` line naming what displaced it and what would bring it back, and is authorized by being moved back out. This is not `DEFERRED.md`, which records what is owed; a shelved plan is not owed. See `agent-plans/shelved/README.md`.
 - **Do not start executing a plan until the user explicitly authorizes it.** Writing or revising a plan is a proposal, not permission to implement it. After presenting the plan, wait for an explicit instruction such as “start the plan”, “execute it”, “go ahead”, or “do it” before changing implementation code or running implementation work.
 - **Every implementation plan must include an implementation checklist** using `- [ ]` items grouped into numbered phases or steps.
 - **Tick each checklist item immediately after completing it, before starting the next item.** Change `- [ ]` to `- [x]` as work progresses; do not batch checklist updates at the end.
