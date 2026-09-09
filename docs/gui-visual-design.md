@@ -939,7 +939,23 @@ Current examples include:
 
 The renderer should choose the side for the **family as a unit** from current geometry, then distribute members along that side in an order that minimizes crossings. Side congestion should also encourage unrelated input and output families to separate naturally where possible.
 
-This is not a new execution semantic. The family must be derived from actual GIWRI structure — for example a Vigil's declared outcomes or an Expansion/Gather population relation — rather than guessed from authored labels.
+After ports are assigned, edge routing should treat other node bodies as **hard visual obstacles with a clearance margin**. A conduit may bend around unrelated nodes, but it should not pass through them merely because a direct Bézier is shorter.
+
+A practical routing order is:
+
+1. determine any structural port-family constraints;
+2. assign source and destination sides and positions;
+3. try the simple direct/smooth route;
+4. if that route intersects another node's clearance envelope, compute a detour through free graph space;
+5. simplify and soften the detour so the result still reads as a deliberate conduit rather than raw router output.
+
+The source and destination nodes are not obstacles to their own edge after the edge has left its assigned port. Other nodes are. Clearance belongs to presentation and may depend on zoom/density, but it should remain large enough that labels, empirical shells, and selection framing are not visually pierced by unrelated edges.
+
+Obstacle avoidance should recompute when nodes move. It should preserve the already-selected structural port family instead of solving a collision by silently scattering related Vigil, Expansion, or Gather ports across unrelated sides.
+
+This first obstacle-avoidance layer does **not** imply globally optimal edge routing. Edge-edge crossing minimization, shared trunks, explicit bridge/jump notation, and large-graph routing may be later routing stages.
+
+This is not a new execution semantic. The family and graph connectivity must be derived from actual GIWRI structure — for example a Vigil's declared outcomes or an Expansion/Gather population relation — rather than guessed from authored labels.
 
 > **A semantic family may share a port side without making that side semantic. The family is structural; its compass direction is presentation.**
 
