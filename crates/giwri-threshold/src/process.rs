@@ -181,8 +181,8 @@ pub fn start(command: &mut Command) -> io::Result<GroupMember> {
 /// tells an author to reach for.
 ///
 /// So the vocabulary is named rather than inherited, and it is the vocabulary a
-/// caller of `start` actually has: the identifier, the streams it piped, and
-/// the collection. What it withholds is the signal — a member leads no group,
+/// caller of `start` actually has: the identifier, the standard input it piped,
+/// and the collection. What it withholds is the signal — a member leads no group,
 /// so there is nothing here a caller may end; ending is the business of whoever
 /// owns the group this child was placed in, which is the caller's own
 /// supervisor and not the caller.
@@ -242,8 +242,12 @@ impl GroupMember {
 ///
 /// A payload that double-forks would otherwise survive the end of the child it
 /// was forked from. Leading its own group means the end can be addressed to the
-/// negated group identifier and reach everything descended from that child —
-/// and, just as importantly, nothing else. Leadership is asked for here rather
+/// negated group identifier and reach everything descended from that child that
+/// stayed in its group — and, just as importantly, nothing else. A descendant
+/// that calls `setsid` or `setpgid` leaves the group and is not reached;
+/// `docs/execution-sandbox-isolation.md` records that as an unenforced
+/// dimension of the unsandboxed backend, and as the reason the namespace
+/// backend ends a Waking by `kill(-1)` from its own PID 1 instead. Leadership is asked for here rather
 /// than assumed, because whether a group is the right unit is the caller's
 /// judgement: `docs/execution-sandbox-isolation.md` records that GIWRI's two
 /// sandbox backends end a Waking by different mechanisms on purpose.
