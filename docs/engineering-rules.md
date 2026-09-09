@@ -140,10 +140,15 @@ backends end a Waking by different mechanisms on purpose. Only a
 leadership-requesting start returns a `GroupLeader`, which can name a group; a
 start that declines leadership hands back a `GroupMember`, which has no group to
 name — which is what the helper's second stage and its payload need, since both
-must stay reachable by the signal the engine's ceiling sends. Leadership is
-stated per start rather than inherited from the `Command`: `process_group` is a
-builder setter with no way to clear it, so a start that merely declined to ask
-would silently return a leader for any caller that had asked once already.
+must stay reachable by the signal the engine's ceiling sends. Declining is
+literal there: the declining start performs no process-group operation at all,
+because inside a new PID namespace even restating the caller's own group is
+refused with `EPERM` and would fail the helper's re-exec. The residue that
+would otherwise follow — `process_group` is a builder setter with no way to
+clear it, so a `Command` that asked once carries the request into every later
+start — is answered by ownership instead: the leadership-requesting start
+consumes its `Command`, so a value that asked cannot be started again as a
+member.
 
 Neither start hands back a `std::process::Child`. A `Child` carries `kill`,
 `wait` and `try_wait` — a signal from a caller with no supervision duty, and two
