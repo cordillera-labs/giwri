@@ -897,7 +897,28 @@ A current working mapping is:
 
 The exact palette may evolve, but line style must not rely on color alone.
 
-### 13.3 Retry versus revenance
+### 13.3 Edge attachment and routing
+
+Graph edges should attach to **computed ports on the node boundary**, not to one fixed center point per side.
+
+The renderer should treat the four cardinal node edges — top, right, bottom, and left — as available attachment surfaces and choose among them from current geometry. Port placement is a view/layout concern, not authored Ritual semantics.
+
+A useful routing posture is:
+
+- choose source and destination sides from the relative geometry of the two nodes rather than assuming left-to-right flow;
+- permit mixed side pairs such as right-to-top, bottom-to-left, top-to-bottom, or left-to-right when those produce a clearer route;
+- distribute multiple incident edges along each occupied side instead of stacking them at the midpoint;
+- order distributed ports by the position of their opposite endpoint where possible, reducing local crossings;
+- keep a short outward tangent from each node before the route bends, so the conduit reads as attached to the node rather than cutting through it;
+- recompute attachment sides and port positions when nodes move.
+
+The routing heuristic should optimize legibility rather than imply semantic direction that the Ritual does not contain. A graph laid out vertically should be just as natural as one laid out horizontally.
+
+For high-degree nodes, side load is part of the routing problem: an otherwise slightly longer route may be preferable if it avoids collapsing many conduits onto the same small boundary segment.
+
+> **Ports belong to the layout. Edges belong to the graph. Do not confuse the current attachment geometry with authored structure.**
+
+### 13.4 Retry versus revenance
 
 The GUI should make it difficult to mistake retry for recurrence.
 
@@ -910,7 +931,7 @@ Revenance:
 A future replay/realized graph view should show those as structurally different visual relations.
 
 
-### 13.4 Derived ritual-schema overlays
+### 13.5 Derived ritual-schema overlays
 
 The graph surface may reveal **derived schema overlays** computed from graph structure. These overlays are analysis projections, not decorative backgrounds and not new authoritative state.
 
@@ -938,7 +959,7 @@ A useful rendering hierarchy is:
 
 This lets the interface feel like a ritual schema without making decorative geometry indistinguishable from actual graph analysis.
 
-### 13.5 Longitudinal statistics as data-derived ornament
+### 13.6 Longitudinal statistics as data-derived ornament
 
 EAGE longitudinal statistics may influence both explicit analytical overlays and the low-level visual construction of the graph.
 
