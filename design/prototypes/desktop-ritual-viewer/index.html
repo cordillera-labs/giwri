@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>GIWRI — Desktop Ritual Viewer v10 — Conjured Workstation</title>
+<title>GIWRI — Desktop Ritual Viewer v11 — Conjured Workstation</title>
 <style>
 :root{
   --void:#020405;--field:#04080b;--plate:#071015;--plate2:#09131a;
@@ -46,7 +46,7 @@ body:after{content:"";position:fixed;inset:0;pointer-events:none;z-index:100;bac
 #graph{width:100%;height:100%;display:block;position:relative;z-index:2}
 .grid-line{stroke:rgba(73,223,255,.065);stroke-width:.7;vector-effect:non-scaling-stroke}.tri-grid{stroke:rgba(222,196,113,.045);stroke-width:.55;vector-effect:non-scaling-stroke}.ritual-ring{fill:none;stroke:rgba(222,196,113,.12);stroke-width:.8;stroke-dasharray:2 8;vector-effect:non-scaling-stroke}.ritual-axis{stroke:rgba(199,102,255,.11);stroke-width:.7;vector-effect:non-scaling-stroke}.rank-band{fill:rgba(222,196,113,.012);stroke:rgba(222,196,113,.16);stroke-width:.7;vector-effect:non-scaling-stroke}.rank-band.alt{stroke:rgba(199,102,255,.14)}.rank-inner{fill:none;stroke:rgba(73,223,255,.09);stroke-width:.6;vector-effect:non-scaling-stroke}.rank-label,.region-label{font:7px var(--mono);letter-spacing:.14em;fill:rgba(222,196,113,.56)}.schema-only{opacity:.12;transition:opacity .16s ease}.basin{fill:rgba(199,102,255,.018);stroke:rgba(199,102,255,.3);stroke-width:1;stroke-dasharray:8 4 2 4;vector-effect:non-scaling-stroke}.basin-inner{fill:none;stroke:rgba(73,223,255,.10);stroke-width:.7;vector-effect:non-scaling-stroke}.jurisdiction{fill:rgba(164,255,103,.012);stroke:rgba(164,255,103,.35);stroke-width:1;vector-effect:non-scaling-stroke}.jurisdiction-inner{fill:none;stroke:rgba(222,196,113,.31);stroke-width:.7;stroke-dasharray:12 4 2 4;vector-effect:non-scaling-stroke}
 body[data-mode="schema"] .schema-only{opacity:1}body[data-mode="empirical"] .schema-only{opacity:.35}body[data-mode="realized"] .schema-only{opacity:.12}
-.edge{fill:none;stroke-width:1.5;vector-effect:non-scaling-stroke}.edge.data{stroke:var(--cyan)}.edge.control{stroke:var(--gold);stroke-dasharray:7 5}.edge.recur{stroke:var(--purple);stroke-dasharray:2 4 9 4}.port-mark{vector-effect:non-scaling-stroke;stroke-width:.7}.port-mark.data{fill:#071318;stroke:var(--cyan)}.port-mark.control{fill:#120f08;stroke:var(--gold)}.port-mark.recur{fill:#100814;stroke:var(--purple)}.edge-label{font:6.2px var(--mono);fill:#81959a;letter-spacing:.08em}.route-glyph{fill:var(--gold);opacity:0}.edge-stat{font:6.1px var(--mono);fill:var(--gold);opacity:0;letter-spacing:.06em}body[data-mode="empirical"] .route-glyph,body[data-mode="empirical"] .edge-stat{opacity:.8}.route-glyph.rare{fill:var(--purple);opacity:.65}
+.edge{fill:none;stroke-width:1.5;vector-effect:non-scaling-stroke}.edge.data{stroke:var(--cyan)}.edge.control{stroke:var(--gold);stroke-dasharray:7 5}.edge.recur{stroke:var(--purple);stroke-dasharray:2 4 9 4}.port-mark{vector-effect:non-scaling-stroke;stroke-width:.7}.port-mark.data{fill:#071318;stroke:var(--cyan)}.port-mark.control{fill:#120f08;stroke:var(--gold)}.port-mark.recur{fill:#100814;stroke:var(--purple)}.port-bus{fill:none;vector-effect:non-scaling-stroke;stroke-width:1;opacity:.72}.port-bus.data{stroke:var(--cyan)}.port-bus.control{stroke:var(--gold)}.port-bus.recur{stroke:var(--purple)}.port-bus.expansion-members{stroke-dasharray:2 2}.port-bus.gather-members{stroke-dasharray:6 2}.edge-label{font:6.2px var(--mono);fill:#81959a;letter-spacing:.08em}.route-glyph{fill:var(--gold);opacity:0}.edge-stat{font:6.1px var(--mono);fill:var(--gold);opacity:0;letter-spacing:.06em}body[data-mode="empirical"] .route-glyph,body[data-mode="empirical"] .edge-stat{opacity:.8}.route-glyph.rare{fill:var(--purple);opacity:.65}
 .node-shape{fill:rgba(5,14,18,.96);stroke:rgba(73,223,255,.44);stroke-width:.8;vector-effect:non-scaling-stroke}.node-frame{fill:none;stroke:rgba(73,223,255,.25);stroke-width:.7;vector-effect:non-scaling-stroke}.node-g.structural .node-frame{stroke:rgba(222,196,113,.48)}.node-g.pending .node-frame{stroke:var(--gold)}.node-g.reused .node-frame{stroke:var(--purple)}.node-g.selected .node-frame{stroke:var(--green);stroke-width:1.3;filter:url(#glowSoft)}.node-notch,.node-accent{stroke:rgba(222,196,113,.42);stroke-width:.7;vector-effect:non-scaling-stroke}.node-name{font:10px var(--mono);fill:var(--ink);letter-spacing:.02em}.node-type{font:6px var(--mono);fill:var(--cyan);letter-spacing:.11em;text-transform:uppercase}.node-state{font:5.8px var(--mono);fill:#6f8389;letter-spacing:.08em}.node-g.pending .node-type{fill:var(--gold)}.node-g.reused .node-type{fill:var(--purple)}.metric-text{font:5.8px var(--mono);fill:rgba(222,196,113,.72);opacity:0}.empirical-frame{fill:none;stroke:rgba(164,255,103,.55);stroke-width:.7;vector-effect:non-scaling-stroke;opacity:0;animation:phase 5s linear infinite}.empirical-frame.weak{opacity:0}.reuse-echo{fill:none;stroke:rgba(199,102,255,.55);stroke-width:.7;vector-effect:non-scaling-stroke;opacity:0}.state-mark{fill:var(--green);stroke:var(--green)}.state-mark.gold{fill:var(--gold);stroke:var(--gold)}.state-mark.purple{fill:var(--purple);stroke:var(--purple)}.state-mark.blocked{fill:transparent;stroke:#66777c}.selection-shell{fill:none;stroke:var(--green);stroke-width:1.1;filter:url(#glowStrong);vector-effect:non-scaling-stroke}.structural-shell{fill:none;stroke:rgba(222,196,113,.36);stroke-width:.7;vector-effect:non-scaling-stroke}
 body[data-mode="empirical"] .empirical-frame{opacity:.62}body[data-mode="empirical"] .empirical-frame.weak{opacity:.24}body[data-mode="empirical"] .reuse-echo{opacity:.45}body[data-mode="empirical"] .metric-text{opacity:.95}
 @keyframes phase{to{stroke-dashoffset:-30}}
@@ -175,6 +175,30 @@ body.nav-open .left{transform:translateX(0) scale(1);opacity:1;visibility:visibl
 @media(max-width:1180px){
   .top .titlezone{width:48vw}
   .right.local{width:320px}.right.pinned{width:345px}.lens{width:315px}
+}
+
+
+/* === v11 semantic port families + top instrument correction ============== */
+.top{overflow:visible!important}
+.top .titlezone{
+  top:24px!important;
+  width:min(640px,46vw)!important;
+  min-height:0!important;
+  height:auto!important;
+  max-height:none!important;
+  padding:14px 22px 16px!important;
+  box-sizing:border-box!important;
+  overflow:visible!important;
+  z-index:8!important;
+  transform:translateX(-50%)!important
+}
+.top .titlezone .title{line-height:1.08!important}
+.top .titlezone .subtitle{white-space:normal!important}
+.top .modebar{position:relative!important;inset:auto!important}
+.viewport{inset:154px 22px 42px!important}
+@media(max-width:1180px){
+  .top .titlezone{top:18px!important;width:min(560px,48vw)!important}
+  .viewport{inset:150px 18px 42px!important}
 }
 
 </style>
@@ -323,9 +347,10 @@ function nodeCenter(n){return{x:n.x+n.w*.5,y:n.y+n.h*.5}}
 function sideNormal(side){return side==='top'?{x:0,y:-1}:side==='right'?{x:1,y:0}:side==='bottom'?{x:0,y:1}:{x:-1,y:0}}
 function sidePoint(n,side,t=.5){return side==='top'?{x:n.x+n.w*t,y:n.y}:side==='right'?{x:n.x+n.w,y:n.y+n.h*t}:side==='bottom'?{x:n.x+n.w*t,y:n.y+n.h}:{x:n.x,y:n.y+n.h*t}}
 function freshSideLoads(){return{top:0,right:0,bottom:0,left:0}}
-function choosePortSides(A,B,loadsA,loadsB){
+function choosePortSidesConstrained(A,B,loadsA,loadsB,fixedSource=null,fixedTarget=null){
  const ca=nodeCenter(A),cb=nodeCenter(B),vx=cb.x-ca.x,vy=cb.y-ca.y,centerDist=Math.max(1,Math.hypot(vx,vy)),dir={x:vx/centerDist,y:vy/centerDist};let best=null;
- PORT_SIDES.forEach(sa=>PORT_SIDES.forEach(sb=>{
+ const sourceSides=fixedSource?[fixedSource]:PORT_SIDES,targetSides=fixedTarget?[fixedTarget]:PORT_SIDES;
+ sourceSides.forEach(sa=>targetSides.forEach(sb=>{
   const pa=sidePoint(A,sa,.5),pb=sidePoint(B,sb,.5),dx=pb.x-pa.x,dy=pb.y-pa.y,dist=Math.max(1,Math.hypot(dx,dy)),routeDir={x:dx/dist,y:dy/dist},na=sideNormal(sa),nb=sideNormal(sb);
   const sourceAlignment=na.x*routeDir.x+na.y*routeDir.y,targetAlignment=nb.x*(-routeDir.x)+nb.y*(-routeDir.y);
   const alignmentPenalty=(1-Math.max(-.25,sourceAlignment))*62+(1-Math.max(-.25,targetAlignment))*62;
@@ -337,13 +362,30 @@ function choosePortSides(A,B,loadsA,loadsB){
  }));
  return best
 }
+function choosePortSides(A,B,loadsA,loadsB){return choosePortSidesConstrained(A,B,loadsA,loadsB)}
+function edgeFamily(item,role){
+ const[a,b,kind]=item.edge,node=nodeMap.get(role==='source'?a:b);
+ if(role==='source'&&node.type==='Vigil'&&kind==='control')return{key:node.id+'|vigil-outcomes',family:'vigil-outcomes'};
+ if(role==='source'&&node.type==='Expansion')return{key:node.id+'|expansion-members',family:'expansion-members'};
+ if(role==='target'&&node.type==='Gather')return{key:node.id+'|gather-members',family:'gather-members'};
+ return null
+}
+function chooseFamilySide(node,entries,role,loads){
+ const c=nodeCenter(node),others=entries.map(({item})=>{const[a,b]=item.edge;return nodeCenter(nodeMap.get(role==='source'?b:a))}),centroid=others.reduce((acc,p)=>({x:acc.x+p.x,y:acc.y+p.y}),{x:0,y:0});centroid.x/=Math.max(1,others.length);centroid.y/=Math.max(1,others.length);
+ const vx=centroid.x-c.x,vy=centroid.y-c.y,dist=Math.max(1,Math.hypot(vx,vy)),dir={x:vx/dist,y:vy/dist};let best=null;
+ PORT_SIDES.forEach(side=>{const n=sideNormal(side),alignment=n.x*dir.x+n.y*dir.y,p=sidePoint(node,side,.5),pd=Math.hypot(centroid.x-p.x,centroid.y-p.y),score=pd+(1-Math.max(-.2,alignment))*72+loads[side]*34;if(!best||score<best.score)best={side,score}});
+ return best.side
+}
 function assignEdgePorts(){
- const loads=new Map(data.nodes.map(n=>[n.id,freshSideLoads()])),assigned=data.edges.map((edge,index)=>({edge,index}));
- assigned.forEach(item=>{const[a,b]=item.edge,A=nodeMap.get(a),B=nodeMap.get(b),choice=choosePortSides(A,B,loads.get(a),loads.get(b));item.sourceSide=choice.sourceSide;item.targetSide=choice.targetSide;loads.get(a)[choice.sourceSide]++;loads.get(b)[choice.targetSide]++});
+ const loads=new Map(data.nodes.map(n=>[n.id,freshSideLoads()])),assigned=data.edges.map((edge,index)=>({edge,index})),families=new Map();
+ assigned.forEach(item=>{['source','target'].forEach(role=>{const f=edgeFamily(item,role);if(!f)return;if(!families.has(f.key))families.set(f.key,{...f,nodeId:role==='source'?item.edge[0]:item.edge[1],role,entries:[]});families.get(f.key).entries.push({item})})});
+ families.forEach(f=>{const node=nodeMap.get(f.nodeId),side=chooseFamilySide(node,f.entries,f.role,loads.get(f.nodeId));f.side=side;loads.get(f.nodeId)[side]+=Math.max(2,f.entries.length);f.entries.forEach(({item})=>item[f.role+'Side']=side)});
+ assigned.forEach(item=>{const[a,b]=item.edge,A=nodeMap.get(a),B=nodeMap.get(b),choice=choosePortSidesConstrained(A,B,loads.get(a),loads.get(b),item.sourceSide,item.targetSide);if(!item.sourceSide){item.sourceSide=choice.sourceSide;loads.get(a)[item.sourceSide]++}if(!item.targetSide){item.targetSide=choice.targetSide;loads.get(b)[item.targetSide]++}});
  const groups=new Map();
  assigned.forEach(item=>{const[a,b]=item.edge,A=nodeMap.get(a),B=nodeMap.get(b),ca=nodeCenter(A),cb=nodeCenter(B);[[a,item.sourceSide,'source',cb],[b,item.targetSide,'target',ca]].forEach(([nodeId,side,role,other])=>{const key=nodeId+'|'+side;if(!groups.has(key))groups.set(key,[]);groups.get(key).push({item,role,other})})});
- groups.forEach((entries,key)=>{const side=key.split('|')[1];entries.sort((a,b)=>(side==='left'||side==='right'?a.other.y-b.other.y:a.other.x-b.other.x));entries.forEach((entry,i)=>{const t=.18+.64*((i+1)/(entries.length+1));entry.item[entry.role+'PortT']=t})});
+ groups.forEach((entries,key)=>{const side=key.split('|')[1];entries.sort((a,b)=>(side==='left'||side==='right'?a.other.y-b.other.y:a.other.x-b.other.x));entries.forEach((entry,i)=>{const t=.16+.68*((i+1)/(entries.length+1));entry.item[entry.role+'PortT']=t})});
  assigned.forEach(item=>{const[a,b]=item.edge,A=nodeMap.get(a),B=nodeMap.get(b);item.source={...sidePoint(A,item.sourceSide,item.sourcePortT),normal:sideNormal(item.sourceSide),side:item.sourceSide};item.target={...sidePoint(B,item.targetSide,item.targetPortT),normal:sideNormal(item.targetSide),side:item.targetSide}});
+ edgePortBundles=[...families.values()].filter(f=>f.entries.length>1).map(f=>{const node=nodeMap.get(f.nodeId),ts=f.entries.map(({item})=>item[f.role+'PortT']).sort((a,b)=>a-b),kind=f.entries[0].item.edge[2];return{node,side:f.side,t0:ts[0],t1:ts[ts.length-1],kind,family:f.family,count:ts.length}});
  return assigned
 }
 function edgePathFromPorts(source,target,kind){const dx=target.x-source.x,dy=target.y-source.y,dist=Math.max(1,Math.hypot(dx,dy)),handle=Math.max(28,Math.min(kind==='recur'?120:92,dist*(kind==='recur'?.36:.28))),c1={x:source.x+source.normal.x*handle,y:source.y+source.normal.y*handle},c2={x:target.x+target.normal.x*handle,y:target.y+target.normal.y*handle};return `M ${source.x} ${source.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${target.x} ${target.y}`}
@@ -351,7 +393,7 @@ function drawField(){field.innerHTML='';for(let x=-500;x<1600;x+=70)field.append
  const ranks=[{x:35,w:150,label:'RANK I · ingress'},{x:200,w:175,label:'RANK II · declaration'},{x:405,w:200,label:'RANK III · parallel mapped work'},{x:625,w:180,label:'RANK IV · reconvergence'},{x:810,w:185,label:'RANK V · judgment'},{x:980,w:130,label:'RANK VI · continuations'}];ranks.forEach((r,i)=>{const y=72,h=560,c=17;field.appendChild(E('path',{d:`M ${r.x+c} ${y} L ${r.x+r.w-c} ${y} L ${r.x+r.w} ${y+c} L ${r.x+r.w} ${y+h-c} L ${r.x+r.w-c} ${y+h} L ${r.x+c} ${y+h} L ${r.x} ${y+h-c} L ${r.x} ${y+c} Z`,class:`rank-band schema-only ${i%2?'alt':''}`}));field.appendChild(E('path',{d:`M ${r.x+8+c} ${y+8} L ${r.x+r.w-8-c} ${y+8} L ${r.x+r.w-8} ${y+8+c} L ${r.x+r.w-8} ${y+h-8-c} L ${r.x+r.w-8-c} ${y+h-8} L ${r.x+8+c} ${y+h-8} L ${r.x+8} ${y+h-8-c} L ${r.x+8} ${y+8+c} Z`,class:'rank-inner schema-only'}));const t=E('text',{x:r.x+8,y:62,class:'rank-label schema-only'});t.textContent=r.label;field.appendChild(t)});
  field.appendChild(E('path',{d:'M 405 130 L 610 130 L 650 170 L 650 500 L 610 535 L 405 535 L 390 480 L 390 170 Z',class:'basin schema-only'}));field.appendChild(E('path',{d:'M 417 143 L 598 143 L 637 179 L 637 490 L 598 522 L 417 522 L 404 472 L 404 179 Z',class:'basin-inner schema-only'}));let t=E('text',{x:412,y:121,class:'region-label schema-only'});t.textContent='EXPANSION / GATHER BASIN · 3 mapped activations';field.appendChild(t);
  field.appendChild(E('path',{d:'M 760 330 L 1090 330 L 1110 350 L 1110 690 L 780 690 L 758 670 Z',class:'jurisdiction schema-only'}));field.appendChild(E('path',{d:'M 772 342 L 1078 342 L 1098 360 L 1098 678 L 790 678 L 770 659 Z',class:'jurisdiction-inner schema-only'}));t=E('text',{x:780,y:322,class:'region-label schema-only'});t.textContent='VIGIL JURISDICTION · release_candidate';field.appendChild(t)}
-let edgePaths=[];function drawEdges(){edgesG.innerHTML='';pulsesG.innerHTML='';edgePaths=[];assignEdgePorts().forEach(item=>{const e=item.edge,i=item.index,[a,b,kind,label,prob]=e,d=edgePathFromPorts(item.source,item.target,kind),p=E('path',{d,class:`edge ${kind}`,id:`edge-${i}`});edgesG.appendChild(p);const len=p.getTotalLength();edgePaths.push({p,kind,prob});if(label){const mid=p.getPointAtLength(len*.52),tx=E('text',{x:mid.x+4,y:mid.y-5,class:'edge-label'});tx.textContent=label;edgesG.appendChild(tx)}if((kind==='control'||kind==='recur')&&prob!=null){const count=Math.max(1,Math.round(prob*6));for(let j=1;j<=count;j++){const pt=p.getPointAtLength(len*(j/(count+1))),s=3;edgesG.appendChild(E('rect',{x:pt.x-s/2,y:pt.y-s/2,width:s,height:s,transform:`rotate(45 ${pt.x} ${pt.y})`,class:`route-glyph ${prob<.2?'rare':''}`}))}const mid=p.getPointAtLength(len*.70),st=E('text',{x:mid.x+5,y:mid.y+11,class:'edge-stat'});st.textContent=`${Math.round(prob*100)}% · n≈${Math.round(420*prob+40)}`;edgesG.appendChild(st)}const portClass='port-mark '+kind;edgesG.appendChild(E('circle',{cx:item.source.x,cy:item.source.y,r:2.1,class:portClass}));edgesG.appendChild(E('circle',{cx:item.target.x,cy:item.target.y,r:2.1,class:portClass}));const pulse=E('circle',{r:kind==='data'?2.4:2,fill:kind==='recur'?'#c766ff':kind==='control'?'#dec471':'#a4ff67'});pulsesG.appendChild(pulse);edgePaths[edgePaths.length-1].pulse=pulse})}
+let edgePaths=[],edgePortBundles=[];function bundleBracketPath(bundle){const{node,side,t0,t1}=bundle,p0=sidePoint(node,side,t0),p1=sidePoint(node,side,t1),n=sideNormal(side),o=5,q0={x:p0.x+n.x*o,y:p0.y+n.y*o},q1={x:p1.x+n.x*o,y:p1.y+n.y*o};return `M ${p0.x} ${p0.y} L ${q0.x} ${q0.y} L ${q1.x} ${q1.y} L ${p1.x} ${p1.y}`}function drawEdges(){edgesG.innerHTML='';pulsesG.innerHTML='';edgePaths=[];const assigned=assignEdgePorts();edgePortBundles.forEach(bundle=>edgesG.appendChild(E('path',{d:bundleBracketPath(bundle),class:`port-bus ${bundle.kind} ${bundle.family}`})));assigned.forEach(item=>{const e=item.edge,i=item.index,[a,b,kind,label,prob]=e,d=edgePathFromPorts(item.source,item.target,kind),p=E('path',{d,class:`edge ${kind}`,id:`edge-${i}`});edgesG.appendChild(p);const len=p.getTotalLength();edgePaths.push({p,kind,prob});if(label){const mid=p.getPointAtLength(len*.52),tx=E('text',{x:mid.x+4,y:mid.y-5,class:'edge-label'});tx.textContent=label;edgesG.appendChild(tx)}if((kind==='control'||kind==='recur')&&prob!=null){const count=Math.max(1,Math.round(prob*6));for(let j=1;j<=count;j++){const pt=p.getPointAtLength(len*(j/(count+1))),s=3;edgesG.appendChild(E('rect',{x:pt.x-s/2,y:pt.y-s/2,width:s,height:s,transform:`rotate(45 ${pt.x} ${pt.y})`,class:`route-glyph ${prob<.2?'rare':''}`}))}const mid=p.getPointAtLength(len*.70),st=E('text',{x:mid.x+5,y:mid.y+11,class:'edge-stat'});st.textContent=`${Math.round(prob*100)}% · n≈${Math.round(420*prob+40)}`;edgesG.appendChild(st)}const portClass='port-mark '+kind;edgesG.appendChild(E('circle',{cx:item.source.x,cy:item.source.y,r:2.1,class:portClass}));edgesG.appendChild(E('circle',{cx:item.target.x,cy:item.target.y,r:2.1,class:portClass}));const pulse=E('circle',{r:kind==='data'?2.4:2,fill:kind==='recur'?'#c766ff':kind==='control'?'#dec471':'#a4ff67'});pulsesG.appendChild(pulse);edgePaths[edgePaths.length-1].pulse=pulse})}
 function drawNodes(){nodesG.innerHTML='';data.nodes.forEach(n=>{const structural=n.type==='Vigil'||n.type==='Expansion';const g=E('g',{class:`node-g ${structural?'structural':''} ${n.state==='pending'?'pending':''} ${n.state==='reused'?'reused':''}`,id:`node-${n.id}`,'data-id':n.id,tabindex:'0'});if(n.id===selected)g.classList.add('selected');const st=n.stats;
  if(st.reuse>.12){const echo=E('polygon',{points:polyPoints(n,9),class:'reuse-echo'});echo.style.opacity=Math.min(.7,.17+st.reuse*.65);g.appendChild(echo)}
  const support=st.n<100?'weak':st.n<300?'medium':'strong',ef=E('polygon',{points:polyPoints(n,7),class:`empirical-frame ${support}`});const gap=st.fail<.03?'70 2':st.fail<.10?'28 3 10 2':st.fail<.22?'18 4 7 5':'11 7 4 9';ef.setAttribute('stroke-dasharray',gap);ef.style.animationDuration=Math.max(2.8,7-st.variance*5)+'s';g.appendChild(ef);if(st.variance>.4){const ef2=E('polygon',{points:polyPoints(n,10),class:`empirical-frame ${support}`});ef2.setAttribute('stroke-dasharray','5 6 18 4');ef2.style.opacity=Math.min(.55,.18+st.variance*.45);ef2.style.animationDuration=Math.max(2.2,6-st.variance*4)+'s';ef2.style.animationDirection='reverse';g.appendChild(ef2)}
