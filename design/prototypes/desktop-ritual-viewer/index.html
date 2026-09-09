@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>GIWRI — Desktop Ritual Viewer v19 — Conjured Workstation</title>
+<title>GIWRI — Desktop Ritual Viewer v20 — Conjured Workstation</title>
 <style>
 :root{
   --void:#020405;--field:#04080b;--plate:#071015;--plate2:#09131a;
@@ -549,6 +549,91 @@ body[data-mode="empirical"] .empirical-glyph{opacity:.92;pointer-events:auto}.em
 .leg-completion{width:25px;height:25px;border-radius:50%;border:2px solid var(--green);border-right-color:rgba(73,223,255,.14);transform:rotate(-28deg);box-shadow:inset 0 0 0 6px #03090d,0 0 7px rgba(164,255,103,.12)}
 .leg-timecoil{width:29px;height:29px;display:grid;place-items:center;border:1px dashed rgba(222,196,113,.25);border-radius:50%;font:21px/1 var(--serif);color:var(--cyan);transform:rotate(-35deg)}
 
+
+/* === v20 live lunar + ecliptic flavor instruments ======================== */
+.edge-seal.astral{color:#d9ded8;border-color:rgba(222,196,113,.28)}
+.edge-seal.astral:after{content:"";position:absolute;width:11px;height:11px;border:1px solid rgba(222,196,113,.45);border-radius:50%;right:5px;bottom:5px;box-shadow:inset -4px 0 0 rgba(222,196,113,.18)}
+.edge-seal.astral.active,.edge-seal.astral:hover{color:var(--gold);border-color:rgba(222,196,113,.72)}
+
+.lunar-instrument{
+  position:fixed;left:18px;bottom:16px;z-index:82;
+  width:214px;height:72px;display:grid;grid-template-columns:66px 1fr 36px;align-items:center;
+  background:rgba(2,8,10,.86);
+  border-top:1px solid rgba(222,196,113,.38);
+  border-right:1px solid rgba(73,223,255,.11);
+  border-bottom:1px solid rgba(199,102,255,.16);
+  clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,10px 100%,0 calc(100% - 10px));
+  box-shadow:10px 12px 28px rgba(0,0,0,.26);
+  pointer-events:auto
+}
+.lunar-instrument[data-state="error"]{border-top-color:rgba(199,102,255,.5)}
+.lunar-aperture{width:62px;height:62px;display:grid;place-items:center;margin-left:2px}
+.lunar-aperture svg{width:58px;height:58px;overflow:visible}
+.lunar-disc{fill:#05080a;stroke:rgba(73,223,255,.14);stroke-width:.8}
+.lunar-lit{fill:#d8ddd5;filter:drop-shadow(0 0 4px rgba(222,196,113,.12))}
+.lunar-rim{fill:none;stroke:rgba(222,196,113,.58);stroke-width:.8}
+.lunar-cross{fill:none;stroke:rgba(73,223,255,.10);stroke-width:.55;stroke-dasharray:2 4}
+.lunar-orbit{fill:none;stroke:rgba(199,102,255,.22);stroke-width:.7;stroke-dasharray:1.5 4}
+.lunar-eclipse-arc{fill:none;stroke:var(--gold);stroke-width:1.2;stroke-dasharray:2 3;opacity:.16}
+.lunar-instrument.eclipse-near .lunar-eclipse-arc{opacity:.95;filter:drop-shadow(0 0 5px rgba(222,196,113,.55));animation:lunarEclipsePulse 2.4s ease-in-out infinite}
+@keyframes lunarEclipsePulse{50%{stroke-dashoffset:-8;opacity:.45}}
+.lunar-copy{min-width:0;padding:3px 2px}
+.lunar-kicker{font:7px var(--mono);letter-spacing:.15em;color:#64787d;white-space:nowrap}
+.lunar-phase{font:14px var(--serif);letter-spacing:.035em;color:#dde3df;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lunar-meta{display:flex;gap:7px;margin-top:2px;font:7.5px var(--mono);letter-spacing:.06em;color:var(--cyan)}
+.lunar-meta span:last-child{color:#73868b}
+.lunar-eclipse{margin-top:3px;font:6.8px var(--mono);letter-spacing:.055em;color:var(--gold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lunar-ecliptic-summon{
+  align-self:stretch;appearance:none;border:0;border-left:1px solid rgba(222,196,113,.16);
+  background:linear-gradient(180deg,rgba(222,196,113,.035),transparent);
+  color:#778a8e;font:7px var(--mono);letter-spacing:.08em;writing-mode:vertical-rl;transform:rotate(180deg)
+}
+.lunar-ecliptic-summon:hover{color:var(--green);background:rgba(164,255,103,.035)}
+
+.ecliptic-instrument{
+  position:fixed;left:50%;top:50%;z-index:94;
+  width:470px;height:530px;padding:16px 17px 15px;box-sizing:border-box;
+  background:rgba(2,8,10,.96);
+  border-top:1px solid rgba(222,196,113,.52);
+  border-left:1px solid rgba(73,223,255,.18);
+  border-bottom:1px solid rgba(199,102,255,.20);
+  clip-path:polygon(0 0,calc(100% - 28px) 0,calc(100% - 28px) 8px,100% 8px,100% calc(100% - 20px),calc(100% - 20px) 100%,36px 100%,36px calc(100% - 8px),0 calc(100% - 8px));
+  box-shadow:22px 28px 62px rgba(0,0,0,.48);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transform:translate(-50%,-47%) scale(.96);
+  transition:opacity .14s ease,visibility .16s,transform .18s cubic-bezier(.2,.8,.2,1)
+}
+.ecliptic-instrument.open{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,-50%) scale(1)}
+.ecliptic-instrument:before{content:"";position:absolute;left:10px;right:44px;top:7px;height:1px;background:linear-gradient(90deg,var(--gold),rgba(73,223,255,.2),transparent);opacity:.42}
+.ecliptic-close{position:absolute;right:9px;top:9px;width:28px;height:28px;appearance:none;border:1px solid rgba(222,196,113,.28);background:rgba(2,8,10,.72);color:var(--gold);z-index:3}
+.ecliptic-kicker{font:7.5px var(--mono);letter-spacing:.17em;color:var(--gold);text-transform:uppercase}
+.ecliptic-title{font:24px var(--serif);letter-spacing:.08em;margin-top:4px}
+.ecliptic-meta{font:7.7px var(--mono);letter-spacing:.085em;color:#7d9095;margin-top:3px;text-transform:uppercase}
+#eclipticSvg{width:100%;height:365px;display:block;margin-top:7px}
+.ecliptic-grid{fill:none;stroke:rgba(222,196,113,.12);stroke-width:.8;vector-effect:non-scaling-stroke}
+.ecliptic-grid.minor{stroke:rgba(73,223,255,.08);stroke-dasharray:2 5}
+.ecliptic-axis{stroke:rgba(199,102,255,.11);stroke-width:.6}
+.ecliptic-tick{stroke:rgba(222,196,113,.36);stroke-width:.8}
+.ecliptic-degree{font:7px var(--mono);fill:#6d8186;letter-spacing:.06em}
+.ecliptic-north{font:7px var(--mono);fill:rgba(222,196,113,.55);letter-spacing:.12em}
+.ecliptic-body line{stroke:rgba(73,223,255,.18);stroke-width:.6}
+.ecliptic-body circle{fill:#071015;stroke:var(--cyan);stroke-width:1}
+.ecliptic-body text{font:7.2px var(--mono);fill:#d8e0dd;dominant-baseline:middle;text-anchor:middle;pointer-events:none}
+.ecliptic-body.sun circle{stroke:var(--gold);fill:rgba(222,196,113,.12);filter:drop-shadow(0 0 5px rgba(222,196,113,.3))}
+.ecliptic-body.moon circle{stroke:#dce1da;fill:rgba(220,225,218,.08)}
+.ecliptic-body.pluto circle{stroke:var(--purple)}
+.ecliptic-body:hover circle{stroke:var(--green);stroke-width:1.5;filter:drop-shadow(0 0 6px rgba(164,255,103,.28))}
+.ecliptic-body{cursor:crosshair}
+.ecliptic-readout{height:28px;display:flex;align-items:center;padding:0 9px;border-left:1px solid rgba(73,223,255,.22);border-bottom:1px solid rgba(73,223,255,.09);font:8px var(--mono);letter-spacing:.07em;color:var(--cyan)}
+.ecliptic-events{display:grid;grid-template-columns:72px 1fr;gap:8px;margin-top:8px;font:7.5px var(--mono);letter-spacing:.07em}
+.ecliptic-events span{color:#6f8388;text-transform:uppercase}.ecliptic-events b{color:var(--gold);font-weight:500}
+.ecliptic-provenance{margin-top:8px;padding-top:7px;border-top:1px solid rgba(222,196,113,.10);font:6.8px/1.4 var(--mono);color:#5f7378;letter-spacing:.05em}
+@media(max-width:900px){
+  .lunar-instrument{left:12px;bottom:12px;width:196px}
+  .ecliptic-instrument{width:min(470px,calc(100vw - 24px));height:min(530px,calc(100vh - 28px))}
+}
+@media(prefers-reduced-motion:reduce){.lunar-instrument.eclipse-near .lunar-eclipse-arc{animation:none!important}}
+
 </style>
 </head>
 <body data-mode="realized">
@@ -558,6 +643,7 @@ body[data-mode="empirical"] .empirical-glyph{opacity:.92;pointer-events:auto}.em
   <button class="edge-seal" id="navSeal" title="Summon Ritual navigator">NAV</button>
   <button class="edge-seal" id="schemaSeal" title="Summon Schema lens">SCH</button>
   <button class="edge-seal" id="empiricalSeal" title="Summon Empirical lens">EMP</button>
+  <button class="edge-seal astral" id="eclipticSeal" title="Summon live ecliptic instrument">ECL</button>
 </div>
 <svg class="ui-connector" id="uiConnector" aria-hidden="true"><path id="uiConnectorPath"></path><circle id="uiConnectorDot" r="3"></circle></svg>
 <div class="empirical-tooltip" id="empiricalTooltip" role="tooltip" aria-hidden="true"></div>
@@ -574,6 +660,38 @@ body[data-mode="empirical"] .empirical-glyph{opacity:.92;pointer-events:auto}.em
   <div class="lens-grid" id="empiricalLensGrid"><span>selection</span><span>release_candidate</span><span>support</span><span>n=487</span><span>completion</span><span>91%</span><span>variance</span><span>0.66</span></div>
 </aside>
 <div class="attention-rail"><i></i><b>Pending Vigil</b><span>release_candidate · 3 declared continuations</span><span class="grow"></span><button id="attentionInspect">inspect</button></div>
+
+<aside class="lunar-instrument" id="lunarInstrument" data-state="loading" aria-label="Live lunar cycle instrument">
+  <div class="lunar-aperture">
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r="24" class="lunar-disc"/>
+      <path id="lunarLit" class="lunar-lit"/>
+      <circle cx="32" cy="32" r="25.5" class="lunar-rim"/>
+      <path d="M 4 32 H 60 M 32 4 V 60" class="lunar-cross"/>
+      <circle cx="32" cy="32" r="29" class="lunar-orbit"/>
+      <path id="lunarEclipseArc" class="lunar-eclipse-arc" d="M 8 18 A 29 29 0 0 1 56 18"/>
+    </svg>
+  </div>
+  <div class="lunar-copy">
+    <div class="lunar-kicker">CELESTIAL / LIVE UTC</div>
+    <div class="lunar-phase" id="lunarPhase">ephemeris loading</div>
+    <div class="lunar-meta"><span id="lunarIllum">—</span><span id="lunarEpoch">—</span></div>
+    <div class="lunar-eclipse" id="lunarEclipse">eclipse ephemeris pending</div>
+  </div>
+  <button class="lunar-ecliptic-summon" id="lunarEclipticOpen" aria-label="Open ecliptic planetary instrument">ECL ↗</button>
+</aside>
+
+<aside class="ecliptic-instrument" id="eclipticInstrument" aria-hidden="true">
+  <button class="ecliptic-close" id="eclipticClose" aria-label="Close ecliptic instrument">×</button>
+  <div class="ecliptic-kicker">ENVIRONMENTAL FLAVOR / REAL EPHEMERIS</div>
+  <div class="ecliptic-title">ECLIPTIC ORRERY</div>
+  <div class="ecliptic-meta" id="eclipticMeta">waiting for astronomical engine</div>
+  <svg id="eclipticSvg" viewBox="0 0 440 365" aria-label="Current geocentric ecliptic positions of Sun, Moon, and planets"></svg>
+  <div class="ecliptic-readout" id="eclipticReadout">hover a body · longitude / latitude</div>
+  <div class="ecliptic-events" id="eclipticEvents"><span>eclipses</span><b>ephemeris pending</b></div>
+  <div class="ecliptic-provenance">Astronomy Engine 2.1.19 · geocentric apparent vectors → true ecliptic of date · UTC</div>
+</aside>
+
 
 <canvas id="fxUnder"></canvas><canvas id="fxOver"></canvas>
 <div class="app">
@@ -660,6 +778,7 @@ body[data-mode="empirical"] .empirical-glyph{opacity:.92;pointer-events:auto}.em
     <div class="legend-note"><b>Prototype note:</b> longitudinal numbers are illustrative. A production projection must expose metric definition, cohort/support, uncertainty or dispersion, and analysis revision rather than asking operators to infer numerical truth from ornament.</div>
   </div>
 </aside>
+<script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
 <script>
 (()=>{
 const NS='http://www.w3.org/2000/svg';
@@ -905,6 +1024,175 @@ const fx=document.getElementById('fxOver'),ctx=fx.getContext('2d');function resi
   window.addEventListener('resize',syncTopCluster);
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(syncTopCluster);
   requestAnimationFrame(syncTopCluster);
+})();
+</script>
+
+
+<script>
+(()=>{
+  const lunar=document.getElementById('lunarInstrument'),
+        phaseEl=document.getElementById('lunarPhase'),
+        illumEl=document.getElementById('lunarIllum'),
+        epochEl=document.getElementById('lunarEpoch'),
+        eclipseEl=document.getElementById('lunarEclipse'),
+        lunarLit=document.getElementById('lunarLit'),
+        ecliptic=document.getElementById('eclipticInstrument'),
+        eclipticSeal=document.getElementById('eclipticSeal'),
+        eclipticSvg=document.getElementById('eclipticSvg'),
+        eclipticMeta=document.getElementById('eclipticMeta'),
+        eclipticReadout=document.getElementById('eclipticReadout'),
+        eclipticEvents=document.getElementById('eclipticEvents');
+
+  const NS='http://www.w3.org/2000/svg',
+        bodies=[
+          ['Sun','S','sun'],['Moon','M','moon'],['Mercury','Me',''],['Venus','V',''],
+          ['Mars','Ma',''],['Jupiter','J',''],['Saturn','Sa',''],['Uranus','U',''],
+          ['Neptune','N',''],['Pluto','P','pluto']
+        ];
+  let eclipseCache=null,eclipseCacheDay='';
+
+  function toggleEcliptic(open){
+    ecliptic.classList.toggle('open',open);
+    ecliptic.setAttribute('aria-hidden',String(!open));
+    eclipticSeal.classList.toggle('active',open);
+  }
+  eclipticSeal.addEventListener('click',()=>toggleEcliptic(!ecliptic.classList.contains('open')));
+  document.getElementById('lunarEclipticOpen').addEventListener('click',()=>toggleEcliptic(true));
+  document.getElementById('eclipticClose').addEventListener('click',()=>toggleEcliptic(false));
+
+  function svg(tag,attrs={},text=''){
+    const el=document.createElementNS(NS,tag);
+    Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));
+    if(text)el.textContent=text;
+    return el
+  }
+  function phaseName(a){
+    const names=['New Moon','Waxing Crescent','First Quarter','Waxing Gibbous','Full Moon','Waning Gibbous','Third Quarter','Waning Crescent'];
+    return names[Math.round(((a%360)+360)%360/45)%8]
+  }
+  function moonLitPath(phase,cx=32,cy=32,r=24){
+    const p=((phase%360)+360)%360,pts=[],steps=48,rad=p*Math.PI/180;
+    if(p<=180){
+      for(let i=0;i<=steps;i++){const y=-r+2*r*i/steps,x=Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}
+      for(let i=steps;i>=0;i--){const y=-r+2*r*i/steps,x=Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}
+    }else{
+      for(let i=0;i<=steps;i++){const y=-r+2*r*i/steps,x=-Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}
+      for(let i=steps;i>=0;i--){const y=-r+2*r*i/steps,x=-Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}
+    }
+    return 'M '+pts.map(p=>p[0].toFixed(2)+' '+p[1].toFixed(2)).join(' L ')+' Z'
+  }
+  function shortUtc(d){return d.toISOString().slice(0,16).replace('T',' ')+'Z'}
+  function dayKey(d){return d.toISOString().slice(0,10)}
+  function eclipseKind(x){return String(x||'eclipse').replace(/^EclipseKind\.?/,'').toUpperCase()}
+  function eventLabel(type,e){
+    return type.toUpperCase()+' '+eclipseKind(e.kind)+' · '+e.peak.date.toISOString().slice(0,10)
+  }
+  function eclipseData(now){
+    const key=dayKey(now);
+    if(eclipseCache&&eclipseCacheDay===key)return eclipseCache;
+    const lunarNext=Astronomy.SearchLunarEclipse(now),
+          solarNext=Astronomy.SearchGlobalSolarEclipse(now),
+          start=new Date(now.getTime()-2*864e5),
+          lunarNear=Astronomy.SearchLunarEclipse(start),
+          solarNear=Astronomy.SearchGlobalSolarEclipse(start),
+          nearCandidates=[
+            ['lunar',lunarNear,Math.abs(lunarNear.peak.date-now)],
+            ['solar',solarNear,Math.abs(solarNear.peak.date-now)]
+          ].filter(x=>x[2] <= 36*3600e3).sort((a,b)=>a[2]-b[2]),
+          upcoming=[['lunar',lunarNext],['solar',solarNext]].sort((a,b)=>a[1].peak.date-b[1].peak.date);
+    eclipseCache={next:upcoming[0],near:nearCandidates[0]||null,lunarNext,solarNext};
+    eclipseCacheDay=key;
+    return eclipseCache
+  }
+  function renderLunar(now){
+    const phase=Astronomy.MoonPhase(now),
+          illum=Astronomy.Illumination(Astronomy.Body.Moon,now),
+          ec=eclipseData(now),
+          near=ec.near,
+          next=ec.next;
+    lunarLit.setAttribute('d',moonLitPath(phase));
+    phaseEl.textContent=phaseName(phase);
+    illumEl.textContent=(illum.phase_fraction*100).toFixed(1)+'% lit';
+    epochEl.textContent=now.toISOString().slice(11,16)+'Z';
+    if(near){
+      const hours=(near[1].peak.date-now)/3600e3,
+            sign=hours>=0?'+':'−';
+      eclipseEl.textContent=near[0].toUpperCase()+' '+eclipseKind(near[1].kind)+' PEAK '+sign+Math.abs(hours).toFixed(1)+'h';
+      lunar.classList.add('eclipse-near')
+    }else{
+      eclipseEl.textContent='next eclipse · '+eventLabel(next[0],next[1]);
+      lunar.classList.remove('eclipse-near')
+    }
+    lunar.dataset.state='ready';
+    lunar.title='Real astronomy · phase '+phase.toFixed(2)+'° · illumination '+(illum.phase_fraction*100).toFixed(2)+'% · Astronomy Engine 2.1.19'
+  }
+  function bodyPosition(name,now){
+    const body=Astronomy.Body[name],
+          vec=Astronomy.GeoVector(body,now,true),
+          ecl=Astronomy.Ecliptic(vec),
+          dist=Math.hypot(vec.x,vec.y,vec.z);
+    return{name,lon:ecl.elon,lat:ecl.elat,dist}
+  }
+  function renderEcliptic(now){
+    eclipticSvg.innerHTML='';
+    const cx=220,cy=182,R=127;
+    [R-24,R,R+24].forEach((rr,i)=>eclipticSvg.appendChild(svg('circle',{cx,cy,r:rr,class:'ecliptic-grid '+(i===1?'':'minor')})));
+    eclipticSvg.appendChild(svg('line',{x1:cx-R-34,y1:cy,x2:cx+R+34,y2:cy,class:'ecliptic-axis'}));
+    eclipticSvg.appendChild(svg('line',{x1:cx,y1:cy-R-34,x2:cx,y2:cy+R+34,class:'ecliptic-axis'}));
+    for(let deg=0;deg<360;deg+=15){
+      const a=(deg-90)*Math.PI/180,major=deg%30===0,
+            r1=R+(major?10:5),r2=R+(major?18:10);
+      eclipticSvg.appendChild(svg('line',{
+        x1:cx+Math.cos(a)*r1,y1:cy+Math.sin(a)*r1,
+        x2:cx+Math.cos(a)*r2,y2:cy+Math.sin(a)*r2,
+        class:'ecliptic-tick'
+      }));
+      if(major){
+        const rt=R+29;
+        eclipticSvg.appendChild(svg('text',{x:cx+Math.cos(a)*rt,y:cy+Math.sin(a)*rt+2,class:'ecliptic-degree','text-anchor':'middle'},deg+'°'))
+      }
+    }
+    eclipticSvg.appendChild(svg('text',{x:cx,y:18,class:'ecliptic-north','text-anchor':'middle'},'0° · EQUINOX OF DATE'));
+    const positions=bodies.map(([name,label,klass])=>[bodyPosition(name,now),label,klass]);
+    positions.forEach(([p,label,klass])=>{
+      const a=(p.lon-90)*Math.PI/180,
+            rr=R-Math.max(-9,Math.min(9,p.lat))*2.2,
+            x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr,
+            ringX=cx+Math.cos(a)*R,ringY=cy+Math.sin(a)*R,
+            g=svg('g',{class:'ecliptic-body '+klass,tabindex:'0'});
+      g.appendChild(svg('line',{x1:ringX,y1:ringY,x2:x,y2:y}));
+      g.appendChild(svg('circle',{cx:x,cy:y,r:name==='Sun'?9:name==='Moon'?8:7}));
+      g.appendChild(svg('text',{x,y:y+.4},label));
+      const read=()=>{eclipticReadout.textContent=p.name.toUpperCase()+' · λ '+p.lon.toFixed(2)+'° · β '+p.lat.toFixed(2)+'° · Δ '+p.dist.toFixed(p.dist<.1?4:2)+' AU'};
+      g.addEventListener('pointerenter',read);g.addEventListener('focus',read);
+      g.appendChild(svg('title',{},p.name+' — geocentric true-ecliptic-of-date longitude '+p.lon.toFixed(3)+'°, latitude '+p.lat.toFixed(3)+'°'));
+      eclipticSvg.appendChild(g)
+    });
+    eclipticMeta.textContent='GEOCENTRIC · TRUE ECLIPTIC OF DATE · '+shortUtc(now);
+    const ec=eclipseData(now);
+    eclipticEvents.innerHTML='<span>next eclipses</span><b>'+eventLabel('lunar',ec.lunarNext)+' · '+eventLabel('solar',ec.solarNext)+'</b>'
+  }
+  function failAstronomy(err){
+    lunar.dataset.state='error';
+    phaseEl.textContent='ephemeris unavailable';
+    illumEl.textContent='no fabricated phase';
+    epochEl.textContent='—';
+    eclipseEl.textContent='astronomical data unavailable';
+    eclipticMeta.textContent='EPHEMERIS UNAVAILABLE';
+    eclipticEvents.innerHTML='<span>eclipses</span><b>not computed</b>';
+    eclipticReadout.textContent='Astronomy Engine did not load; no celestial state has been invented.';
+    console.warn('GIWRI astronomical flavor instrument unavailable',err)
+  }
+  function refresh(){
+    try{
+      if(!window.Astronomy||!Astronomy.MoonPhase)throw new Error('Astronomy Engine 2.1.19 unavailable');
+      const now=new Date();
+      renderLunar(now);
+      renderEcliptic(now)
+    }catch(err){failAstronomy(err)}
+  }
+  refresh();
+  setInterval(refresh,60000);
 })();
 </script>
 
