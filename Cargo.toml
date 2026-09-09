@@ -129,3 +129,24 @@ pedantic = "deny"
 # them and CI enforces them beside clippy. See lints/giwri_lints/src/lib.rs.
 [workspace.metadata.dylint]
 libraries = [{ path = "lints/giwri_lints" }]
+
+# Debug information is the dominant cost of this workspace's build tree, and
+# almost none of it is used. `line-tables-only` keeps what a panic backtrace
+# and a coverage report need — the file and line behind each frame — and drops
+# the variable and type descriptions only an interactive debugger reads.
+#
+# Measured on 2026-09-08, cold builds of the full workspace:
+#
+#     cargo test --workspace --all-features --no-run   2.8 GiB -> 1.7 GiB
+#     the same, plus ./scripts/coverage.sh             4.5 GiB -> 2.9 GiB
+#
+# and the gate is unmoved: regions 99.23%, functions 100.00%, lines 99.99%,
+# "zero uncovered lines in the lcov export", identical to the run before the
+# change but for one region out of 147475. Build time did not regress
+# (292 s -> 281 s). A developer who wants full debug info for one session can
+# override the profile on the command line rather than editing this.
+[profile.test]
+debug = "line-tables-only"
+
+[profile.dev]
+debug = "line-tables-only"
