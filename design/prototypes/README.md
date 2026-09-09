@@ -10,6 +10,7 @@ Current representative prototypes:
 - `mobile-ritual-viewer/index.html` — phone graph viewer with Realized / Schema / Empirical modes, derived schema geometry, data-derived ornament, and a toggleable legend.
 - `desktop-ritual-viewer/index.html` — current desktop **conjured workstation** specimen: the Ritual graph is the primary suspended object, with compact peripheral anchors, contextual floating inspection, summonable Schema/Empirical lenses, apparition-style instrument behavior, and the newer mobile-derived graph grammar preserved.
 - `desktop-ritual-viewer/ITERATION-BRIEF.md` — design brief that drove the current conjured-workstation pass, including floating instruments, contextual lenses, apparition motion, and VR-compatible spatial logic.
+- `astronomical-flavor-instruments/moon-xviii/index.html` — self-contained interactive Moon XVIII lunar ephemeris and border-grammar study with display-clock playback, phase/node/eclipse instrumentation, and reusable ornamental frame experiments.
 
 The design doctrine that these prototypes explore lives in [`docs/gui-visual-design.md`](../../docs/gui-visual-design.md).
 
