@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>GIWRI — Desktop Ritual Viewer v13 — Conjured Workstation</title>
+<title>GIWRI — Desktop Ritual Viewer v14 — Conjured Workstation</title>
 <style>
 :root{
   --void:#020405;--field:#04080b;--plate:#071015;--plate2:#09131a;
@@ -321,6 +321,163 @@ body{perspective:none!important}
   .viewport{top:calc(var(--ritual-title-bottom) + 78px)!important}
 }
 
+
+/* === v14 asymmetric top identity cluster ================================= */
+:root{--top-cluster-bottom:170px}
+
+.top .titlezone{
+  left:clamp(250px,calc(50vw - 420px),520px)!important;
+  top:22px!important;
+  transform:none!important;
+  width:clamp(380px,32vw,470px)!important;
+  min-height:118px!important;
+  padding:16px 20px 15px!important;
+  justify-items:start!important;
+  text-align:left!important;
+  background:rgba(2,7,9,.92)!important;
+  border:0!important;
+  border-top:1px solid rgba(222,196,113,.46)!important;
+  border-left:1px solid rgba(222,196,113,.34)!important;
+  border-bottom:1px solid rgba(73,223,255,.14)!important;
+  clip-path:polygon(0 0,calc(100% - 32px) 0,calc(100% - 32px) 9px,100% 9px,100% calc(100% - 18px),calc(100% - 18px) 100%,42px 100%,42px calc(100% - 8px),0 calc(100% - 8px))!important;
+  box-shadow:14px 18px 42px rgba(0,0,0,.26)!important
+}
+.top .titlezone:after{
+  content:"";
+  position:absolute;
+  left:9px;
+  right:18px;
+  bottom:9px;
+  height:1px;
+  background:linear-gradient(90deg,var(--green),rgba(73,223,255,.3),transparent);
+  opacity:.28
+}
+.top .titlezone .eyebrow{
+  font-size:9px!important;
+  letter-spacing:.15em!important;
+  color:var(--gold)!important;
+  text-align:left!important
+}
+.top .titlezone .title{
+  font-size:27px!important;
+  letter-spacing:.055em!important;
+  margin-top:7px!important;
+  line-height:1.04!important;
+  text-align:left!important
+}
+.top .titlezone .subtitle{
+  font-size:9.5px!important;
+  margin-top:7px!important;
+  text-align:left!important
+}
+.top .titlezone .modebar{
+  margin:12px 0 0!important;
+  justify-self:start!important
+}
+
+.graphtools{
+  position:fixed!important;
+  left:clamp(640px,calc(50vw + 60px),1000px)!important;
+  right:auto!important;
+  top:28px!important;
+  bottom:auto!important;
+  transform:none!important;
+  width:clamp(285px,26vw,390px)!important;
+  min-height:0!important;
+  height:auto!important;
+  padding:0!important;
+  display:grid!important;
+  grid-template-columns:minmax(150px,1fr) auto!important;
+  grid-template-areas:"instance profile" "instance hint"!important;
+  align-items:stretch!important;
+  justify-content:stretch!important;
+  gap:7px!important;
+  overflow:visible!important;
+  z-index:61!important;
+  background:transparent!important;
+  border:0!important;
+  clip-path:none!important;
+  backdrop-filter:none!important;
+  box-shadow:none!important
+}
+.graphtools:after{display:none!important}
+.graphtools .graph-id{
+  grid-area:instance!important;
+  display:grid!important;
+  align-content:center!important;
+  gap:5px!important;
+  padding:11px 13px!important;
+  min-height:76px!important;
+  background:rgba(2,8,10,.91)!important;
+  border-top:1px solid rgba(73,223,255,.28)!important;
+  border-right:1px solid rgba(73,223,255,.11)!important;
+  border-bottom:1px solid rgba(222,196,113,.18)!important;
+  clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px))!important;
+  box-shadow:8px 12px 30px rgba(0,0,0,.22)!important;
+  font-size:10px!important;
+  line-height:1.25!important;
+  letter-spacing:.08em!important
+}
+.graph-kicker{
+  font:8px var(--mono)!important;
+  letter-spacing:.15em!important;
+  color:#70868b!important
+}
+.graphtools .graph-id b{
+  font:20px var(--serif)!important;
+  letter-spacing:.12em!important;
+  color:var(--cyan)!important
+}
+.graph-rev{
+  font:8.5px var(--mono)!important;
+  letter-spacing:.12em!important;
+  color:var(--gold)!important;
+  text-transform:uppercase!important
+}
+.graphtools .profile{
+  grid-area:profile!important;
+  align-self:start!important;
+  padding:9px 11px!important;
+  font-size:9px!important;
+  background:rgba(7,8,12,.92)!important;
+  border:1px solid rgba(199,102,255,.28)!important;
+  color:var(--purple)!important;
+  clip-path:polygon(8px 0,100% 0,100% 100%,0 100%,0 8px)!important;
+  box-shadow:7px 8px 20px rgba(0,0,0,.18)!important
+}
+.graphtools .hint{
+  grid-area:hint!important;
+  align-self:end!important;
+  padding:8px 10px!important;
+  font-size:8.5px!important;
+  line-height:1.25!important;
+  white-space:normal!important;
+  background:rgba(2,8,10,.86)!important;
+  border-left:1px solid rgba(164,255,103,.28)!important;
+  border-bottom:1px solid rgba(73,223,255,.13)!important;
+  color:#7f9599!important
+}
+
+.viewport{
+  top:calc(var(--top-cluster-bottom) + 16px)!important;
+  right:22px!important;
+  bottom:42px!important;
+  left:22px!important
+}
+
+@media(max-width:1300px){
+  .top .titlezone{
+    left:250px!important;
+    width:390px!important;
+  }
+  .graphtools{
+    left:648px!important;
+    width:280px!important;
+    grid-template-columns:150px 1fr!important;
+  }
+  .graphtools .hint{font-size:8px!important}
+}
+
 </style>
 </head>
 <body data-mode="realized">
@@ -351,7 +508,7 @@ body{perspective:none!important}
 <header class="instrument top">
   <div class="frame outer"></div><div class="frame inner"></div>
   <div class="brand"><div class="sigil"></div><div><div class="brandname">GIWRI</div><div class="micro">ritual graph / desktop operator view</div><div class="pron">pronounced “Geary”</div></div></div>
-  <div class="titlezone"><div class="eyebrow">One ontology · two renderings · derived analysis visible</div><div class="title">RITUAL SCHEMA</div><div class="subtitle">candidate_repair_loop · structural + illustrative empirical projection</div><nav class="modebar"><button class="mode active" data-mode="realized">Realized</button><button class="mode" data-mode="schema">Schema</button><button class="mode" data-mode="empirical">Empirical</button></nav></div>
+  <div class="titlezone"><div class="eyebrow">RITUAL SCHEMA · structural + illustrative empirical projection</div><div class="title">candidate_repair_loop</div><div class="subtitle">Grimoire demo:repair · Bloodline main · revision r42</div><nav class="modebar"><button class="mode active" data-mode="realized">Realized</button><button class="mode" data-mode="schema">Schema</button><button class="mode" data-mode="empirical">Empirical</button></nav></div>
   <div class="topright"><div class="status"><b>● recorded state</b><br>grimoire demo:repair<br>revision r42<br>projection: local</div><div class="topbuttons"><button class="square" id="resetView">RST</button><button class="square" id="legendToggle" aria-expanded="false">KEY</button></div></div>
 </header>
 
@@ -381,7 +538,7 @@ body{perspective:none!important}
   </aside>
 
   <section class="center instrument graphframe" id="graphFrame"><div class="frame outer"></div><div class="frame inner"></div>
-    <div class="graphtools"><div class="graph-id">Ritual: <b>candidate_repair_loop</b> · realized GraphInstance 7f3c2e</div><div class="spacer"></div><div class="profile" id="profileLabel">current / recorded</div><div class="hint">drag · wheel zoom · tap node</div></div>
+    <div class="graphtools"><div class="graph-id"><span class="graph-kicker">REALIZED GRAPHINSTANCE</span><b>7f3c2e</b><span class="graph-rev">revision r42</span></div><div class="profile" id="profileLabel">current / recorded</div><div class="hint">drag nodes · drag field · wheel zoom</div></div>
     <div class="viewport" id="viewport">
       <svg id="graph" viewBox="0 0 1120 700" aria-label="Interactive desktop Ritual graph viewer">
         <defs>
@@ -587,6 +744,24 @@ const fx=document.getElementById('fxOver'),ctx=fx.getContext('2d');function resi
   window.addEventListener('resize',sync);
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(sync);
   requestAnimationFrame(sync);
+})();
+</script>
+
+
+<script>
+(()=>{
+  const title=document.querySelector('.top .titlezone');
+  const detail=document.querySelector('.graphtools');
+  if(!title||!detail)return;
+  const syncTopCluster=()=>{
+    const bottom=Math.ceil(Math.max(title.getBoundingClientRect().bottom,detail.getBoundingClientRect().bottom));
+    document.documentElement.style.setProperty('--top-cluster-bottom',bottom+'px');
+  };
+  const ro=new ResizeObserver(syncTopCluster);
+  ro.observe(title);ro.observe(detail);
+  window.addEventListener('resize',syncTopCluster);
+  if(document.fonts&&document.fonts.ready)document.fonts.ready.then(syncTopCluster);
+  requestAnimationFrame(syncTopCluster);
 })();
 </script>
 
