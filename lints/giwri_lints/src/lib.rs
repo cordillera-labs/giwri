@@ -409,11 +409,15 @@ rustc_session::declare_lint! {
     /// The paths are matched against a definition path string, and the fixtures
     /// resolve `nix` from the pinned nightly's sysroot rather than from the
     /// workspace's own pin — the two have already drifted, 0.30 against 0.31.
-    /// So a `nix` upgrade that *moved* one of these definitions would stop the
-    /// rule matching production code while the fixtures went on passing. That
-    /// is a real hole in what the `Cost` section used to promise, and it is
-    /// recorded here rather than papered over: the mitigation available today
-    /// is that this list is read whenever `nix` is bumped.
+    /// So a `nix` upgrade that *moved* one of these definitions could stop the
+    /// rule matching production code while the fixtures went on passing, and
+    /// nothing here would say so. That hole is closed elsewhere rather than
+    /// here: the set lives in `lints/process-lifecycle-syscalls.rs`, and
+    /// `giwri-threshold` expands the same file into imports compiled against
+    /// the workspace's own `nix`, so a definition that moved fails that crate's
+    /// build and names the path. What no mechanism catches is an *addition* — a
+    /// lifecycle entry point `nix` grows that nobody adds to the file — and
+    /// that stays a reading whenever `nix` is bumped.
     ///
     /// The exemption for the boundary crate is a crate-name comparison, and a
     /// crate name is something a package author chooses. Any workspace member
@@ -498,11 +502,17 @@ rustc_session::declare_lint! {
     ///
     /// One `def_path_str` on call and path expressions whose callee resolves,
     /// which the pass already computes for the environment-read and
-    /// path-normalization rules. Maintenance is the path set in
-    /// [`instead_of_raw_syscall`], which is read whenever the workspace's `nix`
-    /// pin moves — the fixtures compile against the sysroot copy and so cannot
-    /// be relied on to notice a reorganization there, as `Known problems`
-    /// records.
+    /// path-normalization rules, and then a scan of a twelve-entry table for a
+    /// string equal to it. The scan is linear where the arms it replaced were a
+    /// match, which is the price of the set being data one other crate can
+    /// compile: twelve comparisons on the small residue of expressions that get
+    /// this far is not a cost worth a second spelling of the list.
+    ///
+    /// Maintenance is `lints/process-lifecycle-syscalls.rs`, which is read
+    /// whenever the workspace's `nix` pin moves. A move or a withdrawal is
+    /// caught for us — `giwri-threshold` compiles that file's paths against the
+    /// workspace's `nix`, as `Known problems` records. An addition is not, and
+    /// is what the reading is for.
     pub RAW_PROCESS_SYSCALL_OUTSIDE_THRESHOLD,
     Deny,
     "a process-lifecycle syscall is made outside the crate that owns the operating-system boundary"
@@ -621,32 +631,45 @@ fn boundary_rules_suspended(cx: &LateContext<'_>) -> bool {
 /// which is why `docs/engineering-rules.md` now records the residual as `libc`
 /// rather than as anything reachable through `nix`.
 fn instead_of_raw_syscall(path: &str) -> Option<&'static str> {
-    match path {
-        "nix::sys::signal::kill" | "nix::sys::signal::killpg" => {
-            Some("end a group through `giwri_threshold::process::GroupLeader::group`")
-        }
-        "nix::sys::wait::waitid" => Some(
-            "ask whether a child ended through \
-             `giwri_threshold::process::GroupLeader::has_ended`",
-        ),
-        "nix::sys::wait::waitpid" | "nix::sys::wait::wait" => Some(
-            "collect a child through `giwri_threshold::process::GroupLeader::reap` or \
-             `GroupMember::reap`; a bare wait reaps, and a reaped identifier is one the \
-             kernel may hand to somebody else",
-        ),
-        "nix::unistd::execv"
-        | "nix::unistd::execve"
-        | "nix::unistd::execvp"
-        | "nix::unistd::execvpe"
-        | "nix::unistd::fexecve"
-        | "nix::unistd::execveat" => Some(
-            "`giwri-threshold` owns no image replacement, because a process that \
-             replaces its own image has nothing left to supervise it: start a child \
-             with `giwri_threshold::process::start` instead",
-        ),
-        _ => None,
-    }
+    RAW_PROCESS_LIFECYCLE_SYSCALLS
+        .iter()
+        .find(|(named, _)| *named == path)
+        .map(|(_, instead)| *instead)
 }
+
+const END_A_GROUP: &str = "end a group through `giwri_threshold::process::GroupLeader::group`";
+
+const ASK_WHETHER_A_CHILD_ENDED: &str =
+    "ask whether a child ended through `giwri_threshold::process::GroupLeader::has_ended`";
+
+const COLLECT_A_CHILD: &str = "collect a child through `giwri_threshold::process::GroupLeader::reap` or \
+     `GroupMember::reap`; a bare wait reaps, and a reaped identifier is one the \
+     kernel may hand to somebody else";
+
+const REPLACE_THIS_IMAGE: &str = "`giwri-threshold` owns no image replacement, because a process that replaces its \
+     own image has nothing left to supervise it: start a child with \
+     `giwri_threshold::process::start` instead";
+
+/// Every path [`instead_of_raw_syscall`] refuses, against the guidance for it.
+///
+/// Expanded from `lints/process-lifecycle-syscalls.rs`, which is the one place
+/// the set is written down and which `giwri-threshold` expands a second time
+/// into imports — so a `nix` release that moved one of these definitions fails
+/// that crate's build rather than passing silently here. The file says why at
+/// length; the short version is that these fixtures resolve `nix` from the
+/// sysroot and so cannot themselves notice.
+macro_rules! giwri_process_lifecycle_syscalls {
+    ($($group:ident { $($krate:ident $(:: $segment:ident)+ ),+ $(,)? })+) => {
+        const RAW_PROCESS_LIFECYCLE_SYSCALLS: &[(&str, &str)] = &[
+            $($((
+                concat!(stringify!($krate) $(, "::", stringify!($segment))+),
+                $group,
+            ),)+)+
+        ];
+    };
+}
+
+include!("../../process-lifecycle-syscalls.rs");
 
 /// What to do instead, when `operation` is one of the `Command` verbs that
 /// start a process or arrange its group.
