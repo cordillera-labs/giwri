@@ -810,7 +810,7 @@ impl LocatedNix for HostInstallation<'_> {
         // the tool started and can never reach the engine — asked for through
         // the crate that owns the boundary, which is what makes the group
         // nameable only while its leader is still uncollected.
-        let mut child = start_leading_group(&mut command).map_err(|error| {
+        let mut child = start_leading_group(command).map_err(|error| {
             NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
         })?;
 

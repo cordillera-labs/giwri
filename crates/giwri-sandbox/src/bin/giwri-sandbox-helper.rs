@@ -257,6 +257,14 @@ mod linux {
         // Leadership is declined, deliberately. Stage 2 must stay in the group
         // stage 1 is in, because that is the group the engine's ceiling
         // signals; a group of its own would make the ceiling unable to reach it.
+        //
+        // And declining means asking for nothing at all, not asking for the
+        // group this stage is already in. The unshare above has happened, so
+        // this child is PID 1 of a new PID namespace in which stage 1's group
+        // identifier names nothing: a `setpgid` restating it — a no-op anywhere
+        // else — is refused with `EPERM`, and the whole Waking is reported as
+        // an unavailable sandbox. `start` performs no group operation for
+        // exactly this call site's sake.
         let mut stage_two = at(
             SetupStep::ReExec,
             giwri_threshold::process::start(

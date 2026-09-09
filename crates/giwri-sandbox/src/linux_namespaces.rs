@@ -143,12 +143,11 @@ impl Sandbox for LinuxNamespaceSandbox {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .env_clear();
-        let supervised = Supervised::start_telling(
-            &mut command,
-            spec.timeout() + BACKSTOP_GRACE,
-            Some(&request),
-        )
-        .map_err(|error| SandboxError::unstartable(&self.helper.display().to_string(), &error))?;
+        let supervised =
+            Supervised::start_telling(command, spec.timeout() + BACKSTOP_GRACE, Some(&request))
+                .map_err(|error| {
+                    SandboxError::unstartable(&self.helper.display().to_string(), &error)
+                })?;
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
 }

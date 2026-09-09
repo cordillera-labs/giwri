@@ -55,7 +55,7 @@
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
-use nix::unistd::{Pid, getpgrp};
+use nix::unistd::Pid;
 use std::io;
 use std::num::NonZeroI32;
 use std::os::unix::process::CommandExt as _;
@@ -145,27 +145,48 @@ fn past_transient_busy<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Res
 /// That is the whole difference between the two starts, and it is expressed in
 /// the return type rather than in a warning.
 ///
-/// # Why the group is stated rather than inherited
+/// # Why the group is inherited and not stated
 ///
-/// [`Command`] is a builder and [`CommandExt::process_group`] is one of its
-/// setters, so a request for leadership made once is carried by that value for
-/// every later start from it and there is no way to clear it. A `start` that
-/// merely declined to ask would therefore hand back a group leader — silently,
-/// and typed as something that cannot name the group it leads — for any caller
-/// that reached [`start_leading_group`] with the same `command` first.
+/// This performs no process-group operation at all. Inheritance is what a fork
+/// does on its own, so the child arrives in its caller's group without anything
+/// being asked for, and a start that promises nothing about groups must
+/// therefore ask for nothing.
 ///
-/// So this states the group it promises: the child is placed in the caller's
-/// own, which is where an unasked child would have gone anyway. Leadership is a
-/// per-call choice rather than a residue on the value the call was made from.
+/// Stating the caller's own group instead — `setpgid(0, getpgrp())` in the
+/// child, which [`CommandExt::process_group`] arranges between the fork and the
+/// exec — looks like a no-op and is not one. The child of an
+/// `unshare(CLONE_NEWPID)` is PID 1 of a *new* PID namespace, in which its
+/// parent's group identifier names nothing; `setpgid` refuses the move with
+/// `EPERM` and the start fails before the image is ever reached. That is
+/// precisely this function's principal caller: the sandbox helper's stage-1 →
+/// stage-2 re-exec happens after the unshare, and stating the group there broke
+/// every namespaced Waking on hosts where the isolation actually works.
+///
+/// The residue this once guarded against is handled where it arises instead.
+/// [`Command`] is a builder and [`CommandExt::process_group`] is a setter with
+/// no way to clear it, so a value that reached [`start_leading_group`] first
+/// would hand a later `start` a group leader typed as something that cannot
+/// name the group it leads. [`start_leading_group`] therefore *consumes* its
+/// `Command`: the second start is a use of a moved value, refused by the
+/// compiler, rather than a runtime surprise a group operation here has to paper
+/// over.
 ///
 /// [`CommandExt::process_group`]: std::os::unix::process::CommandExt::process_group
+///
+/// # Why this borrows where [`start_leading_group`] consumes
+///
+/// The asymmetry is the difference in what each start leaves behind. This one
+/// leaves the `Command` exactly as it found it, so starting the same value
+/// again — a retry, a probe and then the real run, a loop over attempts — is
+/// meaningful and gets the same child every time. Consuming here would forbid
+/// that for no invariant's sake. A leadership request, by contrast, cannot be
+/// taken back off the value, so the value must not survive the call.
 ///
 /// # Errors
 ///
 /// Whatever the start itself refused with, unchanged — including the `ETXTBSY`
 /// this waits out, once it has stopped being transient.
 pub fn start(command: &mut Command) -> io::Result<GroupMember> {
-    command.process_group(getpgrp().as_raw());
     past_transient_busy(|| command.spawn()).map(|child| GroupMember { child })
 }
 
@@ -252,18 +273,44 @@ impl GroupMember {
 /// judgement: `docs/execution-sandbox-isolation.md` records that GIWRI's two
 /// sandbox backends end a Waking by different mechanisms on purpose.
 ///
+/// # Why this consumes its `Command`
+///
+/// [`Command`] is a builder and [`CommandExt::process_group`] is a setter with
+/// no way to clear it, so the leadership this asks for outlives the call and is
+/// carried by that value into every later start from it. A value started again
+/// through [`start`] would hand back a group leader typed as a [`GroupMember`]
+/// — a child leading a group nothing can name, and so beyond the reach of the
+/// supervisor whose signal was the only thing that could end it.
+///
+/// Taking the `Command` by value makes that unspellable rather than corrected
+/// after the fact: the second start is a use of a moved value. It is the same
+/// discipline as [`GroupLeader::reap`], which consumes for the same reason —
+/// what the call leaves behind would be read as something it no longer is.
+///
+/// ```compile_fail
+/// use std::process::{Command, Stdio};
+///
+/// let mut command = Command::new("/bin/true");
+/// command.stdin(Stdio::null());
+/// let leader = giwri_threshold::process::start_leading_group(command).unwrap();
+/// // The leadership asked for above is still set on `command`, so this start
+/// // would produce a second group leader typed as a member. It does not
+/// // compile: `command` was moved.
+/// let member = giwri_threshold::process::start(&mut command).unwrap();
+/// ```
+///
+/// [`CommandExt::process_group`]: std::os::unix::process::CommandExt::process_group
+///
 /// # Errors
 ///
 /// As [`start`].
-pub fn start_leading_group(command: &mut Command) -> io::Result<GroupLeader> {
+pub fn start_leading_group(mut command: Command) -> io::Result<GroupLeader> {
     // Requested on the command rather than arranged after the fact: setting the
     // group between the fork and the exec is the only placement with no window
     // in which the child is running and not yet where it belongs.
     //
     // The request outlives the call, because `Command` is a builder and nothing
-    // clears the setting. That is why [`start`] states the caller's own group
-    // rather than declining to ask: the two verbs are a choice made per start,
-    // not a residue left on the value they are started from.
+    // clears the setting — which is why the value does not outlive the call.
     command.process_group(0);
     past_transient_busy(|| command.spawn()).map(|child| GroupLeader {
         child,
@@ -546,10 +593,9 @@ impl Drop for GroupLeader {
 /// ```
 /// use std::process::{Command, Stdio};
 ///
-/// let leader = giwri_threshold::process::start_leading_group(
-///     Command::new("/bin/true").stdin(Stdio::null()),
-/// )
-/// .unwrap();
+/// let mut command = Command::new("/bin/true");
+/// command.stdin(Stdio::null());
+/// let leader = giwri_threshold::process::start_leading_group(command).unwrap();
 /// leader.group().end();
 /// leader.reap().unwrap();
 /// ```
@@ -562,10 +608,9 @@ impl Drop for GroupLeader {
 /// ```compile_fail
 /// use std::process::{Command, Stdio};
 ///
-/// let leader = giwri_threshold::process::start_leading_group(
-///     Command::new("/bin/true").stdin(Stdio::null()),
-/// )
-/// .unwrap();
+/// let mut command = Command::new("/bin/true");
+/// command.stdin(Stdio::null());
+/// let leader = giwri_threshold::process::start_leading_group(command).unwrap();
 /// leader.reap().unwrap();
 /// leader.group().end();
 /// ```
@@ -577,10 +622,9 @@ impl Drop for GroupLeader {
 /// ```compile_fail
 /// use std::process::{Command, Stdio};
 ///
-/// let leader = giwri_threshold::process::start_leading_group(
-///     Command::new("/bin/true").stdin(Stdio::null()),
-/// )
-/// .unwrap();
+/// let mut command = Command::new("/bin/true");
+/// command.stdin(Stdio::null());
+/// let leader = giwri_threshold::process::start_leading_group(command).unwrap();
 /// let group = leader.group();
 /// leader.reap().unwrap();
 /// group.end();
@@ -758,7 +802,7 @@ mod tests {
 
     #[test]
     fn a_child_asked_to_lead_its_own_group_does() {
-        let leader = start_leading_group(&mut dawdling()).unwrap();
+        let leader = start_leading_group(dawdling()).unwrap();
         let child = identifier(&leader);
 
         assert_eq!(
@@ -802,31 +846,31 @@ mod tests {
     }
 
     #[test]
-    fn leadership_asked_for_once_is_not_carried_into_the_next_start() {
-        // One `Command`, started twice: the shape a retry, a probe-then-run, or
-        // a loop over attempts has. `process_group` is a builder setter with no
-        // way to clear it, so a `start` that merely declined to ask would hand
-        // back a second group leader typed as something that cannot name the
-        // group it leads — a payload beyond the reach of the supervisor whose
-        // signal was the only thing that could end it.
+    fn one_command_started_twice_yields_two_members_of_the_caller_s_group() {
+        // The shape a retry, a probe-then-run, or a loop over attempts has, and
+        // the reason `start` borrows where `start_leading_group` consumes: this
+        // start leaves nothing on the value, so starting it again is meaningful
+        // and means the same thing. The start that *does* leave something —
+        // leadership, which no setter can clear — takes the value away instead,
+        // and the `compile_fail` example on `start_leading_group` witnesses that
+        // the pair cannot be spelled in the other order.
         let mut command = dawdling();
-        let leader = start_leading_group(&mut command).unwrap();
-        let member = start(&mut command).unwrap();
+        let first = start(&mut command).unwrap();
+        let second = start(&mut command).unwrap();
 
+        let ours = getpgid(None).unwrap();
         assert_eq!(
-            getpgid(Some(member_identifier(&member))).unwrap(),
-            getpgid(None).unwrap(),
-            "the second start declines leadership, whatever the first asked for"
-        );
-        assert_eq!(
-            getpgid(Some(identifier(&leader))).unwrap(),
-            identifier(&leader),
-            "and the first still leads the group it asked for"
+            (
+                getpgid(Some(member_identifier(&first))).unwrap(),
+                getpgid(Some(member_identifier(&second))).unwrap()
+            ),
+            (ours, ours),
+            "neither start asks for a group, so both children stay where their \
+             caller's own supervisor's signal can reach them"
         );
 
-        ended_from_outside(member);
-        leader.group().end();
-        leader.reap().unwrap();
+        ended_from_outside(first);
+        ended_from_outside(second);
     }
 
     #[test]
@@ -879,7 +923,7 @@ mod tests {
         // implementation. Being generous costs a fraction of a second here too.
         let mut command = quiet(Path::new("/bin/sleep"));
         command.arg("2");
-        let leader = start_leading_group(&mut command).unwrap();
+        let leader = start_leading_group(command).unwrap();
         let child = identifier(&leader);
 
         assert!(
@@ -947,7 +991,7 @@ mod tests {
         let beats = scratch.path().join("beats");
         // The grandchild is the whole point: a payload that double-forks must
         // not outlive the end of the group its parent led.
-        let leader = start_leading_group(&mut heartbeating(&beats)).unwrap();
+        let leader = start_leading_group(heartbeating(&beats)).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert!(
             !std::fs::read(&beats).unwrap().is_empty(),
@@ -967,7 +1011,7 @@ mod tests {
     fn a_leader_dropped_without_being_collected_takes_its_payload_with_it() {
         let scratch = tempfile::tempdir().unwrap();
         let beats = scratch.path().join("beats");
-        let leader = start_leading_group(&mut heartbeating(&beats)).unwrap();
+        let leader = start_leading_group(heartbeating(&beats)).unwrap();
         let child = identifier(&leader);
         std::thread::sleep(Duration::from_millis(200));
         assert!(
@@ -1004,7 +1048,7 @@ mod tests {
             .arg("read line; printf 'said %s' \"$line\"")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        let mut leader = start_leading_group(&mut command).unwrap();
+        let mut leader = start_leading_group(command).unwrap();
 
         let mut asking = leader.take_stdin().expect("standard input was piped");
         assert!(
@@ -1030,7 +1074,7 @@ mod tests {
 
     #[test]
     fn a_stream_that_was_never_piped_is_absent_rather_than_awaited() {
-        let mut leader = start_leading_group(&mut quiet(Path::new("/bin/true"))).unwrap();
+        let mut leader = start_leading_group(quiet(Path::new("/bin/true"))).unwrap();
 
         assert!(
             leader.take_stdin().is_none() && leader.take_stdout().is_none(),
@@ -1041,7 +1085,7 @@ mod tests {
 
     #[test]
     fn ending_a_group_whose_only_member_has_already_exited_is_not_a_failure() {
-        let leader = start_leading_group(&mut quiet(Path::new("/bin/true"))).unwrap();
+        let leader = start_leading_group(quiet(Path::new("/bin/true"))).unwrap();
         assert!(ended_within(&leader, Duration::from_secs(5)));
 
         // The race between deciding to end a group and its last member leaving

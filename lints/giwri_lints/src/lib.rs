@@ -266,7 +266,7 @@ rustc_session::declare_lint! {
     /// ```rust,ignore
     /// let child = giwri_threshold::process::start(&mut command)?;
     /// // or, when the child must lead a group the caller will end:
-    /// let leader = giwri_threshold::process::start_leading_group(&mut command)?;
+    /// let leader = giwri_threshold::process::start_leading_group(command)?;
     /// ```
     /// ### Why this is mechanically recognizable
     ///

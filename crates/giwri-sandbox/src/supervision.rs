@@ -87,7 +87,7 @@ impl Supervised {
     /// drained after the child ends rather than while it runs, so the caller
     /// must only pipe something bounded — the helper's single report line is,
     /// and a payload's own output never travels this way.
-    pub(crate) fn start(command: &mut Command, limit: Duration) -> io::Result<Self> {
+    pub(crate) fn start(command: Command, limit: Duration) -> io::Result<Self> {
         Self::start_telling(command, limit, None)
     }
 
@@ -103,7 +103,7 @@ impl Supervised {
     /// reap. That is the one supervision promise this module makes, so the
     /// transmission keeps it too.
     pub(crate) fn start_telling(
-        command: &mut Command,
+        command: Command,
         limit: Duration,
         input: Option<&str>,
     ) -> io::Result<Self> {
@@ -388,7 +388,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        Supervised::start(&mut command, limit).unwrap()
+        Supervised::start(command, limit).unwrap()
     }
 
     #[test]
@@ -518,7 +518,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let outcome = Supervised::start(&mut command, Duration::from_secs(30))
+        let outcome = Supervised::start(command, Duration::from_secs(30))
             .unwrap()
             .wait_draining(None)
             .unwrap();
@@ -552,7 +552,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        Supervised::start(&mut command, Duration::from_secs(30))
+        Supervised::start(command, Duration::from_secs(30))
     }
 
     /// The race the retry exists for: the writer lets go while the supervisor
@@ -600,8 +600,8 @@ mod tests {
 
     #[test]
     fn a_child_that_cannot_be_started_is_a_refusal_rather_than_a_running_sandbox() {
-        let mut command = Command::new("/nonexistent/giwri-sandbox-helper");
-        let error = Supervised::start(&mut command, Duration::from_secs(1))
+        let command = Command::new("/nonexistent/giwri-sandbox-helper");
+        let error = Supervised::start(command, Duration::from_secs(1))
             .expect_err("there is no such program");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
@@ -672,7 +672,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let error = Supervised::start_telling(&mut command, Duration::from_millis(200), Some("x"))
+        let error = Supervised::start_telling(command, Duration::from_millis(200), Some("x"))
             .expect_err("there is nothing to write to");
         assert!(error.to_string().contains("no standard input"));
     }
@@ -701,9 +701,8 @@ mod tests {
         let request = "x".repeat(1 << 20);
 
         let started = Instant::now();
-        let error =
-            Supervised::start_telling(&mut command, Duration::from_millis(300), Some(&request))
-                .expect_err("a child that never reads its request cannot be waited on forever");
+        let error = Supervised::start_telling(command, Duration::from_millis(300), Some(&request))
+            .expect_err("a child that never reads its request cannot be waited on forever");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(
             started.elapsed() < Duration::from_secs(10),
@@ -738,9 +737,8 @@ mod tests {
         // Large enough that the write cannot fit the pipe buffer, so it is the
         // reader's absence rather than a buffer that decides.
         let request = "x".repeat(1 << 20);
-        let supervised =
-            Supervised::start_telling(&mut command, Duration::from_secs(5), Some(&request))
-                .expect("the child started");
+        let supervised = Supervised::start_telling(command, Duration::from_secs(5), Some(&request))
+            .expect("the child started");
         assert_eq!(
             supervised.wait_draining(None).unwrap(),
             RunOutcome::Exited {
