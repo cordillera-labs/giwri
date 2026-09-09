@@ -97,6 +97,27 @@ if [ "${helper_current}" = true ] && [ "${profile_current}" = true ]; then
     exit 0
 fi
 
+# A packaged installation is half-replaced by this, and the half that stays is
+# the engine. The two handshake on a protocol version and a build fingerprint,
+# so a development helper under an older packaged `giwri` is refused at the
+# handshake rather than misunderstood — loud, but it does stop that install
+# from starting a Waking until the package is reinstalled. Say so before taking
+# root, not after.
+if command -v dpkg-query >/dev/null 2>&1 &&
+    dpkg-query -W -f='${Status}' giwri 2>/dev/null | grep -q "install ok installed"; then
+    echo
+    echo "NOTE: the giwri package is installed on this host, and $(command -v giwri || echo /usr/bin/giwri)"
+    echo "      is its engine. Replacing the packaged helper with one built here means that"
+    echo "      engine talks to this tree's helper; if the two disagree on the sandbox"
+    echo "      protocol version, the packaged giwri will refuse to start a Waking until you"
+    echo "      restore it:"
+    echo
+    echo "          sudo apt-get install --reinstall giwri"
+    echo
+    echo "      Workflows run from this tree are unaffected: engine and helper both come"
+    echo "      from it."
+fi
+
 echo
 if [ "${helper_current}" = true ]; then
     echo "The installed helper is current; the profile is not. Reloading it (requires root)."

@@ -126,6 +126,15 @@ that does not touch the helper. Root cannot be avoided for the install itself:
 a capability-granting profile attached to a path its own user can write would be
 a privilege-escalation primitive rather than a sandbox.
 
+On a host that also has the package installed, this replaces half of it. The
+packaged `/usr/bin/giwri` then speaks to a helper from the development tree, and
+the two handshake on `PROTOCOL_VERSION` and a build fingerprint — so a
+disagreement is refused at the handshake rather than misunderstood, but the
+packaged engine stops starting Wakings until `apt-get install --reinstall giwri`
+puts its own helper back. The script says so before it asks for root. Workflows
+run from the development tree are unaffected, because engine and helper both
+come from it.
+
 CI takes the other route this profile's own header names — relaxing the sysctl,
 which is acceptable on an ephemeral runner and wrong on a workstation. The
 consequence is that the kernel-isolation suite is a CI-only measurement by
