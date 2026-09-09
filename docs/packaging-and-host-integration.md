@@ -110,6 +110,96 @@ sudo install -m 644 packaging/apparmor/giwri-sandbox-helper \
 sudo apparmor_parser -r /etc/apparmor.d/giwri-sandbox-helper
 ```
 
+### Working on the sandbox from a development tree
+
+A helper in `target/debug` is at a path no profile names, so on a workstation
+with `kernel.apparmor_restrict_unprivileged_userns=1` it hits the denial above
+and every sandbox conformance test skips. `scripts/install-dev-helper.sh` builds
+the helper and installs it, root-owned, to the packaged path with the profile
+beside it, which is what makes a development `awaken` reach a real sandbox. It builds the helper
+the way the suite builds it — `cargo test --test kernel_isolation --no-run`,
+not `cargo build --bin`, because the test target's feature unification produces
+a different binary and installing the other one fails the comparison silently.
+It compares before it installs and exits without asking for root when the
+installed helper and the profile already match the tree, so it is a no-op in every loop
+that does not touch the helper. Root cannot be avoided for the install itself:
+a capability-granting profile attached to a path its own user can write would be
+a privilege-escalation primitive rather than a sandbox.
+
+### The cheapest route on a dedicated development VM
+
+If the machine is a VM whose only job is GIWRI, relax the restriction and run the
+suite against the build-tree helper directly:
+
+```sh
+echo 'kernel.apparmor_restrict_unprivileged_userns = 0' |
+    sudo tee /etc/sysctl.d/99-giwri-dev.conf
+sudo sysctl --system
+```
+
+Measured on 2026-09-08: the kernel-isolation suite went from twenty-seven
+criteria skipped to **twenty-seven passed in 1.71 s**, with no install, no second
+binary carrying the capability grant, and no repository change at all.
+
+This is the same route CI takes, and the profile's own header states its
+condition: it is a host-wide relaxation affecting every process on the machine,
+"acceptable on an ephemeral CI runner and wrong on a workstation". A dedicated
+development VM is the first case, because the isolation boundary is the VM. A
+machine you also live on is the second, and the install below is for it.
+
+### A skipped criterion is not a passing one
+
+Both sandbox suites skip by early return, which `cargo test` reports as a pass.
+A suite that has silently stopped measuring anything is therefore
+indistinguishable, in a log, from one measuring everything — which is why these
+criteria skipped on every development machine for as long as they existed and
+nobody noticed.
+
+`GIWRI_REQUIRE_SANDBOX` closes that. Where it is set, an unavailable sandbox
+fails the run and names what refused; where it is not, the skip stands, because a
+contributor's machine legitimately may not sandbox and a suite that refused to
+run there would simply be turned off. CI sets it on the jobs that run these
+suites.
+
+`--package` is the other half of the same script: it regenerates the attribution
+bundle, builds the workspace in release, packages with `cargo-deb` and installs
+the result, so the engine and the helper both come from this tree and cannot
+disagree at the handshake. `--restore` puts the archive's package back.
+
+The three modes are not interchangeable, and the tension is inherent rather than
+an oversight. A packaged helper is a **release** build; the suite compares
+against the helper it was built beside, which is a **debug** build. So a
+coherent packaged installation and a runnable kernel-isolation suite cannot both
+be true of one host at one moment. Install the suite's helper to measure the
+sandbox; install the package to run workflows against a packaged GIWRI; switch
+by re-running the script.
+
+On a host that also has the package installed, the default mode replaces half of it. The
+packaged `/usr/bin/giwri` then speaks to a helper from the development tree, and
+the two handshake on `PROTOCOL_VERSION` and a build fingerprint — so a
+disagreement is refused at the handshake rather than misunderstood, but the
+packaged engine stops starting Wakings until `apt-get install --reinstall giwri`
+puts its own helper back. The script says so before it asks for root. Workflows
+run from the development tree are unaffected, because engine and helper both
+come from it.
+
+CI takes the other route this profile's own header names — relaxing the sysctl,
+which is acceptable on an ephemeral runner and wrong on a workstation. The
+consequence is that the kernel-isolation suite is a CI-only measurement by
+default, and a regression in the helper's namespace setup is invisible until it
+gets there. One was, on 2026-09-08: a process-group call added to the stage-2
+re-exec, which cannot succeed inside a fresh PID namespace, passed every local
+gate and failed CI.
+
+The suite probes the installed helper when its bytes are identical to the one
+the test binary was built beside, and the build-tree helper otherwise. Identical
+bytes are the same artifact, so nothing is substituted by preferring the path
+that can run it; an installed copy that differs is a *stale* artifact, and the
+suite refuses it with a line naming this script rather than skipping silently.
+
+That closes the local gap but does not replace CI, which measures the same
+criteria on a host that reaches them by the other route.
+
 That permissiveness is deliberate. AppArmor is not the payload's confinement
 mechanism. What actually constrains a Waking is per-Waking and derived from its
 declared specification: the mount topology it sees (a pivoted private root over a
