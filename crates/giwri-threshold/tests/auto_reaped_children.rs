@@ -34,6 +34,7 @@
 //! avoid, and not one to leave to a shell's discretion.
 
 use giwri_threshold::process::{start, start_leading_group};
+use nix::errno::Errno;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -48,10 +49,6 @@ const TEST_NAME: &str = "a_child_the_kernel_collected_is_reported_as_ended";
 /// The field is a hexadecimal mask over the signal numbers, counted from one:
 /// `SIGCHLD` is 17, so it is bit 16.
 const SIGCHLD_IGNORED: u64 = 1 << 16;
-
-/// `ECHILD`, which is 10 on every architecture GIWRI builds on. `nix` is a
-/// dependency of the crate under test rather than of this target.
-const ECHILD: i32 = 10;
 
 #[test]
 fn a_child_the_kernel_collected_is_reported_as_ended() {
@@ -99,7 +96,7 @@ fn a_child_the_kernel_collected_is_reported_as_ended() {
         .expect_err("the kernel already collected this child");
     assert_eq!(
         refusal.raw_os_error(),
-        Some(ECHILD),
+        Some(Errno::ECHILD as i32),
         "the refusal was `{refusal}`, not the ECHILD that says the child is nobody's \
          left to collect"
     );

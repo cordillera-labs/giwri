@@ -35,5 +35,12 @@ nix = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 
+# `tests/auto_reaped_children.rs` names an errno, and names it from the same
+# crate the code under test names it from rather than restating the number. The
+# gate matches the one above for the same reason: the test reaches
+# `giwri_threshold::process`, which does not exist off Linux either.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { workspace = true }
+
 [lints]
 workspace = true

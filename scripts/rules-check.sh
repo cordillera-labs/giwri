@@ -39,7 +39,11 @@ while IFS= read -r -d '' path; do
     if [[ "${path}" == "crates/giwri-threshold/Cargo.toml" ]]; then
         continue
     fi
-    if grep -Eq '^[[:space:]]*name[[:space:]]*=[[:space:]]*"giwri_threshold"' \
+    # Both TOML spellings of the same string: cargo's parser accepts a literal
+    # string exactly as it accepts a basic one, so a guard that read only the
+    # double-quoted form would be evaded by a manifest that is in no way
+    # unusual — which is the quiet adoption this exists to refuse.
+    if grep -Eq "^[[:space:]]*name[[:space:]]*=[[:space:]]*['\"]giwri_threshold['\"]" \
         "${repo_root}/${path}"; then
         violations+=("${path}: only crates/giwri-threshold may compile as \
 'giwri_threshold'; that name suspends the dylint boundary rules")

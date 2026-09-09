@@ -502,11 +502,14 @@ rustc_session::declare_lint! {
     ///
     /// One `def_path_str` on call and path expressions whose callee resolves,
     /// which the pass already computes for the environment-read and
-    /// path-normalization rules, and then a scan of a twelve-entry table for a
-    /// string equal to it. The scan is linear where the arms it replaced were a
-    /// match, which is the price of the set being data one other crate can
-    /// compile: twelve comparisons on the small residue of expressions that get
-    /// this far is not a cost worth a second spelling of the list.
+    /// path-normalization rules, and then a scan of the table generated from
+    /// `lints/process-lifecycle-syscalls.rs` for a string equal to it. The scan
+    /// is linear where the arms it replaced were a match, which is the price of
+    /// the set being data one other crate can compile: a handful of string
+    /// comparisons on the small residue of expressions that get this far is not
+    /// a cost worth a second spelling of the list. The count is deliberately not
+    /// written here — the file is where the set is, and a number repeated
+    /// outside it goes stale the first time the set moves.
     ///
     /// Maintenance is `lints/process-lifecycle-syscalls.rs`, which is read
     /// whenever the workspace's `nix` pin moves. A move or a withdrawal is
