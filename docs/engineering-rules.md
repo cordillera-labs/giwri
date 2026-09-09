@@ -205,11 +205,26 @@ each has its own ui fixture. Both dispositions, and the limits of identifying
 the boundary crate by name, are argued on `boundary_rules_suspended` in
 `lints/giwri_lints/src/lib.rs`.
 
+Identifying the boundary crate by name is what lets a ui fixture exercise that
+exemption at all, a fixture's crate name being its file stem, and it means the
+privileged identity is adoptable: a member that set `[lib] name =
+"giwri_threshold"` would suspend both rules over its own code. That is not made
+impossible — an author who means to opt out can write the inner `allow` the
+repository already accepts — but it is made loud. `crates/giwri-threshold`
+states the name rather than inheriting it, and `scripts/rules-check.sh` refuses
+it to every other member.
+
 ### What the lint still does not reach
 
 The syscall rule matches a closed set of resolved definition paths in `nix`, not
 the modules that contain them, so a mechanism written against `libc` directly
-resolves to neither rule. A `fork`/`exec` pair assembled by hand is out of reach
+resolves to neither rule. The set is closed by reading rather than by
+construction: `nix` could grow a lifecycle entry point nobody adds to
+`lints/process-lifecycle-syscalls.rs`, and nothing would say so. What that file
+does close is the other direction — `giwri-threshold` compiles its paths against
+the workspace's own `nix`, so a definition that moved or was withdrawn fails a
+build instead of silently ceasing to match, which the lint's ui fixtures cannot
+notice because they resolve `nix` from the pinned nightly's sysroot. A `fork`/`exec` pair assembled by hand is out of reach
 for the same reason on the `libc` side, and on the `nix` side because
 `nix::unistd::fork` is an `unsafe fn` that `unsafe_code = "forbid"` already
 refuses outright — a stronger guard than a lint, which is why the syscall rule
