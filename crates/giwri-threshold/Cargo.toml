@@ -14,8 +14,9 @@ repository.workspace = true
 # gates its own, and the crate's body is gated to match, so that a non-Linux
 # build compiles an empty crate rather than pretending the mechanisms exist
 # there. `scripts/portable-check.sh` reaches this crate through `giwri-sandbox`,
-# which depends on it unconditionally, so the gating is what makes that check
-# pass rather than a reason it does not apply.
+# whose dependency on it is declared unconditionally for exactly that reason, so
+# the gating here is checked by that run rather than merely promised by this
+# comment.
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { workspace = true }
 
