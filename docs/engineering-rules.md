@@ -88,9 +88,14 @@ environment variables collapsing into empty strings); `effect_result_swallowed`
 (a storage or effect `Result` swallowed into a fallback by `unwrap_or_default`
 /`unwrap_or`, or dropped by a bare `.ok()` statement; the swallow sibling of the
 first rule); `dropped_verification_report` (a verification report computed
-as a bare statement and never consulted); and `secret_value_hygiene` (a secret
+as a bare statement and never consulted); `secret_value_hygiene` (a secret
 value type that derives `Clone` or stores a growable string buffer; PR #45
-finding SEC-S1). `env_empty_fallback`, `effect_result_swallowed`, and
+finding SEC-S1); `command_started_outside_threshold` (a `std::process::Command`
+started with `spawn`/`status`/`output`, replacing this process's image with
+`exec`, or given a group with `process_group`, outside `giwri-threshold`); and
+`raw_process_syscall_outside_threshold` (a direct `nix` process-lifecycle call —
+`kill`, `killpg`, `waitid`, `waitpid`, `wait`, or the `execv` family — outside
+it). `env_empty_fallback`, `effect_result_swallowed`, and
 `dropped_verification_report` are ported from the corpbook ESLint corpus. A sanctioned exception is
 spelled beside the code it excuses —
 `#[cfg_attr(dylint_lib = "giwri_lints", allow(<lint>))]` with a justification
@@ -100,23 +105,24 @@ and forbidden fixtures under `lints/giwri_lints/ui/`.
 
 That list is prose and drifts; the registered list in
 `lints/giwri_lints/src/lib.rs` is the inventory CI actually runs, and is
-authoritative when the two disagree.
+authoritative when the two disagree. The same holds for the rationale: each
+lint's own documentation carries the full evidence package the rule-creation
+requirements above ask for — the motivating incident, the closure argument for
+its match set, the fixtures, the repository hits, and the cost — and is
+authoritative when this document and that documentation disagree.
 
-Two more join the corpus with the OS-boundary crate:
-`command_started_outside_threshold` (a `std::process::Command` started with
-`spawn`/`status`/`output`, replacing this process's image with `exec`, or given
-a group with `process_group`, outside `giwri-threshold`) and
-`raw_process_syscall_outside_threshold` (a direct `nix::sys::signal::kill` or
-`nix::sys::wait::waitid` outside it). Both carry the
-full evidence package `docs/engineering-rules.md`'s rule-creation section asks
-for, in their own documentation, and both exempt test targets — see the section
-below for why that is a scope statement rather than a ratchet in disguise.
-Neither rule exempts macro-expanded code, and both read an operation spelled as
-an associated function — `Command::spawn(&mut command)` — as the same operation
-as the method call it compiles to. A boundary a `macro_rules!` wrapper or a
-transcription can step over is not a boundary; the other lints in the library
-do stop at expansion, because they are rules about how a line was written rather
-than about which crate may touch the kernel.
+The two boundary rules join the corpus with the OS-boundary crate and are
+described further below. Both exempt test targets, which is a scope statement
+rather than a ratchet in disguise. Neither exempts macro-expanded code, and
+`command_started_outside_threshold` reads an operation spelled as an associated
+function — `Command::spawn(&mut command)` — or handed to an adapter as a value —
+`map(Command::spawn)` — as the same operation as the method call it compiles to;
+the syscall rule matches resolved free functions, which have no method spelling,
+though the point-free one reaches them too. A boundary a `macro_rules!` wrapper
+or a transcription can step over is not a boundary; the other expression- and
+statement-level lints in the library do stop at expansion, because they are
+rules about how a line was written rather than about which crate may touch the
+kernel.
 
 ## The operating-system boundary has one home
 
@@ -131,10 +137,20 @@ what a breach is worth stay with the engine and the sandbox.
 Group leadership is a parameter of starting rather than a property of it,
 because `docs/execution-sandbox-isolation.md` records that GIWRI's two sandbox
 backends end a Waking by different mechanisms on purpose. Only a
-leadership-requesting start returns something that can name a group; a start
-that declines leadership hands back a plain child that cannot name one at all,
-which is what the helper's second stage and its payload need, since both must
-stay reachable by the signal the engine's ceiling sends.
+leadership-requesting start returns a `GroupLeader`, which can name a group; a
+start that declines leadership hands back a `GroupMember`, which has no group to
+name — which is what the helper's second stage and its payload need, since both
+must stay reachable by the signal the engine's ceiling sends. Leadership is
+stated per start rather than inherited from the `Command`: `process_group` is a
+builder setter with no way to clear it, so a start that merely declined to ask
+would silently return a leader for any caller that had asked once already.
+
+Neither start hands back a `std::process::Child`. A `Child` carries `kill`,
+`wait` and `try_wait` — a signal from a caller with no supervision duty, and two
+collections that free the identifier a later signal might still be addressed to
+— so returning one from the function the lint recommends would give away,
+undiagnosed, both halves of the defect the crate exists to retire. Each handle
+names the operations its own caller legitimately has instead.
 
 Collecting the child is a consuming operation, and that is the whole of what
 keeps the group end safe. A group can only be named through the leader that
@@ -148,65 +164,59 @@ compiled, and that is precisely the defect #95 had to fix by hand.
 
 ### Why a lint rather than a ratchet or a review habit
 
-The invariant was already written down. It was documented in prose at 01:07 on
-2026-09-08, and at 01:31 the same day — twenty-four minutes later — it was
-re-implemented anyway, by #95, which was the fix for the very defect class the
-prose described. That fix resolved a `SIGKILL` addressed to an
-already-collected process identifier by copying the engine's non-reaping
-`waitid` question into the sandbox rather than reaching for it, because there
-was nowhere to reach. The duplication ratchet did not report it: the two bodies
-are semantically identical and differ only in that one path-qualifies through
-`posix::sys::wait::` where the other uses imported names, which is exactly the
-difference a clone detector cannot be asked to see.
+The invariant was already written down, in prose, and was re-implemented anyway
+twenty-four minutes later by #95 — the fix for the very defect class the prose
+described. The duplication ratchet could not see it either: the two bodies are
+semantically identical and differ only in path qualification, which is exactly
+the difference a clone detector cannot be asked to notice. So prose was tried
+and failed inside half an hour, and the ratchet is structurally blind to this
+shape; what is left is a rule the compiler holds.
 
-So prose was tried and failed inside half an hour, and the ratchet is
-structurally blind to this shape. What is left is a rule the compiler holds. It
-is not a ratchet in the sense `docs/engineering-rules.md` prefers, because there
-is nothing to burn down: every production site moved in the change that
-introduced the rule, and the workspace run reports one hit, sanctioned beside
-itself.
+It is not a ratchet in the sense this document prefers, and it is exempt from
+that preference for the only reason that is a good one: there is nothing to burn
+down. Every production site moved in the change that introduced the rules.
+
+The incident in full, the burn-down arithmetic, and the disposition of the
+repository's remaining sanctioned hits are on the lint declarations in
+`lints/giwri_lints/src/lib.rs`, which is where they stay accurate.
 
 ### Why test targets are exempt
 
-Three dispositions were possible for the twenty-two test call sites that start a
-`Command` deliberately: exempt test targets in the lint, annotate every site
-with the sanctioned `allow`, or ratchet a baseline and burn it down.
+The rule does not apply to a witness. The invariant is about what GIWRI
+*ships*, and a test that reaches the kernel directly — the `/bin/true`
+capability probe in `crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs`
+is the clearest — is exercising the boundary rather than crossing it carelessly.
+Annotating twenty-two such sites with an `allow` would encode a false premise,
+and a ratchet whose baseline could never reach zero is the permanently ignored
+wall this document forbids. Exempting test targets states the rule's real scope
+in one place instead of twenty-two.
 
-The ratchet is the repository's default preference and is wrong here, because
-its baseline could never reach zero. Some of those sites *must not* route
-through the boundary crate: the `/bin/true` capability probe in
-`crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs` is asking what this
-host can do, and routed through GIWRI's own wrapper it would be asserting about
-the wrapper instead. A baseline that can only ever be partly paid is the
-permanently ignored wall this document forbids.
+The exemption also costs less than it looks like: `--all-targets` compiles a
+library twice, once ordinarily and once as a test harness, so production code in
+a crate that also has unit tests is still seen by the ordinary compilation.
 
-Annotating each site is honest and greppable, and it is the repository's
-existing idiom — but it would encode a false premise. An `allow` says "this is
-an exception to a rule that applies here". The rule does not apply to a witness:
-the invariant is about what GIWRI *ships*, and a test that reaches the kernel
-directly is exercising the boundary rather than crossing it carelessly.
-
-Exempting test targets states the rule's real scope in one place instead of
-twenty-two, and it is, as the plan behind this section put it, the ratchet's
-outcome reached in one step: it lands immediately on the steady state a
-burn-down would have converged to, without recording a debt nobody intends to
-pay. It costs less than it looks like, too — `--all-targets` compiles a library
-twice, once ordinarily and once as a test harness, so production code in a crate
-that also has unit tests is still seen by the ordinary compilation. What the
-exemption gives up is only code that exists nowhere else: `#[cfg(test)]` modules
-and `tests/` targets.
-
-The two exemptions are different predicates and are implemented separately. A
-crate-name check exempts the boundary crate but not test targets, because a
-crate's unit tests share its crate name and an integration test compiles under a
-name of its own; a session `--test` check exempts test targets but not the
-boundary crate's ordinary compilation. Each has its own ui fixture.
+The boundary-crate exemption is a separate predicate implemented separately, and
+each has its own ui fixture. Both dispositions, and the limits of identifying
+the boundary crate by name, are argued on `boundary_rules_suspended` in
+`lints/giwri_lints/src/lib.rs`.
 
 ### What the lint still does not reach
 
-A fourth copy of a mechanism written against `libc` rather than `nix`, or a
-`fork`/`exec` pair assembled by hand, resolves to neither rule. Those are
-guarded by review and by the crate existing — which is the weaker guard, and is
+The syscall rule matches a closed set of resolved definition paths in `nix`, not
+the modules that contain them, so a mechanism written against `libc` directly
+resolves to neither rule. A `fork`/`exec` pair assembled by hand is out of reach
+for the same reason on the `libc` side, and on the `nix` side because
+`nix::unistd::fork` is an `unsafe fn` that `unsafe_code = "forbid"` already
+refuses outright — a stronger guard than a lint, which is why the syscall rule
+deliberately does not name it.
+
+`std::process::Child`'s own lifecycle methods are not reached either, and do not
+need to be: `giwri-threshold` hands back handles of its own — a `GroupLeader` or
+a `GroupMember` — rather than a raw `Child`, so the operations no caller should
+have are not in the vocabulary a caller is given. That is a type boundary rather
+than a lint, and it is the stronger of the two.
+
+What is left is guarded by review and by the crate existing — the weaker guard,
 recorded here so that a later reader knows it is the guard rather than assuming
 the lint covers the class.
 

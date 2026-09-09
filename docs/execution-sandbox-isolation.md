@@ -95,17 +95,31 @@ qualification and skips green with a printed reason rather than passing quietly.
 
 The per-backend split in the wall-clock row is now something the code says as
 well as something this document says. Both mechanisms are reached through
-`giwri-threshold`, the crate that owns the operating-system boundary, and
-leadership of a process group is a parameter of starting there rather than an
-assumption of it: only a start that asks for a group returns a handle that can
-name one, and a start that declines returns a plain child that cannot name a
-group at all. The sandbox helper's second stage and the payload it execs both
-decline, deliberately, because each has to stay inside the group the engine's
-ceiling addresses; the helper's own `kill(-1)` stays a namespace-wide signal
-rather than a group end, and states beside itself why no group primitive could
-express it. Which mechanism a Waking ends by therefore remains a property of the
-recorded `SandboxKind`, and it is now impossible to name the wrong one by
-accident.
+`giwri-threshold`, the crate that owns the operating-system boundary
+(`crates/giwri-threshold/src/process.rs`), and leadership of a process group is
+a parameter of starting there rather than an assumption of it: `start_leading_group`
+returns a `GroupLeader`, whose `group()` yields the `ProcessGroup` token
+`end()` is spelled on, and `start` returns a `GroupMember`, which has no group
+to name. The sandbox helper's second stage
+(`crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs`) and the payload it
+execs both decline, deliberately, because each has to stay inside the group the
+engine's ceiling addresses; the helper's own `kill(-1)` stays a namespace-wide
+signal rather than a group end, and states beside itself why no group primitive
+could express it.
+
+Which mechanism a Waking ends by therefore remains a property of the recorded
+`SandboxKind`, and a stage that declines leadership can no longer address a
+group at all — so the mechanism cannot be mis-signalled from a non-leader. Two
+limits on that guarantee are worth stating, because "impossible" in an isolation
+document reads as a security invariant rather than as a description of one
+crate's API. Which stages may *ask* for leadership is still a reviewed choice at
+each call site, not a property of the types: nothing stops a future edit from
+switching stage 2 to `start_leading_group`, which on the unsandboxed backend
+would put it outside the `kill(-pgid)` the ceiling sends. And that everything
+routes through the crate at all is held by the `command_started_outside_threshold`
+and `raw_process_syscall_outside_threshold` lints rather than by the compiler —
+see "What the lint still does not reach" in `docs/engineering-rules.md` for
+where that guard stops.
 
 Two further measurements govern R5 rather than a dimension of their own.
 
