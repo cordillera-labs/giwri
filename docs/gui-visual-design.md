@@ -916,6 +916,21 @@ The routing heuristic should optimize legibility rather than imply semantic dire
 
 For high-degree nodes, side load is part of the routing problem: an otherwise slightly longer route may be preferable if it avoids collapsing many conduits onto the same small boundary segment.
 
+Geometric flexibility should yield to **structurally meaningful port families** when the graph already supplies such a family. Related relations may move together as one boundary bundle even though the bundle's chosen side remains a layout decision.
+
+Current examples include:
+
+- all declared Vigil outcome/continuation edges should normally leave the Vigil from one shared side, with the individual outcomes distributed along that side;
+- all Expansion population/member fan-out relations should normally leave the Expansion from one shared side;
+- all Gather population-member observations should normally enter the Gather through one shared side;
+- unrelated inputs, outputs, recurrence, or ordinary dependencies remain free to choose other sides.
+
+The renderer should choose the side for the **family as a unit** from current geometry, then distribute members along that side in an order that minimizes crossings. Side congestion should also encourage unrelated input and output families to separate naturally where possible.
+
+This is not a new execution semantic. The family must be derived from actual GIWRI structure — for example a Vigil's declared outcomes or an Expansion/Gather population relation — rather than guessed from authored labels.
+
+> **A semantic family may share a port side without making that side semantic. The family is structural; its compass direction is presentation.**
+
 > **Ports belong to the layout. Edges belong to the graph. Do not confuse the current attachment geometry with authored structure.**
 
 ### 13.4 Retry versus revenance
