@@ -499,6 +499,14 @@ impl GroupLeader {
     /// group the identifier may no longer name. So `ECHILD` is read as ended.
     /// [`Self::reap`] will then refuse with `ECHILD` in its turn, which is the
     /// truthful report of an end whose status nobody can recover.
+    ///
+    /// Both halves of that are witnessed rather than argued, in
+    /// `tests/auto_reaped_children.rs`: a run of this test binary under a shell
+    /// that has ignored `SIGCHLD` sees `has_ended` become true and the
+    /// collection after it refuse. The witness needs its own process, because
+    /// the disposition it turns on is process-wide, and it needs no `unsafe`,
+    /// because an ignored disposition is inherited across `exec` — which is the
+    /// same inheritance the paragraph above rests on.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         // `WEXITED` states which transition is being asked about, `WNOWAIT`
