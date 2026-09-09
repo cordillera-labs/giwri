@@ -1,0 +1,27 @@
+[package]
+name = "giwri-threshold"
+description = "The warded crossing between GIWRI and the operating system"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Every mechanism this crate owns is a Linux mechanism, and there is no
+# non-Linux story for any of them: `nix` does not have one, and neither does a
+# process group. The dependency is therefore gated the way `giwri-sandbox`
+# gates its own, and the crate's body is gated to match, so that a non-Linux
+# build compiles an empty crate rather than pretending the mechanisms exist
+# there. `scripts/portable-check.sh` reaches this crate through `giwri-sandbox`,
+# whose dependency on it is declared unconditionally for exactly that reason, so
+# the gating here is checked by that run rather than merely promised by this
+# comment.
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

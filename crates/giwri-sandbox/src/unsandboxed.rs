@@ -138,7 +138,7 @@ impl Sandbox for Unsandboxed {
                     .map(|(name, value)| (name, value.expose_for_delivery())),
             );
 
-        let supervised = Supervised::start(&mut command, spec.timeout())
+        let supervised = Supervised::start(command, spec.timeout())
             .map_err(|error| SandboxError::unstartable(program, &error))?;
         Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
     }

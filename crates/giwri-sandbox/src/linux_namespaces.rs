@@ -33,7 +33,19 @@ use std::time::Duration;
 /// complete first in the ordinary case — the spike measured about 12ms of
 /// overshoot on an 800ms ceiling — and short enough that a wedged helper is not
 /// mistaken for a long Waking.
-const BACKSTOP_GRACE: Duration = Duration::from_millis(2000);
+///
+/// This clock starts when stage 1 is spawned and the helper's own payload
+/// deadline starts when the payload is, so every millisecond of isolation setup
+/// is spent out of this grace rather than out of the Waking's ceiling. One
+/// invocation can now spend the busy wait-out twice in series: stage 1's
+/// re-exec of stage 2 goes through `giwri_threshold::process::start`, as the
+/// payload exec already did, and each may take up to
+/// `giwri_threshold::process::BUSY_GRACE` before it is refused. The two are
+/// strictly serial, so the grace is sized as the earlier setup allowance of one
+/// second plus both wait-outs rather than one. A stage-2 `ETXTBSY` that never
+/// clears is still reported with the kernel's own phrasing instead of being
+/// classified from silence by the backstop.
+const BACKSTOP_GRACE: Duration = Duration::from_millis(3000);
 
 /// Kernel-enforced isolation through the installed stage-1 helper.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,12 +143,11 @@ impl Sandbox for LinuxNamespaceSandbox {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .env_clear();
-        let supervised = Supervised::start_telling(
-            &mut command,
-            spec.timeout() + BACKSTOP_GRACE,
-            Some(&request),
-        )
-        .map_err(|error| SandboxError::unstartable(&self.helper.display().to_string(), &error))?;
+        let supervised =
+            Supervised::start_telling(command, spec.timeout() + BACKSTOP_GRACE, Some(&request))
+                .map_err(|error| {
+                    SandboxError::unstartable(&self.helper.display().to_string(), &error)
+                })?;
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
 }

@@ -93,6 +93,47 @@ qualification and skips green with a printed reason rather than passing quietly.
 | core-file production | `RLIMIT_CORE` | **the crashing process's dump.** At zero, an aborting payload left nothing beside it | the crash signal is unchanged; no dump is written | the ceiling is checked before `core_pattern` is consulted, so zero suppresses the dump whether the pattern names a file or a pipe (the R0 host's is an apport pipe). No value a workflow could choose changes anything a Waking can observe |
 | engine-owned STDIO capture | engine-side bounded reader (`crates/giwri-sandbox/src/capture.rs`) | **the whole Waking's stream**, per stream, backend-independently | `execution_failed/stdio_capture_limit_exceeded`; `capture_unenforceable` when the transport cannot be established before launch | none; the mechanism is the engine's own and does not depend on the kernel. Landed 2026-09-05 |
 
+The per-backend split in the wall-clock row is now something the code says as
+well as something this document says. Both mechanisms are reached through
+`giwri-threshold`, the crate that owns the operating-system boundary
+(`crates/giwri-threshold/src/process.rs`), and leadership of a process group is
+a parameter of starting there rather than an assumption of it: `start_leading_group`
+returns a `GroupLeader`, whose `group()` yields the `ProcessGroup` token
+`end()` is spelled on, and `start` returns a `GroupMember`, which has no group
+to name. The sandbox helper's second stage
+(`crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs`) and the payload it
+execs both decline, deliberately, because each has to stay inside the group the
+engine's ceiling addresses; the helper's own `kill(-1)` stays a namespace-wide
+signal rather than a group end, and states beside itself why no group primitive
+could express it.
+
+"Declines" there is literal: `start` performs no process-group operation at
+all, and that is load-bearing rather than tidy. Stage 2 is started *after*
+`unshare(CLONE_NEWPID)`, so it is PID 1 of a new PID namespace in which stage
+1's process-group identifier names nothing; even restating the caller's own
+group — a `setpgid(0, getpgrp())` that is a no-op anywhere else — is refused
+with `EPERM` and fails the re-exec before the image is reached. A build that did
+so reported every namespaced Waking as an unavailable sandbox, caught by
+`criterion_2_availability_is_established_by_launching_a_real_sandbox` on a host
+where the isolation actually works. The residue that motivated stating a group
+is handled by ownership instead: `start_leading_group` consumes its `Command`,
+because `process_group` is a builder setter no later call can clear, so a value
+that asked for leadership cannot be started again as a member.
+
+Which mechanism a Waking ends by therefore remains a property of the recorded
+`SandboxKind`, and a stage that declines leadership can no longer address a
+group at all — so the mechanism cannot be mis-signalled from a non-leader. Two
+limits on that guarantee are worth stating, because "impossible" in an isolation
+document reads as a security invariant rather than as a description of one
+crate's API. Which stages may *ask* for leadership is still a reviewed choice at
+each call site, not a property of the types: nothing stops a future edit from
+switching stage 2 to `start_leading_group`, which on the unsandboxed backend
+would put it outside the `kill(-pgid)` the ceiling sends. And that everything
+routes through the crate at all is held by the `command_started_outside_threshold`
+and `raw_process_syscall_outside_threshold` lints rather than by the compiler —
+see "What the lint still does not reach" in `docs/engineering-rules.md` for
+where that guard stops.
+
 Two further measurements govern R5 rather than a dimension of their own.
 
 **A Landlock rule anchored on a node narrows the grant and costs nothing.** The

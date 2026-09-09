@@ -1,7 +1,7 @@
 # Plan: `giwri-threshold`, a crate that owns the operating-system boundary
 
 **Date:** 2026-09-08
-**Status:** Not Started
+**Status:** Complete
 **Scope:** GIWRI acquires one crate, `giwri-threshold`, whose subject is touching the operating system correctly. It owns the *mechanism* of the short process lifecycle — a child that leads its own group when its backend wants one, a start that waits out a transient `ETXTBSY`, an end that reaches everything the child started, and the non-reaping question that keeps the identifier valid long enough to address — and later the filesystem mechanisms that carry the same kind of rule. Every production execution of a `std::process::Command` moves behind it, the parallel copies in the engine and the sandbox are deleted, and a type-aware dylint lint refuses a `Command` started anywhere else. The crate is reached by `scripts/portable-check.sh`'s cross-compiled graph as a `giwri-sandbox` dependency, so it carries `nix` under `[target.'cfg(target_os = "linux")'.dependencies]` and gates its own body exactly as `giwri-sandbox` does.
 **Consumes:** `crates/giwri-sandbox/src/supervision.rs` (`spawn_past_transient_busy`, `BUSY_ATTEMPTS`, `BUSY_INTERVAL`, `Supervised::terminate_group`, `StreamDrain::settle`, `exited`), `crates/giwri-engine/src/hermetic_store_tooling.rs` (`spawn_through_busy`, `BUSY_GRACE`, `terminate_group`, `exited`), `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs`, `crates/giwri-engine/src/git_provenance.rs`, `crates/giwri-sandbox/src/unsandboxed.rs` and `crates/giwri-sandbox/src/linux_namespaces.rs` (both *construct* a `Command` and reach the start through `Supervised::start`/`start_telling`; the phase-3 audit expects them to remain), `Cargo.toml` (workspace `members`), `lints/giwri_lints/src/lib.rs`, `scripts/dylint.sh`, `scripts/portable-check.sh`, `docs/engineering-rules.md`, `docs/execution-sandbox-isolation.md`.
 **Unblocks:** a home for the filesystem mechanisms that keep producing the same class of defect, and for any later launch-time property — a cgroup applied at spawn, a descriptor sweep before exec, an audit record of what the engine started — as one edit rather than a search for every call site.
@@ -29,7 +29,7 @@ The mechanisms are already duplicated, and the duplication is growing rather tha
 
 The group-end row holds three implementations, not two: `giwri-sandbox` contains the mechanism twice over, once as a method on the retained pid and once inline in `settle` against a borrowed `&Child`.
 
-The `exited` pair is hours old. It was created by #95 — the fix for the third defect in the list above — which resolved the reaped-identifier bug in `giwri-sandbox` by copying the engine's solution rather than reaching for it, because there was nowhere to reach. **The duplication ratchet did not see it.** The inference: `scripts/duplication.sh` goes red on a production clone occurrence with no `clone-accepted:` marker beside it (it also goes red on a ceiling breach, and warns on a rise against the recorded baseline); neither file carries a marker; `scripts/duplication-baseline.json` still records `2026-09-07`; and #95 merged with the gate green. Therefore the detector did not report the pair as a clone at all. The two bodies compute the same `Pid`, build the same `WEXITED | WNOWAIT | WNOHANG`, and negate the same `matches!`; they differ only in that the engine path-qualifies through `posix::sys::wait::` where the sandbox uses imported names. That textual difference over semantic identity is precisely what a clone detector cannot be asked to catch.
+The `exited` pair is hours old. It was created by #95 — the fix for the third defect in the list above — which resolved the reaped-identifier bug in `giwri-sandbox` by copying the engine's solution rather than reaching for it, because there was nowhere to reach. **The duplication ratchet did not see it.** The inference: `scripts/duplication.sh` goes red on a production clone occurrence with no `clone-accepted:` marker beside it (it also goes red on a ceiling breach, and warns on a rise against the recorded baseline); neither file carries a marker; at the pre-implementation snapshot this plan was written against, `scripts/duplication-baseline.json` still recorded `2026-09-07`; and #95 merged with the gate green. Therefore the detector did not report the pair as a clone at all. The two bodies compute the same `Pid`, build the same `WEXITED | WNOWAIT | WNOHANG`, and negate the same `matches!`; they differ only in that the engine path-qualifies through `posix::sys::wait::` where the sandbox uses imported names. That textual difference over semantic identity is precisely what a clone detector cannot be asked to catch.
 
 This is the plan's central evidence, and it is stronger than the argument the plan was originally written with. The intervals, as measurements rather than as elapsed-time phrases that go stale by the day: the plan was authored at 00:14 on 2026-09-08 (`59f28e6`) and merged at 01:07 (`e5c76b4`, #93); the duplicate landed at 01:31 (`aa0ffd0`, #95). Twenty-four minutes after the document describing the defect class merged, a fix for that very class introduced another instance of it — written by a competent contributor, with the ratchet green.
 
@@ -49,67 +49,67 @@ It cannot be `giwri-domain`. That crate carries no I/O — `std::fs`, `std::io`,
 
 ### 1. Tests for the mechanisms, before they exist
 
-- [ ] A child whose executable is held open for writing, released part-way through the wait, starts and runs.
-- [ ] A child whose executable is held open for the whole wait is refused with the kernel's own `ExecutableFileBusy`, not renamed into another fault and not waited on forever.
-- [ ] A start that fails for any other reason — an executable that is not there — is returned unchanged and immediately, without spending the busy budget.
-- [ ] The same three properties for the output-collecting entry point, which runs a command to completion rather than handing back a child.
-- [ ] A child asked to lead its own group does; one not asked to stays in its parent's, so that a caller which must remain in the group its own supervisor signals is not moved out of it.
-- [ ] The non-reaping question answers "not yet" for a live child and "ended" for one that has exited, and in the second case leaves the child still addressable — the property that makes the group end safe.
-- [ ] Ending a group reaches a descendant the child forked away and left running.
-- [ ] Ending a group whose last member has already gone is not a failure.
-- [ ] Ending a group is refused, or is statically unreachable, when the child has already been reaped.
-- [ ] Place every one of these as a `#[cfg(test)]` unit test inside the crate's own source: `scripts/coverage.sh` measures `--lib` only, so a `tests/` target contributes nothing to the measured numbers while the module reports as uncovered. An integration target may be added *in addition* — never instead — when a property needs a separate process, as `crates/giwri-sandbox/tests/kernel_isolation.rs` does; `scripts/check.sh` runs those independently.
-- [ ] Add whatever dev-dependency the scratch-executable fixtures need, or state the mechanism that avoids one.
-- [ ] Confirm the new tests fail against the empty crate, then write it.
+- [x] A child whose executable is held open for writing, released part-way through the wait, starts and runs.
+- [x] A child whose executable is held open for the whole wait is refused with the kernel's own `ExecutableFileBusy`, not renamed into another fault and not waited on forever.
+- [x] A start that fails for any other reason — an executable that is not there — is returned unchanged and immediately, without spending the busy budget.
+- [x] The same three properties for the output-collecting entry point, which runs a command to completion rather than handing back a child.
+- [x] A child asked to lead its own group does; one not asked to stays in its parent's, so that a caller which must remain in the group its own supervisor signals is not moved out of it.
+- [x] The non-reaping question answers "not yet" for a live child and "ended" for one that has exited, and in the second case leaves the child still addressable — the property that makes the group end safe.
+- [x] Ending a group reaches a descendant the child forked away and left running.
+- [x] Ending a group whose last member has already gone is not a failure.
+- [x] Ending a group is refused, or is statically unreachable, when the child has already been reaped.
+- [x] Place every one of these as a `#[cfg(test)]` unit test inside the crate's own source: `scripts/coverage.sh` measures `--lib` only, so a `tests/` target contributes nothing to the measured numbers while the module reports as uncovered. An integration target may be added *in addition* — never instead — when a property needs a separate process, as `crates/giwri-sandbox/tests/kernel_isolation.rs` does; `scripts/check.sh` runs those independently.
+- [x] Add whatever dev-dependency the scratch-executable fixtures need, or state the mechanism that avoids one.
+- [x] Confirm the new tests fail against the empty crate, then write it.
 
 ### 2. The crate
 
-- [ ] Create `crates/giwri-threshold`, add it to `Cargo.toml`'s `members`, and depend on nothing above it. Its module doc states the subject: touching the operating system correctly, mechanism and not policy.
-- [ ] State the crate's dependency position explicitly in its module doc: it sits beside `giwri-domain` rather than beneath it, because mechanism and vocabulary are different subjects. A reader will otherwise assume it depends on `giwri-domain`.
-- [ ] Gate it the way `giwri-sandbox` gates itself — `nix` under `[target.'cfg(target_os = "linux")'.dependencies]`, `#[cfg(target_os = "linux")]` on the body, and whatever non-Linux surface the dependents need to still compile. `scripts/portable-check.sh:21` cross-compiles `giwri-sandbox`, which will depend on this crate, so the crate is inside the portable graph regardless of its own `cfg`; the gating is what makes that check pass, not a reason it does not apply.
-- [ ] One busy budget with one stated rationale: the window is the setup a holder can plausibly be part-way through — a stage that unshares namespaces, mounts a view and pivots into it — not the length of a scheduling hiccup. Record that the two existing budgets both encode 500 ms today, by two different mechanisms (`BUSY_ATTEMPTS = 125` × `BUSY_INTERVAL = 4 ms` against `BUSY_GRACE = 500 ms`), and that they agreed only after #92 widened the sandbox side from 100 ms; the equality is recent and is not to be treated as load-bearing.
-- [ ] Decide, and record, whether the single budget is encoded as an attempt count times an interval or as a deadline. The two existing copies differ on this and the plan does not prefer one; a deadline survives a slow host without changing its meaning, an attempt count bounds the number of syscalls. State which property matters here.
-- [ ] One entry point per execution verb the workspace actually uses, each named for its intent, each documenting its `# Errors` as the underlying errno unchanged. Add no entry point that has no caller: the coverage gate requires every function to be exercised.
-- [ ] Group leadership is a parameter of starting, not an assumption of it. Only a leadership-requesting start returns a group-end token; a start that declines leadership returns a plain child handle that cannot name the group end at all. Without that split the crate would let the helper's stage-2 re-exec — which must stay in the group the engine's ceiling signals — name a `SIGKILL` against the engine's own group, which is the class of defect this crate exists to make unnameable.
-- [ ] The group end and the non-reaping question are one mechanism exposed as two calls, and the crate makes that structural rather than documentary: a token minted at spawn that borrows the unreaped child, or an exit question the caller asks without reaping, such that the group end cannot be named without one. A signature that accepts a bare child invites the reaped-identifier defect at every future call site — which is what #95 had to fix by hand.
-- [ ] Keep the token's trait surface minimal. `scripts/coverage.sh` admits no uncovered function, so a derived `Debug`, a `Drop`, or any trait impl the workspace never calls will fail the gate. The same caution the entry-point item states applies to the token.
+- [x] Create `crates/giwri-threshold`, add it to `Cargo.toml`'s `members`, and depend on nothing above it. Its module doc states the subject: touching the operating system correctly, mechanism and not policy.
+- [x] State the crate's dependency position explicitly in its module doc: it sits beside `giwri-domain` rather than beneath it, because mechanism and vocabulary are different subjects. A reader will otherwise assume it depends on `giwri-domain`.
+- [x] Gate it the way `giwri-sandbox` gates itself — `nix` under `[target.'cfg(target_os = "linux")'.dependencies]`, `#[cfg(target_os = "linux")]` on the body, and whatever non-Linux surface the dependents need to still compile. `scripts/portable-check.sh:21` cross-compiles `giwri-sandbox`, which will depend on this crate, so the crate is inside the portable graph regardless of its own `cfg`; the gating is what makes that check pass, not a reason it does not apply.
+- [x] One busy budget with one stated rationale: the window is the setup a holder can plausibly be part-way through — a stage that unshares namespaces, mounts a view and pivots into it — not the length of a scheduling hiccup. Record that the two existing budgets both encode 500 ms today, by two different mechanisms (`BUSY_ATTEMPTS = 125` × `BUSY_INTERVAL = 4 ms` against `BUSY_GRACE = 500 ms`), and that they agreed only after #92 widened the sandbox side from 100 ms; the equality is recent and is not to be treated as load-bearing.
+- [x] Decide, and record, whether the single budget is encoded as an attempt count times an interval or as a deadline. The two existing copies differ on this and the plan does not prefer one; a deadline survives a slow host without changing its meaning, an attempt count bounds the number of syscalls. State which property matters here.
+- [x] One entry point per execution verb the workspace actually uses, each named for its intent, each documenting its `# Errors` as the underlying errno unchanged. Add no entry point that has no caller: the coverage gate requires every function to be exercised.
+- [x] Group leadership is a parameter of starting, not an assumption of it. Only a leadership-requesting start returns a group-end token; a start that declines leadership returns a plain child handle that cannot name the group end at all. Without that split the crate would let the helper's stage-2 re-exec — which must stay in the group the engine's ceiling signals — name a `SIGKILL` against the engine's own group, which is the class of defect this crate exists to make unnameable.
+- [x] The group end and the non-reaping question are one mechanism exposed as two calls, and the crate makes that structural rather than documentary: a token minted at spawn that borrows the unreaped child, or an exit question the caller asks without reaping, such that the group end cannot be named without one. A signature that accepts a bare child invites the reaped-identifier defect at every future call site — which is what #95 had to fix by hand.
+- [x] Keep the token's trait surface minimal. `scripts/coverage.sh` admits no uncovered function, so a derived `Debug`, a `Drop`, or any trait impl the workspace never calls will fail the gate. The same caution the entry-point item states applies to the token.
 
 ### 3. Every caller through it
 
-- [ ] `giwri-sandbox/src/supervision.rs`: delete the local wait-out, its constants, and `exited`; the start, the ceiling kill, the backstop kill and the non-reaping question call the crate. When a group is ended stays here; how it is ended does not.
-- [ ] `giwri-sandbox/src/supervision.rs`: `wait_draining` currently keeps `StreamDrain::settle`'s precondition — an unreaped `&Child` — by ordering alone, in prose added by #95. Moving it must make that structural per phase 2, and the regression test `a_child_is_still_a_zombie_when_settle_is_asked_to_signal_its_group` must keep passing against the moved mechanism. This item is not a bug fix: the bug is already fixed on `main`.
-- [ ] `giwri-sandbox/src/supervision.rs`: `StreamDrain::settle` issues its own group end (`:452`) rather than calling `Supervised::terminate_group` beside it. Route it through the crate. This is the item that forces the phase-2 token to work for a caller holding only a borrowed `&Child`, which is the hardest constraint on that design.
-- [ ] `giwri-engine/src/hermetic_store_tooling.rs`: delete `spawn_through_busy`, `BUSY_GRACE`, `terminate_group` and `exited`; the tooling launch, its deadline kill and its exit question call the crate. Keep the existing grace and escaped-descendant tests.
-- [ ] `giwri-sandbox/src/bin/giwri-sandbox-helper.rs`: the payload launch already goes through the shared primitive (#92); re-point it at the crate. This is a one-line import relocation, not a behaviour change.
-- [ ] `giwri-sandbox/src/bin/giwri-sandbox-helper.rs`: the stage-1 to stage-2 re-exec is still a bare `.spawn()` (`:253-259`); route it through the crate, without asking for group leadership — stage 2 must stay in the group the engine's ceiling signals. This one *is* a behaviour change: it gains the busy wait-out it does not have.
-- [ ] Narrow `spawn_past_transient_busy`'s visibility as it goes. It is `pub` only because the helper is a separate binary target that could not otherwise reach it (#92); once the helper calls the crate, nothing outside needs it.
-- [ ] `giwri-engine/src/git_provenance.rs`: the provenance command calls the output-collecting entry point, which takes no group.
-- [ ] Confirm no production execution of a `Command`, no `process_group` call, and no non-reaping wait remains outside the crate, and that each remaining `kill` to a negative identifier is either the crate's or a documented non-group case. Expect `giwri-sandbox/src/unsandboxed.rs:121` and `giwri-sandbox/src/linux_namespaces.rs:121` to remain: they construct a `Command` and start it through `Supervised::start` and `Supervised::start_telling` respectively — two `pub(crate)` entry points, not one — which are the crate's callers, not a second start path.
-- [ ] Re-record the duplication baseline, which falls when the parallel copies go.
+- [x] `giwri-sandbox/src/supervision.rs`: delete the local wait-out, its constants, and `exited`; the start, the ceiling kill, the backstop kill and the non-reaping question call the crate. When a group is ended stays here; how it is ended does not.
+- [x] `giwri-sandbox/src/supervision.rs`: `wait_draining` currently keeps `StreamDrain::settle`'s precondition — an unreaped `&Child` — by ordering alone, in prose added by #95. Moving it must make that structural per phase 2, and the regression test `a_child_is_still_a_zombie_when_settle_is_asked_to_signal_its_group` must keep passing against the moved mechanism. This item is not a bug fix: the bug is already fixed on `main`.
+- [x] `giwri-sandbox/src/supervision.rs`: `StreamDrain::settle` issues its own group end (`:452`) rather than calling `Supervised::terminate_group` beside it. Route it through the crate. This is the item that forces the phase-2 token to work for a caller holding only a borrowed `&Child`, which is the hardest constraint on that design.
+- [x] `giwri-engine/src/hermetic_store_tooling.rs`: delete `spawn_through_busy`, `BUSY_GRACE`, `terminate_group` and `exited`; the tooling launch, its deadline kill and its exit question call the crate. Keep the existing grace and escaped-descendant tests.
+- [x] `giwri-sandbox/src/bin/giwri-sandbox-helper.rs`: the payload launch already goes through the shared primitive (#92); re-point it at the crate. This is a one-line import relocation, not a behaviour change.
+- [x] `giwri-sandbox/src/bin/giwri-sandbox-helper.rs`: the stage-1 to stage-2 re-exec is still a bare `.spawn()` (`:252-260`); route it through the crate, without asking for group leadership — stage 2 must stay in the group the engine's ceiling signals. This one *is* a behaviour change: it gains the busy wait-out it does not have.
+- [x] Narrow `spawn_past_transient_busy`'s visibility as it goes. It is `pub` only because the helper is a separate binary target that could not otherwise reach it (#92); once the helper calls the crate, nothing outside needs it.
+- [x] `giwri-engine/src/git_provenance.rs`: the provenance command calls the output-collecting entry point, which takes no group.
+- [x] Confirm no production execution of a `Command`, no `process_group` call, and no non-reaping wait remains outside the crate, and that each remaining `kill` to a negative identifier is either the crate's or a documented non-group case. Expect `giwri-sandbox/src/unsandboxed.rs:121` and `giwri-sandbox/src/linux_namespaces.rs:121` to remain: they construct a `Command` and start it through `Supervised::start` and `Supervised::start_telling` respectively — two `pub(crate)` entry points, not one — which are the crate's callers, not a second start path.
+- [x] Re-record the duplication baseline, which falls when the parallel copies go. _(re-recorded; the production clone lines did not fall — see below)_
 
 ### 4. The lint
 
-- [ ] Produce the evidence package `docs/engineering-rules.md:312-321` requires for a blocking rule, as the lint's own documentation: the failure class, the real examples, why it is mechanically recognizable with low ambiguity, valid and forbidden fixtures, known false-positive boundaries, current repository hits, whether a ratchet is required rather than an unconditional ban, and expected maintenance and execution cost. The plan is not authoritative over `docs/`; this item is what makes the lint admissible.
-- [ ] Decide the test-target disposition as a three-way comparison, not a two-way one. `scripts/dylint.sh:38` runs `--all-targets` and the lints are `Deny`, and 22 test call sites start a `Command` deliberately — some of them, such as the `/bin/true` capability probe at `crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs:1300`, must not route through the crate. The options are: exempt test targets in the lint; annotate each site with the sanctioned form; or the ratchet `docs/engineering-rules.md:17` prefers by default — freeze new violations against a baseline and burn it down. Note that exempting test targets arguably *is* the ratchet's outcome reached in one step, and say so if that is the choice.
-- [ ] Add a lint firing on a method call whose receiver is a `std::process::Command` and whose method starts the process, anywhere outside the crate. Resolve the receiver by type, so a domain type with a `status` or `output` method — `NixStatus` is the live example — is untouched.
-- [ ] Add the `process_group` leg: a `process_group` call on a `Command` outside the crate. This one is type-anchored like the first.
-- [ ] Do not lint "a signal to a negated identifier" as a syntactic pattern. It is not type information, it is evaded by binding the negation to a local, and the helper's `kill(-1)` inside the PID namespace is a production counter-example that is not a group kill at all. If the signal leg is wanted, express it as the type-anchored rule that every `kill` outside the crate is a violation, and enumerate that call as a sanctioned exception beside its justification.
-- [ ] Note what the lint cannot reach: a third copy of the non-reaping question would be a `waitid` on a raw `Pid` with no `Command` receiver, so neither leg above would see it. Either add a leg for it or record in `docs/engineering-rules.md` that this mechanism is guarded by review and by the crate's existence rather than by the lint.
-- [ ] Give each lint a message naming what to call instead, so the diagnostic is the instruction.
-- [ ] Test the lints as the library's existing ones are tested — `dylint_testing::ui_test` over `ui/*.rs` and `.stderr` pairs, with an auxiliary stand-in crate as `ui/auxiliary/giwri_store.rs` does — covering a violation, a call inside the crate itself, and a domain type whose method shares a name with an execution verb. Exercise the location exemption with a ui fixture whose **filename is the crate's underscored name** (`ui/giwri_threshold.rs`, empty `.stderr`): a fixture's crate name is its file stem, so a `crate_name(LOCAL_CRATE)` check matches inside it. Measured on the pinned nightly, along with the `// compile-flags: --crate-name=` header alternative, in `agent-plans/2026-09-08-dylint-local-crate-exemption-spike.md`. The exemption therefore stays a location rule and does not fall back to the `cfg_attr` attribute form the five existing lints use. Two riders: compare against the underscored symbol, with a comment on why the package and crate spellings differ; and give the exemption its own fixture file, because a crate name is per-compilation and one fixture cannot hold both cases.
-- [ ] Do not reuse the location exemption for the test-target question. A `crate_name(LOCAL_CRATE)` check does not distinguish a crate's lib from its own unit tests, and does not exempt an integration test under `tests/`, which compiles as its own crate named for its file stem. "Inside the boundary crate" and "in a test target" are different predicates; the second is unmeasured, and a session-options `--test` check is the candidate.
+- [x] Produce the evidence package `docs/engineering-rules.md:312-321` requires for a blocking rule, as the lint's own documentation: the failure class, the real examples, why it is mechanically recognizable with low ambiguity, valid and forbidden fixtures, known false-positive boundaries, current repository hits, whether a ratchet is required rather than an unconditional ban, and expected maintenance and execution cost. The plan is not authoritative over `docs/`; this item is what makes the lint admissible.
+- [x] Decide the test-target disposition as a three-way comparison, not a two-way one. `scripts/dylint.sh:38` runs `--all-targets` and the lints are `Deny`, and 22 test call sites start a `Command` deliberately — some of them, such as the `/bin/true` capability probe at `crates/giwri-sandbox/tests/resource_ceiling_mechanisms.rs:1300`, must not route through the crate. The options are: exempt test targets in the lint; annotate each site with the sanctioned form; or the ratchet `docs/engineering-rules.md:17` prefers by default — freeze new violations against a baseline and burn it down. Note that exempting test targets arguably *is* the ratchet's outcome reached in one step, and say so if that is the choice.
+- [x] Add a lint firing on a method call whose receiver is a `std::process::Command` and whose method starts the process, anywhere outside the crate. Resolve the receiver by type, so a domain type with a `status` or `output` method — `NixStatus` is the live example — is untouched.
+- [x] Add the `process_group` leg: a `process_group` call on a `Command` outside the crate. This one is type-anchored like the first.
+- [x] Do not lint "a signal to a negated identifier" as a syntactic pattern. It is not type information, it is evaded by binding the negation to a local, and the helper's `kill(-1)` inside the PID namespace is a production counter-example that is not a group kill at all. If the signal leg is wanted, express it as the type-anchored rule that every `kill` outside the crate is a violation, and enumerate that call as a sanctioned exception beside its justification.
+- [x] Note what the lint cannot reach: a third copy of the non-reaping question would be a `waitid` on a raw `Pid` with no `Command` receiver, so neither leg above would see it. Either add a leg for it or record in `docs/engineering-rules.md` that this mechanism is guarded by review and by the crate's existence rather than by the lint.
+- [x] Give each lint a message naming what to call instead, so the diagnostic is the instruction.
+- [x] Test the lints as the library's existing ones are tested — `dylint_testing::ui_test` over `ui/*.rs` and `.stderr` pairs, with an auxiliary stand-in crate as `ui/auxiliary/giwri_store.rs` does — covering a violation, a call inside the crate itself, and a domain type whose method shares a name with an execution verb. Exercise the location exemption with a ui fixture whose **filename is the crate's underscored name** (`ui/giwri_threshold.rs`, empty `.stderr`): a fixture's crate name is its file stem, so a `crate_name(LOCAL_CRATE)` check matches inside it. Measured on the pinned nightly, along with the `// compile-flags: --crate-name=` header alternative, in `agent-plans/2026-09-08-dylint-local-crate-exemption-spike.md`. The exemption therefore stays a location rule and does not fall back to the `cfg_attr` attribute form the five existing lints use. Two riders: compare against the underscored symbol, with a comment on why the package and crate spellings differ; and give the exemption its own fixture file, because a crate name is per-compilation and one fixture cannot hold both cases.
+- [x] Do not reuse the location exemption for the test-target question. A `crate_name(LOCAL_CRATE)` check does not distinguish a crate's lib from its own unit tests, and does not exempt an integration test under `tests/`, which compiles as its own crate named for its file stem. "Inside the boundary crate" and "in a test target" are different predicates; the second is unmeasured, and a session-options `--test` check is the candidate.
 
 ### 5. Documentation
 
-- [ ] `docs/engineering-rules.md`: record where the boundary lives and what the lint keeps true, alongside the repository's other one-home rules, and why this is a lint rather than a ratchet or a review habit. Cite the #95 instance by date: the invariant was documented in prose, and was re-implemented anyway *by the fix for the very defect it describes*, in a form the duplication ratchet did not flag.
-- [ ] `docs/execution-sandbox-isolation.md`: state that the per-backend end mechanism is now expressed as a choice the shared primitive takes, so the document and the code say the same thing.
+- [x] `docs/engineering-rules.md`: record where the boundary lives and what the lint keeps true, alongside the repository's other one-home rules, and why this is a lint rather than a ratchet or a review habit. Cite the #95 instance by date: the invariant was documented in prose, and was re-implemented anyway *by the fix for the very defect it describes*, in a form the duplication ratchet did not flag.
+- [x] `docs/execution-sandbox-isolation.md`: state that the per-backend end mechanism is now expressed as a choice the shared primitive takes, so the document and the code say the same thing.
 
 ### 6. Validation
 
-- [ ] `scripts/check.sh` green, in full rather than by enumerated stage.
-- [ ] `scripts/portable-check.sh` green, run separately — `scripts/check.sh` does not include it, and for a new Linux-gated crate it is the gate most likely to catch a mistake. It prints no verdict line, so capture its exit code.
-- [ ] `scripts/dylint.sh` green, and observed to fail on each call site this plan migrated, reintroduced one at a time and reverted. A lint that recognizes a toy violation and not the shapes the workspace actually had would pass its own tests while guarding nothing.
-- [ ] Long runs launched detached, and `cargo clean` in the worktree once the revision is recorded.
+- [x] `scripts/check.sh` green, in full rather than by enumerated stage.
+- [x] `scripts/portable-check.sh` green, run separately — `scripts/check.sh` does not include it, and for a new Linux-gated crate it is the gate most likely to catch a mistake. It prints no verdict line, so capture its exit code.
+- [x] `scripts/dylint.sh` green, and observed to fail on each call site this plan migrated, reintroduced one at a time and reverted. A lint that recognizes a toy violation and not the shapes the workspace actually had would pass its own tests while guarding nothing.
+- [x] Long runs launched detached, and `cargo clean` in the worktree once the revision is recorded.
 
 ## Review history
 
@@ -188,3 +188,61 @@ Nine new findings: 0 blocking, 4 major, 5 minor. Six of the nine were second-ord
 **Answered: yes.** A `dylint_testing::ui_test` fixture's crate name is its file stem, so `ui/giwri_threshold.rs` compiles as crate `giwri_threshold` and a `crate_name(LOCAL_CRATE)` exemption fires inside it; a `// compile-flags: --crate-name=` header works as an alternative. Measured with a throwaway lint and three fixtures: the control produced the diagnostic, both exempt fixtures produced nothing, `8 passed; 0 failed`. Phase 4's exemption stays a location rule.
 
 The spike also established a negative the plan needed: a `LOCAL_CRATE` name check does **not** exempt test targets — a crate's unit tests share its name, but an integration test compiles as its own crate — so phase 4's test-target disposition remains open and is a different predicate. That is now its own phase-4 item.
+
+## Execution record — 2026-09-08
+
+Branch `feat/os-boundary-crate`, from `origin/main` at `a6b3ed0`.
+
+A preflight pass came first, and its record is
+`agent-plans/2026-09-08-os-boundary-crate-preflight.md`. Every citation, symbol,
+constant and count this plan states was re-derived against the snapshot before
+any code was written; almost all held, three citation-level discrepancies did
+not, and one fact the plan does not have was found — the twelfth `.status()` on
+`NixStatus` is production code, in `hermetic_store_resolution.rs:800`, which
+makes the type-aware requirement load-bearing for the shipped sources rather
+than only for the suite.
+
+**The test-target disposition, decided.** Exempt test targets in the lint,
+through a session `--test` check. The reasoning is written out in
+`docs/engineering-rules.md` under "Why test targets are exempt": the ratchet's
+baseline could never reach zero because some witnesses *must* reach the kernel
+directly, and annotating twenty-two sites would encode the false premise that a
+witness is an exception to a rule that applies to it. It is the ratchet's
+outcome reached in one step, and the document says so in as many words. The two
+exemptions are separate predicates with separate fixtures, as the spike's
+negative result requires.
+
+**The budget encoding, decided.** A deadline. What is waited out is a stretch of
+setup measured in wall-clock time, and a deadline keeps saying that on a host
+where each attempt costs more than it does here; a count of attempts would bound
+syscalls instead, which is not a property anything here needs.
+
+**One thing the plan warned about, measured.** Phase 2's caution that a `Debug`
+nobody calls fails the coverage gate is true of a *hand-written* impl and false
+of a derived one: an unused derive is elided before it reaches the coverage map.
+Writing `Supervised`'s `Debug` out by hand — to spare `giwri-threshold` a trait
+it did not need — cost a gate failure at one missed function, and the fix was to
+derive it in both places. Recorded because the distinction is not obvious and
+the gate is the only thing that reveals it.
+
+**Gate results.** `scripts/check.sh` exit 0, with functions 100.00% (7809/7809),
+regions 99.23% (against the documented 99% floor), and the authoritative lcov
+line pass reporting zero uncovered lines. `scripts/portable-check.sh` exit 0 —
+run separately, as this plan requires, since `check.sh` does not include it. Two
+warnings appear in that cross-compile (`boundary.rs`'s unused imports and
+`StreamCapture::observed` never used off Linux); both predate this change.
+`scripts/dylint.sh` exit 0 with zero diagnostics.
+
+**The lint observed to bite.** Each migrated site was reintroduced on its own and
+`scripts/dylint.sh` run against it, eight times: the sandbox start, its group end
+inside `settle`, its exit question, the engine tooling's start and group end, the
+helper's payload launch, the helper's stage-2 re-exec, and the provenance output
+call. Every one produced the expected diagnostic and was reverted. The one
+standing hit in the clean workspace is the helper's namespace-wide `kill(-1)`,
+which states its justification beside itself.
+
+**The duplication baseline, re-recorded — and the number that did not move.**
+Production clone lines stayed at 375 across the deletion of two wait-outs, three
+group ends and two non-reaping exit questions. That is this plan's central claim
+measured rather than argued: the detector never saw those pairs as clones, so
+removing them frees nothing it was counting.

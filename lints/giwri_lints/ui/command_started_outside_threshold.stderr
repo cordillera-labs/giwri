@@ -1,0 +1,236 @@
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:113:18
+   |
+LL |     let _child = command.spawn();
+   |                  ^^^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+   = note: `#[deny(command_started_outside_threshold)]` on by default
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:114:19
+   |
+LL |     let _status = command.status();
+   |                   ^^^^^^^^^^^^^^^^
+   |
+   = help: run it with `giwri_threshold::process::collect_output`
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:115:19
+   |
+LL |     let _output = command.output();
+   |                   ^^^^^^^^^^^^^^^^
+   |
+   = help: run it with `giwri_threshold::process::collect_output`
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:118:5
+   |
+LL |     command.process_group(0);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask for leadership at the start, with `giwri_threshold::process::start_leading_group`
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:121:13
+   |
+LL |     let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: end a group through `giwri_threshold::process::GroupLeader::group`
+   = note: `#[deny(raw_process_syscall_outside_threshold)]` on by default
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:122:13
+   |
+LL |     let _ = waitid(Id::Pid(Pid::from_raw(1)), WaitPidFlag::WEXITED);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask whether a child ended through `giwri_threshold::process::GroupLeader::has_ended`
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:128:13
+   |
+LL |     let _ = killpg(Pid::from_raw(1), Signal::SIGKILL);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: end a group through `giwri_threshold::process::GroupLeader::group`
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:129:13
+   |
+LL |     let _ = waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: collect a child through `giwri_threshold::process::GroupLeader::reap` or `GroupMember::reap`; a bare wait reaps, and a reaped identifier is one the kernel may hand to somebody else
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:130:13
+   |
+LL |     let _ = wait();
+   |             ^^^^^^
+   |
+   = help: collect a child through `giwri_threshold::process::GroupLeader::reap` or `GroupMember::reap`; a bare wait reaps, and a reaped identifier is one the kernel may hand to somebody else
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:137:13
+   |
+LL |     let _ = execv(program, &argv);
+   |             ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:138:13
+   |
+LL |     let _ = execve(program, &argv, &env);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:139:13
+   |
+LL |     let _ = execvp(program, &argv);
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:140:13
+   |
+LL |     let _ = execvpe(program, &argv, &env);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:141:13
+   |
+LL |     let _ = fexecve(std::io::stdin(), &argv, &env);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:142:13
+   |
+LL |     let _ = execveat(std::io::stdin(), program, &argv, &env, AtFlags::empty());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:146:18
+   |
+LL |     let _child = Command::spawn(&mut command);
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:147:19
+   |
+LL |     let _status = Command::status(&mut command);
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: run it with `giwri_threshold::process::collect_output`
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:148:19
+   |
+LL |     let _output = Command::output(&mut command);
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: run it with `giwri_threshold::process::collect_output`
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:149:5
+   |
+LL |     CommandExt::process_group(&mut command, 0);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask for leadership at the start, with `giwri_threshold::process::start_leading_group`
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:152:19
+   |
+LL |     let _hidden = started!(command);
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:153:13
+   |
+LL |     let _ = signalled!(Pid::from_raw(-1));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: end a group through `giwri_threshold::process::GroupLeader::group`
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:154:13
+   |
+LL |     let _ = asked!(Pid::from_raw(1));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask whether a child ended through `giwri_threshold::process::GroupLeader::has_ended`
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:158:20
+   |
+LL |     let _refused = command.exec();
+   |                    ^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead, or take the crossing to `giwri-threshold` and give it a supervised meaning there
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:159:20
+   |
+LL |     let _refused = CommandExt::exec(&mut command);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead, or take the crossing to `giwri-threshold` and give it a supervised meaning there
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:160:20
+   |
+LL |     let _refused = became!(command);
+   |                    ^^^^^^^^^^^^^^^^
+   |
+   = help: `giwri-threshold` owns no image replacement, because a process that replaces its own image has nothing left to supervise it: start a child with `giwri_threshold::process::start` instead, or take the crossing to `giwri-threshold` and give it a supervised meaning there
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:167:18
+   |
+LL |     let _child = boxed.spawn();
+   |                  ^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:175:52
+   |
+LL |     let _started: Vec<_> = prepared.iter_mut().map(Command::spawn).collect();
+   |                                                    ^^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+
+error: a process is started, or given a group, outside `giwri-threshold`, the crate that owns the operating-system boundary
+  --> $DIR/command_started_outside_threshold.rs:176:75
+   |
+LL |     let begin: fn(&mut Command) -> std::io::Result<std::process::Child> = Command::spawn;
+   |                                                                           ^^^^^^^^^^^^^^
+   |
+   = help: start it with `giwri_threshold::process::start`, or with `start_leading_group` when the caller will end its group
+
+error: a process-lifecycle syscall is made outside `giwri-threshold`
+  --> $DIR/command_started_outside_threshold.rs:178:54
+   |
+LL |     let signal: fn(Pid, Signal) -> nix::Result<()> = kill;
+   |                                                      ^^^^
+   |
+   = help: end a group through `giwri_threshold::process::GroupLeader::group`
+
+error: aborting due to 29 previous errors
+

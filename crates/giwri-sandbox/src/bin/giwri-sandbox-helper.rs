@@ -59,6 +59,7 @@ mod linux {
         ScratchBound, SecretDelivery, SetupStage, SetupStep, Writability, decode_request,
         encode_payload_started, encode_report, encode_request, projected_entries,
     };
+    use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -187,7 +188,7 @@ mod linux {
     /// reflecting it, and whose death collapses it, is the next one — not this one.
     fn create_namespaces(spec: &SandboxSpec) -> ExitCode {
         match enter_namespaces(spec) {
-            Ok(mut stage_two) => match stage_two.wait() {
+            Ok(stage_two) => match stage_two.reap() {
                 // Stage 2 wrote its report onto the same standard output, so there
                 // is nothing to add here; its status is carried through so a
                 // supervisor sees one process tree end once.
@@ -206,7 +207,7 @@ mod linux {
         }
     }
 
-    fn enter_namespaces(spec: &SandboxSpec) -> Staged<std::process::Child> {
+    fn enter_namespaces(spec: &SandboxSpec) -> Staged<GroupMember> {
         at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
 
         // Read the identities before unsharing: afterwards the process sees the
@@ -248,21 +249,37 @@ mod linux {
             SetupStep::ReExec,
             encode_request(spec, SetupStage::RootConstruction),
         )?;
+        // Through the crate that owns the boundary, which is what gives this
+        // re-exec the busy wait-out it never had: stage 2 is this very binary,
+        // and a packaging step or an installer still holding it open for
+        // writing would otherwise refuse the whole Waking outright.
+        //
+        // Leadership is declined, deliberately. Stage 2 must stay in the group
+        // stage 1 is in, because that is the group the engine's ceiling
+        // signals; a group of its own would make the ceiling unable to reach it.
+        //
+        // And declining means asking for nothing at all, not asking for the
+        // group this stage is already in. The unshare above has happened, so
+        // this child is PID 1 of a new PID namespace in which stage 1's group
+        // identifier names nothing: a `setpgid` restating it — a no-op anywhere
+        // else — is refused with `EPERM`, and the whole Waking is reported as
+        // an unavailable sandbox. `start` performs no group operation for
+        // exactly this call site's sake.
         let mut stage_two = at(
             SetupStep::ReExec,
-            Command::new(executable)
-                .stdin(Stdio::piped())
-                // Stage 2 reports onto the same pipe the engine is already reading.
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::null())
-                .env_clear()
-                .spawn(),
+            giwri_threshold::process::start(
+                Command::new(executable)
+                    .stdin(Stdio::piped())
+                    // Stage 2 reports onto the same pipe the engine is already reading.
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::null())
+                    .env_clear(),
+            ),
         )?;
         let mut pipe = at(
             SetupStep::ReExec,
             stage_two
-                .stdin
-                .take()
+                .take_stdin()
                 .ok_or("stage 2 was given no standard input to read"),
         )?;
         at(SetupStep::ReExec, pipe.write_all(request.as_bytes()))?;
@@ -913,15 +930,19 @@ mod linux {
                     .iter()
                     .map(|(name, value)| (name, value.expose_for_delivery())),
             );
-        // Through the shared primitive, not a bare spawn. This is the exec of a
-        // JUST-MATERIALIZED image, so it is the one most exposed to `ETXTBSY`:
-        // any process that forked while the engine was still writing the view
-        // holds an inherited descriptor to it until its own exec clears the
-        // close-on-exec flag. Refusing here would report that race as a Waking
-        // that could not be started.
-        let payload = giwri_sandbox::supervision::spawn_past_transient_busy(&mut launching);
+        // Through the crate that owns the boundary, not a bare spawn. This is
+        // the exec of a JUST-MATERIALIZED image, so it is the one most exposed
+        // to `ETXTBSY`: any process that forked while the engine was still
+        // writing the view holds an inherited descriptor to it until its own
+        // exec clears the close-on-exec flag. Refusing here would report that
+        // race as a Waking that could not be started.
+        //
+        // Leadership is declined. The payload stays in the group stage two is
+        // in, which is the group the engine's ceiling addresses; a group of its
+        // own would put it beyond the only thing that can end it.
+        let payload = giwri_threshold::process::start(&mut launching);
         let payload = match payload {
-            Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),
+            Ok(payload) => Pid::from_raw(i32::try_from(payload.pid()).unwrap_or(i32::MAX)),
             Err(error) => {
                 return HelperReport::SpawnFailed {
                     detail: error.to_string(),
@@ -960,7 +981,22 @@ mod linux {
     fn supervise(payload: Pid, limit: Duration) -> HelperReport {
         let deadline = Instant::now() + limit;
         loop {
-            match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+            // justification: this is not the collection of a child anything in
+            // `giwri-threshold` holds a handle to, and there is nothing there
+            // that could express it. `GroupMember::reap` and
+            // `GroupLeader::reap` each collect the one child their handle was
+            // started with; this process is PID 1 of the payload's own PID
+            // namespace and its duty is to collect whatever is reparented onto
+            // it — anything the payload orphaned, which it never held a handle
+            // to and could not name. Waiting on `-1` is what makes this an
+            // init, and the neighbouring `kill(-1)` states the same case for
+            // the same reason.
+            #[cfg_attr(
+                dylint_lib = "giwri_lints",
+                allow(raw_process_syscall_outside_threshold)
+            )]
+            let collected = waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG));
+            match collected {
                 Ok(WaitStatus::Exited(pid, code)) if pid == payload => {
                     return HelperReport::Exited { code };
                 }
@@ -980,6 +1016,17 @@ mod linux {
                 }
             }
             if Instant::now() >= deadline {
+                // justification: this is not a process-group signal and there
+                // is nothing in `giwri-threshold` that could express it. This
+                // process is PID 1 of the payload's own PID namespace, and
+                // `kill(-1)` from there addresses every process in that
+                // namespace — every session and every group inside it, which
+                // is exactly the guarantee the namespace backend rests on. A
+                // group end would reach strictly less.
+                #[cfg_attr(
+                    dylint_lib = "giwri_lints",
+                    allow(raw_process_syscall_outside_threshold)
+                )]
                 let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
                 return HelperReport::TimedOut {
                     limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
