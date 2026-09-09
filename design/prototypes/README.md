@@ -8,8 +8,8 @@ Current representative prototypes:
 
 - `mobile-vigil/index.html` — handheld Vigil interaction surface using generic declared outcomes and bound evidence.
 - `mobile-ritual-viewer/index.html` — phone graph viewer with Realized / Schema / Empirical modes, derived schema geometry, data-derived ornament, and a toggleable legend.
-- `desktop-ritual-viewer/index.html` — current desktop graph-workstation specimen. It carries the newer visual grammar but is now treated as a **transitional composition**: the next pass should move away from a tablet-like full-frame shell toward a conjured spatial workstation around the Ritual graph.
-- `desktop-ritual-viewer/ITERATION-BRIEF.md` — concrete next-pass brief for that conjured-workstation composition, including floating instruments, contextual lenses, apparition motion, and VR-compatible spatial logic.
+- `desktop-ritual-viewer/index.html` — current desktop **conjured workstation** specimen: the Ritual graph is the primary suspended object, with compact peripheral anchors, contextual floating inspection, summonable Schema/Empirical lenses, apparition-style instrument behavior, and the newer mobile-derived graph grammar preserved.
+- `desktop-ritual-viewer/ITERATION-BRIEF.md` — design brief that drove the current conjured-workstation pass, including floating instruments, contextual lenses, apparition motion, and VR-compatible spatial logic.
 
 The design doctrine that these prototypes explore lives in [`docs/gui-visual-design.md`](../../docs/gui-visual-design.md).
 
