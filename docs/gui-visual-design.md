@@ -565,7 +565,152 @@ Primary verbs:
 - replay;
 - analyze.
 
-Desktop may sustain very high information density and peripheral awareness.
+Desktop may sustain very high information density and peripheral awareness, but it should not achieve that density by reverting to conventional IDE chrome or by scaling the mobile composition upward.
+
+#### 11.1 Desktop as a conjured ritual control workstation
+
+The desktop surface should feel as though a **magical sentient control system has been summoned into the operator's space on demand**.
+
+The target is closer to a dense 4X strategy-game command interface floating in front of the operator than to either:
+
+- a conventional desktop application framed by permanent sidebars and toolbars; or
+- a tablet/mobile surface enlarged to fill a monitor.
+
+A useful mental model is a future VR adaptation: the Ritual graph hangs in front of the operator as the primary computational object while secondary instruments appear around it, dock to it, or collapse back into latent marks when not needed. The 2D desktop implementation should borrow that spatial logic without pretending to be literal 3D.
+
+> **Do not scale up the mobile screen. Summon a spatial workstation around the Ritual.**
+
+And more specifically:
+
+> **The graph is the conjured machine. Panels are auxiliary apparitions.**
+
+#### 11.2 Spatial composition
+
+The desktop composition should have three broad classes of surface.
+
+**The central conjured field**
+
+- the Ritual graph is the dominant object;
+- it occupies most of the visual field;
+- structural schema geometry, empirical weathering, and live execution effects remain attached to it;
+- the field may use restrained depth, parallax, overlap, and scale separation so it feels suspended rather than painted onto a flat page;
+- the graph should remain visually stronger than application chrome.
+
+**Peripheral anchors**
+
+A small amount of stable interface may remain continuously available:
+
+- a thin command/status rail;
+- compact Ritual/project navigation;
+- a small mode/overlay anchor;
+- a concise execution/attention strip.
+
+These should act as anchors for orientation, not as heavy permanent sidebars.
+
+**Summoned instruments**
+
+Most detailed work surfaces should appear only when needed:
+
+- selected-object inspector;
+- Mori's Index / Why view;
+- Values and History views;
+- legend;
+- empirical analysis;
+- schema-overlay controls;
+- Vigil queue or decision surface;
+- compare/replay instruments.
+
+They may float over the graph, dock to an edge, attach near a selected object, or expand from a small latent marker. Their placement should preserve a sense that they belong to the graph rather than to a generic app shell.
+
+#### 11.3 Density without dashboard chrome
+
+Desktop should exploit screen area aggressively. It may show several instruments simultaneously when the operator is debugging, comparing, or authoring.
+
+However, density should come from **spatially composed instrumentation**, not from filling every edge with equally weighted permanent panels.
+
+Prefer:
+
+- overlapping or offset plates with clear depth hierarchy;
+- narrow peripheral rails;
+- contextual instruments near the object they explain;
+- detached analysis lenses;
+- partial transparency only where it helps preserve graph context;
+- shared construction lines or containment geometry that visually bind an instrument to the graph.
+
+Avoid:
+
+- four permanently occupied application quadrants;
+- full-height left/right sidebars as the default;
+- large header/footer bars that make the graph feel like content inside a website;
+- evenly spaced card grids;
+- glassmorphism as a substitute for actual spatial hierarchy.
+
+#### 11.4 Contextual instrumentation
+
+Selection may summon instrumentation near the selected graph object.
+
+Examples include:
+
+- local incoming/outgoing edge statistics;
+- a compact Why lens;
+- status and retry/revenance detail;
+- bound values and provenance;
+- contextual authoring actions;
+- local empirical measurements;
+- the exact structural overlay responsible for a region boundary.
+
+A contextual instrument does not have to replace the full inspector. It may act as a fast local lens while a larger detached inspector remains available for sustained work.
+
+The operator should be able to move between:
+
+```text
+look at graph
+    -> select object
+    -> summon local explanation
+    -> expand into deeper instrument
+    -> dismiss back to graph
+```
+
+without repeatedly crossing the entire screen.
+
+#### 11.5 Apparition and dismissal motion
+
+Desktop may use a richer motion vocabulary for **interface invocation itself** in addition to execution-state animation.
+
+Good apparition behavior includes:
+
+- a contour tracing itself into existence;
+- a plate resolving from a faint geometric scaffold;
+- rails extending from an anchor;
+- a local lens unfolding near the selected node;
+- related glyphs moving into registration as an instrument becomes active;
+- an instrument collapsing back into a compact seal or edge mark when dismissed.
+
+This motion represents a real UI state transition — invoked, focused, docked, dismissed — and is therefore distinct from meaningless ambient animation.
+
+Avoid ordinary generic app transitions where possible:
+
+- full-height drawers sliding in from screen edges;
+- modal cards simply fading over a dimmed page;
+- every panel using the same scale/fade animation.
+
+#### 11.6 Depth is compositional, not fake 3D
+
+The desktop GUI may suggest depth through:
+
+- overlap;
+- parallax;
+- scale;
+- shadow;
+- glow falloff;
+- occlusion;
+- separated construction planes.
+
+Do not require perspective-transformed text, difficult 3D hit testing, or decorative camera motion merely to prove that the interface is spatial.
+
+The operator should still be able to read, point, select, and navigate precisely.
+
+A future VR implementation may make this spatial model literal. The desktop design should therefore prefer concepts that translate cleanly into three dimensions — anchored graph objects, floating instruments, contextual lenses, and depth-separated analysis planes — without making VR a current product requirement.
 
 ### Tablet
 
