@@ -114,7 +114,10 @@ Build artifacts are the dominant disk cost of multi-agent work: each worktree's 
 - **Every agent working in a disposable worktree must run `cargo clean` after its final validation gate**, once its revision is recorded and before reporting completion.
 - A coordinator dispatching agents should check free disk before each dispatch and sweep first when below ~15 GiB.
 - Once a slice's branch is pushed and reviewed, remove the agent worktree entirely (`git worktree remove`), not merely its `target/`.
-- Do not point multiple concurrent agents at one shared `CARGO_TARGET_DIR`: concurrent cargo invocations serialize on the build-directory lock.
+- **Sequential agents on one host should share a build directory.** `export CARGO_TARGET_DIR=$HOME/.cache/giwri-target` collapses N worktrees' build trees into one and makes each successive gate a warm build rather than a cold one. This is the largest single lever on disk: the cost of multi-agent work is per *worktree*, not per revision.
+- Do not point multiple **concurrent** agents at one shared `CARGO_TARGET_DIR`: concurrent cargo invocations serialize on the build-directory lock, and a shared tree also thrashes when two revisions alternate through it. Concurrency and sharing are the trade — pick one per dispatch and say which.
+- The workspace's `test` and `dev` profiles carry `debug = "line-tables-only"`, which measured a 2.8 GiB build tree down to 1.7 GiB (4.5 GiB to 2.9 GiB with coverage) at no cost to build time or to the coverage gate. Backtraces keep their file and line; only an interactive debugger loses anything.
+- `scripts/check.sh` disables incremental compilation by default, because a gate build is thrown away and `target/*/incremental` is a large fraction of what a build tree costs. Set `CARGO_INCREMENTAL=1` in the environment to restore it for a local edit-run loop.
 
 ## Refactoring and shared invariants
 
