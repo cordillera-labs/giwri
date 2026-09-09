@@ -107,6 +107,19 @@ engine's ceiling addresses; the helper's own `kill(-1)` stays a namespace-wide
 signal rather than a group end, and states beside itself why no group primitive
 could express it.
 
+"Declines" there is literal: `start` performs no process-group operation at
+all, and that is load-bearing rather than tidy. Stage 2 is started *after*
+`unshare(CLONE_NEWPID)`, so it is PID 1 of a new PID namespace in which stage
+1's process-group identifier names nothing; even restating the caller's own
+group — a `setpgid(0, getpgrp())` that is a no-op anywhere else — is refused
+with `EPERM` and fails the re-exec before the image is reached. A build that did
+so reported every namespaced Waking as an unavailable sandbox, caught by
+`criterion_2_availability_is_established_by_launching_a_real_sandbox` on a host
+where the isolation actually works. The residue that motivated stating a group
+is handled by ownership instead: `start_leading_group` consumes its `Command`,
+because `process_group` is a builder setter no later call can clear, so a value
+that asked for leadership cannot be started again as a member.
+
 Which mechanism a Waking ends by therefore remains a property of the recorded
 `SandboxKind`, and a stage that declines leadership can no longer address a
 group at all — so the mechanism cannot be mis-signalled from a non-leader. Two
