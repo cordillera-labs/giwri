@@ -569,6 +569,88 @@ if GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null 2>&1; then
     exit 1
 fi
 
+# The remaining disjuncts are each their own branch in the awk rule, so each
+# gets its own small fixture rather than trusting the first two to stand in
+# for the rest.
+printf 'fn allowed(a: &Authority, b: &Authority) -> bool { a.project() != b.project() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution inequality was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for !=' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority, flag: bool) -> bool { flag && a.project().is_root() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution && was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for &&' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority, flag: bool) -> bool { flag || a.project().is_root() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution || was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for ||' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority) -> bool { match a.project() { _ => true } }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a match on the attribution was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for match' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority) -> bool { matches!(a.project(), _) }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a matches! on the attribution was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for matches!' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority, roots: &[ProjectId]) -> bool { roots.contains(&a.project()) }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution .contains was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for .contains' >&2
+    exit 1
+fi
+
+# A flagged phrase appearing only in a comment is prose, not a decision: the
+# rule masks comments before scanning, just like the manifest-name rule does.
+printf '// callers must never compare a.project() == b.project() to decide anything\n/// matches! a.project() && b.project() is likewise only ever discussed here\nfn record(a: &Authority) -> String { a.project().to_string() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 # And a test module is not production: the laws about attribution are asserted
 # in tests, which necessarily compare it.
 printf 'fn record(a: &Authority) -> String { a.project().to_string() }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn law() { assert_eq!(a.project(), b.project()); }\n}\n' \

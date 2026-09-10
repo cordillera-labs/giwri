@@ -269,6 +269,8 @@ mod tests {
         assert!(format!("{:?}", ProjectIdError::MalformedUuid).contains("MalformedUuid"));
 
         assert!(serde_json::from_str::<ProjectId>("\"nope\"").is_err());
+        assert!(serde_json::from_str::<ProjectId>("42").is_err());
+        assert!(serde_json::from_str::<ProjectId>("null").is_err());
     }
 
     #[test]

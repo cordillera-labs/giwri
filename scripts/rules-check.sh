@@ -281,15 +281,17 @@ authored_key_literals() {
     '
 }
 
-# Prose may name the manifest — it is described in doc comments all over the
-# tree — so comments are masked and only what survives is code. The mask is
-# lexical rather than a Rust tokenizer, but it is not a truncation at the
-# first `//`: that would cut `"https://example.com/giwri.toml"` at the scheme
-# and lose the re-spelling the rule exists to catch. A `//` opens a comment
-# only at line start or after whitespace, `/* ... */` spans are stripped
-# across lines, and neither form is recognized inside the other.
-code_outside_comments_naming() {
-    awk -v name="giwri.toml" '
+# Prose may name the manifest, or discuss the attribution invariant below —
+# both are described in doc comments all over the tree — so comments are
+# masked and only what survives is code. The mask is lexical rather than a
+# Rust tokenizer, but it is not a truncation at the first `//`: that would cut
+# `"https://example.com/giwri.toml"` at the scheme and lose the re-spelling
+# the rule exists to catch. A `//` opens a comment only at line start or after
+# whitespace, `/* ... */` spans are stripped across lines, and neither form is
+# recognized inside the other. Both content filters below that need to ignore
+# comments share this one mask() definition rather than keeping their own
+# copies to drift apart.
+read -r -d '' mask_awk_fn <<'AWK_FN' || true
         function mask(text,   out, i, n, pair, previous) {
             out = ""
             n = length(text)
@@ -313,6 +315,10 @@ code_outside_comments_naming() {
             }
             return out
         }
+AWK_FN
+
+code_outside_comments_naming() {
+    awk -v name="giwri.toml" "${mask_awk_fn}"'
         {
             separator = index($0, ":")
             if (index(mask(substr($0, separator + 1)), name) > 0) { print $0 }
@@ -339,10 +345,10 @@ code_outside_comments_naming() {
 # this one meaning; a second type growing a same-named accessor should be named
 # something else rather than quietly widening what this rule reads.
 attribution_consulted_as_a_decision() {
-    awk '
+    awk "${mask_awk_fn}"'
         {
             separator = index($0, ":")
-            text = substr($0, separator + 1)
+            text = mask(substr($0, separator + 1))
             if (index(text, ".project()") == 0) { next }
             if (index(text, "==") || index(text, "!=") || index(text, "&&") \
                 || index(text, "||") || index(text, "if ") || index(text, "match ") \

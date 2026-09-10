@@ -424,6 +424,10 @@ pub(crate) fn run_anchored(
         index.as_ref(),
     );
     let source = descriptor.digest();
+    // Read once, through the anchor that is already held, exactly as every
+    // other project-anchored stage reads it. Reading `giwri.toml` again at
+    // each construction site would be a second resolution of one name.
+    let config = crate::project_resolution::read_anchored_project(anchored)?;
     let outcome = apply(
         &requested,
         publishable,
@@ -434,12 +438,7 @@ pub(crate) fn run_anchored(
             project_root,
         },
         anchored,
-        // Read once, through the anchor that is already held, exactly as every
-        // other project-anchored stage reads it. Reading `giwri.toml` again at
-        // each construction site would be a second resolution of one name.
-        crate::project_resolution::read_anchored_project(anchored)?
-            .project
-            .id,
+        config.project.id,
         content.as_ref(),
         &registry,
     )
