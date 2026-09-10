@@ -75,6 +75,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/workflow-tooling-failure-matrix-research.md` — failure-mode research
 - `docs/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
 - `docs/user-stories.md` — user stories
+- `docs/gui-visual-design.md` — GUI visual language, rendering posture, and responsive interaction design
 - `docs/developer-tooling.md` — `giwri-dev` self-inspection interface
 - `docs/packaging-and-host-integration.md` — install layout, the sandbox helper's AppArmor profile, helper path resolution
 - `docs/lore.md` — lore guide (thematic prose rules)

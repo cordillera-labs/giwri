@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GIWRI — Moon XVIII Lunar Ephemeris Instrument</title>
+<style>
+:root{
+  --bg:#020608;--panel:#050b0e;--panel2:#071014;--ink:#e7e4d8;--muted:#728188;
+  --gold:#dec471;--gold2:#8b7641;--cyan:#49dfff;--green:#a4ff67;--purple:#c766ff;--red:#ff5d6e;
+  --line:rgba(222,196,113,.26);--line2:rgba(73,223,255,.14);--shadow:rgba(0,0,0,.46);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --serif:Georgia,"Times New Roman",serif;
+  --sans:"Arial Narrow","Roboto Condensed",Arial,sans-serif;
+  --ornament-alpha:.88;--trace-speed:4.8s;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink)}
+body{font-family:var(--mono);overflow-x:hidden;background:
+  radial-gradient(circle at 50% 28%,rgba(73,223,255,.045),transparent 31%),
+  radial-gradient(circle at 58% 52%,rgba(199,102,255,.035),transparent 42%),
+  linear-gradient(rgba(164,255,103,.016) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(164,255,103,.016) 1px,transparent 1px),#020608;
+  background-size:auto,auto,28px 28px,28px 28px,auto;
+}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.32;background-image:
+  radial-gradient(circle at 8% 14%,#fff 0 1px,transparent 1.3px),radial-gradient(circle at 21% 68%,#fff 0 .7px,transparent 1px),
+  radial-gradient(circle at 79% 22%,#fff 0 .8px,transparent 1.1px),radial-gradient(circle at 91% 74%,#fff 0 1px,transparent 1.2px),
+  radial-gradient(circle at 57% 9%,var(--purple) 0 .7px,transparent 1.2px),radial-gradient(circle at 43% 88%,var(--green) 0 .7px,transparent 1.2px)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+::selection{background:rgba(199,102,255,.32)}
+
+.shell{min-height:100vh;padding:16px 18px 22px;position:relative}
+.topline{display:grid;grid-template-columns:minmax(310px,1fr) auto minmax(300px,1fr);gap:14px;align-items:start;margin-bottom:14px}
+.brand{padding:11px 15px 10px;position:relative;display:grid;grid-template-columns:64px 1fr;gap:12px;align-items:center}
+.brand-mark{width:64px;height:64px;display:grid;place-items:center;position:relative}.brand-mark svg{width:100%;height:100%;display:block}.brand-copy{min-width:0}
+.brand .giwri{font:34px/1 var(--serif);letter-spacing:.24em}.brand .sub{margin-top:6px;font:8px var(--mono);letter-spacing:.26em;color:var(--cyan)}
+.brand .axiom{margin-top:5px;font:7px var(--mono);letter-spacing:.16em;color:var(--purple)}
+.titleblock{text-align:center;padding:8px 24px 9px;min-width:380px}
+.titleblock .k{font:8px var(--mono);letter-spacing:.22em;color:var(--gold)}
+.titleblock .t{font:26px/1.05 var(--serif);letter-spacing:.12em;margin-top:5px}.titleblock .s{font:7.5px var(--mono);letter-spacing:.11em;color:#718489;margin-top:5px}
+.clockbar{padding:8px 10px;display:grid;gap:6px}
+.clockrow{display:flex;gap:5px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.clockrow .tag{font:7px var(--mono);letter-spacing:.14em;color:var(--gold);margin-right:3px}
+.mini-btn,.speed-btn,.tab-btn,.phase-jump,.frame-btn,.toggle-btn{appearance:none;border:1px solid rgba(73,223,255,.18);background:#051015;color:#8ea0a4;padding:6px 8px;min-height:28px}
+.mini-btn:hover,.speed-btn:hover,.tab-btn:hover,.phase-jump:hover,.frame-btn:hover,.toggle-btn:hover{color:var(--cyan);border-color:rgba(73,223,255,.46)}
+.mini-btn.active,.speed-btn.active,.tab-btn.active,.phase-jump.active,.frame-btn.active,.toggle-btn.active{color:var(--green);border-color:rgba(164,255,103,.48);box-shadow:inset 0 -1px var(--green);background:rgba(164,255,103,.035)}
+.clock-input{height:28px;padding:4px 7px;background:#030b0e;border:1px solid rgba(222,196,113,.22);color:#c9d1ce;width:190px}
+
+.frame{position:relative;background:rgba(3,9,12,.92);box-shadow:0 14px 36px var(--shadow)}
+.frame>.frame-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:5}
+.frame-svg .outer{fill:none;stroke:rgba(222,196,113,var(--ornament-alpha));stroke-width:.95;vector-effect:non-scaling-stroke}
+.frame-svg .inner{fill:none;stroke:rgba(73,223,255,.27);stroke-width:.62;vector-effect:non-scaling-stroke}
+.frame-svg .inner2{fill:none;stroke:rgba(199,102,255,.22);stroke-width:.45;vector-effect:non-scaling-stroke}
+.frame-svg .aux{fill:none;stroke:rgba(222,196,113,.16);stroke-width:.35;vector-effect:non-scaling-stroke}
+.frame-svg .aux2{fill:none;stroke:rgba(164,255,103,.16);stroke-width:.32;vector-effect:non-scaling-stroke}
+.frame-svg .micro{fill:none;stroke:rgba(255,255,255,.085);stroke-width:.25;vector-effect:non-scaling-stroke}
+.frame-svg .band{fill:none;stroke:rgba(73,223,255,.14);stroke-width:1.45;vector-effect:non-scaling-stroke}
+.frame-svg .key{fill:#041014;stroke:rgba(164,255,103,.7);stroke-width:.65;vector-effect:non-scaling-stroke}
+.frame-svg .key.gold{stroke:rgba(222,196,113,.78)}
+.frame-svg .cross{fill:none;stroke:rgba(222,196,113,.23);stroke-width:.42;vector-effect:non-scaling-stroke}
+.frame-svg .rail-dot{fill:var(--gold);opacity:.78}
+.frame-svg .glow-dot{fill:var(--purple);opacity:.44}.frame-svg .glow-dot.alt{fill:var(--green)}
+.frame-svg .seal{fill:none;stroke:rgba(222,196,113,.3);stroke-width:.45;vector-effect:non-scaling-stroke}
+.frame-svg .seal-fill{fill:rgba(73,223,255,.03);stroke:rgba(164,255,103,.22);stroke-width:.32;vector-effect:non-scaling-stroke}
+.frame-svg .tinytext{fill:rgba(222,196,113,.42);font:2.5px var(--mono);letter-spacing:.28em}
+.trace-on .frame-svg .outer,.trace-on .frame-svg .band{stroke-dasharray:8 3;animation:trace var(--trace-speed) linear infinite}
+@keyframes trace{to{stroke-dashoffset:-44}}
+.no-keys .frame-svg .key,.no-keys .frame-svg .rail-dot{display:none}.no-cross .frame-svg .cross{display:none}
+
+.workspace{display:grid;grid-template-columns:250px minmax(560px,1fr) 320px;gap:14px;align-items:start;max-width:1540px;margin:0 auto}
+.leftcol,.rightcol{display:grid;gap:12px}.panel{padding:12px 13px 14px;min-width:0}.panel-title{font:11px var(--sans);letter-spacing:.17em;color:var(--cyan);margin-bottom:10px}.panel-kicker{font:7px var(--mono);letter-spacing:.17em;color:var(--gold);margin-bottom:4px}
+.tabs{padding:9px}.tab-btn{width:100%;display:grid;grid-template-columns:28px 1fr auto;text-align:left;align-items:center;margin:2px 0;padding:8px 9px}.tab-btn .glyph{font:16px var(--serif);color:var(--gold)}.tab-btn span:nth-child(2){letter-spacing:.12em;font-size:8px}.tab-btn small{font-size:7px;color:#586c71}
+.ephem-grid{display:grid;grid-template-columns:1fr auto;gap:6px 9px;font-size:8px}.ephem-grid .label{color:#76898e;text-transform:uppercase;letter-spacing:.09em}.ephem-grid .value{color:#d3dcda;text-align:right}.ephem-grid .value.accent{color:var(--cyan)}
+.note{font:7px/1.55 var(--mono);color:#60757a;margin-top:10px;padding-top:8px;border-top:1px solid rgba(222,196,113,.10)}
+.quote{font:8px/1.5 var(--mono);letter-spacing:.1em;color:var(--purple);padding:10px 4px 2px}
+
+.centercol{min-width:0}.moon-card{min-height:720px;padding:26px 30px 24px;position:relative;overflow:hidden;background:
+  radial-gradient(circle at 50% 45%,rgba(222,196,113,.045),transparent 38%),
+  linear-gradient(180deg,rgba(2,7,9,.97),rgba(4,10,13,.97))}
+.moon-card:before{content:"";position:absolute;inset:16px;background:
+  radial-gradient(circle at 50% 45%,transparent 0 38%,rgba(73,223,255,.018) 38.2% 38.5%,transparent 38.8%),
+  conic-gradient(from 0deg,transparent 0 24deg,rgba(222,196,113,.026) 24deg 24.6deg,transparent 25deg 59deg,rgba(199,102,255,.025) 59deg 59.6deg,transparent 60deg 100%);pointer-events:none}
+.card-head{text-align:center;position:relative;z-index:7}.card-head .roman{font:30px var(--serif);letter-spacing:.18em}.card-head .micro{font:7px var(--mono);letter-spacing:.2em;color:var(--gold);margin-top:4px}
+.card-head .micro b{color:var(--green);font-weight:400}
+
+.navrune{position:absolute;right:24px;top:14px;color:var(--purple);font-size:7px;letter-spacing:.32em;opacity:.85;z-index:8;text-transform:uppercase}
+.navrune span{margin-left:16px;color:var(--gold)}
+.corner-sigil{position:absolute;z-index:8;pointer-events:none;display:grid;place-items:center;width:38px;height:38px;border:1px solid rgba(222,196,113,.24);transform:rotate(45deg);background:radial-gradient(circle,rgba(73,223,255,.06),transparent 58%)}
+.corner-sigil:before{content:"";width:18px;height:18px;border:1px solid rgba(164,255,103,.45)}
+.corner-sigil.tl{left:22px;top:22px}.corner-sigil.tr{right:22px;top:22px}.corner-sigil.bl{left:22px;bottom:22px}.corner-sigil.br{right:22px;bottom:22px}
+
+.lunar-stage{height:510px;position:relative;display:grid;place-items:center;margin-top:2px}
+.orbit-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.stage-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;z-index:2;pointer-events:none}
+.phase-arch-label{font:10px var(--serif);fill:#ddd3b0;letter-spacing:.2em;text-anchor:middle}.phase-arch-dot{fill:rgba(222,196,113,.88)}
+.phase-arch-glyph{font:15px var(--serif);fill:#cfd7d5;text-anchor:middle;dominant-baseline:middle}
+.arch-guide{fill:none;stroke:rgba(222,196,113,.18);stroke-width:.8;vector-effect:non-scaling-stroke}
+.arch-guide.alt{stroke:rgba(164,255,103,.16);stroke-dasharray:2 7}
+.radial-grid{fill:none;stroke:rgba(255,255,255,.05);stroke-width:.42;vector-effect:non-scaling-stroke}
+.ritual-star{fill:none;stroke:rgba(199,102,255,.26);stroke-width:.75;vector-effect:non-scaling-stroke}
+.ritual-star.alt{stroke:rgba(73,223,255,.22)}
+.node-side{position:absolute;top:52%;transform:translateY(-50%);z-index:7;width:132px;text-align:center;pointer-events:none}
+.node-side .glyph{font:36px/1 var(--serif);color:var(--purple)}
+.node-side .label{font:9px var(--mono);letter-spacing:.16em;color:#b3bed0;text-transform:uppercase;margin-top:4px}
+.node-side .value{font:21px/1.05 var(--serif);color:#dfc982;margin-top:8px}
+.node-side .sign{font:8px var(--mono);color:#87a1a5;margin-top:4px;line-height:1.45}
+.node-side.left{left:24px}.node-side.right{right:24px}.node-side.right .glyph{color:#b58cff}
+.top-phaseband{position:absolute;left:50%;top:68px;transform:translateX(-50%);z-index:7;display:flex;gap:16px;align-items:center;padding:5px 16px;background:rgba(2,7,9,.86);border-top:1px solid rgba(222,196,113,.4);border-bottom:1px solid rgba(73,223,255,.18)}
+.top-phaseband .phase-mini{display:grid;justify-items:center;gap:2px}.top-phaseband b{font:16px var(--serif);font-weight:400;color:#d2d7d6}.top-phaseband small{font-size:6px;color:#83959b;letter-spacing:.08em}
+.orbital-caption{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);z-index:7;font:7px var(--mono);letter-spacing:.3em;color:#806f40;text-transform:uppercase;opacity:.85}
+.lower-statbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:8;display:grid;grid-template-columns:repeat(3,1fr);gap:0;min-width:520px;background:rgba(2,7,9,.94);border-top:1px solid rgba(222,196,113,.45);border-bottom:1px solid rgba(73,223,255,.18)}
+.lower-statbar .cell{padding:10px 14px;text-align:center;position:relative}.lower-statbar .cell+.cell:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:linear-gradient(180deg,transparent,rgba(222,196,113,.4),transparent)}
+.lower-statbar .k{font:7px var(--mono);letter-spacing:.18em;color:#88a4aa;text-transform:uppercase}
+.lower-statbar .v{font:28px/1 var(--serif);letter-spacing:.05em;color:#dfc982;margin-top:3px}
+.lower-statbar .s{font:8px var(--mono);letter-spacing:.18em;color:#d0d7d4;margin-top:5px}
+.lower-statbar .s em{font-style:normal;color:var(--cyan)}
+.tarot-label{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:8;min-width:420px;text-align:center;padding:12px 22px;background:rgba(2,7,9,.94);border-top:1px solid rgba(222,196,113,.5);border-bottom:1px solid rgba(222,196,113,.23)}
+.orbit-ring{fill:none;stroke:rgba(222,196,113,.22);stroke-width:.8;vector-effect:non-scaling-stroke}
+.orbit-ring.minor{stroke:rgba(73,223,255,.12);stroke-dasharray:2 5}.orbit-ring.violet{stroke:rgba(199,102,255,.24);stroke-dasharray:5 4}.orbit-axis{stroke:rgba(222,196,113,.2);stroke-width:.65;vector-effect:non-scaling-stroke}.orbit-tick{stroke:rgba(222,196,113,.55);stroke-width:.9;vector-effect:non-scaling-stroke}
+.phase-mark text{font:9px var(--mono);fill:#6f8287;text-anchor:middle;dominant-baseline:middle}.phase-mark circle{fill:#061014;stroke:rgba(222,196,113,.34);stroke-width:.8}.phase-mark.current circle{stroke:var(--green);filter:drop-shadow(0 0 5px rgba(164,255,103,.42))}.phase-mark.current text{fill:var(--green)}
+.node-glyph{font:25px var(--serif);fill:var(--purple);text-anchor:middle;dominant-baseline:middle;filter:drop-shadow(0 0 5px rgba(199,102,255,.22))}.node-label{font:7px var(--mono);fill:#9b78ae;text-anchor:middle;letter-spacing:.09em}.sun-line{stroke:rgba(222,196,113,.75);stroke-width:1;vector-effect:non-scaling-stroke}.sun-tip{fill:var(--gold);filter:drop-shadow(0 0 5px rgba(222,196,113,.45))}.moon-longitude-tip{fill:var(--green);stroke:#031006;stroke-width:.8}.eclipse-arc{fill:none;stroke:var(--red);stroke-width:1.6;stroke-dasharray:3 4;opacity:0;vector-effect:non-scaling-stroke}.eclipse-season .eclipse-arc{opacity:.8;animation:eclipseArc 3.2s linear infinite}@keyframes eclipseArc{to{stroke-dashoffset:-20}}
+
+.moon-wrap{width:min(58vw,390px);aspect-ratio:1;position:relative;z-index:4;border-radius:50%;filter:drop-shadow(0 18px 40px rgba(0,0,0,.62))}
+.moon-wrap:before,.moon-wrap:after{content:"";position:absolute;border-radius:50%;pointer-events:none}
+.moon-wrap:before{inset:-16px;border:1px solid rgba(222,196,113,.44);box-shadow:0 0 0 6px rgba(73,223,255,.03),0 0 0 15px rgba(199,102,255,.025),0 0 0 26px rgba(222,196,113,.018)}
+.moon-wrap:after{inset:-33px;border:1px dashed rgba(164,255,103,.22)}
+#moonSvg{width:100%;height:100%;display:block;overflow:visible}.moon-dark{fill:url(#moonDark)}.moon-light{fill:url(#moonLight);filter:url(#softGlow)}.moon-rim{fill:none;stroke:rgba(222,196,113,.67);stroke-width:1.2}.moon-detail{fill:none;stroke:rgba(255,255,255,.07);stroke-width:.6}.moon-crater{fill:rgba(2,5,7,.12);stroke:rgba(222,196,113,.08);stroke-width:.4}
+.moon-aura{fill:none;stroke:rgba(73,223,255,.14);stroke-width:2}.moon-aura.alt{stroke:rgba(199,102,255,.12);stroke-width:1.2}
+.moon-card.eclipse-event .moon-wrap:before{border-color:rgba(255,93,110,.85);box-shadow:0 0 0 6px rgba(255,93,110,.05),0 0 0 16px rgba(222,196,113,.04),0 0 34px rgba(255,93,110,.25)}
+
+.tarot-label .the{font:22px var(--serif);letter-spacing:.18em}.tarot-label .meaning{font:7px var(--mono);letter-spacing:.25em;color:#a8b2af;margin-top:3px}.illum-big{font:33px var(--serif);letter-spacing:.05em;color:var(--gold);margin-top:5px}.phase-name{font:9px var(--mono);letter-spacing:.14em;color:var(--cyan);margin-top:2px}
+
+.phase-strip{display:grid;grid-template-columns:repeat(8,1fr);gap:2px}.phase-jump{padding:8px 3px;min-height:48px;display:grid;place-items:center;gap:2px}.phase-jump b{font:18px var(--serif);font-weight:400}.phase-jump small{font-size:6px;letter-spacing:.06em;color:#65797e}
+.eclipse-gauge{position:relative;height:12px;background:#020608;border:1px solid rgba(73,223,255,.14);margin:8px 0 7px}.eclipse-gauge i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--purple),var(--gold),var(--green));box-shadow:0 0 12px rgba(164,255,103,.18);transition:width .2s ease}.eclipse-wheel{width:100%;height:138px;display:block;margin:8px 0 10px;background:radial-gradient(circle at 50% 50%,rgba(73,223,255,.03),transparent 58%)}.ew-ring{fill:none;stroke:rgba(222,196,113,.26);stroke-width:1;vector-effect:non-scaling-stroke}.ew-ring.minor{stroke:rgba(199,102,255,.2);stroke-dasharray:3 6}.ew-grid{fill:none;stroke:rgba(255,255,255,.06);stroke-width:.5;vector-effect:non-scaling-stroke}.ew-node{fill:none;stroke:rgba(164,255,103,.45);stroke-width:1.1}.ew-sun{fill:var(--gold)}.ew-moon{fill:var(--cyan)}.ew-event.solar{fill:none;stroke:var(--cyan);stroke-width:1.6}.ew-event.lunar{fill:none;stroke:var(--red);stroke-width:1.6}.ew-label{fill:#71868b;font:8px var(--mono);letter-spacing:.1em}.eclipse-row{display:grid;grid-template-columns:1fr auto;gap:8px;font-size:8px;align-items:start}.eclipse-row .name{color:#d1d9d5}.eclipse-row .when{text-align:right;color:var(--gold)}.eclipse-row small{display:block;color:#667a7f;margin-top:3px;line-height:1.45}
+.context-list{display:grid;gap:6px}.context-row{display:grid;grid-template-columns:24px 1fr auto;gap:7px;align-items:center;font-size:8px}.context-row .sym{font:17px var(--serif);color:var(--gold);text-align:center}.context-row .lbl{color:#7f9297;letter-spacing:.07em}.context-row .val{color:#d4ddda;text-align:right}
+
+.border-lab{display:none}.border-lab.open{display:block}.frame-buttons,.toggle-buttons{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;margin-bottom:8px}.frame-btn,.toggle-btn{font-size:7px;letter-spacing:.08em}.density{width:100%;accent-color:var(--green)}
+.border-studies{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:8px}.border-sample{height:58px;position:relative;background:#030a0d;cursor:pointer}.border-sample:hover{background:#061015}.border-sample label{position:absolute;left:5px;bottom:4px;font-size:6px;letter-spacing:.08em;color:#6c8186;z-index:6}.border-sample.active label{color:var(--green)}
+
+.mode-help{display:none;margin-top:8px;padding:8px 9px;border-left:1px solid rgba(199,102,255,.35);font-size:7.5px;line-height:1.55;color:#789096}.mode-help.show{display:block}.mode-help b{color:var(--gold);font-weight:400}
+
+.event-badge{position:absolute;top:80px;left:50%;transform:translateX(-50%);z-index:10;padding:6px 10px;background:rgba(20,5,8,.9);border:1px solid rgba(255,93,110,.5);color:var(--red);font-size:7px;letter-spacing:.13em;opacity:0;pointer-events:none}.moon-card.eclipse-event .event-badge{opacity:1}
+.footerline{max-width:1540px;margin:14px auto 0;display:flex;justify-content:space-between;gap:20px;color:#52666b;font-size:6.8px;letter-spacing:.08em;padding:0 4px}.footerline b{color:#8c7a49;font-weight:400}
+
+.tooltip{position:fixed;z-index:100;pointer-events:none;opacity:0;visibility:hidden;max-width:260px;background:#02080a;border-top:1px solid rgba(222,196,113,.6);border-left:1px solid rgba(73,223,255,.25);padding:9px 10px;box-shadow:10px 14px 28px rgba(0,0,0,.42);font-size:7px;line-height:1.55;color:#9eb0b2}.tooltip.open{opacity:1;visibility:visible}.tooltip strong{display:block;color:var(--gold);font-size:8px;letter-spacing:.1em;margin-bottom:3px}
+
+@media(max-width:1200px){.workspace{grid-template-columns:225px minmax(500px,1fr)}.rightcol{grid-column:1/-1;grid-template-columns:repeat(3,1fr)}.topline{grid-template-columns:1fr 1fr}.titleblock{grid-column:1/-1;grid-row:1}.brand{grid-row:2}.clockbar{grid-row:2}.moon-card{min-height:760px}.lower-statbar{min-width:470px}.tarot-label{bottom:102px}}
+@media(max-width:820px){.shell{padding:8px}.topline{display:block}.titleblock,.brand,.clockbar{margin-bottom:8px}.workspace{display:block}.leftcol,.rightcol{margin-bottom:10px}.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}.tab-btn{grid-template-columns:1fr;text-align:center}.tab-btn small{display:none}.tab-btn .glyph{font-size:14px}.centercol{margin-bottom:10px}.moon-card{min-height:760px;padding:20px 12px}.lunar-stage{height:450px}.moon-wrap{width:min(78vw,350px)}.rightcol{display:grid;grid-template-columns:1fr}.tarot-label{min-width:min(90%,330px);bottom:112px}.lower-statbar{min-width:min(96%,340px);grid-template-columns:1fr;bottom:16px}.lower-statbar .cell+.cell:before{left:14px;right:14px;top:0;bottom:auto;width:auto;height:1px}.node-side{width:95px}.node-side.left{left:4px}.node-side.right{right:4px}.node-side .value{font-size:16px}.top-phaseband{gap:8px;padding:4px 8px;top:76px}.footerline{display:block}.footerline span{display:block;margin-top:6px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}.trace-on .frame-svg .outer,.eclipse-season .eclipse-arc{animation:none!important}}
+</style>
+</head>
+<body data-mode="phase">
+<div class="shell">
+  <header class="topline">
+    <section class="brand frame" data-frame="split">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64">
+          <circle cx="32" cy="32" r="28" fill="none" stroke="rgba(222,196,113,.54)" stroke-width="1.4"/>
+          <circle cx="32" cy="32" r="22" fill="none" stroke="rgba(73,223,255,.24)" stroke-width="1"/>
+          <path d="M32 12 L47 44 H17 Z" fill="none" stroke="rgba(164,255,103,.75)" stroke-width="1.2"/>
+          <circle cx="32" cy="32" r="6" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1"/>
+          <path d="M32 6 V58 M6 32 H58" stroke="rgba(199,102,255,.22)" stroke-width=".8"/>
+        </svg>
+      </div>
+      <div class="brand-copy"><div class="giwri">GIWRI</div><div class="sub">DREAMED ORDER NODE · ASTRAL FLAVOR INSTRUMENT</div><div class="axiom">THE SKY FOLLOWS THE CLOCK, NOT THE WORKFLOW.</div></div>
+    </section>
+    <section class="titleblock frame" data-frame="temple"><div class="k">ASTRONOMICAL / TAROT / COMPUTATIONAL</div><div class="t">MOON XVIII</div><div class="s">self-contained lunar ephemeris + border grammar study</div></section>
+    <section class="clockbar frame" data-frame="split">
+      <div class="clockrow"><span class="tag">DISPLAY CLOCK</span><button class="mini-btn active" id="liveBtn">LIVE</button><button class="mini-btn" id="playBtn">PAUSE</button><button class="mini-btn" id="minusDay">−1D</button><button class="mini-btn" id="plusDay">+1D</button></div>
+      <div class="clockrow"><input id="clockInput" class="clock-input" type="datetime-local" step="60"/><button class="speed-btn active" data-speed="1">1×</button><button class="speed-btn" data-speed="60">60×</button><button class="speed-btn" data-speed="3600">3600×</button><button class="speed-btn" data-speed="86400">1D/s</button></div>
+    </section>
+  </header>
+
+  <main class="workspace">
+    <aside class="leftcol">
+      <section class="tabs frame" data-frame="rail" aria-label="Moon instrument modes">
+        <button class="tab-btn active" data-mode="phase"><span class="glyph">◒</span><span>PHASE</span><small>01</small></button>
+        <button class="tab-btn" data-mode="position"><span class="glyph">⊕</span><span>POSITION</span><small>02</small></button>
+        <button class="tab-btn" data-mode="nodes"><span class="glyph">☊</span><span>NODES</span><small>03</small></button>
+        <button class="tab-btn" data-mode="eclipses"><span class="glyph">◉</span><span>ECLIPSES</span><small>04</small></button>
+        <button class="tab-btn" data-mode="border"><span class="glyph">⌑</span><span>BORDER LAB</span><small>05</small></button>
+      </section>
+
+      <section class="panel frame" data-frame="split">
+        <div class="panel-kicker">LIVE / DISPLAY-TIME EPHEMERIS</div><div class="panel-title">LUNAR STATE</div>
+        <div class="ephem-grid" id="ephemGrid"></div>
+        <div class="note">Embedded low-precision orbital model. Suitable for visual instrumentation and phase/orbit context; not for navigation or precision eclipse circumstances.</div>
+      </section>
+
+      <section class="panel frame" data-frame="ward">
+        <div class="panel-kicker">CLOCK BINDING</div><div class="panel-title">RITUAL SYNC STUDY</div>
+        <div class="note" style="margin-top:0;padding-top:0;border:0">The astronomy is bound only to this page's explicit display clock. Run the clock at 1D/s to preview how lunar state could animate during a sped-up replay or simulation.</div>
+        <div class="quote">“THE SAME MOON LOOKS UPON ALL WORLDS.”</div>
+      </section>
+    </aside>
+
+    <section class="centercol">
+      <article class="moon-card frame" data-frame="temple" id="moonCard">
+        <div class="corner-sigil tl"></div><div class="corner-sigil tr"></div><div class="corner-sigil bl"></div><div class="corner-sigil br"></div>
+        <div class="navrune">ASTROLOGICAL <span>RITUAL</span> <span>COMPUTATIONAL</span> <span>DIVINATORY</span></div>
+        <div class="event-badge" id="eventBadge">CATALOG ECLIPSE WINDOW</div>
+        <div class="top-phaseband" id="topPhaseBand"></div>
+        <div class="card-head"><div class="roman">XVIII</div><div class="micro">LUNAR EPHEMERIS INSTRUMENT · <b id="clockModeLabel">LIVE UTC</b></div></div>
+        <div class="lunar-stage" id="lunarStage">
+          <svg class="stage-svg" id="stageSvg" viewBox="0 0 600 510" aria-hidden="true"></svg>
+          <svg class="orbit-svg" id="orbitSvg" viewBox="0 0 600 510" aria-hidden="true"></svg>
+          <div class="node-side left"><div class="glyph">☊</div><div class="label">Ascending Node</div><div class="value" id="ascNodeVal">—</div><div class="sign" id="ascNodeSign">—</div></div>
+          <div class="node-side right"><div class="glyph">☋</div><div class="label">Descending Node</div><div class="value" id="descNodeVal">—</div><div class="sign" id="descNodeSign">—</div></div>
+          <div class="orbital-caption">BETWEEN LIGHT AND SHADOW · ALL BECOMES VISIBLE</div>
+          <div class="moon-wrap" id="moonWrap" data-tooltip="moon">
+            <svg id="moonSvg" viewBox="0 0 400 400" role="img" aria-label="Current Moon phase">
+              <defs>
+                <radialGradient id="moonDark" cx="35%" cy="30%"><stop offset="0" stop-color="#1a2021"/><stop offset=".65" stop-color="#080c0d"/><stop offset="1" stop-color="#020405"/></radialGradient>
+                <radialGradient id="moonLight" cx="30%" cy="25%"><stop offset="0" stop-color="#f2efe1"/><stop offset=".56" stop-color="#d5d2c4"/><stop offset="1" stop-color="#777a73"/></radialGradient>
+                <filter id="softGlow"><feGaussianBlur stdDeviation="1.25" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                <clipPath id="moonClip"><circle cx="200" cy="200" r="172"/></clipPath>
+              </defs>
+              <circle cx="200" cy="200" r="172" class="moon-dark"/>
+              <path id="moonLit" class="moon-light" clip-path="url(#moonClip)"/>
+              <g id="moonTexture" clip-path="url(#moonClip)"></g>
+              <circle cx="200" cy="200" r="172" class="moon-rim"/>
+            </svg>
+          </div>
+        </div>
+        <div class="tarot-label">
+          <div class="the">THE MOON</div><div class="meaning">REFLECTION · CYCLE · THRESHOLD</div>
+          <div class="illum-big" id="illumBig">—</div><div class="phase-name" id="phaseName">—</div>
+        </div>
+        <div class="lower-statbar" id="lowerStats">
+          <div class="cell"><div class="k">Waxing / Waning</div><div class="v" id="statPhaseGlyph">—</div><div class="s" id="statPhaseText">—</div></div>
+          <div class="cell"><div class="k">Age</div><div class="v" id="statAge">—</div><div class="s">days since <em>new moon</em></div></div>
+          <div class="cell"><div class="k">Next Full</div><div class="v" id="statNext">—</div><div class="s" id="statNextLabel">catalog not used</div></div>
+        </div>
+        <div class="mode-help show" id="modeHelp"></div>
+      </article>
+    </section>
+
+    <aside class="rightcol">
+      <section class="panel frame" data-frame="split">
+        <div class="panel-kicker">LUNAR CYCLE</div><div class="panel-title">JUMP TO PHASE</div>
+        <div class="phase-strip" id="phaseStrip"></div>
+      </section>
+
+      <section class="panel frame" data-frame="ward" id="eclipsePanel">
+        <div class="panel-kicker">REAL EVENT CATALOG + LIVE GEOMETRY</div><div class="panel-title">ECLIPSE SEASON</div>
+        <div class="eclipse-gauge"><i id="eclipseGauge"></i></div><svg class="eclipse-wheel" id="eclipseWheel" viewBox="0 0 260 160" aria-label="Eclipse geometry diagram"></svg>
+        <div class="eclipse-row"><div><div class="name" id="geometryLabel">—</div><small id="geometryDetail">—</small></div><div class="when" id="geometryPct">—</div></div>
+        <div style="height:10px"></div>
+        <div class="eclipse-row"><div><div class="name" id="nextEclipseName">—</div><small id="nextEclipseDetail">—</small></div><div class="when" id="nextEclipseWhen">—</div></div>
+        <button class="mini-btn" id="jumpEclipse" style="width:100%;margin-top:9px">JUMP TO NEXT CATALOG ECLIPSE</button>
+      </section>
+
+      <section class="panel frame" data-frame="split">
+        <div class="panel-kicker">CELESTIAL CONTEXT</div><div class="panel-title">GEOMETRY</div>
+        <div class="context-list" id="contextList"></div>
+      </section>
+
+      <section class="panel frame border-lab" data-frame="temple" id="borderLab">
+        <div class="panel-kicker">DESIGN-SYSTEM EXTRACTION</div><div class="panel-title">BORDER GRAMMAR LAB</div>
+        <div class="frame-buttons">
+          <button class="frame-btn active" data-frame-choice="temple">TEMPLE</button><button class="frame-btn" data-frame-choice="split">SPLIT RAIL</button>
+          <button class="frame-btn" data-frame-choice="ward">WARD</button><button class="frame-btn" data-frame-choice="rail">OPEN RAIL</button>
+        </div>
+        <div class="toggle-buttons"><button class="toggle-btn active" id="keysToggle">CORNER KEYS</button><button class="toggle-btn active" id="crossToggle">CROSSRAILS</button><button class="toggle-btn" id="traceToggle">TRACE CONTOUR</button><button class="toggle-btn active" id="fieldToggle">FIELD GAP</button></div>
+        <div class="panel-kicker" style="margin-top:9px">ORNAMENT DENSITY</div><input type="range" min="20" max="100" value="88" id="densityRange" class="density" />
+        <div class="border-studies" id="borderStudies"></div>
+        <div class="note">These are deliberately rendered as overlay contours on a solid plate. The chamfer is explained by a second contour, key, rail, or field rather than cutting material out of the panel.</div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="footerline"><span><b>ASTRONOMY:</b> embedded low-precision phase/orbit model · eclipse event dates/times embedded from NASA/GSFC decade tables (2024–2030; catalog TD used as an approximate display-time axis)</span><span><b>PROTOTYPE:</b> flavor surface only · no Ritual semantics · no network dependencies</span></footer>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+(()=>{
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const DEG=Math.PI/180, RAD=180/Math.PI, SYNODIC=29.530588853, EARTH_RADIUS=6378.14;
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const norm=x=>((x%360)+360)%360;
+const signedAngle=x=>{x=norm(x);return x>180?x-360:x};
+const angleDist=(a,b)=>Math.abs(signedAngle(a-b));
+const sin=d=>Math.sin(d*DEG), cos=d=>Math.cos(d*DEG), atan2=(y,x)=>Math.atan2(y,x)*RAD;
+
+const NASA_ECLIPSES=[
+  ['solar','Total','2024-04-08T18:18:29Z'],['lunar','Partial','2024-09-18T02:45:25Z'],['solar','Annular','2024-10-02T18:46:13Z'],
+  ['lunar','Total','2025-03-14T06:59:56Z'],['solar','Partial','2025-03-29T10:48:36Z'],['lunar','Total','2025-09-07T18:12:58Z'],['solar','Partial','2025-09-21T19:43:04Z'],
+  ['solar','Annular','2026-02-17T12:13:05Z'],['lunar','Total','2026-03-03T11:34:52Z'],['solar','Total','2026-08-12T17:47:05Z'],['lunar','Partial','2026-08-28T04:14:04Z'],
+  ['solar','Annular','2027-02-06T16:00:47Z'],['lunar','Penumbral','2027-02-20T23:14:06Z'],['lunar','Penumbral','2027-07-18T16:04:09Z'],['solar','Total','2027-08-02T10:07:49Z'],['lunar','Penumbral','2027-08-17T07:14:59Z'],
+  ['lunar','Partial','2028-01-12T04:14:13Z'],['solar','Annular','2028-01-26T15:08:58Z'],['lunar','Partial','2028-07-06T18:20:57Z'],['solar','Total','2028-07-22T02:56:39Z'],['lunar','Total','2028-12-31T16:53:15Z'],
+  ['solar','Partial','2029-01-14T17:13:47Z'],['solar','Partial','2029-06-12T04:06:13Z'],['lunar','Total','2029-06-26T03:23:22Z'],['solar','Partial','2029-07-11T15:37:18Z'],['solar','Partial','2029-12-05T15:03:57Z'],['lunar','Total','2029-12-20T22:43:12Z'],
+  ['solar','Annular','2030-06-01T06:29:13Z'],['lunar','Partial','2030-06-15T18:34:34Z'],['solar','Total','2030-11-25T06:51:37Z'],['lunar','Penumbral','2030-12-09T22:28:51Z']
+].map(([family,type,iso])=>({family,type,date:new Date(iso)}));
+
+function julianDay(date){return date.getTime()/86400000+2440587.5}
+function solveE(M,e){let E=M+RAD*e*sin(M)*(1+e*cos(M));for(let i=0;i<4;i++){const Er=E*DEG,Mr=M*DEG;E=E-(E-RAD*e*Math.sin(Er)-M)/(1-e*Math.cos(Er))}return E}
+function astronomy(date){
+  const jd=julianDay(date),d=jd-2451543.5;
+  const ws=norm(282.9404+4.70935e-5*d),es=.016709-1.151e-9*d,Ms=norm(356.0470+.9856002585*d),Es=solveE(Ms,es);
+  const xs=Math.cos(Es*DEG)-es,ys=Math.sqrt(1-es*es)*Math.sin(Es*DEG),vs=atan2(ys,xs),sunLon=norm(vs+ws);
+  const N=norm(125.1228-.0529538083*d),i=5.1454,w=norm(318.0634+.1643573223*d),a=60.2666,e=.0549,M=norm(115.3654+13.0649929509*d),E=solveE(M,e);
+  const xv=a*(Math.cos(E*DEG)-e),yv=a*Math.sqrt(1-e*e)*Math.sin(E*DEG),v=atan2(yv,xv),r=Math.hypot(xv,yv),vw=norm(v+w);
+  let xh=r*(cos(N)*cos(vw)-sin(N)*sin(vw)*cos(i)),yh=r*(sin(N)*cos(vw)+cos(N)*sin(vw)*cos(i)),zh=r*sin(vw)*sin(i);
+  let lon=norm(atan2(yh,xh)),lat=atan2(zh,Math.hypot(xh,yh));
+  const Ls=norm(Ms+ws),Lm=norm(M+w+N),D=norm(Lm-Ls),F=norm(Lm-N);
+  lon=norm(lon-1.274*sin(M-2*D)+.658*sin(2*D)-.186*sin(Ms)-.059*sin(2*M-2*D)-.057*sin(M-2*D+Ms)+.053*sin(M+2*D)+.046*sin(2*D-Ms)+.041*sin(M-Ms)-.035*sin(D)-.031*sin(M+Ms)-.015*sin(2*F-2*D)+.011*sin(M-4*D));
+  lat=lat-.173*sin(F-2*D)-.055*sin(M-F-2*D)-.046*sin(M+F-2*D)+.033*sin(F+2*D)+.017*sin(2*M+F);
+  const rr=r-.58*cos(M-2*D)-.46*cos(2*D),distanceKm=rr*EARTH_RADIUS;
+  const phase=norm(lon-sunLon),illum=(1-Math.cos(phase*DEG))/2,age=phase/360*SYNODIC;
+  const angDiameter=2*Math.asin(1737.4/distanceKm)*RAD*60;
+  const asc=N,desc=norm(N+180),nodeSep=Math.min(angleDist(sunLon,asc),angleDist(sunLon,desc)),season=clamp(1-nodeSep/19,0,1);
+  const syzygy=Math.min(angleDist(phase,0),angleDist(phase,180)),geometry=clamp(season*(1-syzygy/28)*(1-Math.abs(lat)/5.2),0,1);
+  return{jd,d,sunLon,moonLon:lon,moonLat:lat,distanceKm,phase,illum,age,angDiameter,asc,desc,nodeSep,season,syzygy,geometry};
+}
+function phaseName(p){return ['New Moon','Waxing Crescent','First Quarter','Waxing Gibbous','Full Moon','Waning Gibbous','Third Quarter','Waning Crescent'][Math.round(norm(p)/45)%8]}
+function phaseGlyph(i){return ['●','◔','◐','◕','○','◖','◑','◗'][i]}
+function zodiac(lon){const names=['Aries','Taurus','Gemini','Cancer','Leo','Virgo','Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'];const i=Math.floor(norm(lon)/30),deg=norm(lon)%30;return names[i]+' '+deg.toFixed(1)+'°'}
+function fmtUtc(d){return d.toISOString().replace('T',' ').slice(0,19)+'Z'}
+function fmtShort(d){return d.toISOString().slice(0,16).replace('T',' ')+'Z'}
+function fmtDuration(ms){const sign=ms<0?'−':'',a=Math.abs(ms),days=a/86400000;if(days>=1)return sign+days.toFixed(days<10?1:0)+'d';const h=a/3600000;if(h>=1)return sign+h.toFixed(1)+'h';return sign+(a/60000).toFixed(0)+'m'}
+function moonLitPath(phase,cx=200,cy=200,r=172){const p=norm(phase),pts=[],steps=96,rad=p*DEG;if(p<=180){for(let j=0;j<=steps;j++){const y=-r+2*r*j/steps,x=Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}for(let j=steps;j>=0;j--){const y=-r+2*r*j/steps,x=Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}}else{for(let j=0;j<=steps;j++){const y=-r+2*r*j/steps,x=-Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}for(let j=steps;j>=0;j--){const y=-r+2*r*j/steps,x=-Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}}return 'M '+pts.map(q=>q[0].toFixed(2)+' '+q[1].toFixed(2)).join(' L ')+' Z'}
+
+function framePath(style,inner=0){const o=inner?4.5:1.6,c=inner?5.5:8;switch(style){
+  case 'split':return `M ${o} ${14+inner} L ${14+inner} ${o} H ${67-inner} L ${75-inner} ${8+inner} H ${98-o} V ${80-inner} L ${81-inner} ${98-o} H ${28+inner} L ${22+inner} ${92-inner} H ${o} Z`;
+  case 'ward':return `M ${o} ${9+inner} H ${35-inner} L ${42-inner} ${o} H ${82-inner} L ${98-o} ${16+inner} V ${72-inner} L ${90-inner} ${80-inner} V ${98-o} H ${20+inner} L ${o} ${82-inner} V ${28+inner} L ${10+inner} ${20+inner} Z`;
+  case 'rail':return `M ${o} 20 V ${o} H 58 M 70 ${o} H ${98-o} V 40 M ${98-o} 60 V ${98-o} H 62 M 40 ${98-o} H ${o} V 60 M ${o} 40 V 20`;
+  default:return `M ${o} ${16+inner} L ${16+inner} ${o} H ${84-inner} L ${98-o} ${16+inner} V ${82-inner} L ${82-inner} ${98-o} H ${18+inner} L ${o} ${82-inner} Z`;
+}}
+function cornerSeal(cx,cy,s=5){return `<g class="seal"><rect x="${cx-s/2}" y="${cy-s/2}" width="${s}" height="${s}" transform="rotate(45 ${cx} ${cy})"/><circle cx="${cx}" cy="${cy}" r="${s*1.18}" class="seal"/><path d="M ${cx-s*.7} ${cy} H ${cx+s*.7} M ${cx} ${cy-s*.7} V ${cy+s*.7}"/></g>`}
+function frameSvg(style='temple'){
+ const outer=framePath(style,0),inner=framePath(style,3),inner2=framePath(style,6.5);
+ return `<svg class="frame-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+   <path class="outer" d="${outer}"/><path class="inner" d="${inner}"/><path class="inner2" d="${inner2}"/>
+   <path class="band" d="M 10 12 H 28 L 34 8 H 66 L 72 12 H 90 M 90 88 H 72 L 66 92 H 34 L 28 88 H 10"/>
+   <path class="aux" d="M 10 25 H 20 L 25 20 H 75 L 80 25 H 90 M 10 75 H 20 L 25 80 H 75 L 80 75 H 90"/>
+   <path class="aux2" d="M 17 14 L 25 22 M 83 14 L 75 22 M 17 86 L 25 78 M 83 86 L 75 78"/>
+   <path class="micro" d="M 8 34 H 18 M 8 38 H 15 M 82 34 H 92 M 85 38 H 92 M 8 62 H 18 M 8 66 H 15 M 82 62 H 92 M 85 66 H 92"/>
+   <g class="cross"><path d="M8 50 H19 M81 50 H92 M50 8 V17 M50 83 V92"/><path d="M12 12 L18 18 M88 12 L82 18 M12 88 L18 82 M88 88 L82 82"/></g>
+   <g class="keys"><rect class="key gold" x="47.8" y="1.2" width="4.4" height="4.4" transform="rotate(45 50 3.4)"/><rect class="key" x="2.1" y="47.8" width="4.4" height="4.4" transform="rotate(45 4.3 50)"/><rect class="key" x="93.5" y="47.8" width="4.4" height="4.4" transform="rotate(45 95.7 50)"/><rect class="key gold" x="47.8" y="94.4" width="4.4" height="4.4" transform="rotate(45 50 96.6)"/><circle class="rail-dot" cx="50" cy="8" r=".7"/><circle class="rail-dot" cx="8" cy="50" r=".7"/><circle class="rail-dot" cx="92" cy="50" r=".7"/><circle class="rail-dot" cx="50" cy="92" r=".7"/></g>
+   <g class="micro"><path d="M 25 8 L 31 14 L 37 8 M 63 8 L 69 14 L 75 8 M 25 92 L 31 86 L 37 92 M 63 92 L 69 86 L 75 92"/></g>
+   <g class="seal-fill"><path d="M 13 13 L 18 9 L 23 13 L 18 18 Z"/><path d="M 87 13 L 82 9 L 77 13 L 82 18 Z"/><path d="M 13 87 L 18 82 L 23 87 L 18 91 Z"/><path d="M 87 87 L 82 82 L 77 87 L 82 91 Z"/></g>
+   ${cornerSeal(50,8.5,5.3)}${cornerSeal(8.5,50,5.3)}${cornerSeal(91.5,50,5.3)}${cornerSeal(50,91.5,5.3)}
+   <circle class="glow-dot" cx="22" cy="22" r="1.2"/><circle class="glow-dot alt" cx="78" cy="22" r="1.2"/><circle class="glow-dot" cx="78" cy="78" r="1.2"/><circle class="glow-dot alt" cx="22" cy="78" r="1.2"/>
+   <text class="tinytext" x="50" y="13.4" text-anchor="middle">MOON XVIII</text>
+ </svg>`
+}
+function installFrames(root=document){root.querySelectorAll('.frame').forEach(el=>{if(el.querySelector(':scope > .frame-svg'))return;el.insertAdjacentHTML('afterbegin',frameSvg(el.dataset.frame||'temple'))})}
+installFrames();
+
+const moonCard=$('#moonCard'),orbit=$('#orbitSvg'),phaseStrip=$('#phaseStrip'),borderLab=$('#borderLab'),modeHelp=$('#modeHelp'),tooltip=$('#tooltip');
+let displayTime=new Date(),live=true,playing=false,speed=1,lastPerf=performance.now(),activeMode='phase',activeFrame='temple';
+
+function phaseStripBuild(){phaseStrip.innerHTML='';for(let i=0;i<8;i++){const b=document.createElement('button');b.className='phase-jump';b.dataset.phase=i*45;b.innerHTML=`<b>${phaseGlyph(i)}</b><small>${['NEW','WAX C','FIRST Q','WAX G','FULL','WAN G','LAST Q','WAN C'][i]}</small>`;b.addEventListener('click',()=>jumpToPhase(i*45));phaseStrip.appendChild(b)}}
+phaseStripBuild();
+
+function moonTexture(){const g=$('#moonTexture');let html='';const craters=[[128,112,20],[255,95,15],[282,174,22],[116,238,14],[210,267,28],[302,272,11],[175,158,9],[244,216,8],[92,185,7]];craters.forEach(([x,y,r],i)=>html+=`<circle class="moon-crater" cx="${x}" cy="${y}" r="${r}" opacity="${.18+(i%3)*.05}"/>`);html+='<path class="moon-detail" d="M88 155 Q135 120 175 136 T267 126 M106 266 Q168 226 246 250 T309 235 M145 78 Q170 102 198 96 T246 82"/>';g.innerHTML=html}
+moonTexture();
+
+function nearestEclipse(date){const future=NASA_ECLIPSES.find(e=>e.date>=date);return future||NASA_ECLIPSES[NASA_ECLIPSES.length-1]}
+function fmtLon(lon){return norm(lon).toFixed(2)+'°'}
+function nextPhaseTarget(a,target){const delta=norm(target-a.phase);return new Date(displayTime.getTime()+delta/360*SYNODIC*86400000)}
+function buildTopPhaseBand(a){const labels=['NEW','FIRST Q','FULL','LAST Q'];const vals=[0,90,180,270];$('#topPhaseBand').innerHTML=vals.map((v,i)=>`<div class="phase-mini"><b>${phaseGlyph(v/45)}</b><small>${labels[i]}</small></div>`).join('')}
+function buildStageOrnaments(a){const svg=$('#stageSvg');const cx=300,cy=246,r=214,inner=186;let h='';
+  h+=`<circle class="arch-guide" cx="${cx}" cy="${cy}" r="${r}"/><circle class="arch-guide alt" cx="${cx}" cy="${cy}" r="${inner}"/>`;
+  for(let d=0;d<360;d+=30){const A=(d-90)*DEG,x1=cx+Math.cos(A)*(inner-18),y1=cy+Math.sin(A)*(inner-18),x2=cx+Math.cos(A)*(r+16),y2=cy+Math.sin(A)*(r+16);h+=`<line class="radial-grid" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" opacity="${d%90===0?.7:.35}"/>`}
+  const pts=[]; for(let i=0;i<8;i++){const A=(i*Math.PI/4)-Math.PI/2;pts.push([cx+Math.cos(A)*238,cy+Math.sin(A)*238]);}
+  for(let i=0;i<8;i++){const [x,y]=pts[i], [x2,y2]=pts[(i+2)%8]; h+=`<line class="ritual-star" x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" opacity="${i%2?'.45':'.22'}"/>`;}
+  for(let i=0;i<8;i++){const ang=(i*45-90)*DEG,x=cx+Math.cos(ang)*(r+2),y=cy+Math.sin(ang)*(r+2),cur=Math.round(a.phase/45)%8===i;h+=`<circle class="phase-arch-dot" cx="${x}" cy="${y}" r="${cur?3.5:2.1}" opacity="${cur?1:.68}"/><text class="phase-arch-glyph" x="${cx+Math.cos(ang)*(r+24)}" y="${cy+Math.sin(ang)*(r+24)}">${phaseGlyph(i)}</text>`}
+  const tri=(x,y,s,rot=0)=>`<g transform="translate(${x} ${y}) rotate(${rot})"><path class="seal" d="M 0 ${-s} L ${s*.86} ${s*.5} L ${-s*.86} ${s*.5} Z"/><path class="aux2" d="M 0 ${-s*.55} L ${s*.45} ${s*.23} L ${-s*.45} ${s*.23} Z"/></g>`;
+  h+=tri(136,94,22)+tri(464,94,22)+tri(136,418,22,180)+tri(464,418,22,180);
+  h+=`<path class="aux" d="M ${cx-140} ${cy+172} Q ${cx} ${cy+226} ${cx+140} ${cy+172}"/><path class="aux2" d="M ${cx-100} ${cy+184} Q ${cx} ${cy+210} ${cx+100} ${cy+184}"/>`;
+  const eclipseAlpha=Math.max(.12,a.geometry);h+=`<circle class="ritual-star alt" cx="${cx}" cy="${cy}" r="62" opacity="${.3+eclipseAlpha*.45}"/><path class="ritual-star" d="M ${cx-52} ${cy} H ${cx+52} M ${cx} ${cy-52} V ${cy+52}" opacity="${.25+eclipseAlpha*.3}"/>`;
+  svg.innerHTML=h;
+}
+function nearCatalogEvent(date){let best=null,bestDt=Infinity;for(const e of NASA_ECLIPSES){const dt=Math.abs(e.date-date);if(dt<bestDt){best=e;bestDt=dt}}return bestDt<=36*3600000?{...best,dt:best.date-date}:null}
+function nextPhaseDate(a,target){let delta=norm(target-a.phase);if(delta<1)delta+=360;return new Date(displayTime.getTime()+delta/360*SYNODIC*86400000)}
+function jumpToPhase(target){const a=astronomy(displayTime),d=nextPhaseDate(a,target);setTime(d,false);playing=false;$('#playBtn').textContent='PLAY';$('#playBtn').classList.remove('active')}
+
+function buildEclipseWheel(a,next){const svg=$('#eclipseWheel'); if(!svg) return; const cx=130,cy=78,r1=28,r2=48,r3=66; let h='';
+  h+=`<circle class="ew-ring" cx="${cx}" cy="${cy}" r="${r1}"/><circle class="ew-ring minor" cx="${cx}" cy="${cy}" r="${r2}"/><circle class="ew-ring" cx="${cx}" cy="${cy}" r="${r3}"/>`;
+  h+=`<line class="ew-grid" x1="${cx-r3-12}" y1="${cy}" x2="${cx+r3+12}" y2="${cy}"/><line class="ew-grid" x1="${cx}" y1="${cy-r3-12}" x2="${cx}" y2="${cy+r3+12}"/>`;
+  const nodeMid=angleDist(a.sunLon,a.asc)<angleDist(a.sunLon,a.desc)?a.asc:a.desc; const nodeAng=(nodeMid-90)*DEG;
+  h+=`<line class="ew-node" x1="${cx+Math.cos(nodeAng)*(r1-10)}" y1="${cy+Math.sin(nodeAng)*(r1-10)}" x2="${cx+Math.cos(nodeAng)*(r3+8)}" y2="${cy+Math.sin(nodeAng)*(r3+8)}"/>`;
+  const sunA=(a.sunLon-90)*DEG, moonA=(a.moonLon-90)*DEG;
+  const sx=cx+Math.cos(sunA)*r3, sy=cy+Math.sin(sunA)*r3, mx=cx+Math.cos(moonA)*r2, my=cy+Math.sin(moonA)*r2;
+  h+=`<circle class="ew-sun" cx="${sx}" cy="${sy}" r="4.2"/><circle class="ew-moon" cx="${mx}" cy="${my}" r="4.2"/>`;
+  const sample=NASA_ECLIPSES.filter(e=>Math.abs(e.date-displayTime)<200*86400000).slice(0,8);
+  sample.forEach((e,i)=>{const ang=(i/sample.length)*Math.PI*2-Math.PI/2, rr=i%2?r2:r3-8, x=cx+Math.cos(ang)*rr, y=cy+Math.sin(ang)*rr; h+=`<circle class="ew-event ${e.family}" cx="${x}" cy="${y}" r="${e===next?6:4}" opacity="${e===next?1:.7}"/>`;});
+  h+=`<text class="ew-label" x="14" y="147">SOLAR ${sample.some(e=>e.family==='solar')?'◌':'·'}  LUNAR ${sample.some(e=>e.family==='lunar')?'◌':'·'}   nearest node ${nodeMid.toFixed(1)}°</text>`;
+  svg.innerHTML=h;
+}
+function buildOrbit(a){const cx=300,cy=244,r=205,rr2=177,rr3=231;let h='';
+  h+=`<circle class="orbit-ring" cx="${cx}" cy="${cy}" r="${r}"/><circle class="orbit-ring minor" cx="${cx}" cy="${cy}" r="${rr2}"/><circle class="orbit-ring violet" cx="${cx}" cy="${cy}" r="${rr3}"/><line class="orbit-axis" x1="${cx-r-30}" y1="${cy}" x2="${cx+r+30}" y2="${cy}"/><line class="orbit-axis" x1="${cx}" y1="${cy-r-30}" x2="${cx}" y2="${cy+r+30}"/>`;
+  for(let d=0;d<360;d+=15){const ang=(d-90)*DEG,R1=r+(d%45===0?9:4),R2=r+(d%45===0?19:10);h+=`<line class="orbit-tick" x1="${cx+Math.cos(ang)*R1}" y1="${cy+Math.sin(ang)*R1}" x2="${cx+Math.cos(ang)*R2}" y2="${cy+Math.sin(ang)*R2}" opacity="${d%45===0?.82:.34}"/>`}
+  for(let i=0;i<8;i++){const ang=(i*45-90)*DEG,x=cx+Math.cos(ang)*r,y=cy+Math.sin(ang)*r,cur=Math.round(a.phase/45)%8===i;h+=`<g class="phase-mark ${cur?'current':''}"><circle cx="${x}" cy="${y}" r="11"/><text x="${x}" y="${y+.5}">${phaseGlyph(i)}</text></g>`}
+  const sunAng=(a.sunLon-90)*DEG,sx=cx+Math.cos(sunAng)*rr3,sy=cy+Math.sin(sunAng)*rr3;h+=`<line class="sun-line" x1="${cx}" y1="${cy}" x2="${sx}" y2="${sy}"/><circle class="sun-tip" cx="${sx}" cy="${sy}" r="5"/>`;
+  const moonAng=(a.moonLon-90)*DEG,mx=cx+Math.cos(moonAng)*rr3,my=cy+Math.sin(moonAng)*rr3;h+=`<circle class="moon-longitude-tip" cx="${mx}" cy="${my}" r="5"/>`;
+  const node=(lon,label,glyph)=>{const ang=(lon-90)*DEG,x=cx+Math.cos(ang)*r,y=cy+Math.sin(ang)*r;return `<text class="node-glyph" x="${x}" y="${y-2}">${glyph}</text><text class="node-label" x="${x}" y="${y+22}">${label}</text>`};
+  h+=node(a.asc,'ASC NODE','☊')+node(a.desc,'DESC NODE','☋');
+  const nodeMid=angleDist(a.sunLon,a.asc)<angleDist(a.sunLon,a.desc)?a.asc:a.desc,ea1=(nodeMid-22-90)*DEG,ea2=(nodeMid+22-90)*DEG;
+  h+=`<path class="eclipse-arc" d="M ${cx+Math.cos(ea1)*rr3} ${cy+Math.sin(ea1)*rr3} A ${rr3} ${rr3} 0 0 1 ${cx+Math.cos(ea2)*rr3} ${cy+Math.sin(ea2)*rr3}"/>`;
+  orbit.innerHTML=h;
+}
+
+function updatePanels(a){
+  const nextFull=nextPhaseTarget(a,180), nextNew=nextPhaseTarget(a,360), waxing=a.phase<180;
+  $('#ephemGrid').innerHTML=[
+    ['UTC',fmtUtc(displayTime)],['JULIAN DAY',a.jd.toFixed(5)],['PHASE ANGLE',a.phase.toFixed(2)+'°'],['ILLUMINATION',(a.illum*100).toFixed(1)+'%'],['AGE',a.age.toFixed(2)+' days'],['MOON λ',a.moonLon.toFixed(2)+'°'],['MOON β',(a.moonLat>=0?'+':'')+a.moonLat.toFixed(2)+'°'],['DISTANCE',Math.round(a.distanceKm).toLocaleString()+' km'],['APPARENT Ø',a.angDiameter.toFixed(2)+'′'],['ASC NODE',a.asc.toFixed(2)+'°'],['DESC NODE',a.desc.toFixed(2)+'°'],['SUN λ',a.sunLon.toFixed(2)+'°']
+  ].map(([l,v],i)=>`<div class="label">${l}</div><div class="value ${i===2||i===3?'accent':''}">${v}</div>`).join('');
+  $('#contextList').innerHTML=[['☽','MOON',zodiac(a.moonLon)],['☉','SUN',zodiac(a.sunLon)],['☊','ASC NODE',a.asc.toFixed(2)+'°'],['☋','DESC NODE',a.desc.toFixed(2)+'°'],['↔','ELONGATION',a.phase.toFixed(2)+'°'],['↕','ECLIPTIC LAT',(a.moonLat>=0?'+':'')+a.moonLat.toFixed(2)+'°']].map(([s,l,v])=>`<div class="context-row"><div class="sym">${s}</div><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join('');
+  $('#ascNodeVal').textContent=fmtLon(a.asc); $('#descNodeVal').textContent=fmtLon(a.desc);
+  $('#ascNodeSign').textContent='Moon crosses northward · '+zodiac(a.asc); $('#descNodeSign').textContent='Moon crosses southward · '+zodiac(a.desc);
+  $('#statPhaseGlyph').textContent=phaseGlyph(Math.round(a.phase/45)%8); $('#statPhaseText').textContent=(waxing?'WAXING ':'WANING ')+phaseName(a.phase).replace(/^Waxing |^Waning /,'');
+  $('#statAge').textContent=a.age.toFixed(2); $('#statNext').textContent=fmtShort(nextFull).split(' ')[0]; $('#statNextLabel').textContent=fmtShort(nextFull).split(' ').slice(1).join(' ')+' · approx synodic';
+  const n=nearestEclipse(displayTime),dt=n.date-displayTime;
+  buildEclipseWheel(a,n);
+  $('#nextEclipseName').textContent=`${n.type.toUpperCase()} ${n.family.toUpperCase()} ECLIPSE`;
+  $('#nextEclipseDetail').textContent='NASA/GSFC decade catalog · greatest eclipse is catalog TD; visual timeline treats TD≈UTC';
+  $('#nextEclipseWhen').textContent=fmtShort(n.date)+' · '+fmtDuration(dt);
+  $('#jumpEclipse').disabled=dt<0;
+  $('#eclipseGauge').style.width=(a.geometry*100).toFixed(1)+'%';
+  $('#geometryPct').textContent=(a.geometry*100).toFixed(0)+'%';
+  $('#geometryLabel').textContent=a.season>.05?'NODE / SYZYGY ALIGNMENT':'OUTSIDE STRONG ECLIPSE GEOMETRY';
+  $('#geometryDetail').textContent=`Sun ${a.nodeSep.toFixed(1)}° from nearest lunar node · syzygy distance ${a.syzygy.toFixed(1)}° · this gauge is geometric context, not an eclipse prediction`;
+  moonCard.classList.toggle('eclipse-season',a.season>.12);
+  const near=nearCatalogEvent(displayTime);moonCard.classList.toggle('eclipse-event',!!near);$('#eventBadge').textContent=near?`${near.type.toUpperCase()} ${near.family.toUpperCase()} ECLIPSE · ${fmtDuration(near.dt)} FROM CATALOG PEAK`:'CATALOG ECLIPSE WINDOW';
+  $$('.phase-jump').forEach((b,i)=>b.classList.toggle('active',Math.round(a.phase/45)%8===i));
+}
+function helpFor(mode,a){const map={
+  phase:`<b>PHASE MODE</b> The illuminated aperture and eight-station ring are driven by the displayed lunar elongation. The page remains astronomical flavor; the tarot framing does not assign divinatory meaning.`,
+  position:`<b>POSITION MODE</b> Gold radial = Sun ecliptic longitude. Green terminal = Moon ecliptic longitude. The central Moon is still rendered from the same displayed time.`,
+  nodes:`<b>NODES MODE</b> ☊ / ☋ mark the ascending and descending lunar nodes from the embedded orbital model. Eclipse-season ornament intensifies as the Sun approaches a node.`,
+  eclipses:`<b>ECLIPSE MODE</b> The red arc is geometric node proximity. The event badge only activates near a real event embedded from the NASA/GSFC 2024–2030 catalog; the alignment gauge itself is not an eclipse predictor.`,
+  border:`<b>BORDER LAB</b> The main card becomes a live test bench for reusable contour families: solid backing plate, nested structural rails, explainable chamfers, corner keys, crossrails, field gaps, and optional invocation-trace motion.`};return map[mode]}
+function updateModeVisibility(a){modeHelp.innerHTML=helpFor(activeMode,a);borderLab.classList.toggle('open',activeMode==='border');orbit.style.opacity=activeMode==='phase'?'.9':activeMode==='position'?'1':activeMode==='nodes'?'1':activeMode==='eclipses'?'1':'.72';orbit.querySelectorAll('.sun-line,.sun-tip,.moon-longitude-tip').forEach(e=>e.style.opacity=activeMode==='position'||activeMode==='eclipses'?1:.35);orbit.querySelectorAll('.node-glyph,.node-label').forEach(e=>e.style.opacity=activeMode==='nodes'||activeMode==='eclipses'?1:.38);orbit.querySelectorAll('.eclipse-arc').forEach(e=>e.style.opacity=activeMode==='eclipses'&&a.season>.05?.9:'');}
+
+function render(){const a=astronomy(displayTime);$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
+function setTime(d,goLive=false){displayTime=new Date(d);live=goLive;render()}
+function tick(now){const dt=(now-lastPerf)/1000;lastPerf=now;if(live)displayTime=new Date();else if(playing)displayTime=new Date(displayTime.getTime()+dt*speed*1000);render();requestAnimationFrame(tick)}
+
+$$('.tab-btn').forEach(b=>b.addEventListener('click',()=>{activeMode=b.dataset.mode;document.body.dataset.mode=activeMode;$$('.tab-btn').forEach(x=>x.classList.toggle('active',x===b));render()}));
+$('#liveBtn').addEventListener('click',()=>{live=true;playing=false;$('#playBtn').textContent='PAUSE';$('#playBtn').classList.remove('active');$('#liveBtn').classList.add('active');setTime(new Date(),true)});
+$('#playBtn').addEventListener('click',()=>{if(live){live=false;$('#liveBtn').classList.remove('active')}playing=!playing;$('#playBtn').textContent=playing?'PAUSE':'PLAY';$('#playBtn').classList.toggle('active',playing)});
+$('#minusDay').addEventListener('click',()=>{live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').classList.remove('active');$('#playBtn').textContent='PLAY';setTime(new Date(displayTime.getTime()-86400000))});
+$('#plusDay').addEventListener('click',()=>{live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').classList.remove('active');$('#playBtn').textContent='PLAY';setTime(new Date(displayTime.getTime()+86400000))});
+$('#clockInput').addEventListener('change',e=>{const d=new Date(e.target.value);if(!isNaN(d)){live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').textContent='PLAY';$('#playBtn').classList.remove('active');setTime(d)}});
+$$('.speed-btn').forEach(b=>b.addEventListener('click',()=>{speed=+b.dataset.speed;$$('.speed-btn').forEach(x=>x.classList.toggle('active',x===b));if(!live&&!playing){playing=true;$('#playBtn').textContent='PAUSE';$('#playBtn').classList.add('active')}}));
+$('#jumpEclipse').addEventListener('click',()=>{const n=nearestEclipse(displayTime);live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').textContent='PLAY';$('#playBtn').classList.remove('active');setTime(new Date(n.date.getTime()-6*3600000))});
+
+function updateMainFrame(){moonCard.dataset.frame=activeFrame;moonCard.querySelector(':scope > .frame-svg')?.remove();moonCard.insertAdjacentHTML('afterbegin',frameSvg(activeFrame));}
+$$('.frame-btn').forEach(b=>b.addEventListener('click',()=>{activeFrame=b.dataset.frameChoice;$$('.frame-btn').forEach(x=>x.classList.toggle('active',x===b));$$('.border-sample').forEach(x=>x.classList.toggle('active',x.dataset.style===activeFrame));updateMainFrame()}));
+$('#keysToggle').addEventListener('click',e=>{moonCard.classList.toggle('no-keys');e.currentTarget.classList.toggle('active',!moonCard.classList.contains('no-keys'))});
+$('#crossToggle').addEventListener('click',e=>{moonCard.classList.toggle('no-cross');e.currentTarget.classList.toggle('active',!moonCard.classList.contains('no-cross'))});
+$('#traceToggle').addEventListener('click',e=>{moonCard.classList.toggle('trace-on');e.currentTarget.classList.toggle('active',moonCard.classList.contains('trace-on'))});
+$('#fieldToggle').addEventListener('click',e=>{const on=e.currentTarget.classList.toggle('active');document.documentElement.style.setProperty('--line2',on?'rgba(73,223,255,.14)':'rgba(73,223,255,.04)');moonCard.style.boxShadow=on?'0 14px 36px var(--shadow),0 0 0 7px rgba(73,223,255,.018),0 0 0 15px rgba(199,102,255,.014)':'0 14px 36px var(--shadow)'});
+$('#densityRange').addEventListener('input',e=>document.documentElement.style.setProperty('--ornament-alpha',(e.target.value/100).toFixed(2)));
+const studies=$('#borderStudies');['temple','split','ward','rail'].forEach(st=>{const d=document.createElement('div');d.className='border-sample frame '+(st===activeFrame?'active':'');d.dataset.style=st;d.dataset.frame=st;d.innerHTML=`<label>${st.toUpperCase()}</label>`;studies.appendChild(d);d.insertAdjacentHTML('afterbegin',frameSvg(st));d.addEventListener('click',()=>{$(`.frame-btn[data-frame-choice="${st}"]`).click()})});
+
+function tipContent(kind){const a=astronomy(displayTime);if(kind==='moon')return `<strong>LUNAR APERTURE</strong>${phaseName(a.phase)} · ${(a.illum*100).toFixed(2)}% illuminated<br>Phase angle ${a.phase.toFixed(3)}° · distance ${Math.round(a.distanceKm).toLocaleString()} km<br>Nested rings, glyphs, and border ornaments are flavor geometry bound to the same display clock.`;return ''}
+function showTip(ev,kind){tooltip.innerHTML=tipContent(kind);tooltip.classList.add('open');moveTip(ev)}function moveTip(ev){let x=ev.clientX+14,y=ev.clientY+14;if(x+270>innerWidth)x=ev.clientX-275;if(y+120>innerHeight)y=ev.clientY-125;tooltip.style.left=Math.max(8,x)+'px';tooltip.style.top=Math.max(8,y)+'px'}
+$$('[data-tooltip]').forEach(el=>{el.addEventListener('pointerenter',e=>showTip(e,el.dataset.tooltip));el.addEventListener('pointermove',moveTip);el.addEventListener('pointerleave',()=>tooltip.classList.remove('open'))});
+
+render();requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

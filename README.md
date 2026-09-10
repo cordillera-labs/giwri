@@ -1,5 +1,7 @@
 # GIWRI — Goblin Loop Engine
 
+**Pronounced “Geary.”**
+
 > **Nothing is dead. It is merely cached incorrectly.**
 >
 > - Skivrik Gravegrin, Senior Dependency Necromancer
@@ -163,6 +165,7 @@ something genuinely new — and it will never quietly decide for you. See
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
 - [`docs/developer-tooling.md`](docs/developer-tooling.md) — the planned `giwri-dev` repository self-inspection and maintenance interface.
+- [`docs/gui-visual-design.md`](docs/gui-visual-design.md) — non-normative GUI visual language, hybrid rendering direction, and desktop/tablet/mobile interaction posture.
 - [`docs/lore.md`](docs/lore.md) — GIWRI-focused canonical lore and CLI voice.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development and 100% coverage policy.
 
