@@ -229,9 +229,10 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .corner-sigil{display:none}.lunar-stage{height:510px;margin:0 -13px}.moon-wrap{width:350px;max-width:59%;filter:drop-shadow(0 0 18px #bd8bfa12)}
 .node-side{width:93px;top:47%;background:#03080bde;border-top:1px solid #bd8bfa55;border-bottom:1px solid #bd8bfa55;padding:12px 2px}.node-side.left{left:0}.node-side.right{right:0}.node-side .glyph{font-size:35px}.node-side .label{font:10px/1.5 var(--ui);letter-spacing:.12em;color:#d3b4ed}.node-side .value{font-size:19px;color:#d9beef}.node-side .sign{font-size:8px;line-height:1.6}
 .orbital-caption{font-size:6px;color:var(--purple);letter-spacing:.19em;bottom:-3px}.orbit-ring.violet{stroke:#bd8bfa88}.arch-guide.alt{stroke:#adf58b88}.ritual-star{stroke:#bd8bfa77}.phase-arch-label{font-size:6px;fill:#b9c5bb}
-.tarot-label{width:88%;padding:17px 12px 20px;margin-top:28px;background:#03080bf5;border:0}
-.tarot-label:before{content:"";inset:0;width:auto;background:none;border:1px solid #d4bd7899;transform:skewX(-9deg)}.tarot-label:after{content:"";position:absolute;inset:5px;border:1px solid #bd8bfa66;transform:skewX(-9deg);pointer-events:none}
-.tarot-label .the{font-size:29px;letter-spacing:.2em}.meaning{font-size:8px;color:#c5b8d9;letter-spacing:.19em}.illum-big{font-size:43px;color:#e4e6d8;margin-top:11px}.phase-name{font-size:9px;color:var(--green)}
+.tarot-label{width:88%;padding:17px 12px 20px;margin-top:28px;background:linear-gradient(#03080bf5 0 80px,transparent 80px);border:0}
+.tarot-label:before{content:"";inset:0 0 auto;height:80px;width:auto;background:none;border:1px solid #d4bd7899;transform:skewX(-9deg)}.tarot-label:after{content:"";position:absolute;inset:5px 5px auto;height:70px;border:1px solid #bd8bfa66;transform:skewX(-9deg);pointer-events:none}
+.cartouche-geometry{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:-1}
+.tarot-label .the{font-size:29px;letter-spacing:.2em}.meaning{font-size:8px;color:#c5b8d9;letter-spacing:.19em}.illum-big{font-size:43px;color:#e4e6d8;margin-top:27px}.phase-name{font-size:9px;color:var(--green)}
 .lower-statbar{margin:20px 8px 0;padding:14px 0 12px;background:#04090cef;border-top:1px solid #adf58b66;border-bottom:1px solid #d4bd7866;grid-template-columns:1fr .75fr 1.25fr}.lower-statbar .k{font:10px var(--ui);letter-spacing:.11em;color:#cbb7e2}.lower-statbar .v{font-size:24px;color:#e0d8e9}.lower-statbar .s{font-size:8px}.mode-help{position:relative;z-index:2;font-size:9px;line-height:1.6;background:#03080bd9;margin:18px 12px 0;padding:9px 4px 0}
 .phase-jump b{font-size:22px}.phase-jump small{font-size:6px}.phase-jump.active{background:#adf58b12;color:var(--green);box-shadow:inset 0 -1px var(--green)}.phase-jump.active b{color:var(--green);text-shadow:0 0 12px #adf58b66}
 .eclipse-wheel{height:200px;margin:0 0 10px}.eclipse-gauge{height:6px;margin:9px 0 5px}.eclipse-gauge i{background:linear-gradient(90deg,#bd8bfa,var(--green));box-shadow:0 0 9px #adf58b44}.eclipse-row{font-size:10px;gap:8px}.eclipse-row .when{max-width:102px}.eclipse-row small{font-size:8px;line-height:1.5}.context-list{gap:0}.context-row{padding:6px 0;border-bottom:1px solid #bd8bfa22;font-size:11px}.context-row .lbl{font:10px var(--ui);letter-spacing:.1em}.context-row .sym{color:var(--purple)}
@@ -247,6 +248,19 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
  .workspace{display:flex;flex-direction:column;gap:12px}.workspace:before{display:none}.leftcol{display:contents}.tabs{order:0;width:100%;display:grid;grid-template-columns:repeat(5,1fr);padding:12px 8px}.tabs:before{display:none}.tab-btn{grid-template-columns:1fr;justify-items:center;gap:5px;padding:8px 1px;min-height:47px}.tab-btn span:nth-child(2){font-size:8px;letter-spacing:.02em}.tab-btn small{display:none}.centercol{order:1;width:100%}.leftcol>.panel{order:3;width:100%;margin:0}.rightcol{order:2;width:100%;grid-template-columns:1fr;gap:12px;padding:0}
  .moon-card{padding:30px 15px}.card-head .roman{font-size:29px;min-width:120px;padding:12px 24px}.card-head .micro{font-size:6px;letter-spacing:0}.lunar-stage{height:auto;aspect-ratio:600/510;margin:3px -5px 0}.moon-wrap{width:59%}.node-side{width:61px;padding:7px 0;top:49%}.node-side .glyph{font-size:22px}.node-side .label{font-size:7px;letter-spacing:.03em}.node-side .value{font-size:13px;margin-top:4px}.node-side .sign{font-size:6px;margin-top:4px}.orbital-caption{font-size:4px;letter-spacing:.1em}.tarot-label{width:88%;margin-top:22px;padding:17px 5px}.tarot-label .the{font-size:24px;letter-spacing:.1em}.meaning{font-size:6px;letter-spacing:.07em}.illum-big{font-size:35px}.phase-name{font-size:8px}.lower-statbar{margin:18px 0 0}.lower-statbar .cell{padding:0 4px}.lower-statbar .k{font-size:8px;letter-spacing:.02em}.lower-statbar .v{font-size:18px}.lower-statbar .s{font-size:6px}.mode-help{font-size:8px;margin:16px 8px 0}.phase-jump{min-height:48px}.phase-jump small{font-size:7px}.panel-title{font-size:16px}.ephem-grid{font-size:11px}.footerline{display:block}.footerline span{display:block;margin-top:10px}.mini-btn,.speed-btn{min-height:34px}.border-studies{gap:10px}
 }
+/* Motion borrowed from the desktop workstation: invocation, traversal, temporal echo.
+   UI flourishes are finite; the paired phase drive is computed from display time. */
+.motion-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:6}
+.motion-route{fill:none;stroke:var(--green);stroke-width:1.5;filter:drop-shadow(0 0 3px #adf58b77)}
+.motion-pulse{fill:#e7ffdb;filter:drop-shadow(0 0 4px #adf58b)}
+.time-echo{fill:none;stroke:var(--purple);stroke-width:1;stroke-dasharray:2 4;opacity:0;pointer-events:none}
+.phase-drive{fill:none;stroke-width:1.6;opacity:.55;pointer-events:none}
+.phase-drive.primary{stroke:var(--green)}.phase-drive.reverse{stroke:var(--purple)}
+body[data-clock-running="true"] .phase-drive{opacity:.95;filter:drop-shadow(0 0 3px #adf58b44)}
+.instrument-key summary:focus-visible{outline:2px solid var(--green);outline-offset:5px}
+body[data-clock-running="false"] .eclipse-arc{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.motion-svg .transient-motion{display:none}.time-echo{display:none}.phase-drive{filter:none!important}.motion-route,.motion-pulse{filter:none}}
+
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
@@ -312,6 +326,11 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
         <div class="lunar-stage" id="lunarStage">
           <svg class="stage-svg" id="stageSvg" viewBox="0 0 600 510" aria-hidden="true"></svg>
           <svg class="orbit-svg" id="orbitSvg" viewBox="0 0 600 510" aria-hidden="true"></svg>
+          <svg class="motion-svg" id="motionSvg" viewBox="0 0 600 510" aria-hidden="true">
+            <circle id="phaseDrive" class="phase-drive primary" cx="300" cy="244" r="218" pathLength="100" stroke-dasharray="3 97" transform="rotate(-90 300 244)"/>
+            <circle id="phaseDriveReverse" class="phase-drive reverse" cx="300" cy="244" r="226" pathLength="100" stroke-dasharray="3 97" transform="rotate(-90 300 244)"/>
+            <g id="motionTraces"></g>
+          </svg>
           <div class="node-side left"><div class="glyph">☊</div><div class="label">Ascending Node</div><div class="value" id="ascNodeVal">—</div><div class="sign" id="ascNodeSign">—</div></div>
           <div class="node-side right"><div class="glyph">☋</div><div class="label">Descending Node</div><div class="value" id="descNodeVal">—</div><div class="sign" id="descNodeSign">—</div></div>
           <div class="orbital-caption">BETWEEN LIGHT AND SHADOW · ALL BECOMES VISIBLE</div>
@@ -332,10 +351,12 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
               <path id="moonLit" class="moon-light" clip-path="url(#moonClip)"/>
               <g id="moonTexture" clip-path="url(#moonClip)"></g>
               <circle cx="200" cy="200" r="172" class="moon-rim"/>
+              <path id="moonEcho" class="time-echo" clip-path="url(#moonClip)"/>
             </svg>
           </div>
         </div>
         <div class="tarot-label">
+          <svg id="cartoucheGeometry" class="cartouche-geometry" aria-hidden="true"></svg>
           <div class="the">THE MOON</div><div class="meaning">REFLECTION · CYCLE · THRESHOLD</div>
           <div class="illum-big" id="illumBig">—</div><div class="phase-name" id="phaseName">—</div>
         </div>
@@ -370,7 +391,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 
       <details class="instrument-key">
         <summary>READ THE INSTRUMENT</summary>
-        <dl><dt>Green</dt><dd>Current selection and Moon longitude.</dd><dt>Violet</dt><dd>Lunar nodes and secondary construction.</dd><dt>Gold</dt><dd>Structural rails and Sun longitude.</dd><dt>Phase arc</dt><dd>Eight named phases; the selected station follows the display clock.</dd><dt>Event rings</dt><dd>Catalog eclipses placed by Sun longitude at the event. Outer ring: solar. Inner ring: lunar.</dd></dl>
+        <dl><dt>Green</dt><dd>Current selection and Moon longitude.</dd><dt>Violet</dt><dd>Lunar nodes and secondary construction.</dd><dt>Gold</dt><dd>Structural rails and Sun longitude.</dd><dt>Phase arc</dt><dd>Eight named phases; the selected station follows the display clock.</dd><dt>Motion</dt><dd>Rail traces and traveling pulses acknowledge invocation or selection. A violet outline briefly retains the previous phase after a time jump.</dd><dt>Phase drive</dt><dd>Paired green/violet ring marks track lunar elongation on forward and reverse scales: one turn per 360° of phase. They follow the display clock and stop when paused.</dd><dt>Event rings</dt><dd>Catalog eclipses placed by Sun longitude at the event. Outer ring: solar. Inner ring: lunar.</dd></dl>
         <p>Geocentric ecliptic longitudes from the embedded low-precision orbital model. The lunar surface texture is illustrative; phase geometry is computed. Frame tracery is ornamental and carries no workflow meaning.</p>
       </details>
       <section class="panel frame border-lab" data-frame="temple" id="borderLab">
@@ -482,13 +503,76 @@ function drawPlate(el){
  }
  for(const [x,y,color] of [[46,52,'#bd8bfa'],[w-46,52,'#d4bd78'],[46,h-57,'#adf58b'],[w-46,h-57,'#adf58b']])art+=sealMarkup(x,y,r,color);
  art+=sealMarkup(c,22,16,'#d4bd78')+sealMarkup(c,h-30,22,'#bd8bfa');
+ const label=el.querySelector('.tarot-label'),stats=el.querySelector('#lowerStats');
+ const ty=label.offsetTop;
+ art+=`<path d="M${c} 75 V${ty-10} M${c} ${ty+74} V${h-80}" stroke="#d4bd7833" stroke-width=".6"/>`;
+ for(const y of [ty-14,stats.offsetTop-10])art+=`<path d="M${c} ${y-6} L${c+4} ${y} L${c} ${y+6} L${c-4} ${y} Z" fill="#d4bd78"/>`;
  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.innerHTML=art;
+ const cart=el.querySelector('#cartoucheGeometry'),cw=label.clientWidth,ch=label.clientHeight;
+ let caps='';
+ for(const [x,dir] of [[0,1],[cw,-1]])caps+=`<g transform="translate(${x} 0) scale(${dir} 1)" fill="none" stroke-width=".8"><path stroke="#d4bd78bb" d="M34 0 L-18 -21 L-9 21 L-25 42 L-9 63 L-18 91 L34 69 M24 6 L-10 -10 L-2 23 L-17 42 L-2 60 L-10 79 L24 64 M4 8 L-8 42 L4 61"/><path stroke="#bd8bfaaa" d="M-18 -21 L-33 14 L-20 42 L-33 69 L-18 91 M-26 13 L-13 42 L-26 69"/><path stroke="#adf58b88" d="M-25 42 L-9 30 L-2 42 L-9 54 Z"/><circle cx="-9" cy="42" r="4" stroke="#d4bd78"/><path stroke="#d4bd7844" d="M-18 91 L37 ${ch-5} H${cw*.4}"/></g>`;
+ cart.setAttribute('viewBox',`0 0 ${cw} ${ch}`);cart.innerHTML=caps;
 }
 
 function drawFrame(el){el.querySelector(':scope > .frame-svg')?.remove();el.insertAdjacentHTML('afterbegin',frameSvg(el.dataset.frame||'temple',el.clientWidth,el.clientHeight));if(el.id==='moonCard')drawPlate(el)}
 const frameObserver=new ResizeObserver(entries=>entries.forEach(({target})=>drawFrame(target)));
 function installFrames(root=document){root.querySelectorAll('.frame').forEach(el=>{drawFrame(el);frameObserver.observe(el)})}
 installFrames();
+
+const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
+const runningMotion=new Set();
+function motionAllowed(){return !motionPreference.matches&&!document.hidden}
+function animateOnce(el,keyframes,options={}){
+ if(!el||!motionAllowed())return null;
+ el.getAnimations().forEach(a=>a.cancel());
+ const animation=el.animate(keyframes,{duration:560,easing:'cubic-bezier(.2,.8,.2,1)',...options});
+ runningMotion.add(animation);
+ const release=()=>runningMotion.delete(animation);
+ animation.addEventListener('finish',release,{once:true});animation.addEventListener('cancel',release,{once:true});
+ return animation;
+}
+function clearMotion(){runningMotion.forEach(a=>a.cancel());runningMotion.clear();$('#motionTraces').replaceChildren()}
+motionPreference.addEventListener('change',()=>{if(motionPreference.matches)clearMotion()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearMotion();lastPerf=performance.now()});
+function invokeInstrument(el,delay=0){
+ if(!motionAllowed()||!el)return;
+ // Animate construction separately from text; never scale or blur the readings.
+ const frame=el.querySelector(':scope > .frame-svg');
+ animateOnce(frame,[{opacity:.05,transform:'translateY(5px) scale(.985)'},{opacity:1,transform:'translateY(0) scale(1)'}],{duration:620,delay});
+ const path=frame?.querySelector('.outer');
+ if(path){const length=path.getTotalLength();animateOnce(path,[{strokeDasharray:`${length} ${length}`,strokeDashoffset:length,opacity:.2},{strokeDasharray:`${length} ${length}`,strokeDashoffset:0,opacity:1}],{duration:850,delay})}
+ animateOnce(el.querySelector('.panel-title,.card-head,.frame-buttons'),[{opacity:.3,transform:'translateY(3px)'},{opacity:1,transform:'translateY(0)'}],{duration:350,delay:delay+110});
+}
+function svgMotionElement(tag,attrs){const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);return el}
+function selectionTrace(mode){
+ if(!motionAllowed())return;
+ const group=$('#motionTraces');group.getAnimations({subtree:true}).forEach(a=>a.cancel());group.replaceChildren();
+ const a=astronomy(displayTime),cx=300,cy=244;
+ let d='M300 26 A218 218 0 1 1 299.99 26';
+ if(mode==='position'){const angle=(a.sunLon-90)*DEG;d=`M${cx} ${cy} L${cx+Math.cos(angle)*231} ${cy+Math.sin(angle)*231}`}
+ if(mode==='nodes'){const angle=(a.asc-90)*DEG;d=`M${cx+Math.cos(angle)*205} ${cy+Math.sin(angle)*205} L${cx-Math.cos(angle)*205} ${cy-Math.sin(angle)*205}`}
+ if(mode==='eclipses')d='M300 13 A231 231 0 1 1 299.99 13';
+ const route=svgMotionElement('path',{d,class:'motion-route transient-motion',pathLength:100});
+ const pulse=svgMotionElement('circle',{r:2.5,class:'motion-pulse transient-motion'});
+ group.append(route,pulse);
+ const length=route.getTotalLength(),points=Array.from({length:49},(_,i)=>{const p=route.getPointAtLength(length*i/48);return {transform:`translate(${p.x}px, ${p.y}px)`,opacity:i===48?0:1,offset:i/48}});
+ animateOnce(route,[{strokeDasharray:'100 100',strokeDashoffset:100,opacity:0},{strokeDasharray:'100 100',strokeDashoffset:0,opacity:.85,offset:.7},{strokeDasharray:'100 100',strokeDashoffset:0,opacity:0}],{duration:1000,easing:'linear'});
+ const travel=animateOnce(pulse,points,{duration:1000,easing:'linear'});
+ travel?.addEventListener('finish',()=>group.replaceChildren(),{once:true});
+}
+function timeEcho(previous){
+ if(!motionAllowed())return;
+ const echo=$('#moonEcho');echo.setAttribute('d',previous);
+ animateOnce(echo,[{opacity:.7},{opacity:0}],{duration:800,easing:'ease-out'});
+ animateOnce($('#illumBig'),[{color:'#bd8bfa'},{color:'#e4e6d8'}],{duration:650});
+ selectionTrace('phase');
+}
+function updatePhaseDrive(a){
+ const phase=a.phase/360*100;
+ $('#phaseDrive').setAttribute('stroke-dashoffset',-phase);
+ $('#phaseDriveReverse').setAttribute('stroke-dashoffset',phase);
+ document.body.dataset.clockRunning=String(live||playing);
+}
 
 const moonCard=$('#moonCard'),orbit=$('#orbitSvg'),phaseStrip=$('#phaseStrip'),borderLab=$('#borderLab'),modeHelp=$('#modeHelp'),tooltip=$('#tooltip');
 let displayTime=new Date(),live=true,playing=false,speed=1,lastPerf=performance.now(),lastRender=0,activeMode='phase',activeFrame='temple';
@@ -509,14 +593,14 @@ function nearestEclipse(date){const future=NASA_ECLIPSES.find(e=>e.date>=date);r
 function fmtLon(lon){return norm(lon).toFixed(2)+'°'}
 function nextPhaseTarget(a,target){const delta=norm(target-a.phase);return new Date(displayTime.getTime()+delta/360*SYNODIC*86400000)}
 function buildTopPhaseBand(a){const labels=['NEW','FIRST Q','FULL','LAST Q'];const vals=[0,90,180,270];$('#topPhaseBand').innerHTML=vals.map((v,i)=>`<div class="phase-mini"><b>${phaseGlyph(v/45)}</b><small>${labels[i]}</small></div>`).join('')}
-function buildStageOrnaments(a){const svg=$('#stageSvg');const cx=300,cy=246,r=214,inner=186;let h='';
+function buildStageOrnaments(a){const svg=$('#stageSvg');const key=Math.round(a.phase/45)%8+':'+Math.round(a.geometry*20);if(svg.dataset.state===key)return;svg.dataset.state=key;const cx=300,cy=246,r=214,inner=186;let h='';
   h+=`<g fill="none"><path stroke="#a388d46b" stroke-width="1" d="M12 222 V30 H151 L223 90 M588 222 V30 H449 L377 90 M20 222 V39 H146 L209 94 M580 222 V39 H454 L391 94 M32 170 L166 36 M568 170 L434 36 M44 170 L173 41 M556 170 L427 41"/><path stroke="#d4bd7855" d="M38 231 A262 262 0 0 1 562 231 M43 231 A257 257 0 0 1 557 231"/><path stroke="#b5da804d" stroke-width="2" d="M48 231 A252 252 0 0 1 552 231"/><path stroke="#d4bd7844" d="M24 95 L82 37 L140 95 L82 153 Z M576 95 L518 37 L460 95 L518 153 Z"/><circle stroke="#a388d459" cx="82" cy="95" r="26"/><circle stroke="#a388d459" cx="518" cy="95" r="26"/></g>`;
   h+=`<circle class="arch-guide" cx="${cx}" cy="${cy}" r="${r}"/><circle class="arch-guide alt" cx="${cx}" cy="${cy}" r="${inner}"/>`;
   for(let d=0;d<360;d+=30){const A=(d-90)*DEG,x1=cx+Math.cos(A)*(inner-18),y1=cy+Math.sin(A)*(inner-18),x2=cx+Math.cos(A)*(r+16),y2=cy+Math.sin(A)*(r+16);h+=`<line class="radial-grid" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" opacity="${d%90===0?.7:.35}"/>`}
   const pts=[]; for(let i=0;i<8;i++){const A=(i*Math.PI/4)-Math.PI/2;pts.push([cx+Math.cos(A)*238,cy+Math.sin(A)*238]);}
   for(let i=0;i<8;i++){const [x,y]=pts[i], [x2,y2]=pts[(i+2)%8]; h+=`<line class="ritual-star" x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" opacity="${i%2?'.45':'.22'}"/>`;}
   const names=['NEW','WAX C','FIRST Q','WAX G','FULL','WAN G','LAST Q','WAN C'];
-  for(let i=0;i<8;i++){const ang=(198+i*144/7)*DEG,x=cx+Math.cos(ang)*245,y=cy+Math.sin(ang)*245,cur=Math.round(a.phase/45)%8===i;h+=`<circle cx="${x}" cy="${y}" r="13" fill="#060d11" stroke="${cur?'#d4bd78':'#d4bd7830'}"/><text class="phase-arch-glyph" x="${x}" y="${y}">${phaseGlyph(i)}</text><text class="phase-arch-label" x="${x}" y="${y+22}">${names[i]}</text>`}
+  for(let i=0;i<8;i++){const ang=(198+i*144/7)*DEG,x=cx+Math.cos(ang)*245,y=cy+Math.sin(ang)*245,cur=Math.round(a.phase/45)%8===i;h+=`<circle cx="${x}" cy="${y}" r="13" fill="#060d11" stroke="${cur?'#adf58b':'#d4bd7830'}"/><text class="phase-arch-glyph" x="${x}" y="${y}">${phaseGlyph(i)}</text><text class="phase-arch-label" x="${x}" y="${y+22}">${names[i]}</text>`}
   for(let d=0;d<360;d+=3){const A=d*DEG,R=224,l=d%15===0?7:3;h+=`<line class="radial-grid" x1="${cx+Math.cos(A)*R}" y1="${cy+Math.sin(A)*R}" x2="${cx+Math.cos(A)*(R+l)}" y2="${cy+Math.sin(A)*(R+l)}"/>`}
 
   const tri=(x,y,s,rot=0)=>`<g transform="translate(${x} ${y}) rotate(${rot})"><path class="seal" d="M 0 ${-s} L ${s*.86} ${s*.5} L ${-s*.86} ${s*.5} Z"/><path class="aux2" d="M 0 ${-s*.55} L ${s*.45} ${s*.23} L ${-s*.45} ${s*.23} Z"/></g>`;
@@ -598,7 +682,7 @@ function updatePanels(a){
   $('#geometryLabel').textContent=a.season>.05?'NODE / SYZYGY ALIGNMENT':'OUTSIDE STRONG ECLIPSE GEOMETRY';
   $('#geometryDetail').textContent=`Sun ${a.nodeSep.toFixed(1)}° from nearest lunar node · syzygy distance ${a.syzygy.toFixed(1)}° · alignment context, not a prediction`;
   moonCard.classList.toggle('eclipse-season',a.season>.12);
-  const near=nearCatalogEvent(displayTime);moonCard.classList.toggle('eclipse-event',!!near);$('#eventBadge').textContent=near?`${near.type.toUpperCase()} ${near.family.toUpperCase()} ECLIPSE · ${fmtDuration(near.dt)} FROM CATALOG PEAK`:'CATALOG ECLIPSE WINDOW';
+  const near=nearCatalogEvent(displayTime),wasNear=moonCard.classList.contains('eclipse-event');moonCard.classList.toggle('eclipse-event',!!near);if(near&&!wasNear){animateOnce($('#eventBadge'),[{opacity:.15},{opacity:1}],{duration:650});invokeInstrument($('#eclipsePanel'))}$('#eventBadge').textContent=near?`${near.type.toUpperCase()} ${near.family.toUpperCase()} ECLIPSE · ${fmtDuration(near.dt)} FROM CATALOG PEAK`:'CATALOG ECLIPSE WINDOW';
   $$('.phase-jump').forEach((b,i)=>b.classList.toggle('active',Math.round(a.phase/45)%8===i));
 }
 function helpFor(mode,a){const map={
@@ -609,11 +693,18 @@ function helpFor(mode,a){const map={
   border:`<b>BORDER LAB</b> The main card becomes a live test bench for reusable contour families: solid backing plate, nested structural rails, explainable chamfers, corner keys, crossrails, field gaps, and optional invocation-trace motion.`};return map[mode]}
 function updateModeVisibility(a){modeHelp.innerHTML=helpFor(activeMode,a);borderLab.classList.toggle('open',activeMode==='border');orbit.style.opacity=activeMode==='phase'?'.9':activeMode==='position'?'1':activeMode==='nodes'?'1':activeMode==='eclipses'?'1':'.72';orbit.querySelectorAll('.sun-line,.sun-tip,.moon-longitude-tip').forEach(e=>e.style.opacity=activeMode==='position'||activeMode==='eclipses'?1:.35);orbit.querySelectorAll('.node-glyph,.node-label').forEach(e=>e.style.opacity=activeMode==='nodes'||activeMode==='eclipses'?1:.38);orbit.querySelectorAll('.eclipse-arc').forEach(e=>e.style.opacity=activeMode==='eclipses'&&a.season>.05?.9:'');}
 
-function render(){const a=astronomy(displayTime);$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$$('.tab-btn,.phase-jump,.speed-btn,.frame-btn,.toggle-btn').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';if(document.activeElement!==$('#clockInput'))$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
-function setTime(d,goLive=false){displayTime=new Date(d);live=goLive;$('#liveBtn').classList.toggle('active',live);render()}
-function tick(now){const dt=(now-lastPerf)/1000;lastPerf=now;if(live)displayTime=new Date();else if(playing)displayTime=new Date(displayTime.getTime()+dt*speed*1000);if(now-lastRender>=100){render();lastRender=now}requestAnimationFrame(tick)}
+function render(){const a=astronomy(displayTime);updatePhaseDrive(a);$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$$('.tab-btn,.phase-jump,.speed-btn,.frame-btn,.toggle-btn').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';if(document.activeElement!==$('#clockInput'))$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
+function setTime(d,goLive=false){const previous=$('#moonLit').getAttribute('d');displayTime=new Date(d);live=goLive;$('#liveBtn').classList.toggle('active',live);render();if(previous)timeEcho(previous)}
+function tick(now){const dt=(now-lastPerf)/1000;lastPerf=now;if(live)displayTime=new Date();else if(playing)displayTime=new Date(displayTime.getTime()+dt*speed*1000);if(now-lastRender>=(playing&&speed>=3600?33:100)){render();lastRender=now}requestAnimationFrame(tick)}
 
-$$('.tab-btn').forEach(b=>b.addEventListener('click',()=>{activeMode=b.dataset.mode;document.body.dataset.mode=activeMode;$$('.tab-btn').forEach(x=>x.classList.toggle('active',x===b));render()}));
+$$('.tab-btn').forEach(b=>b.addEventListener('click',()=>{
+ const previous=activeMode;activeMode=b.dataset.mode;document.body.dataset.mode=activeMode;
+ $$('.tab-btn').forEach(x=>x.classList.toggle('active',x===b));render();
+ if(previous===activeMode)return;
+ selectionTrace(activeMode);
+ const target={phase:'.ephemeris-panel',position:'.orbit-panel',nodes:'.context-panel',eclipses:'#eclipsePanel',border:'#borderLab'}[activeMode];
+ requestAnimationFrame(()=>invokeInstrument($(target)));
+}));
 $('#liveBtn').addEventListener('click',()=>{live=true;playing=false;$('#playBtn').textContent='PAUSE';$('#playBtn').classList.remove('active');$('#liveBtn').classList.add('active');setTime(new Date(),true)});
 $('#playBtn').addEventListener('click',()=>{if(live){live=false;$('#liveBtn').classList.remove('active')}playing=!playing;$('#playBtn').textContent=playing?'PAUSE':'PLAY';$('#playBtn').classList.toggle('active',playing)});
 $('#minusDay').addEventListener('click',()=>{live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').classList.remove('active');$('#playBtn').textContent='PLAY';setTime(new Date(displayTime.getTime()-86400000))});
@@ -622,7 +713,7 @@ $('#clockInput').addEventListener('change',e=>{const d=new Date(e.target.value);
 $$('.speed-btn').forEach(b=>b.addEventListener('click',()=>{speed=+b.dataset.speed;$$('.speed-btn').forEach(x=>x.classList.toggle('active',x===b));if(!live&&!playing){playing=true;$('#playBtn').textContent='PAUSE';$('#playBtn').classList.add('active')}}));
 $('#jumpEclipse').addEventListener('click',()=>{const n=nearestEclipse(displayTime);live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').textContent='PLAY';$('#playBtn').classList.remove('active');setTime(new Date(n.date.getTime()-6*3600000))});
 
-function updateMainFrame(){moonCard.dataset.frame=activeFrame;drawFrame(moonCard)}
+function updateMainFrame(){moonCard.dataset.frame=activeFrame;drawFrame(moonCard);invokeInstrument(moonCard)}
 $$('.frame-btn').forEach(b=>b.addEventListener('click',()=>{activeFrame=b.dataset.frameChoice;$$('.frame-btn').forEach(x=>x.classList.toggle('active',x===b));$$('.border-sample').forEach(x=>x.classList.toggle('active',x.dataset.style===activeFrame));updateMainFrame()}));
 $('#keysToggle').addEventListener('click',e=>{moonCard.classList.toggle('no-keys');e.currentTarget.classList.toggle('active',!moonCard.classList.contains('no-keys'))});
 $('#crossToggle').addEventListener('click',e=>{moonCard.classList.toggle('no-cross');e.currentTarget.classList.toggle('active',!moonCard.classList.contains('no-cross'))});
@@ -635,7 +726,13 @@ function tipContent(kind){const a=astronomy(displayTime);if(kind==='moon')return
 function showTip(ev,kind){tooltip.innerHTML=tipContent(kind);tooltip.classList.add('open');moveTip(ev)}function moveTip(ev){let x=ev.clientX+14,y=ev.clientY+14;if(x+270>innerWidth)x=ev.clientX-275;if(y+120>innerHeight)y=ev.clientY-125;tooltip.style.left=Math.max(8,x)+'px';tooltip.style.top=Math.max(8,y)+'px'}
 $$('[data-tooltip]').forEach(el=>{el.addEventListener('pointerenter',e=>showTip(e,el.dataset.tooltip));el.addEventListener('pointermove',moveTip);el.addEventListener('pointerleave',()=>tooltip.classList.remove('open'))});
 
+$('.instrument-key').addEventListener('toggle',e=>{
+ if(e.currentTarget.open){animateOnce(e.currentTarget.querySelector('dl'),[{opacity:.1,transform:'translateY(-5px)'},{opacity:1,transform:'translateY(0)'}],{duration:320})}
+});
 render();requestAnimationFrame(tick);
+requestAnimationFrame(()=>requestAnimationFrame(()=>{
+ invokeInstrument(moonCard);invokeInstrument($('.tabs'),90);invokeInstrument($('.ephemeris-panel'),160);invokeInstrument($('#eclipsePanel'),230);
+}));
 })();
 </script>
 </body>
