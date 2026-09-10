@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>GIWRI — Moon XVIII Lunar Ephemeris Instrument</title>
 <style>
-:root{--bg:#020609;--ink:#d9ddd6;--muted:#809493;--gold:#d4bd78;--gold2:#857343;--cyan:#72d6e1;--green:#b5da80;--purple:#a388d4;--red:#e98e99;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman",serif;--ornament-alpha:.88;--trace-speed:4.8s;--shadow:#0008}
+:root{--bg:#020609;--ink:#d9ddd6;--muted:#809493;--gold:#d4bd78;--gold2:#857343;--cyan:#72d6e1;--green:#adf58b;--purple:#bd8bfa;--ui:"Arial Narrow","Liberation Sans Narrow",Arial,sans-serif;--red:#e98e99;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman",serif;--ornament-alpha:.88;--trace-speed:4.8s;--shadow:#0008}
 
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink)}
@@ -79,6 +79,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .quote{font:italic 13px/1.7 var(--serif);color:var(--gold);text-align:center;margin-top:14px}
 
 .moon-card{position:relative;padding:28px 30px 26px;isolation:isolate;background:radial-gradient(ellipse at 50% 37%,#17222488,transparent 58%),#040a0d;box-shadow:0 0 55px #a388d40a,0 20px 60px #0008}
+.moon-card[data-frame="split"]{padding-bottom:42px}
 .moon-card:before{content:"";position:absolute;inset:18px;z-index:-1;background:radial-gradient(circle at 24% 18%,#a388d4a0 0 1px,transparent 2px),radial-gradient(circle at 69% 33%,#d4bd7890 0 .8px,transparent 1.5px),radial-gradient(circle at 43% 65%,#72d6e155 0 .7px,transparent 1.5px);background-size:93px 113px,127px 139px,73px 79px;mask-image:linear-gradient(#000,#0009,transparent)}
 .card-head{position:relative;z-index:2;text-align:center}
 .card-head .roman{position:relative;display:inline-block;min-width:144px;padding:11px 25px;font:31px/1 var(--serif);letter-spacing:.16em;color:#eee5c8;border:1px solid #d4bd7880;outline:1px solid #d4bd7833;outline-offset:5px;background:radial-gradient(ellipse,#192021,#040a0d 75%);clip-path:polygon(12% 0,88% 0,100% 25%,100% 75%,88% 100%,12% 100%,0 75%,0 25%)}
@@ -203,73 +204,50 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .tooltip.open{opacity:1;visibility:visible}
 .tooltip strong{display:block;color:var(--gold);font-size:9px;margin-bottom:6px}
 
-@media(min-width:1500px){.workspace{grid-template-columns:280px minmax(0,1fr) 320px}
-.lunar-stage{max-width:700px;width:calc(100% + 24px);margin-left:auto;margin-right:auto}
+/* Observatory composition: interlocking plates around one dominant aperture. */
+.shell{max-width:1600px;padding:16px 28px 20px 40px}
+.shell:before{content:"";position:absolute;left:17px;top:0;bottom:0;width:5px;border-left:1px solid #bd8bfa99;border-right:1px solid #d4bd7855;background:repeating-linear-gradient(0deg,transparent 0 55px,#bd8bfa88 56px,transparent 58px 110px);box-shadow:0 0 14px #bd8bfa22;pointer-events:none}
+.topline{grid-template-columns:300px minmax(0,1fr) 340px;gap:18px;align-items:end;margin-bottom:14px}
+.brand{gap:10px;align-self:start}.brand-mark{width:64px}.giwri{font-size:35px;letter-spacing:.22em}.brand .sub{font-size:8px;letter-spacing:.12em}.brand .axiom{font-size:7px;line-height:1.5}
+.titleblock{align-self:start;text-align:left;padding:5px 0 12px 22px;border-left:1px solid #bd8bfa77;border-bottom:1px solid #bd8bfa44;transform:translateY(7px)}
+.titleblock .k{font-size:8px;letter-spacing:.13em}.titleblock .t{font-size:21px;letter-spacing:.16em}.titleblock .s{font-size:7px;letter-spacing:.1em;color:var(--green)}
+.clockbar{padding:10px 0 0 14px;border-top:1px solid #adf58b66;border-left:1px solid #adf58b22}.clockrow .tag{color:var(--green)}
+.workspace{grid-template-columns:300px minmax(0,1fr) 340px;gap:18px;position:relative}
+.workspace:before{content:"";position:absolute;inset:12px 0 20px;border-top:1px solid #bd8bfa33;border-bottom:1px solid #adf58b44;pointer-events:none}
+.leftcol{gap:8px}.rightcol{gap:10px;padding-top:17px}.rightcol>.context-panel{margin-left:10px}.leftcol>.ephemeris-panel{margin-left:5px}.frame{background:linear-gradient(120deg,#081117f5,#03080bf5);box-shadow:0 9px 28px #0005}
+.frame-svg .outer{stroke:#cbb978;stroke-width:.85}.frame-svg .inner2{stroke:#bd8bfa66}.frame-svg .band{stroke:#adf58b88}.moon-card>.frame-svg .inner2{stroke:#adf58b99}
+.panel{padding:22px 20px}.panel-title{font:14px var(--ui);letter-spacing:.2em;color:var(--cyan);padding-bottom:8px;margin-bottom:9px}.panel-kicker{font-size:7px;margin-bottom:3px;letter-spacing:.1em}
+.tabs{padding:19px 12px 15px}.tabs:before{content:"MOON XVIII / OBSERVATION MODES";font-size:8px;letter-spacing:.1em;padding:0 10px 12px}
+.tab-btn{padding:6px 9px;border-bottom:1px solid #bd8bfa20;min-height:36px}.tab-btn span:nth-child(2){font:11px var(--ui);letter-spacing:.2em}.tab-btn .glyph{font-size:19px;color:var(--purple)}.tab-btn.active{color:var(--green);background:linear-gradient(90deg,#adf58b20,#adf58b04);border-color:#adf58b66;box-shadow:inset 2px 0 var(--green)}.tab-btn.active .glyph{color:var(--green);text-shadow:0 0 12px #adf58b88}
+.ephem-grid{gap:0 7px;font-size:10px}.ephem-grid>div{padding:5px 0;border-bottom:1px solid #bd8bfa19}.ephem-grid .label{font-family:var(--ui);font-size:11px;letter-spacing:.07em;color:#b6aacb}.ephem-grid .value{color:#d5cbe7}.ephem-grid .value.accent{color:var(--green)}
+.note{font-size:9px;line-height:1.6;margin-top:10px;padding-top:9px}.quote{color:var(--purple);font:11px/1.8 var(--mono);letter-spacing:.13em;text-align:left;margin-top:10px}.sync-panel{margin:0 6px 0 12px;padding-top:18px;padding-bottom:30px}
+.moon-card{padding:35px 25px 37px;background:radial-gradient(ellipse at 50% 41%,#15102566,transparent 68%),#03080b;box-shadow:0 0 0 5px #bd8bfa07,0 0 0 9px #adf58b05,0 18px 50px #0008}
+.plate-geometry{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;opacity:var(--ornament-alpha)}
+.card-head{z-index:5}.card-head .roman{font-size:36px;background:#04080bf5;clip-path:none;border:0;outline:0;padding:15px 29px 12px;min-width:150px;transform:rotate(-1deg)}
+.card-head .roman:before,.card-head .roman:after{content:"";position:absolute;inset:0;pointer-events:none;border:1px solid var(--gold);transform:skewX(-12deg)}.card-head .roman:after{inset:5px;border-color:#adf58b88;transform:skewX(-12deg)}
+.card-head .micro{margin-top:12px;font-size:7px;letter-spacing:.09em;background:#04080b;display:table;padding:4px 8px;margin-left:auto;margin-right:auto}
+.corner-sigil{display:none}.lunar-stage{height:510px;margin:0 -13px}.moon-wrap{width:350px;max-width:59%;filter:drop-shadow(0 0 18px #bd8bfa12)}
+.node-side{width:93px;top:47%;background:#03080bde;border-top:1px solid #bd8bfa55;border-bottom:1px solid #bd8bfa55;padding:12px 2px}.node-side.left{left:0}.node-side.right{right:0}.node-side .glyph{font-size:35px}.node-side .label{font:10px/1.5 var(--ui);letter-spacing:.12em;color:#d3b4ed}.node-side .value{font-size:19px;color:#d9beef}.node-side .sign{font-size:8px;line-height:1.6}
+.orbital-caption{font-size:6px;color:var(--purple);letter-spacing:.19em;bottom:-3px}.orbit-ring.violet{stroke:#bd8bfa88}.arch-guide.alt{stroke:#adf58b88}.ritual-star{stroke:#bd8bfa77}.phase-arch-label{font-size:6px;fill:#b9c5bb}
+.tarot-label{width:88%;padding:17px 12px 20px;margin-top:28px;background:#03080bf5;border:0}
+.tarot-label:before{content:"";inset:0;width:auto;background:none;border:1px solid #d4bd7899;transform:skewX(-9deg)}.tarot-label:after{content:"";position:absolute;inset:5px;border:1px solid #bd8bfa66;transform:skewX(-9deg);pointer-events:none}
+.tarot-label .the{font-size:29px;letter-spacing:.2em}.meaning{font-size:8px;color:#c5b8d9;letter-spacing:.19em}.illum-big{font-size:43px;color:#e4e6d8;margin-top:11px}.phase-name{font-size:9px;color:var(--green)}
+.lower-statbar{margin:20px 8px 0;padding:14px 0 12px;background:#04090cef;border-top:1px solid #adf58b66;border-bottom:1px solid #d4bd7866;grid-template-columns:1fr .75fr 1.25fr}.lower-statbar .k{font:10px var(--ui);letter-spacing:.11em;color:#cbb7e2}.lower-statbar .v{font-size:24px;color:#e0d8e9}.lower-statbar .s{font-size:8px}.mode-help{position:relative;z-index:2;font-size:9px;line-height:1.6;background:#03080bd9;margin:18px 12px 0;padding:9px 4px 0}
+.phase-jump b{font-size:22px}.phase-jump small{font-size:6px}.phase-jump.active{background:#adf58b12;color:var(--green);box-shadow:inset 0 -1px var(--green)}.phase-jump.active b{color:var(--green);text-shadow:0 0 12px #adf58b66}
+.eclipse-wheel{height:200px;margin:0 0 10px}.eclipse-gauge{height:6px;margin:9px 0 5px}.eclipse-gauge i{background:linear-gradient(90deg,#bd8bfa,var(--green));box-shadow:0 0 9px #adf58b44}.eclipse-row{font-size:10px;gap:8px}.eclipse-row .when{max-width:102px}.eclipse-row small{font-size:8px;line-height:1.5}.context-list{gap:0}.context-row{padding:6px 0;border-bottom:1px solid #bd8bfa22;font-size:11px}.context-row .lbl{font:10px var(--ui);letter-spacing:.1em}.context-row .sym{color:var(--purple)}
+.orbit-study{width:100%;height:155px;display:block}.orbit-readings{display:grid;grid-template-columns:1fr auto;gap:7px;font-size:10px;color:#c6b9d8;margin:8px 0}.orbit-readings span:nth-child(odd){font-family:var(--ui);letter-spacing:.1em;color:var(--muted)}
+.instrument-key{position:relative;padding:16px 18px;margin:0 6px;border-top:1px solid #bd8bfa66;border-left:1px solid #bd8bfa33;color:#bdaecf;font-size:10px;line-height:1.7;background:#050b0f}.instrument-key summary{cursor:pointer;font:11px var(--ui);letter-spacing:.16em;color:var(--green);padding:3px 0}.instrument-key dl{display:grid;grid-template-columns:72px 1fr;gap:10px;margin-bottom:0}.instrument-key dt{color:var(--gold)}.instrument-key dd{margin:0}.instrument-key p{margin-bottom:0}
+.footerline{font-size:8px;gap:18px}.border-lab{border-left:1px solid #adf58b66}
+@media(max-width:1250px){
+ .topline{grid-template-columns:280px 1fr}.titleblock{display:none}.workspace{grid-template-columns:260px minmax(0,1fr)}
+ .rightcol{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;padding:0}.rightcol>.context-panel{margin:0}.rightcol .border-lab{grid-column:1/-1}.instrument-key{grid-column:1/-1}.panel{padding:22px 19px}.node-side{width:84px}.node-side .value{font-size:17px}.node-side .label{font-size:9px}
 }
-
-@media(max-width:1190px){.shell{padding:18px}
-.topline{grid-template-columns:240px 1fr}
-.titleblock{display:none}
-.workspace{grid-template-columns:220px minmax(0,1fr)}
-.rightcol{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
-.panel{padding:24px 20px}
-.rightcol .border-lab{grid-column:1/-1}
-.moon-card{padding:28px 24px}
-.node-side{width:94px}
-.node-side .value{font-size:18px}
+@media(max-width:760px){
+ .shell{padding:15px 12px 20px}.shell:before{display:none}.topline{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:15px}.brand{justify-content:center;width:100%}.brand-mark{width:54px}.giwri{font-size:31px}.clockbar{width:100%;max-width:400px;margin:auto;padding:9px 0 0;border-left:0}.clockrow{justify-content:center}.clockrow .tag{margin-right:4px}
+ .workspace{display:flex;flex-direction:column;gap:12px}.workspace:before{display:none}.leftcol{display:contents}.tabs{order:0;width:100%;display:grid;grid-template-columns:repeat(5,1fr);padding:12px 8px}.tabs:before{display:none}.tab-btn{grid-template-columns:1fr;justify-items:center;gap:5px;padding:8px 1px;min-height:47px}.tab-btn span:nth-child(2){font-size:8px;letter-spacing:.02em}.tab-btn small{display:none}.centercol{order:1;width:100%}.leftcol>.panel{order:3;width:100%;margin:0}.rightcol{order:2;width:100%;grid-template-columns:1fr;gap:12px;padding:0}
+ .moon-card{padding:30px 15px}.card-head .roman{font-size:29px;min-width:120px;padding:12px 24px}.card-head .micro{font-size:6px;letter-spacing:0}.lunar-stage{height:auto;aspect-ratio:600/510;margin:3px -5px 0}.moon-wrap{width:59%}.node-side{width:61px;padding:7px 0;top:49%}.node-side .glyph{font-size:22px}.node-side .label{font-size:7px;letter-spacing:.03em}.node-side .value{font-size:13px;margin-top:4px}.node-side .sign{font-size:6px;margin-top:4px}.orbital-caption{font-size:4px;letter-spacing:.1em}.tarot-label{width:88%;margin-top:22px;padding:17px 5px}.tarot-label .the{font-size:24px;letter-spacing:.1em}.meaning{font-size:6px;letter-spacing:.07em}.illum-big{font-size:35px}.phase-name{font-size:8px}.lower-statbar{margin:18px 0 0}.lower-statbar .cell{padding:0 4px}.lower-statbar .k{font-size:8px;letter-spacing:.02em}.lower-statbar .v{font-size:18px}.lower-statbar .s{font-size:6px}.mode-help{font-size:8px;margin:16px 8px 0}.phase-jump{min-height:48px}.phase-jump small{font-size:7px}.panel-title{font-size:16px}.ephem-grid{font-size:11px}.footerline{display:block}.footerline span{display:block;margin-top:10px}.mini-btn,.speed-btn{min-height:34px}.border-studies{gap:10px}
 }
-
-@media(max-width:760px){.shell{padding:16px 12px}
-.topline{grid-template-columns:1fr;gap:18px;margin-bottom:18px}
-.brand{justify-content:center}
-.clockbar{max-width:400px;width:100%;margin:auto}
-.clockrow{justify-content:center}
-.clockrow .tag{margin-right:4px}
-.workspace{display:flex;flex-direction:column;gap:16px}
-.leftcol{display:contents}
-.tabs{order:0;width:100%;display:grid;grid-template-columns:repeat(5,1fr);padding:12px 8px}
-.tabs:before{display:none}
-.tab-btn{grid-template-columns:1fr;justify-items:center;gap:5px;padding:8px 1px}
-.tab-btn span:nth-child(2){font-size:7px;letter-spacing:.04em}
-.tab-btn small{display:none}
-.centercol{order:1;width:100%}
-.leftcol>.panel{order:3;width:100%}
-.rightcol{order:2;width:100%;grid-template-columns:1fr}
-.moon-card{padding:27px 16px}
-.card-head .roman{font-size:26px;min-width:120px}
-.card-head .micro{font-size:6px;letter-spacing:.08em}
-.corner-sigil{width:17px;height:17px}
-.lunar-stage{height:auto;aspect-ratio:600/510;margin:12px -4px 0}
-.moon-wrap{width:55%}
-.node-side{top:51%;width:65px}
-.node-side .glyph{font-size:23px}
-.node-side .label{font-size:5px;letter-spacing:.02em}
-.node-side .value{font-size:13px;margin-top:4px}
-.node-side .sign{font-size:5px;line-height:1.5}
-.orbital-caption{font-size:4px;letter-spacing:.08em}
-.tarot-label{width:90%;margin-top:16px;padding:18px 0}
-.tarot-label .the{font-size:24px}
-.meaning{font-size:6px;letter-spacing:.09em}
-.illum-big{font-size:35px}
-.phase-name{font-size:7px}
-.lower-statbar{margin:20px 0 0;grid-template-columns:1fr .75fr 1.25fr}
-.lower-statbar .cell{padding:0 5px}
-.lower-statbar .k{font-size:6px;letter-spacing:.03em}
-.lower-statbar .v{font-size:18px}
-.lower-statbar .s{font-size:6px}
-.mode-help{margin:20px 8px 0;font-size:7px}
-.footerline{display:block}
-.footerline span{display:block;margin-top:10px}
-.phase-jump{min-height:48px}
-.phase-jump small{font-size:7px}
-.panel-title{font-size:15px}
-.ephem-grid{font-size:10px}
-.border-studies{gap:10px}
-}
-
-@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-}
-
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body data-mode="phase">
@@ -304,21 +282,28 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
         <button class="tab-btn" data-mode="border"><span class="glyph">⌑</span><span>BORDER LAB</span><small>05</small></button>
       </section>
 
-      <section class="panel frame" data-frame="split">
+      <section class="panel frame ephemeris-panel" data-frame="split">
         <div class="panel-kicker">LIVE / DISPLAY-TIME EPHEMERIS</div><div class="panel-title">LUNAR STATE</div>
         <div class="ephem-grid" id="ephemGrid"></div>
         <div class="note">Embedded low-precision orbital model. Suitable for visual instrumentation and phase/orbit context; not for navigation or precision eclipse circumstances.</div>
       </section>
 
-      <section class="panel frame" data-frame="ward">
-        <div class="panel-kicker">CLOCK BINDING</div><div class="panel-title">RITUAL SYNC STUDY</div>
-        <div class="note" style="margin-top:0;padding-top:0;border:0">The astronomy is bound only to this page's explicit display clock. Run the clock at 1D/s to preview how lunar state could animate during a sped-up replay or simulation.</div>
+      <section class="panel frame orbit-panel" data-frame="ward">
+        <div class="panel-kicker">GEOCENTRIC / ECLIPTIC PROJECTION</div><div class="panel-title">LUNAR ORBIT</div>
+        <svg id="orbitStudy" class="orbit-study" viewBox="0 0 260 155" role="img" aria-label="Moon and lunar nodes projected onto the ecliptic plane"></svg>
+        <div class="orbit-readings"><span>MOON LONGITUDE</span><span id="orbitLongitude">—</span><span>NODE LONGITUDE</span><span id="orbitNode">—</span></div>
+        <div class="note">Oblique projection of ecliptic longitude. Orbit and bodies are schematic, not to scale.</div>
+      </section>
+      <section class="panel sync-panel" >
+        <div class="panel-kicker">CLOCK BINDING / INDEPENDENT OF RITUAL STATE</div>
+        <div class="note" style="margin-top:0;padding-top:0;border:0">The sky follows the display clock. Use 1D/s to traverse a lunar cycle.</div>
         <div class="quote">“THE SAME MOON LOOKS UPON ALL WORLDS.”</div>
       </section>
     </aside>
 
     <section class="centercol">
       <article class="moon-card frame" data-frame="temple" id="moonCard">
+        <svg class="plate-geometry" id="plateGeometry" aria-hidden="true"></svg>
         <div class="corner-sigil tl"></div><div class="corner-sigil tr"></div><div class="corner-sigil bl"></div><div class="corner-sigil br"></div>
         <div class="navrune">ASTROLOGICAL <span>RITUAL</span> <span>COMPUTATIONAL</span> <span>DIVINATORY</span></div>
         <div class="event-badge" id="eventBadge">CATALOG ECLIPSE WINDOW</div>
@@ -336,7 +321,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
                 <radialGradient id="moonDark" cx="35%" cy="30%"><stop offset="0" stop-color="#323b3b"/><stop offset=".65" stop-color="#182022"/><stop offset="1" stop-color="#020405"/></radialGradient>
                 <radialGradient id="moonLight" cx="30%" cy="25%"><stop offset="0" stop-color="#f2efe1"/><stop offset=".56" stop-color="#d5d2c4"/><stop offset="1" stop-color="#777a73"/></radialGradient>
                 <filter id="lunarSurface" x="0" y="0" width="100%" height="100%">
-                  <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="5" seed="18" result="grain"/>
+                  <feTurbulence type="fractalNoise" baseFrequency=".065" numOctaves="4" seed="18" result="grain"/>
                   <feColorMatrix in="grain" type="saturate" values="0"/>
                   <feComponentTransfer><feFuncR type="linear" slope=".85" intercept=".23"/><feFuncG type="linear" slope=".85" intercept=".23"/><feFuncB type="linear" slope=".85" intercept=".23"/></feComponentTransfer>
                   <feBlend in="SourceGraphic" mode="multiply"/><feComposite in2="SourceGraphic" operator="in"/>
@@ -378,11 +363,16 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
         <button class="mini-btn" id="jumpEclipse" style="width:100%;margin-top:9px">JUMP TO NEXT CATALOG ECLIPSE</button>
       </section>
 
-      <section class="panel frame" data-frame="split">
+      <section class="panel frame context-panel" data-frame="split">
         <div class="panel-kicker">CELESTIAL CONTEXT</div><div class="panel-title">GEOMETRY</div>
         <div class="context-list" id="contextList"></div>
       </section>
 
+      <details class="instrument-key">
+        <summary>READ THE INSTRUMENT</summary>
+        <dl><dt>Green</dt><dd>Current selection and Moon longitude.</dd><dt>Violet</dt><dd>Lunar nodes and secondary construction.</dd><dt>Gold</dt><dd>Structural rails and Sun longitude.</dd><dt>Phase arc</dt><dd>Eight named phases; the selected station follows the display clock.</dd><dt>Event rings</dt><dd>Catalog eclipses placed by Sun longitude at the event. Outer ring: solar. Inner ring: lunar.</dd></dl>
+        <p>Geocentric ecliptic longitudes from the embedded low-precision orbital model. The lunar surface texture is illustrative; phase geometry is computed. Frame tracery is ornamental and carries no workflow meaning.</p>
+      </details>
       <section class="panel frame border-lab" data-frame="temple" id="borderLab">
         <div class="panel-kicker">DESIGN-SYSTEM EXTRACTION</div><div class="panel-title">BORDER GRAMMAR LAB</div>
         <div class="frame-buttons">
@@ -450,15 +440,52 @@ function fmtShort(d){return d.toISOString().slice(0,16).replace('T',' ')+'Z'}
 function fmtDuration(ms){const sign=ms<0?'−':'',a=Math.abs(ms),days=a/86400000;if(days>=1)return sign+days.toFixed(days<10?1:0)+'d';const h=a/3600000;if(h>=1)return sign+h.toFixed(1)+'h';return sign+(a/60000).toFixed(0)+'m'}
 function moonLitPath(phase,cx=200,cy=200,r=172){const p=norm(phase),pts=[],steps=96,rad=p*DEG;if(p<=180){for(let j=0;j<=steps;j++){const y=-r+2*r*j/steps,x=Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}for(let j=steps;j>=0;j--){const y=-r+2*r*j/steps,x=Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}}else{for(let j=0;j<=steps;j++){const y=-r+2*r*j/steps,x=-Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}for(let j=steps;j>=0;j--){const y=-r+2*r*j/steps,x=-Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}}return 'M '+pts.map(q=>q[0].toFixed(2)+' '+q[1].toFixed(2)).join(' L ')+' Z'}
 
-// Draw borders in CSS pixels so corner engraving never stretches across the readings.
+// Keep contour depths bounded in pixels while letting each family have its own silhouette.
 function frameSvg(style='temple',width=300,height=300){
- const w=Math.max(32,width),h=Math.max(32,height),c=Math.min(style==='temple'?22:style==='ward'?15:9,w/8,h/8);
- const contour=(p,k)=>`M ${p+k} ${p} H ${w-p-k} L ${w-p} ${p+k} V ${h-p-k} L ${w-p-k} ${h-p} H ${p+k} L ${p} ${h-p-k} V ${p+k} Z`;
- let engraving='';
- for(const [x,y,rot] of [[12,12,0],[w-12,12,90],[w-12,h-12,180],[12,h-12,270]])engraving+=`<g transform="translate(${x} ${y}) rotate(${rot})"><path class="aux2" d="M 0 38 V 12 L 12 0 H 38 M 5 32 V 15 L 15 5 H 32"/><path class="band" d="M 0 27 L 27 0"/><path class="aux" d="M 5 22 L 22 5 M 9 26 L 26 9"/></g>`;
- return `<svg class="frame-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="outer" d="${contour(2,c)}" ${style==='rail'?'stroke-dasharray="80 18"':''}/><path class="inner" d="${contour(6,c)}"/><path class="inner2" d="${contour(10,c)}"/>${engraving}<path class="cross" d="M ${w/2-28} 6 H ${w/2+28} M ${w/2-28} ${h-6} H ${w/2+28} M 6 ${h/2-22} V ${h/2+22} M ${w-6} ${h/2-22} V ${h/2+22}"/><path class="key gold" d="M ${w/2} 0 l 5 6 l -5 6 l -5 -6 Z M ${w/2} ${h-12} l 5 6 l -5 6 l -5 -6 Z"/><circle class="rail-dot" cx="6" cy="${h/2}" r="1.6"/><circle class="rail-dot" cx="${w-6}" cy="${h/2}" r="1.6"/></svg>`;
+ const w=Math.max(32,width),h=Math.max(32,height);
+ const c=Math.min(22,w/8,h/8),step=Math.min(w>500?24:12,w/10,h/10);
+ const contour=p=>{
+  const l=p,t=p,r=w-p,b=h-p;
+  switch(style){
+   case 'split':return `M ${l} ${t+c*1.7} L ${l+c*2} ${t} H ${w*.64} L ${w*.70} ${t+step} H ${r} V ${b-c*2.6} L ${r-c*2.4} ${b} H ${w*.30} L ${w*.25} ${b-step} H ${l} Z`;
+   case 'ward':return `M ${l} ${t+step} H ${w*.30} L ${w*.36} ${t} H ${r-c*1.5} L ${r} ${t+c*2} V ${h*.68} L ${r-step} ${h*.68+step*1.4} V ${b} H ${l+c*2} L ${l} ${b-c*2.8} V ${h*.29} L ${l+step} ${h*.29-step} V ${h*.21} H ${l} Z`;
+   case 'rail':return `M ${l} ${h*.36} V ${t+c} L ${l+c} ${t} H ${w*.57} M ${w*.71} ${t} H ${r} V ${h*.40} M ${r} ${h*.59} V ${b-c} L ${r-c} ${b} H ${w*.63} M ${w*.40} ${b} H ${l} V ${h*.62}`;
+   default:return `M ${l+c} ${t} H ${r-c} L ${r} ${t+c} V ${b-c} L ${r-c} ${b} H ${l+c} L ${l} ${b-c} V ${t+c} Z`;
+  }
+ };
+ const diamond=(x,y,size=5)=>`<path class="key gold" d="M ${x} ${y-size} l ${size} ${size} l ${-size} ${size} l ${-size} ${-size} Z"/>`;
+ let engraving='',keys='';
+ if(style==='split'){
+  engraving=`<path class="band" d="M 8 ${c*1.7+12} L ${c*2+12} 8 H ${w*.38} M ${w*.73} ${step+8} H ${w-17} M ${w-8} ${h-c*2.6-12} L ${w-c*2.4-12} ${h-8} H ${w*.58} M ${w*.23} ${h-step-8} H 18"/><path class="aux2" d="M 14 ${c*1.7+18} L ${c*2+18} 14 H ${w*.45} M ${w-14} ${h-c*2.6-18} L ${w-c*2.4-18} ${h-14} H ${w*.51}"/><path class="cross" d="M ${w*.64-10} 2 L ${w*.70-10} ${step+2} M ${w*.64-4} 2 L ${w*.70-4} ${step+2} M ${w*.30+10} ${h-2} L ${w*.25+10} ${h-step-2}"/>`;
+  keys=diamond(w*.43,6)+diamond(w*.55,h-6)+diamond(w-6,h*.43,4);
+ }else if(style==='ward'){
+  engraving=`<path class="band" d="M 8 ${step+8} H ${w*.30} L ${w*.36} 8 H ${w*.57} M ${w-step-8} ${h*.68+step*1.4+12} V ${h-18} M ${c*2+12} ${h-8} L 8 ${h-c*2.8-12} V ${h*.62}"/><path class="aux2" d="M ${w*.30} ${step+14} L ${w*.36} 14 H ${w*.61} M ${w-c*1.5-8} 14 L ${w-14} ${c*2+8} V ${h*.43} M ${step+15} ${h*.21+8} V ${h*.29-step+5} L 15 ${h*.29+5}"/><path class="cross" d="M ${w-step-5} ${h*.68+step*1.4-4} H ${w-2} M ${w-step-5} ${h*.68+step*1.4+2} H ${w-2} M 2 ${h*.21-6} H ${step+8}"/>`;
+  keys=diamond(w*.47,6)+diamond(w*.70,h-6)+diamond(step+6,h*.25,4);
+ }else{
+  const scale=Math.min(1,w/110,h/110);
+  for(const [x,y,rot] of [[12,12,0],[w-12,12,90],[w-12,h-12,180],[12,h-12,270]])engraving+=`<g transform="translate(${x} ${y}) rotate(${rot}) scale(${scale})"><path class="aux2" d="M 0 38 V 12 L 12 0 H 38 M 5 32 V 15 L 15 5 H 32"/><path class="band" d="M 0 27 L 27 0"/><path class="aux" d="M 5 22 L 22 5 M 9 26 L 26 9"/></g>`;
+  keys=diamond(w/2,6)+diamond(w/2,h-6);
+ }
+ return `<svg class="frame-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="outer" d="${contour(2)}"/><path class="inner" d="${contour(6)}"/><path class="inner2" d="${contour(10)}"/>${engraving}${keys}<path class="cross" d="M 6 ${h/2-12} V ${h/2+12} M ${w-6} ${h/2-12} V ${h/2+12}"/><circle class="rail-dot" cx="6" cy="${h/2}" r="1.6"/><circle class="rail-dot" cx="${w-6}" cy="${h/2}" r="1.6"/></svg>`;
 }
-function drawFrame(el){el.querySelector(':scope > .frame-svg')?.remove();el.insertAdjacentHTML('afterbegin',frameSvg(el.dataset.frame||'temple',el.clientWidth,el.clientHeight))}
+function sealMarkup(x,y,r,color='#bd8bfa',turn=0){
+ let marks='';for(let i=0;i<12;i++){const a=i*Math.PI/6;marks+=`<path d="M ${Math.cos(a)*(r+3)} ${Math.sin(a)*(r+3)} L ${Math.cos(a)*(r+7)} ${Math.sin(a)*(r+7)}"/>`}
+ return `<g transform="translate(${x} ${y}) rotate(${turn})" fill="none" stroke="${color}" stroke-width=".7"><circle r="${r}"/><circle r="${r*.78}"/><path d="M0 ${-r*1.35} L${r*.62} 0 L0 ${r*1.35} L${-r*.62} 0 Z M${-r*1.35} 0 H${r*1.35} M0 ${-r*1.5} V${r*1.5}"/><path stroke="#d4bd7899" d="M0 ${-r*.72} L${r*.65} ${r*.4} L${-r*.65} ${r*.4} Z"/>${marks}<circle r="2" fill="${color}" stroke="none"/></g>`;
+}
+function drawPlate(el){
+ const svg=el.querySelector('#plateGeometry');if(!svg)return;
+ const w=el.clientWidth,h=el.clientHeight,c=w/2,r=Math.min(32,w*.055);
+ let art=`<g fill="none" stroke="#bd8bfa66" stroke-width=".7"><path d="M 18 170 L ${c-92} 20 L ${c} 82 L ${c+92} 20 L ${w-18} 170 M 24 186 L ${c-88} 32 M ${w-24} 186 L ${c+88} 32 M 18 ${h-170} L ${c-85} ${h-20} L ${c} ${h-74} L ${c+85} ${h-20} L ${w-18} ${h-170}"/><path stroke="#d4bd7888" d="M18 120 L110 18 H${c-82} M${w-18} 120 L${w-110} 18 H${c+82} M18 ${h-120} L110 ${h-18} H${c-82} M${w-18} ${h-120} L${w-110} ${h-18} H${c+82}"/></g>`;
+ for(const [x,sign] of [[20,1],[w-20,-1]]){
+  art+=`<path d="M${x} 105 V${h-105} M${x+sign*6} 180 V${h-180}" stroke="#adf58b4d" fill="none" stroke-width=".6"/>`;
+  for(let y=170;y<h-130;y+=92){art+=`<path d="M${x} ${y-36} L${x+sign*13} ${y} L${x} ${y+36} L${x-sign*8} ${y} Z" fill="none" stroke="#bd8bfa80" stroke-width=".6"/><circle cx="${x}" cy="${y}" r="2" fill="#d4bd78"/>`}
+ }
+ for(const [x,y,color] of [[46,52,'#bd8bfa'],[w-46,52,'#d4bd78'],[46,h-57,'#adf58b'],[w-46,h-57,'#adf58b']])art+=sealMarkup(x,y,r,color);
+ art+=sealMarkup(c,22,16,'#d4bd78')+sealMarkup(c,h-30,22,'#bd8bfa');
+ svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.innerHTML=art;
+}
+
+function drawFrame(el){el.querySelector(':scope > .frame-svg')?.remove();el.insertAdjacentHTML('afterbegin',frameSvg(el.dataset.frame||'temple',el.clientWidth,el.clientHeight));if(el.id==='moonCard')drawPlate(el)}
 const frameObserver=new ResizeObserver(entries=>entries.forEach(({target})=>drawFrame(target)));
 function installFrames(root=document){root.querySelectorAll('.frame').forEach(el=>{drawFrame(el);frameObserver.observe(el)})}
 installFrames();
@@ -472,7 +499,7 @@ phaseStripBuild();
 function moonTexture(){
  const g=$('#moonTexture');let html='';let seed=18;
  const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
- for(let i=0;i<180;i++){const angle=rand()*Math.PI*2,radius=Math.sqrt(rand())*164,x=200+Math.cos(angle)*radius,y=200+Math.sin(angle)*radius,r=1+rand()*9;html+=`<circle class="moon-crater" cx="${x}" cy="${y}" r="${r}" opacity="${.01+rand()*.055}"/><path class="moon-detail" d="M ${x-r} ${y} a ${r} ${r} 0 0 1 ${r} ${-r}"/>`}
+ for(let i=0;i<480;i++){const angle=rand()*Math.PI*2,radius=Math.sqrt(rand())*164,x=200+Math.cos(angle)*radius,y=200+Math.sin(angle)*radius,r=.3+Math.pow(rand(),3)*6;html+=`<circle class="moon-crater" cx="${x}" cy="${y}" r="${r}" opacity="${.02+rand()*.12}"/><path class="moon-detail" d="M ${x-r} ${y} a ${r} ${r} 0 0 1 ${r} ${-r}"/>`}
 
  g.innerHTML=html;
 }
@@ -495,6 +522,17 @@ function buildStageOrnaments(a){const svg=$('#stageSvg');const cx=300,cy=246,r=2
   const tri=(x,y,s,rot=0)=>`<g transform="translate(${x} ${y}) rotate(${rot})"><path class="seal" d="M 0 ${-s} L ${s*.86} ${s*.5} L ${-s*.86} ${s*.5} Z"/><path class="aux2" d="M 0 ${-s*.55} L ${s*.45} ${s*.23} L ${-s*.45} ${s*.23} Z"/></g>`;
   h+=tri(136,94,22)+tri(464,94,22)+tri(136,418,22,180)+tri(464,418,22,180);
   h+=`<path class="aux" d="M ${cx-140} ${cy+172} Q ${cx} ${cy+226} ${cx+140} ${cy+172}"/><path class="aux2" d="M ${cx-100} ${cy+184} Q ${cx} ${cy+210} ${cx+100} ${cy+184}"/>`;
+  let web='';
+  for(const [x,y] of [[92,55],[508,55],[78,450],[522,450]]){
+   web+=sealMarkup(x,y,13,x<300?'#bd8bfa':'#adf58b');
+   for(let j=0;j<4;j++)web+=`<path d="M${x-42+j*7} ${y-28} L${x+35} ${y+37-j*7} M${x+42-j*7} ${y-28} L${x-35} ${y+37-j*7}" fill="none" stroke="#bd8bfa55" stroke-width=".55"/>`;
+  }
+  for(let i=0;i<12;i++){const ang=(i*30-90)*DEG,x=cx+Math.cos(ang)*194,y=cy+Math.sin(ang)*194;
+   web+=`<circle cx="${x}" cy="${y}" r="2" fill="${i%3===0?'#adf58b':'#d4bd78'}"/><path d="M${cx+Math.cos(ang)*169} ${cy+Math.sin(ang)*169} L${cx+Math.cos(ang)*217} ${cy+Math.sin(ang)*217}" stroke="#d4bd7855" stroke-width=".6"/>`;
+  }
+  for(let i=0;i<3;i++)web+=`<ellipse cx="300" cy="246" rx="${142+i*24}" ry="${226-i*7}" transform="rotate(${i*60+30} 300 246)" fill="none" stroke="${i===1?'#adf58b44':'#bd8bfa66'}" stroke-width=".6" stroke-dasharray="${i===1?'1 4':'3 3 14 3'}"/>`;
+  web+=sealMarkup(300,37,13,'#d4bd78')+sealMarkup(300,473,20,'#d4bd78');
+  h+=web;
   const eclipseAlpha=Math.max(.12,a.geometry);h+=`<circle class="ritual-star alt" cx="${cx}" cy="${cy}" r="62" opacity="${.3+eclipseAlpha*.45}"/><path class="ritual-star" d="M ${cx-52} ${cy} H ${cx+52} M ${cx} ${cy-52} V ${cy+52}" opacity="${.25+eclipseAlpha*.3}"/>`;
   svg.innerHTML=h;
 }
@@ -511,7 +549,8 @@ function buildEclipseWheel(a,next){const svg=$('#eclipseWheel'); if(!svg) return
   const sx=cx+Math.cos(sunA)*r3, sy=cy+Math.sin(sunA)*r3, mx=cx+Math.cos(moonA)*r2, my=cy+Math.sin(moonA)*r2;
   h+=`<circle class="ew-sun" cx="${sx}" cy="${sy}" r="4.2"/><circle class="ew-moon" cx="${mx}" cy="${my}" r="4.2"/>`;
   const sample=NASA_ECLIPSES.filter(e=>Math.abs(e.date-displayTime)<200*86400000).slice(0,8);
-  sample.forEach((e,i)=>{const ang=(i/sample.length)*Math.PI*2-Math.PI/2, rr=i%2?r2:r3-8, x=cx+Math.cos(ang)*rr, y=cy+Math.sin(ang)*rr; h+=`<circle class="ew-event ${e.family}" cx="${x}" cy="${y}" r="${e===next?6:4}" opacity="${e===next?1:.7}"/>`;});
+  sample.forEach((e,i)=>{const ang=(astronomy(e.date).sunLon-90)*DEG, rr=e.family==='solar'?r3:r2, x=cx+Math.cos(ang)*rr, y=cy+Math.sin(ang)*rr; h+=`<circle class="ew-event ${e.family}" cx="${x}" cy="${y}" r="${e===next?6:4}" opacity="${e===next?1:.7}"/>`;});
+  h+=sealMarkup(cx,cy,15,'#bd8bfa');
   h+=`<text class="ew-label" x="14" y="147">SOLAR ${sample.some(e=>e.family==='solar')?'◌':'·'}  LUNAR ${sample.some(e=>e.family==='lunar')?'◌':'·'}   nearest node ${nodeMid.toFixed(1)}°</text>`;
   svg.innerHTML=h;
 }
@@ -528,7 +567,17 @@ function buildOrbit(a){const cx=300,cy=244,r=205,rr2=177,rr3=231;let h='';
   orbit.innerHTML=h;
 }
 
+function buildOrbitStudy(a){
+ const cx=130,cy=76,rx=108,ry=43,point=lon=>[cx+Math.cos(lon*DEG)*rx,cy-Math.sin(lon*DEG)*ry];
+ const [mx,my]=point(a.moonLon),[nx,ny]=point(a.asc),[dx,dy]=point(a.desc);
+ let h=`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="#bd8bfa99"/><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry+13}" fill="none" stroke="#adf58b44" stroke-dasharray="2 5"/><path d="M${nx} ${ny} L${dx} ${dy} M${cx} ${cy} L${mx} ${my}" stroke="#adf58b88" fill="none"/>`;
+ for(let i=0;i<24;i++){const [x,y]=point(i*15);h+=`<circle cx="${x}" cy="${y}" r="${i%6===0?2:1}" fill="#d4bd78"/>`}
+ h+=sealMarkup(cx,cy,17,'#72d6e1')+`<circle cx="${mx}" cy="${my}" r="7" fill="#d5d6c8" stroke="#adf58b"/><circle cx="${nx}" cy="${ny}" r="4" fill="#050b10" stroke="#adf58b"/><circle cx="${dx}" cy="${dy}" r="4" fill="#050b10" stroke="#bd8bfa"/><text x="10" y="16" fill="#adf58b" font-size="8">☊ ASCENDING NODE</text><text x="146" y="147" fill="#bd8bfa" font-size="8">☋ DESCENDING NODE</text>`;
+ $('#orbitStudy').innerHTML=h;$('#orbitLongitude').textContent=fmtLon(a.moonLon);$('#orbitNode').textContent=fmtLon(a.asc);
+}
+
 function updatePanels(a){
+  buildOrbitStudy(a);
   const nextFull=nextPhaseTarget(a,180), nextNew=nextPhaseTarget(a,360), waxing=a.phase<180;
   $('#ephemGrid').innerHTML=[
     ['UTC',fmtUtc(displayTime)],['JULIAN DAY',a.jd.toFixed(5)],['PHASE ANGLE',a.phase.toFixed(2)+'°'],['ILLUMINATION',(a.illum*100).toFixed(1)+'%'],['AGE',a.age.toFixed(2)+' days'],['MOON λ',a.moonLon.toFixed(2)+'°'],['MOON β',(a.moonLat>=0?'+':'')+a.moonLat.toFixed(2)+'°'],['DISTANCE',Math.round(a.distanceKm).toLocaleString()+' km'],['APPARENT Ø',a.angDiameter.toFixed(2)+'′'],['ASC NODE',a.asc.toFixed(2)+'°'],['DESC NODE',a.desc.toFixed(2)+'°'],['SUN λ',a.sunLon.toFixed(2)+'°']
@@ -541,13 +590,13 @@ function updatePanels(a){
   const n=nearestEclipse(displayTime),dt=n.date-displayTime;
   buildEclipseWheel(a,n);
   $('#nextEclipseName').textContent=`${n.type.toUpperCase()} ${n.family.toUpperCase()} ECLIPSE`;
-  $('#nextEclipseDetail').textContent='NASA/GSFC decade catalog · greatest eclipse is catalog TD; visual timeline treats TD≈UTC';
+  $('#nextEclipseDetail').textContent='NASA/GSFC · catalog TD ≈ UTC';
   $('#nextEclipseWhen').textContent=fmtShort(n.date)+' · '+fmtDuration(dt);
   $('#jumpEclipse').disabled=dt<0;
   $('#eclipseGauge').style.width=(a.geometry*100).toFixed(1)+'%';
   $('#geometryPct').textContent=(a.geometry*100).toFixed(0)+'%';
   $('#geometryLabel').textContent=a.season>.05?'NODE / SYZYGY ALIGNMENT':'OUTSIDE STRONG ECLIPSE GEOMETRY';
-  $('#geometryDetail').textContent=`Sun ${a.nodeSep.toFixed(1)}° from nearest lunar node · syzygy distance ${a.syzygy.toFixed(1)}° · this gauge is geometric context, not an eclipse prediction`;
+  $('#geometryDetail').textContent=`Sun ${a.nodeSep.toFixed(1)}° from nearest lunar node · syzygy distance ${a.syzygy.toFixed(1)}° · alignment context, not a prediction`;
   moonCard.classList.toggle('eclipse-season',a.season>.12);
   const near=nearCatalogEvent(displayTime);moonCard.classList.toggle('eclipse-event',!!near);$('#eventBadge').textContent=near?`${near.type.toUpperCase()} ${near.family.toUpperCase()} ECLIPSE · ${fmtDuration(near.dt)} FROM CATALOG PEAK`:'CATALOG ECLIPSE WINDOW';
   $$('.phase-jump').forEach((b,i)=>b.classList.toggle('active',Math.round(a.phase/45)%8===i));
@@ -560,7 +609,7 @@ function helpFor(mode,a){const map={
   border:`<b>BORDER LAB</b> The main card becomes a live test bench for reusable contour families: solid backing plate, nested structural rails, explainable chamfers, corner keys, crossrails, field gaps, and optional invocation-trace motion.`};return map[mode]}
 function updateModeVisibility(a){modeHelp.innerHTML=helpFor(activeMode,a);borderLab.classList.toggle('open',activeMode==='border');orbit.style.opacity=activeMode==='phase'?'.9':activeMode==='position'?'1':activeMode==='nodes'?'1':activeMode==='eclipses'?'1':'.72';orbit.querySelectorAll('.sun-line,.sun-tip,.moon-longitude-tip').forEach(e=>e.style.opacity=activeMode==='position'||activeMode==='eclipses'?1:.35);orbit.querySelectorAll('.node-glyph,.node-label').forEach(e=>e.style.opacity=activeMode==='nodes'||activeMode==='eclipses'?1:.38);orbit.querySelectorAll('.eclipse-arc').forEach(e=>e.style.opacity=activeMode==='eclipses'&&a.season>.05?.9:'');}
 
-function render(){const a=astronomy(displayTime);$$('.tab-btn,.phase-jump,.speed-btn,.frame-btn,.toggle-btn').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';if(document.activeElement!==$('#clockInput'))$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
+function render(){const a=astronomy(displayTime);$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$$('.tab-btn,.phase-jump,.speed-btn,.frame-btn,.toggle-btn').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';if(document.activeElement!==$('#clockInput'))$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
 function setTime(d,goLive=false){displayTime=new Date(d);live=goLive;$('#liveBtn').classList.toggle('active',live);render()}
 function tick(now){const dt=(now-lastPerf)/1000;lastPerf=now;if(live)displayTime=new Date();else if(playing)displayTime=new Date(displayTime.getTime()+dt*speed*1000);if(now-lastRender>=100){render();lastRender=now}requestAnimationFrame(tick)}
 
