@@ -441,10 +441,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `effective_parents_compose_every_tether_by_set_union`,
   `rival_advances_are_reported_as_claimants_rather_than_collapsed`;
   `crates/giwri-lore/src/lore_store.rs` —
-  `records_reconverge_by_identity_and_refuse_a_divergent_body`;
-  `crates/giwri-lore/src/legacy_import.rs` —
-  `two_replicas_importing_one_retired_layout_converge`,
-  `importing_one_retired_layout_twice_reconverges_rather_than_duplicating`.
+  `records_reconverge_by_identity_and_refuse_a_divergent_body`.
 - **Class:** replica/history divergence fixture + pure conformance.
 - **Layer:** direct for each named property.
 - **Environment:** portable.
@@ -615,7 +612,7 @@ alone; nothing here rewrites it.
 | 12 | ambiguous external effect with automatic retry forbidden | `effect-ambiguity-and-retry-semantics.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay` and `ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects` |
 | 13 | explicit idempotency key permitting effect retry | `effect-ambiguity-and-retry-semantics.md` | **premise superseded in part** — the authored surface has no idempotency key; the same permission is expressed by an explicit `safe` declaration, proven by `ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded`. The keyed form remains a later authored-surface question rather than an unmet obligation of the current surface |
 | 14 | activation publication crash after CAS durability but before authoritative metadata record | `crash-and-power-loss-durability-contract.md` | **satisfied under another name** — `crates/giwri-store/tests/process_death.rs`'s `a_group_killed_after_its_barrier_survives_and_a_retry_converges` and `crates/giwri-store/src/crash_conformance.rs`'s `every_named_boundary_leaves_a_state_the_contract_permits`; the device tier stays open (5.8) |
-| 15 | definition migration with partially completed expansion | `definition-revision-store.md`, `workflow-definition-lineage.md` | **missing** — the migration half is satisfied by `crates/giwri-lore/src/legacy_import.rs`; the expansion half depends on 1 |
+| 15 | definition migration with partially completed expansion | `definition-revision-store.md`, `workflow-definition-lineage.md` | **missing** — the migration half no longer applies: the one-way importer `crates/giwri-lore/src/legacy_import.rs` that satisfied it is deleted (`agent-plans/2026-09-09-project-identity.md`), and no migration path exists any longer; the expansion half depends on 1 |
 | 16 | divergent continuation from the same unfinished graph frontier | `execution-identity-and-environment.md`, `decentralized-project-state.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `concurrent_resumes_of_one_frontier_create_sibling_continuations` |
 | 17 | copied observation identity versus independent comparable execution | `execution-identity-and-environment.md` | **partly satisfied** — `crates/giwri-domain/src/observation.rs`'s `copied_observations_retain_identity_exactly` and `crates/giwri-store/src/record_registry.rs`'s `identical_bodies_never_merge_two_independently_created_observations` own the identity half; the comparison half has no executable form (5.13) |
 

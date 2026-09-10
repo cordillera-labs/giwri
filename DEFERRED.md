@@ -97,7 +97,8 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **What remains:** Delete `legacy_import.rs`, the `giwri ritual migrate` command, and the legacy branches of `LoreErrorKind` (`LegacyStoreAbsent`, `UnreadableLegacyStore`, `UnexpectedLegacyEntry`, `MalformedLegacyRecord`, `LegacyStorageKeyMismatch`, `MissingLegacyDefinition`, `LegacyDefinitionDigestMismatch`).
 - **Trigger:** No pre-M2 project state remains in use. Until then the importer is the only way a project created before M2 keeps its history, and deleting it would strand that history rather than migrating it.
 - **Known unrepresentable case:** a retired revision recorded `unbound` while naming parents has no faithful expression. The accepted `Unresolved` ancestry carries no partial parent set by construction, so the importer refuses such a record rather than truncating its parentage into a claim the old record never made. No M1 authoring path produced that shape; only a hand-built or absorbed record could.
-- **Status:** Pending
+- **Completed by:** `agent-plans/2026-09-09-project-identity.md`, phase 2. Owner decision on 2026-09-09: no pre-M2 project state matters, so the trigger above is waived rather than met. `legacy_import.rs`, the `giwri ritual migrate` subcommand and its payload, and the seven legacy `LoreErrorKind` variants are deleted; `LoreStore::admit` is kept, its only outside-the-importer callers being `giwri-lore`'s own forged-record tests, and its doc comment is rewritten to say so. A project still holding only the pre-M2 layout has no way into this build.
+- **Status:** Completed
 
 ## RecordRegistry and CAS durability conformance (2026-08-27)
 - **Deferred from:** `docs/record-registry-semantics.md` and `docs/crash-and-power-loss-durability-contract.md`.

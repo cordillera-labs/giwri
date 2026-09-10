@@ -961,34 +961,6 @@ mod tests {
                 "expected_head_mismatch",
             ),
             (LoreErrorKind::IdenticalContent, "identical_content"),
-            (LoreErrorKind::LegacyStoreAbsent, "legacy_store_absent"),
-            (
-                LoreErrorKind::UnreadableLegacyStore(String::new()),
-                "unreadable_legacy_store",
-            ),
-            (
-                LoreErrorKind::UnexpectedLegacyEntry(String::new()),
-                "unexpected_legacy_entry",
-            ),
-            (
-                LoreErrorKind::MalformedLegacyRecord(String::new()),
-                "malformed_legacy_record",
-            ),
-            (
-                LoreErrorKind::LegacyStorageKeyMismatch {
-                    expected: String::new(),
-                    found: String::new(),
-                },
-                "storage_key_mismatch",
-            ),
-            (
-                LoreErrorKind::MissingLegacyDefinition,
-                "missing_snapshot_payload",
-            ),
-            (
-                LoreErrorKind::LegacyDefinitionDigestMismatch,
-                "snapshot_digest_mismatch",
-            ),
             (
                 LoreErrorKind::ContentIndexDefect(String::new()),
                 "content_index_defect",

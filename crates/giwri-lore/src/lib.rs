@@ -38,13 +38,10 @@
 //! observations, but it never establishes which observation supplied another's
 //! bytes and therefore never establishes provenance or ancestry. Copied
 //! observations reconverge by their observation identity; provenance requires
-//! authoritative evidence beyond content equality. The one-way
-//! [`legacy_import`] relies on exactly that law: it derives every identity it
-//! creates from the retired layout it read, so two replicas importing the same
-//! history converge instead of minting two histories for one past.
+//! authoritative evidence beyond content equality — an author's stated
+//! ancestry, not a byte match with something else.
 
 mod divergence;
-mod legacy_import;
 mod lore_error;
 mod lore_store;
 
@@ -52,7 +49,6 @@ mod lore_store;
 mod history_probe;
 
 pub use divergence::{BoundRitual, DivergedDomain, Divergence, RitualStatus};
-pub use legacy_import::{LegacyImport, import_legacy_layout, legacy_layout_present};
 pub use lore_error::{LoreError, LoreErrorKind, LoreResult};
 pub use lore_store::{
     AdvanceOutcome, Continuation, DEFAULT_BLOODLINE_NAME, ENGINE_STATE_DIRECTORY,

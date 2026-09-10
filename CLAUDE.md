@@ -40,7 +40,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/storage-validation-and-verification.md` — DRY verification law, shared-primitive architecture
 - `docs/portable-tree-and-effect-semantics.md` — tree identity carries OS-agnostic intent flags only; per-OS Capture/Publish codecs; mutation adjusts only flag-governed bits
 - `docs/persistence-schema-freeze-requirements.md` — schema freeze criteria and policy
-- `docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify, one-way migration
+- `docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify
 
 **History and identity:**
 - `docs/causal-history-and-convergence-semantics.md` — causal partial order, identity-compatible history join, concurrency, projection semantics, consistency vocabulary, and formal proof obligations

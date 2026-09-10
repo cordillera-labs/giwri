@@ -320,8 +320,6 @@ pub enum RitualCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Read the retired pre-M2 layout once and record an equivalent history.
-    Migrate,
     /// Verify everything the project holds: every admission's content present
     /// and byte-true, every record decodable, every history invariant intact.
     Verify,
@@ -445,7 +443,6 @@ mod tests {
                     RitualCommand::Record { .. } => "record",
                     RitualCommand::Snapshot { .. } => "snapshot",
                     RitualCommand::Import { .. } => "import",
-                    RitualCommand::Migrate => "migrate",
                     RitualCommand::Verify => "verify",
                 }
             ),
@@ -514,14 +511,6 @@ mod tests {
         // A bare `giwri reclaim` names no target and is a usage error, so the
         // wider reclamation M3 brings can claim that spelling later.
         assert!(Cli::try_parse_from(["giwri", "reclaim"]).is_err());
-    }
-
-    /// The one-way migration names no document: it reads whatever retired
-    /// layout the project root already has.
-    #[test]
-    fn ritual_migrate_names_no_document() {
-        let cli = Cli::try_parse_from(["giwri", "ritual", "migrate"]).unwrap();
-        assert_eq!(shape(&cli.command), "ritual.migrate");
     }
 
     #[test]
