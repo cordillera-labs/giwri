@@ -47,7 +47,26 @@ A required member says the true thing instead: **every authority-bearing observa
 
 The refusal machinery already exists and needs no invention. Each record body carries a `schema` integer — written at `crates/giwri-history/src/record_body.rs:300`, read and checked at `:442`, with `:1076` pinning that "a future layout is not this one". Bumping a family's schema is exactly how this repository has made a breaking body change before: `WAKING_RECORD_SCHEMA` advanced 4 → 5 when the ceilings absorption was non-additive, and pre-bump bodies are refused rather than migrated.
 
-So the cost is enumerable rather than mysterious: **every family that carries the envelope bumps its own schema**, and their fixtures follow. The families are the six in `giwri-history` and Capture, Publish and boundary-failure in the engine — the last three carrying an inline `"schema":1` rather than a named constant (`crates/giwri-engine/src/capture.rs:1714`), which the work must locate rather than assume a constant exists to change.
+So the cost is enumerable, and smaller than a per-family sweep. There is one
+workspace-wide `CANONICAL_RECORD_SCHEMA`, written through a single site —
+`crates/giwri-engine/src/record_encoding.rs:65` — reached by `body()` for every
+family that has not diverged, and `crates/giwri-history/src/record_body.rs:28`
+states the same law for the history side: "Every body carries
+`CANONICAL_RECORD_SCHEMA` as its `schema` member." Exactly one family has ever
+diverged, through `body_with_schema`: the Waking, at
+`crates/giwri-engine/src/exec_records.rs:704`, which carries no authority
+envelope and is therefore untouched by this change.
+
+**So the breaking cut is one constant.** Every family carrying the envelope
+rides it, and the work is in the fixtures that pin canonical bytes rather than
+in hunting per-family numbers.
+
+The consequence to state plainly: bumping a *workspace-wide* constant refuses
+every old body, including families whose content did not change. Under the
+owner's decision that no existing data matters, that is not a cost — it is one
+coherent cut line across the store instead of a ragged edge where some families
+refuse and others do not. If that decision is ever revisited, this is the
+sentence that has to be revisited with it.
 
 ## The decisions this plan settles
 
@@ -88,7 +107,7 @@ The cost is that recovering a run's project is a **join** rather than a member r
 - [ ] Answer Q1 by measurement: trace whether an arbitrary execution record can be joined to its GraphInstance's admission Capture durably, and record the answer with evidence. Nothing else in this plan proceeds on an assumption about it.
 - [ ] Answer Q4 by measurement: enumerate every digest and equivalence that includes an authority envelope, and record whether an added optional member disturbs any of them.
 - [ ] Assert that a body written at the previous schema is **refused**, per family, rather than read as unattributed — the breaking property, witnessed rather than assumed, with a refusal that names the schema it found.
-- [ ] Enumerate every family carrying the envelope and locate its schema number, including the three engine families that spell it inline rather than as a named constant.
+- [ ] Confirm the schema cut is the single `CANONICAL_RECORD_SCHEMA` and that no family carrying the envelope has diverged through `body_with_schema` — the Waking is the only divergence today and carries no envelope, but that is a fact to re-measure at execution rather than inherit from this plan.
 - [ ] **The copy law:** a project directory copied byte for byte yields the same `ProjectId`, and observations recorded from each copy attribute to the same project.
 - [ ] **The fork law:** a declared fork mints a new `ProjectId` and records a derivation fact naming the original; the original's records are unchanged.
 - [ ] **The attribution-is-not-authorization law:** a witness that no admission or access decision consults the attribution. It fails the moment something starts to.
@@ -105,7 +124,7 @@ The cost is that recovering a run's project is a **join** rather than a member r
 
 - [ ] `project: ProjectId` on `AuthorityContext`, required, taken by `AuthorityContext::new` alongside the timestamp, principal and invocation it already takes — so a context cannot be constructed without one and no call site can forget.
 - [ ] Emit it unconditionally in `authority_envelope` and read it as required.
-- [ ] Bump the schema of every family carrying the envelope, and update their fixtures.
+- [ ] Bump `CANONICAL_RECORD_SCHEMA` once, and update every fixture that pins canonical bytes.
 - [ ] State the change in `docs/persistence-schema-freeze-requirements.md` as a non-additive one with its version bumps and its reason, the way the ceilings absorption is recorded — that document records each such change, and an unexplained one is what it exists to prevent.
 
 ### 4. Say what it means
