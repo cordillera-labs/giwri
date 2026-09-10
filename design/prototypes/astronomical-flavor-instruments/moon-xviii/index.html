@@ -5,156 +5,277 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>GIWRI — Moon XVIII Lunar Ephemeris Instrument</title>
 <style>
-:root{
-  --bg:#020608;--panel:#050b0e;--panel2:#071014;--ink:#e7e4d8;--muted:#728188;
-  --gold:#dec471;--gold2:#8b7641;--cyan:#49dfff;--green:#a4ff67;--purple:#c766ff;--red:#ff5d6e;
-  --line:rgba(222,196,113,.26);--line2:rgba(73,223,255,.14);--shadow:rgba(0,0,0,.46);
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  --serif:Georgia,"Times New Roman",serif;
-  --sans:"Arial Narrow","Roboto Condensed",Arial,sans-serif;
-  --ornament-alpha:.88;--trace-speed:4.8s;
-}
+:root{--bg:#020609;--ink:#d9ddd6;--muted:#809493;--gold:#d4bd78;--gold2:#857343;--cyan:#72d6e1;--green:#b5da80;--purple:#a388d4;--red:#e98e99;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman",serif;--ornament-alpha:.88;--trace-speed:4.8s;--shadow:#0008}
+
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink)}
-body{font-family:var(--mono);overflow-x:hidden;background:
-  radial-gradient(circle at 50% 28%,rgba(73,223,255,.045),transparent 31%),
-  radial-gradient(circle at 58% 52%,rgba(199,102,255,.035),transparent 42%),
-  linear-gradient(rgba(164,255,103,.016) 1px,transparent 1px),
-  linear-gradient(90deg,rgba(164,255,103,.016) 1px,transparent 1px),#020608;
-  background-size:auto,auto,28px 28px,28px 28px,auto;
-}
-body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.32;background-image:
-  radial-gradient(circle at 8% 14%,#fff 0 1px,transparent 1.3px),radial-gradient(circle at 21% 68%,#fff 0 .7px,transparent 1px),
-  radial-gradient(circle at 79% 22%,#fff 0 .8px,transparent 1.1px),radial-gradient(circle at 91% 74%,#fff 0 1px,transparent 1.2px),
-  radial-gradient(circle at 57% 9%,var(--purple) 0 .7px,transparent 1.2px),radial-gradient(circle at 43% 88%,var(--green) 0 .7px,transparent 1.2px)}
-button,input,select{font:inherit;color:inherit}
+body{font-family:var(--mono);background:radial-gradient(ellipse at 50% 40%,#13202155,transparent 65%),linear-gradient(#769a9910 1px,transparent 1px),linear-gradient(90deg,#769a9910 1px,transparent 1px),#020609;background-size:auto,48px 48px,48px 48px,auto}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.3;background-image:radial-gradient(circle at 20% 20%,#d7c791 0 .7px,transparent 1.3px),radial-gradient(circle at 80% 70%,#a388d4 0 .6px,transparent 1.2px);background-size:137px 173px,223px 197px}
+button,input{font:inherit;color:inherit}
 button{cursor:pointer}
-::selection{background:rgba(199,102,255,.32)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--cyan);outline-offset:4px}
+::selection{background:#a388d455}
 
-.shell{min-height:100vh;padding:16px 18px 22px;position:relative}
-.topline{display:grid;grid-template-columns:minmax(310px,1fr) auto minmax(300px,1fr);gap:14px;align-items:start;margin-bottom:14px}
-.brand{padding:11px 15px 10px;position:relative;display:grid;grid-template-columns:64px 1fr;gap:12px;align-items:center}
-.brand-mark{width:64px;height:64px;display:grid;place-items:center;position:relative}.brand-mark svg{width:100%;height:100%;display:block}.brand-copy{min-width:0}
-.brand .giwri{font:34px/1 var(--serif);letter-spacing:.24em}.brand .sub{margin-top:6px;font:8px var(--mono);letter-spacing:.26em;color:var(--cyan)}
-.brand .axiom{margin-top:5px;font:7px var(--mono);letter-spacing:.16em;color:var(--purple)}
-.titleblock{text-align:center;padding:8px 24px 9px;min-width:380px}
-.titleblock .k{font:8px var(--mono);letter-spacing:.22em;color:var(--gold)}
-.titleblock .t{font:26px/1.05 var(--serif);letter-spacing:.12em;margin-top:5px}.titleblock .s{font:7.5px var(--mono);letter-spacing:.11em;color:#718489;margin-top:5px}
-.clockbar{padding:8px 10px;display:grid;gap:6px}
-.clockrow{display:flex;gap:5px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
-.clockrow .tag{font:7px var(--mono);letter-spacing:.14em;color:var(--gold);margin-right:3px}
-.mini-btn,.speed-btn,.tab-btn,.phase-jump,.frame-btn,.toggle-btn{appearance:none;border:1px solid rgba(73,223,255,.18);background:#051015;color:#8ea0a4;padding:6px 8px;min-height:28px}
-.mini-btn:hover,.speed-btn:hover,.tab-btn:hover,.phase-jump:hover,.frame-btn:hover,.toggle-btn:hover{color:var(--cyan);border-color:rgba(73,223,255,.46)}
-.mini-btn.active,.speed-btn.active,.tab-btn.active,.phase-jump.active,.frame-btn.active,.toggle-btn.active{color:var(--green);border-color:rgba(164,255,103,.48);box-shadow:inset 0 -1px var(--green);background:rgba(164,255,103,.035)}
-.clock-input{height:28px;padding:4px 7px;background:#030b0e;border:1px solid rgba(222,196,113,.22);color:#c9d1ce;width:190px}
+.shell{max-width:1660px;margin:auto;padding:22px 24px;position:relative}
+.topline{display:grid;grid-template-columns:280px minmax(0,1fr) 320px;gap:20px;align-items:center;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:13px}
+.brand-mark{width:52px;flex-shrink:0}
+.brand-mark svg{display:block;width:100%}
+.giwri{font:30px/1 var(--serif);letter-spacing:.25em}
+.brand .sub{font-size:7px;letter-spacing:.13em;line-height:1.7;color:var(--cyan);margin-top:8px}
+.brand .axiom{font-size:6px;color:var(--purple);letter-spacing:.06em;margin-top:3px}
+.titleblock{text-align:center;min-width:0}
+.titleblock .k{font-size:7px;letter-spacing:.3em;color:var(--purple)}
+.titleblock .t{font:20px var(--serif);letter-spacing:.25em;margin:6px 0}
+.titleblock .s{font-size:7px;letter-spacing:.17em;color:var(--muted)}
+.clockbar{display:grid;gap:6px}
+.clockrow .speed-btn{font-size:8px;padding:6px 5px}
+.clockrow{display:flex;justify-content:flex-end;align-items:center;gap:5px;flex-wrap:wrap}
+.clockrow .tag{font-size:7px;color:var(--gold);letter-spacing:.1em;margin-right:auto}
+.mini-btn,.speed-btn,.tab-btn,.phase-jump,.frame-btn,.toggle-btn{border:1px solid #72d6e12a;background:#08141966;color:#94a6a7;padding:7px;font-size:9px;min-height:30px;transition:background .15s,color .15s,border-color .15s}
+.mini-btn:hover,.speed-btn:hover,.tab-btn:hover,.phase-jump:hover,.frame-btn:hover,.toggle-btn:hover{color:var(--cyan);border-color:#72d6e188;background:#10252b}
+.active:is(.mini-btn,.speed-btn,.frame-btn,.toggle-btn){color:var(--green);border-color:#b5da8066;background:#b5da8010}
+.clock-input{min-width:0;width:164px;background:#071014;border:1px solid #d4bd7833;padding:6px;font-size:10px;color:#b3bdb7;color-scheme:dark}
 
-.frame{position:relative;background:rgba(3,9,12,.92);box-shadow:0 14px 36px var(--shadow)}
-.frame>.frame-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:5}
-.frame-svg .outer{fill:none;stroke:rgba(222,196,113,var(--ornament-alpha));stroke-width:.95;vector-effect:non-scaling-stroke}
-.frame-svg .inner{fill:none;stroke:rgba(73,223,255,.27);stroke-width:.62;vector-effect:non-scaling-stroke}
-.frame-svg .inner2{fill:none;stroke:rgba(199,102,255,.22);stroke-width:.45;vector-effect:non-scaling-stroke}
-.frame-svg .aux{fill:none;stroke:rgba(222,196,113,.16);stroke-width:.35;vector-effect:non-scaling-stroke}
-.frame-svg .aux2{fill:none;stroke:rgba(164,255,103,.16);stroke-width:.32;vector-effect:non-scaling-stroke}
-.frame-svg .micro{fill:none;stroke:rgba(255,255,255,.085);stroke-width:.25;vector-effect:non-scaling-stroke}
-.frame-svg .band{fill:none;stroke:rgba(73,223,255,.14);stroke-width:1.45;vector-effect:non-scaling-stroke}
-.frame-svg .key{fill:#041014;stroke:rgba(164,255,103,.7);stroke-width:.65;vector-effect:non-scaling-stroke}
-.frame-svg .key.gold{stroke:rgba(222,196,113,.78)}
-.frame-svg .cross{fill:none;stroke:rgba(222,196,113,.23);stroke-width:.42;vector-effect:non-scaling-stroke}
-.frame-svg .rail-dot{fill:var(--gold);opacity:.78}
-.frame-svg .glow-dot{fill:var(--purple);opacity:.44}.frame-svg .glow-dot.alt{fill:var(--green)}
-.frame-svg .seal{fill:none;stroke:rgba(222,196,113,.3);stroke-width:.45;vector-effect:non-scaling-stroke}
-.frame-svg .seal-fill{fill:rgba(73,223,255,.03);stroke:rgba(164,255,103,.22);stroke-width:.32;vector-effect:non-scaling-stroke}
-.frame-svg .tinytext{fill:rgba(222,196,113,.42);font:2.5px var(--mono);letter-spacing:.28em}
+.workspace{display:grid;grid-template-columns:260px minmax(0,1fr) 300px;gap:20px;align-items:start}
+.leftcol,.rightcol{display:grid;gap:18px;min-width:0}
+.centercol{min-width:0}
+.frame{position:relative;background:linear-gradient(135deg,#0b171cdd,#030a0eee);box-shadow:0 14px 36px var(--shadow)}
+.frame>.frame-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;overflow:visible}
+.frame-svg path,.frame-svg rect,.frame-svg circle{vector-effect:non-scaling-stroke}
+.frame-svg .outer{fill:none;stroke:var(--gold);stroke-opacity:var(--ornament-alpha);stroke-width:1}
+.frame-svg .inner{fill:none;stroke:#d4bd784d;stroke-width:.65}
+.frame-svg .inner2{fill:none;stroke:#72d6e13d;stroke-width:.6}
+.frame-svg .aux,.frame-svg .cross,.frame-svg .seal{fill:none;stroke:#d4bd7866;stroke-width:.7}
+.frame-svg .aux2{fill:none;stroke:#a388d466;stroke-width:.7}
+.frame-svg .band{fill:none;stroke:#b5da8066;stroke-width:1.5}
+.frame-svg .key{fill:#0a1519;stroke:var(--green);stroke-width:.8}
+.frame-svg .key.gold{stroke:var(--gold)}
+.frame-svg .rail-dot{fill:var(--gold)}
+.no-keys .key,.no-keys .rail-dot{display:none}
+.no-cross .cross{display:none}
 .trace-on .frame-svg .outer,.trace-on .frame-svg .band{stroke-dasharray:8 3;animation:trace var(--trace-speed) linear infinite}
-@keyframes trace{to{stroke-dashoffset:-44}}
-.no-keys .frame-svg .key,.no-keys .frame-svg .rail-dot{display:none}.no-cross .frame-svg .cross{display:none}
+@keyframes trace{to{stroke-dashoffset:-44}
+}
 
-.workspace{display:grid;grid-template-columns:250px minmax(560px,1fr) 320px;gap:14px;align-items:start;max-width:1540px;margin:0 auto}
-.leftcol,.rightcol{display:grid;gap:12px}.panel{padding:12px 13px 14px;min-width:0}.panel-title{font:11px var(--sans);letter-spacing:.17em;color:var(--cyan);margin-bottom:10px}.panel-kicker{font:7px var(--mono);letter-spacing:.17em;color:var(--gold);margin-bottom:4px}
-.tabs{padding:9px}.tab-btn{width:100%;display:grid;grid-template-columns:28px 1fr auto;text-align:left;align-items:center;margin:2px 0;padding:8px 9px}.tab-btn .glyph{font:16px var(--serif);color:var(--gold)}.tab-btn span:nth-child(2){letter-spacing:.12em;font-size:8px}.tab-btn small{font-size:7px;color:#586c71}
-.ephem-grid{display:grid;grid-template-columns:1fr auto;gap:6px 9px;font-size:8px}.ephem-grid .label{color:#76898e;text-transform:uppercase;letter-spacing:.09em}.ephem-grid .value{color:#d3dcda;text-align:right}.ephem-grid .value.accent{color:var(--cyan)}
-.note{font:7px/1.55 var(--mono);color:#60757a;margin-top:10px;padding-top:8px;border-top:1px solid rgba(222,196,113,.10)}
-.quote{font:8px/1.5 var(--mono);letter-spacing:.1em;color:var(--purple);padding:10px 4px 2px}
+.panel{padding:24px 22px;min-width:0}
+.panel-kicker{font-size:7px;letter-spacing:.13em;color:var(--gold);line-height:1.7;margin-bottom:5px}
+.panel-title{font:13px var(--serif);letter-spacing:.17em;color:var(--cyan);padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid #72d6e126}
+.tabs{padding:22px 14px}
+.tabs:before{content:"LUNAR ATLAS / 01";display:block;font-size:8px;letter-spacing:.19em;color:var(--gold);padding:0 12px 16px}
+.tab-btn{width:100%;display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;text-align:left;padding:9px 10px;border-color:transparent;background:transparent}
+.tab-btn .glyph{font:21px var(--serif);color:var(--muted)}
+.tab-btn span:nth-child(2){font-size:10px;letter-spacing:.14em}
+.tab-btn small{font-size:8px;color:#607476}
+.tab-btn.active{color:var(--cyan);background:linear-gradient(90deg,#1b62734d,transparent);border:1px solid #72d6e133;box-shadow:inset 2px 0 var(--cyan)}
+.tab-btn.active .glyph{color:#dcf8ef;text-shadow:0 0 12px var(--cyan)}
 
-.centercol{min-width:0}.moon-card{min-height:720px;padding:26px 30px 24px;position:relative;overflow:hidden;background:
-  radial-gradient(circle at 50% 45%,rgba(222,196,113,.045),transparent 38%),
-  linear-gradient(180deg,rgba(2,7,9,.97),rgba(4,10,13,.97))}
-.moon-card:before{content:"";position:absolute;inset:16px;background:
-  radial-gradient(circle at 50% 45%,transparent 0 38%,rgba(73,223,255,.018) 38.2% 38.5%,transparent 38.8%),
-  conic-gradient(from 0deg,transparent 0 24deg,rgba(222,196,113,.026) 24deg 24.6deg,transparent 25deg 59deg,rgba(199,102,255,.025) 59deg 59.6deg,transparent 60deg 100%);pointer-events:none}
-.card-head{text-align:center;position:relative;z-index:7}.card-head .roman{font:30px var(--serif);letter-spacing:.18em}.card-head .micro{font:7px var(--mono);letter-spacing:.2em;color:var(--gold);margin-top:4px}
-.card-head .micro b{color:var(--green);font-weight:400}
+.ephem-grid{display:grid;grid-template-columns:1fr auto;gap:9px 7px;font-size:9px}
+.ephem-grid .label{color:var(--muted);letter-spacing:.06em}
+.ephem-grid .value{text-align:right;color:#d2d4c4;overflow-wrap:anywhere}
+.ephem-grid .value.accent{color:var(--cyan)}
+.note{font-size:8px;line-height:1.8;color:#839591;margin-top:16px;padding-top:12px;border-top:1px solid #d4bd7826}
+.quote{font:italic 13px/1.7 var(--serif);color:var(--gold);text-align:center;margin-top:14px}
 
-.navrune{position:absolute;right:24px;top:14px;color:var(--purple);font-size:7px;letter-spacing:.32em;opacity:.85;z-index:8;text-transform:uppercase}
-.navrune span{margin-left:16px;color:var(--gold)}
-.corner-sigil{position:absolute;z-index:8;pointer-events:none;display:grid;place-items:center;width:38px;height:38px;border:1px solid rgba(222,196,113,.24);transform:rotate(45deg);background:radial-gradient(circle,rgba(73,223,255,.06),transparent 58%)}
-.corner-sigil:before{content:"";width:18px;height:18px;border:1px solid rgba(164,255,103,.45)}
-.corner-sigil.tl{left:22px;top:22px}.corner-sigil.tr{right:22px;top:22px}.corner-sigil.bl{left:22px;bottom:22px}.corner-sigil.br{right:22px;bottom:22px}
+.moon-card{position:relative;padding:28px 30px 26px;isolation:isolate;background:radial-gradient(ellipse at 50% 37%,#17222488,transparent 58%),#040a0d;box-shadow:0 0 55px #a388d40a,0 20px 60px #0008}
+.moon-card:before{content:"";position:absolute;inset:18px;z-index:-1;background:radial-gradient(circle at 24% 18%,#a388d4a0 0 1px,transparent 2px),radial-gradient(circle at 69% 33%,#d4bd7890 0 .8px,transparent 1.5px),radial-gradient(circle at 43% 65%,#72d6e155 0 .7px,transparent 1.5px);background-size:93px 113px,127px 139px,73px 79px;mask-image:linear-gradient(#000,#0009,transparent)}
+.card-head{position:relative;z-index:2;text-align:center}
+.card-head .roman{position:relative;display:inline-block;min-width:144px;padding:11px 25px;font:31px/1 var(--serif);letter-spacing:.16em;color:#eee5c8;border:1px solid #d4bd7880;outline:1px solid #d4bd7833;outline-offset:5px;background:radial-gradient(ellipse,#192021,#040a0d 75%);clip-path:polygon(12% 0,88% 0,100% 25%,100% 75%,88% 100%,12% 100%,0 75%,0 25%)}
+.card-head .micro{font-size:7px;letter-spacing:.19em;color:var(--gold);margin-top:15px}
+.card-head .micro b{font-weight:400;color:var(--green)}
+.navrune{display:none}
+.corner-sigil{position:absolute;width:26px;height:26px;border:1px solid #d4bd7866;transform:rotate(45deg);pointer-events:none;z-index:2;display:grid;place-items:center}
+.corner-sigil:before{content:"✧";font:26px var(--serif);color:var(--purple)}
+.corner-sigil.tl{left:23px;top:23px}
+.corner-sigil.tr{right:23px;top:23px}
+.corner-sigil.bl{left:23px;bottom:23px}
+.corner-sigil.br{right:23px;bottom:23px}
 
-.lunar-stage{height:510px;position:relative;display:grid;place-items:center;margin-top:2px}
-.orbit-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.stage-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;z-index:2;pointer-events:none}
-.phase-arch-label{font:10px var(--serif);fill:#ddd3b0;letter-spacing:.2em;text-anchor:middle}.phase-arch-dot{fill:rgba(222,196,113,.88)}
-.phase-arch-glyph{font:15px var(--serif);fill:#cfd7d5;text-anchor:middle;dominant-baseline:middle}
-.arch-guide{fill:none;stroke:rgba(222,196,113,.18);stroke-width:.8;vector-effect:non-scaling-stroke}
-.arch-guide.alt{stroke:rgba(164,255,103,.16);stroke-dasharray:2 7}
-.radial-grid{fill:none;stroke:rgba(255,255,255,.05);stroke-width:.42;vector-effect:non-scaling-stroke}
-.ritual-star{fill:none;stroke:rgba(199,102,255,.26);stroke-width:.75;vector-effect:non-scaling-stroke}
-.ritual-star.alt{stroke:rgba(73,223,255,.22)}
-.node-side{position:absolute;top:52%;transform:translateY(-50%);z-index:7;width:132px;text-align:center;pointer-events:none}
-.node-side .glyph{font:36px/1 var(--serif);color:var(--purple)}
-.node-side .label{font:9px var(--mono);letter-spacing:.16em;color:#b3bed0;text-transform:uppercase;margin-top:4px}
-.node-side .value{font:21px/1.05 var(--serif);color:#dfc982;margin-top:8px}
-.node-side .sign{font:8px var(--mono);color:#87a1a5;margin-top:4px;line-height:1.45}
-.node-side.left{left:24px}.node-side.right{right:24px}.node-side.right .glyph{color:#b58cff}
-.top-phaseband{position:absolute;left:50%;top:68px;transform:translateX(-50%);z-index:7;display:flex;gap:16px;align-items:center;padding:5px 16px;background:rgba(2,7,9,.86);border-top:1px solid rgba(222,196,113,.4);border-bottom:1px solid rgba(73,223,255,.18)}
-.top-phaseband .phase-mini{display:grid;justify-items:center;gap:2px}.top-phaseband b{font:16px var(--serif);font-weight:400;color:#d2d7d6}.top-phaseband small{font-size:6px;color:#83959b;letter-spacing:.08em}
-.orbital-caption{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);z-index:7;font:7px var(--mono);letter-spacing:.3em;color:#806f40;text-transform:uppercase;opacity:.85}
-.lower-statbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:8;display:grid;grid-template-columns:repeat(3,1fr);gap:0;min-width:520px;background:rgba(2,7,9,.94);border-top:1px solid rgba(222,196,113,.45);border-bottom:1px solid rgba(73,223,255,.18)}
-.lower-statbar .cell{padding:10px 14px;text-align:center;position:relative}.lower-statbar .cell+.cell:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:linear-gradient(180deg,transparent,rgba(222,196,113,.4),transparent)}
-.lower-statbar .k{font:7px var(--mono);letter-spacing:.18em;color:#88a4aa;text-transform:uppercase}
-.lower-statbar .v{font:28px/1 var(--serif);letter-spacing:.05em;color:#dfc982;margin-top:3px}
-.lower-statbar .s{font:8px var(--mono);letter-spacing:.18em;color:#d0d7d4;margin-top:5px}
-.lower-statbar .s em{font-style:normal;color:var(--cyan)}
-.tarot-label{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:8;min-width:420px;text-align:center;padding:12px 22px;background:rgba(2,7,9,.94);border-top:1px solid rgba(222,196,113,.5);border-bottom:1px solid rgba(222,196,113,.23)}
-.orbit-ring{fill:none;stroke:rgba(222,196,113,.22);stroke-width:.8;vector-effect:non-scaling-stroke}
-.orbit-ring.minor{stroke:rgba(73,223,255,.12);stroke-dasharray:2 5}.orbit-ring.violet{stroke:rgba(199,102,255,.24);stroke-dasharray:5 4}.orbit-axis{stroke:rgba(222,196,113,.2);stroke-width:.65;vector-effect:non-scaling-stroke}.orbit-tick{stroke:rgba(222,196,113,.55);stroke-width:.9;vector-effect:non-scaling-stroke}
-.phase-mark text{font:9px var(--mono);fill:#6f8287;text-anchor:middle;dominant-baseline:middle}.phase-mark circle{fill:#061014;stroke:rgba(222,196,113,.34);stroke-width:.8}.phase-mark.current circle{stroke:var(--green);filter:drop-shadow(0 0 5px rgba(164,255,103,.42))}.phase-mark.current text{fill:var(--green)}
-.node-glyph{font:25px var(--serif);fill:var(--purple);text-anchor:middle;dominant-baseline:middle;filter:drop-shadow(0 0 5px rgba(199,102,255,.22))}.node-label{font:7px var(--mono);fill:#9b78ae;text-anchor:middle;letter-spacing:.09em}.sun-line{stroke:rgba(222,196,113,.75);stroke-width:1;vector-effect:non-scaling-stroke}.sun-tip{fill:var(--gold);filter:drop-shadow(0 0 5px rgba(222,196,113,.45))}.moon-longitude-tip{fill:var(--green);stroke:#031006;stroke-width:.8}.eclipse-arc{fill:none;stroke:var(--red);stroke-width:1.6;stroke-dasharray:3 4;opacity:0;vector-effect:non-scaling-stroke}.eclipse-season .eclipse-arc{opacity:.8;animation:eclipseArc 3.2s linear infinite}@keyframes eclipseArc{to{stroke-dashoffset:-20}}
+.lunar-stage{height:510px;position:relative;display:grid;place-items:center;margin:10px -12px 0}
+.stage-svg,.orbit-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.stage-svg{z-index:2}
+.orbit-svg{z-index:3}
+.moon-wrap{width:min(55%,330px);aspect-ratio:1;position:relative;z-index:4;border-radius:50%;transform:translateY(-2%);filter:drop-shadow(0 0 20px #d4bd7812)}
+.moon-wrap:before,.moon-wrap:after{content:"";position:absolute;inset:5%;border-radius:50%;border:1px solid #d4bd7855;pointer-events:none}
+.moon-wrap:after{inset:2%;border:1px solid #a388d433}
+#moonSvg{display:block;width:100%;height:100%;overflow:visible}
+.moon-dark{fill:url(#moonDark)}
+.moon-light{fill:url(#moonLight);filter:url(#lunarSurface)}
+.moon-rim{fill:none;stroke:#e1d3a780;stroke-width:.7}
+.moon-crater{fill:#182022;stroke:#e5e1cb33;stroke-width:.6}
+.moon-detail{fill:none;stroke:#e5e1cb;stroke-width:.6;opacity:.05}
+.node-side{position:absolute;top:47%;width:108px;transform:translateY(-50%);text-align:center;z-index:5;padding:10px 0;background:radial-gradient(ellipse,#040a0df5 30%,#040a0d00 73%)}
+.node-side.left{left:2%}
+.node-side.right{right:2%}
+.node-side .glyph{font:32px var(--serif);color:var(--purple);text-shadow:0 0 20px #a388d450}
+.node-side .label{font-size:7px;letter-spacing:.12em;line-height:1.6;text-transform:uppercase;color:#b8b0ca;margin-top:7px}
+.node-side .value{font:20px var(--serif);color:var(--gold);margin-top:8px}
+.node-side .sign{font-size:7px;line-height:1.7;color:var(--muted);margin-top:7px}
+.orbital-caption{position:absolute;bottom:0;width:100%;text-align:center;font-size:6px;letter-spacing:.22em;color:var(--gold2);z-index:5}
+.top-phaseband{display:none}
 
-.moon-wrap{width:min(58vw,390px);aspect-ratio:1;position:relative;z-index:4;border-radius:50%;filter:drop-shadow(0 18px 40px rgba(0,0,0,.62))}
-.moon-wrap:before,.moon-wrap:after{content:"";position:absolute;border-radius:50%;pointer-events:none}
-.moon-wrap:before{inset:-16px;border:1px solid rgba(222,196,113,.44);box-shadow:0 0 0 6px rgba(73,223,255,.03),0 0 0 15px rgba(199,102,255,.025),0 0 0 26px rgba(222,196,113,.018)}
-.moon-wrap:after{inset:-33px;border:1px dashed rgba(164,255,103,.22)}
-#moonSvg{width:100%;height:100%;display:block;overflow:visible}.moon-dark{fill:url(#moonDark)}.moon-light{fill:url(#moonLight);filter:url(#softGlow)}.moon-rim{fill:none;stroke:rgba(222,196,113,.67);stroke-width:1.2}.moon-detail{fill:none;stroke:rgba(255,255,255,.07);stroke-width:.6}.moon-crater{fill:rgba(2,5,7,.12);stroke:rgba(222,196,113,.08);stroke-width:.4}
-.moon-aura{fill:none;stroke:rgba(73,223,255,.14);stroke-width:2}.moon-aura.alt{stroke:rgba(199,102,255,.12);stroke-width:1.2}
-.moon-card.eclipse-event .moon-wrap:before{border-color:rgba(255,93,110,.85);box-shadow:0 0 0 6px rgba(255,93,110,.05),0 0 0 16px rgba(222,196,113,.04),0 0 34px rgba(255,93,110,.25)}
+.stage-svg .seal,.stage-svg .aux{fill:none;stroke:#d4bd7888;stroke-width:.7}
+.stage-svg .aux2{fill:none;stroke:#b5da8077;stroke-width:.6}
+.arch-guide{fill:none;stroke:#d4bd7866;stroke-width:1}
+.arch-guide.alt{stroke:#b5da8055;stroke-dasharray:1 4;stroke-width:2}
+.radial-grid{stroke:#d4bd7829;stroke-width:.6;fill:none}
+.ritual-star{fill:none;stroke:#a388d450;stroke-width:.8}
+.ritual-star.alt{stroke:#72d6e136}
+.phase-arch-dot{fill:var(--gold)}
+.phase-arch-glyph{font:18px var(--serif);fill:#e8e7d0;text-anchor:middle;dominant-baseline:middle}
+.phase-arch-label{font:5px var(--mono);fill:#a1ada1;letter-spacing:.11em;text-anchor:middle}
+.orbit-ring{fill:none;stroke:#d4bd7855;stroke-width:.8}
+.orbit-ring.minor{stroke:#72d6e138;stroke-dasharray:2 5}
+.orbit-ring.violet{stroke:#a388d459;stroke-dasharray:5 4}
+.orbit-axis{stroke:#d4bd7830;stroke-width:.65}
+.orbit-tick{stroke:#d4bd78aa;stroke-width:.9}
+.phase-mark{display:none}
+.node-glyph{font:19px var(--serif);fill:var(--purple);text-anchor:middle}
+.node-label{font:5px var(--mono);fill:var(--purple);text-anchor:middle}
+.sun-line{stroke:#d4bd78aa;stroke-width:.8}
+.sun-tip{fill:var(--gold)}
+.moon-longitude-tip{fill:var(--green)}
+.eclipse-arc{fill:none;stroke:var(--red);stroke-width:1.6;stroke-dasharray:3 4;opacity:0}
+.eclipse-season .eclipse-arc{opacity:.8;animation:trace 3.2s linear infinite}
 
-.tarot-label .the{font:22px var(--serif);letter-spacing:.18em}.tarot-label .meaning{font:7px var(--mono);letter-spacing:.25em;color:#a8b2af;margin-top:3px}.illum-big{font:33px var(--serif);letter-spacing:.05em;color:var(--gold);margin-top:5px}.phase-name{font:9px var(--mono);letter-spacing:.14em;color:var(--cyan);margin-top:2px}
+.tarot-label{position:relative;z-index:3;text-align:center;margin:22px auto 0;padding:20px 10px 24px;width:85%;border-top:1px solid #d4bd7866;border-bottom:1px solid #d4bd7844;background:linear-gradient(90deg,transparent,#d4bd7808,transparent)}
+.tarot-label:before{content:"✦";position:absolute;top:-9px;left:calc(50% - 20px);width:40px;background:#060d10;color:var(--gold);font-size:13px}
+.tarot-label .the{font:28px var(--serif);letter-spacing:.24em;color:#eee3c4}
+.meaning{font-size:7px;letter-spacing:.18em;color:var(--muted);margin-top:8px}
+.illum-big{font:42px/1.2 var(--serif);color:var(--gold);margin-top:14px}
+.phase-name{font-size:9px;letter-spacing:.14em;color:var(--cyan);margin-top:4px}
+.lower-statbar{position:relative;z-index:2;display:grid;grid-template-columns:1fr .8fr 1.2fr;margin:22px 8px 0}
+.lower-statbar .cell{text-align:center;padding:0 10px}
+.lower-statbar .cell+.cell{border-left:1px solid #d4bd782e}
+.lower-statbar .k{font-size:7px;letter-spacing:.13em;color:var(--muted);text-transform:uppercase}
+.lower-statbar .v{font:24px var(--serif);color:var(--gold);margin-top:9px}
+.lower-statbar .s{font-size:7px;line-height:1.7;letter-spacing:.03em;margin-top:6px}
+.lower-statbar em{font-style:normal;color:var(--cyan)}
+.mode-help{display:none;font-size:8px;line-height:1.8;color:var(--muted);margin:22px 10px 0;padding-top:14px;border-top:1px solid #a388d433}
+.mode-help.show{display:block}
+.mode-help b{color:var(--gold);font-weight:400}
+.event-badge{display:none;position:relative;z-index:5;margin:10px auto 20px;max-width:85%;text-align:center;font-size:8px;line-height:1.6;color:var(--red);border:1px solid #e98e9955;padding:8px}
+.eclipse-event .event-badge{display:block}
+.eclipse-event .moon-wrap:before{border-color:var(--red);box-shadow:0 0 22px #e98e991c}
 
-.phase-strip{display:grid;grid-template-columns:repeat(8,1fr);gap:2px}.phase-jump{padding:8px 3px;min-height:48px;display:grid;place-items:center;gap:2px}.phase-jump b{font:18px var(--serif);font-weight:400}.phase-jump small{font-size:6px;letter-spacing:.06em;color:#65797e}
-.eclipse-gauge{position:relative;height:12px;background:#020608;border:1px solid rgba(73,223,255,.14);margin:8px 0 7px}.eclipse-gauge i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--purple),var(--gold),var(--green));box-shadow:0 0 12px rgba(164,255,103,.18);transition:width .2s ease}.eclipse-wheel{width:100%;height:138px;display:block;margin:8px 0 10px;background:radial-gradient(circle at 50% 50%,rgba(73,223,255,.03),transparent 58%)}.ew-ring{fill:none;stroke:rgba(222,196,113,.26);stroke-width:1;vector-effect:non-scaling-stroke}.ew-ring.minor{stroke:rgba(199,102,255,.2);stroke-dasharray:3 6}.ew-grid{fill:none;stroke:rgba(255,255,255,.06);stroke-width:.5;vector-effect:non-scaling-stroke}.ew-node{fill:none;stroke:rgba(164,255,103,.45);stroke-width:1.1}.ew-sun{fill:var(--gold)}.ew-moon{fill:var(--cyan)}.ew-event.solar{fill:none;stroke:var(--cyan);stroke-width:1.6}.ew-event.lunar{fill:none;stroke:var(--red);stroke-width:1.6}.ew-label{fill:#71868b;font:8px var(--mono);letter-spacing:.1em}.eclipse-row{display:grid;grid-template-columns:1fr auto;gap:8px;font-size:8px;align-items:start}.eclipse-row .name{color:#d1d9d5}.eclipse-row .when{text-align:right;color:var(--gold)}.eclipse-row small{display:block;color:#667a7f;margin-top:3px;line-height:1.45}
-.context-list{display:grid;gap:6px}.context-row{display:grid;grid-template-columns:24px 1fr auto;gap:7px;align-items:center;font-size:8px}.context-row .sym{font:17px var(--serif);color:var(--gold);text-align:center}.context-row .lbl{color:#7f9297;letter-spacing:.07em}.context-row .val{color:#d4ddda;text-align:right}
+.phase-strip{display:grid;grid-template-columns:repeat(8,1fr);gap:1px}
+.phase-jump{border:0;background:transparent;padding:6px 1px;display:grid;place-items:center;gap:8px}
+.phase-jump b{font:20px var(--serif);font-weight:400;color:#cbd4c8}
+.phase-jump small{font-size:5px;white-space:nowrap;letter-spacing:-.03em}
+.phase-jump.active{background:#d4bd7815;box-shadow:inset 0 -1px var(--gold);color:var(--gold)}
+.phase-jump.active b{text-shadow:0 0 12px #d4bd7877;color:#f3e5b9}
+.eclipse-gauge{height:4px;background:#72d6e117;margin:8px 0}
+.eclipse-gauge i{display:block;height:100%;background:linear-gradient(90deg,var(--purple),var(--gold));transition:width .2s}
+.eclipse-wheel{width:100%;height:180px;display:block;margin:5px 0 16px;background:radial-gradient(ellipse,#a388d408,transparent 65%)}
+.ew-ring{fill:none;stroke:#d4bd7880;stroke-width:.8}
+.ew-ring.minor{stroke:#a388d480;stroke-dasharray:3 6}
+.ew-grid{fill:none;stroke:#72d6e12a;stroke-width:.5}
+.ew-node{fill:none;stroke:#b5da8090;stroke-width:1}
+.ew-sun{fill:var(--gold)}
+.ew-moon{fill:var(--cyan)}
+.ew-event.solar{fill:#040a0d;stroke:var(--cyan);stroke-width:1.2}
+.ew-event.lunar{fill:#040a0d;stroke:var(--red);stroke-width:1.2}
+.ew-label{fill:var(--muted);font:6px var(--mono)}
+.eclipse-row{display:grid;grid-template-columns:1fr auto;gap:10px;font-size:9px;line-height:1.6}
+.eclipse-row .name{color:#d0d1c0}
+.eclipse-row .when{text-align:right;color:var(--gold);max-width:86px}
+.eclipse-row small{display:block;font-size:8px;color:var(--muted);line-height:1.7;margin-top:7px}
+.context-list{display:grid;gap:13px}
+.context-row{display:grid;grid-template-columns:20px 1fr auto;gap:8px;align-items:center;font-size:9px}
+.context-row .sym{font:20px var(--serif);color:var(--gold)}
+.context-row .lbl{color:var(--muted);font-size:8px}
+.context-row .val{text-align:right;color:#c9cebf}
 
-.border-lab{display:none}.border-lab.open{display:block}.frame-buttons,.toggle-buttons{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;margin-bottom:8px}.frame-btn,.toggle-btn{font-size:7px;letter-spacing:.08em}.density{width:100%;accent-color:var(--green)}
-.border-studies{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:8px}.border-sample{height:58px;position:relative;background:#030a0d;cursor:pointer}.border-sample:hover{background:#061015}.border-sample label{position:absolute;left:5px;bottom:4px;font-size:6px;letter-spacing:.08em;color:#6c8186;z-index:6}.border-sample.active label{color:var(--green)}
+.border-lab{display:none}
+.border-lab.open{display:block}
+.frame-buttons,.toggle-buttons{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+.frame-btn,.toggle-btn{font-size:8px}
+.density{width:100%;accent-color:var(--green)}
+.border-studies{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:12px}
+.border-sample{height:58px;padding:0;min-width:0;border:0;cursor:pointer}
+.border-sample label{position:absolute;left:0;right:0;bottom:15px;font-size:6px;color:var(--muted);pointer-events:none}
+.border-sample.active label{color:var(--green)}
+.footerline{display:flex;justify-content:space-between;gap:30px;margin:22px 0 0;font-size:7px;line-height:1.8;color:#788986}
+.footerline span:first-child{max-width:850px}
+.footerline b{color:var(--gold2);font-weight:400}
+.tooltip{position:fixed;z-index:100;pointer-events:none;opacity:0;visibility:hidden;max-width:260px;background:#061015;border:1px solid #d4bd7866;padding:12px;box-shadow:0 10px 30px #0008;font-size:9px;line-height:1.7;color:#b2c1bb}
+.tooltip.open{opacity:1;visibility:visible}
+.tooltip strong{display:block;color:var(--gold);font-size:9px;margin-bottom:6px}
 
-.mode-help{display:none;margin-top:8px;padding:8px 9px;border-left:1px solid rgba(199,102,255,.35);font-size:7.5px;line-height:1.55;color:#789096}.mode-help.show{display:block}.mode-help b{color:var(--gold);font-weight:400}
+@media(min-width:1500px){.workspace{grid-template-columns:280px minmax(0,1fr) 320px}
+.lunar-stage{max-width:700px;width:calc(100% + 24px);margin-left:auto;margin-right:auto}
+}
 
-.event-badge{position:absolute;top:80px;left:50%;transform:translateX(-50%);z-index:10;padding:6px 10px;background:rgba(20,5,8,.9);border:1px solid rgba(255,93,110,.5);color:var(--red);font-size:7px;letter-spacing:.13em;opacity:0;pointer-events:none}.moon-card.eclipse-event .event-badge{opacity:1}
-.footerline{max-width:1540px;margin:14px auto 0;display:flex;justify-content:space-between;gap:20px;color:#52666b;font-size:6.8px;letter-spacing:.08em;padding:0 4px}.footerline b{color:#8c7a49;font-weight:400}
+@media(max-width:1190px){.shell{padding:18px}
+.topline{grid-template-columns:240px 1fr}
+.titleblock{display:none}
+.workspace{grid-template-columns:220px minmax(0,1fr)}
+.rightcol{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+.panel{padding:24px 20px}
+.rightcol .border-lab{grid-column:1/-1}
+.moon-card{padding:28px 24px}
+.node-side{width:94px}
+.node-side .value{font-size:18px}
+}
 
-.tooltip{position:fixed;z-index:100;pointer-events:none;opacity:0;visibility:hidden;max-width:260px;background:#02080a;border-top:1px solid rgba(222,196,113,.6);border-left:1px solid rgba(73,223,255,.25);padding:9px 10px;box-shadow:10px 14px 28px rgba(0,0,0,.42);font-size:7px;line-height:1.55;color:#9eb0b2}.tooltip.open{opacity:1;visibility:visible}.tooltip strong{display:block;color:var(--gold);font-size:8px;letter-spacing:.1em;margin-bottom:3px}
+@media(max-width:760px){.shell{padding:16px 12px}
+.topline{grid-template-columns:1fr;gap:18px;margin-bottom:18px}
+.brand{justify-content:center}
+.clockbar{max-width:400px;width:100%;margin:auto}
+.clockrow{justify-content:center}
+.clockrow .tag{margin-right:4px}
+.workspace{display:flex;flex-direction:column;gap:16px}
+.leftcol{display:contents}
+.tabs{order:0;width:100%;display:grid;grid-template-columns:repeat(5,1fr);padding:12px 8px}
+.tabs:before{display:none}
+.tab-btn{grid-template-columns:1fr;justify-items:center;gap:5px;padding:8px 1px}
+.tab-btn span:nth-child(2){font-size:7px;letter-spacing:.04em}
+.tab-btn small{display:none}
+.centercol{order:1;width:100%}
+.leftcol>.panel{order:3;width:100%}
+.rightcol{order:2;width:100%;grid-template-columns:1fr}
+.moon-card{padding:27px 16px}
+.card-head .roman{font-size:26px;min-width:120px}
+.card-head .micro{font-size:6px;letter-spacing:.08em}
+.corner-sigil{width:17px;height:17px}
+.lunar-stage{height:auto;aspect-ratio:600/510;margin:12px -4px 0}
+.moon-wrap{width:55%}
+.node-side{top:51%;width:65px}
+.node-side .glyph{font-size:23px}
+.node-side .label{font-size:5px;letter-spacing:.02em}
+.node-side .value{font-size:13px;margin-top:4px}
+.node-side .sign{font-size:5px;line-height:1.5}
+.orbital-caption{font-size:4px;letter-spacing:.08em}
+.tarot-label{width:90%;margin-top:16px;padding:18px 0}
+.tarot-label .the{font-size:24px}
+.meaning{font-size:6px;letter-spacing:.09em}
+.illum-big{font-size:35px}
+.phase-name{font-size:7px}
+.lower-statbar{margin:20px 0 0;grid-template-columns:1fr .75fr 1.25fr}
+.lower-statbar .cell{padding:0 5px}
+.lower-statbar .k{font-size:6px;letter-spacing:.03em}
+.lower-statbar .v{font-size:18px}
+.lower-statbar .s{font-size:6px}
+.mode-help{margin:20px 8px 0;font-size:7px}
+.footerline{display:block}
+.footerline span{display:block;margin-top:10px}
+.phase-jump{min-height:48px}
+.phase-jump small{font-size:7px}
+.panel-title{font-size:15px}
+.ephem-grid{font-size:10px}
+.border-studies{gap:10px}
+}
 
-@media(max-width:1200px){.workspace{grid-template-columns:225px minmax(500px,1fr)}.rightcol{grid-column:1/-1;grid-template-columns:repeat(3,1fr)}.topline{grid-template-columns:1fr 1fr}.titleblock{grid-column:1/-1;grid-row:1}.brand{grid-row:2}.clockbar{grid-row:2}.moon-card{min-height:760px}.lower-statbar{min-width:470px}.tarot-label{bottom:102px}}
-@media(max-width:820px){.shell{padding:8px}.topline{display:block}.titleblock,.brand,.clockbar{margin-bottom:8px}.workspace{display:block}.leftcol,.rightcol{margin-bottom:10px}.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}.tab-btn{grid-template-columns:1fr;text-align:center}.tab-btn small{display:none}.tab-btn .glyph{font-size:14px}.centercol{margin-bottom:10px}.moon-card{min-height:760px;padding:20px 12px}.lunar-stage{height:450px}.moon-wrap{width:min(78vw,350px)}.rightcol{display:grid;grid-template-columns:1fr}.tarot-label{min-width:min(90%,330px);bottom:112px}.lower-statbar{min-width:min(96%,340px);grid-template-columns:1fr;bottom:16px}.lower-statbar .cell+.cell:before{left:14px;right:14px;top:0;bottom:auto;width:auto;height:1px}.node-side{width:95px}.node-side.left{left:4px}.node-side.right{right:4px}.node-side .value{font-size:16px}.top-phaseband{gap:8px;padding:4px 8px;top:76px}.footerline{display:block}.footerline span{display:block;margin-top:6px}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}.trace-on .frame-svg .outer,.eclipse-season .eclipse-arc{animation:none!important}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+
 </style>
 </head>
 <body data-mode="phase">
 <div class="shell">
   <header class="topline">
-    <section class="brand frame" data-frame="split">
+    <section class="brand" data-frame="split">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 64 64">
           <circle cx="32" cy="32" r="28" fill="none" stroke="rgba(222,196,113,.54)" stroke-width="1.4"/>
@@ -166,10 +287,10 @@ button{cursor:pointer}
       </div>
       <div class="brand-copy"><div class="giwri">GIWRI</div><div class="sub">DREAMED ORDER NODE · ASTRAL FLAVOR INSTRUMENT</div><div class="axiom">THE SKY FOLLOWS THE CLOCK, NOT THE WORKFLOW.</div></div>
     </section>
-    <section class="titleblock frame" data-frame="temple"><div class="k">ASTRONOMICAL / TAROT / COMPUTATIONAL</div><div class="t">MOON XVIII</div><div class="s">self-contained lunar ephemeris + border grammar study</div></section>
-    <section class="clockbar frame" data-frame="split">
+    <section class="titleblock" data-frame="temple"><div class="k">ASTRONOMICAL &nbsp; · &nbsp; RITUAL &nbsp; · &nbsp; COMPUTATIONAL</div><div class="t">MOON XVIII</div><div class="s">CELESTIAL OBSERVATORY · LUNAR ATLAS</div></section>
+    <section class="clockbar" data-frame="split">
       <div class="clockrow"><span class="tag">DISPLAY CLOCK</span><button class="mini-btn active" id="liveBtn">LIVE</button><button class="mini-btn" id="playBtn">PAUSE</button><button class="mini-btn" id="minusDay">−1D</button><button class="mini-btn" id="plusDay">+1D</button></div>
-      <div class="clockrow"><input id="clockInput" class="clock-input" type="datetime-local" step="60"/><button class="speed-btn active" data-speed="1">1×</button><button class="speed-btn" data-speed="60">60×</button><button class="speed-btn" data-speed="3600">3600×</button><button class="speed-btn" data-speed="86400">1D/s</button></div>
+      <div class="clockrow"><input id="clockInput" aria-label="Display date and time (local time)" class="clock-input" type="datetime-local" step="60"/><button class="speed-btn active" data-speed="1">1×</button><button class="speed-btn" data-speed="60">60×</button><button class="speed-btn" data-speed="3600">3600×</button><button class="speed-btn" data-speed="86400">1D/s</button></div>
     </section>
   </header>
 
@@ -212,12 +333,17 @@ button{cursor:pointer}
           <div class="moon-wrap" id="moonWrap" data-tooltip="moon">
             <svg id="moonSvg" viewBox="0 0 400 400" role="img" aria-label="Current Moon phase">
               <defs>
-                <radialGradient id="moonDark" cx="35%" cy="30%"><stop offset="0" stop-color="#1a2021"/><stop offset=".65" stop-color="#080c0d"/><stop offset="1" stop-color="#020405"/></radialGradient>
+                <radialGradient id="moonDark" cx="35%" cy="30%"><stop offset="0" stop-color="#323b3b"/><stop offset=".65" stop-color="#182022"/><stop offset="1" stop-color="#020405"/></radialGradient>
                 <radialGradient id="moonLight" cx="30%" cy="25%"><stop offset="0" stop-color="#f2efe1"/><stop offset=".56" stop-color="#d5d2c4"/><stop offset="1" stop-color="#777a73"/></radialGradient>
-                <filter id="softGlow"><feGaussianBlur stdDeviation="1.25" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                <filter id="lunarSurface" x="0" y="0" width="100%" height="100%">
+                  <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="5" seed="18" result="grain"/>
+                  <feColorMatrix in="grain" type="saturate" values="0"/>
+                  <feComponentTransfer><feFuncR type="linear" slope=".85" intercept=".23"/><feFuncG type="linear" slope=".85" intercept=".23"/><feFuncB type="linear" slope=".85" intercept=".23"/></feComponentTransfer>
+                  <feBlend in="SourceGraphic" mode="multiply"/><feComposite in2="SourceGraphic" operator="in"/>
+                </filter>
                 <clipPath id="moonClip"><circle cx="200" cy="200" r="172"/></clipPath>
               </defs>
-              <circle cx="200" cy="200" r="172" class="moon-dark"/>
+              <circle cx="200" cy="200" r="172" class="moon-dark" filter="url(#lunarSurface)"/>
               <path id="moonLit" class="moon-light" clip-path="url(#moonClip)"/>
               <g id="moonTexture" clip-path="url(#moonClip)"></g>
               <circle cx="200" cy="200" r="172" class="moon-rim"/>
@@ -264,7 +390,7 @@ button{cursor:pointer}
           <button class="frame-btn" data-frame-choice="ward">WARD</button><button class="frame-btn" data-frame-choice="rail">OPEN RAIL</button>
         </div>
         <div class="toggle-buttons"><button class="toggle-btn active" id="keysToggle">CORNER KEYS</button><button class="toggle-btn active" id="crossToggle">CROSSRAILS</button><button class="toggle-btn" id="traceToggle">TRACE CONTOUR</button><button class="toggle-btn active" id="fieldToggle">FIELD GAP</button></div>
-        <div class="panel-kicker" style="margin-top:9px">ORNAMENT DENSITY</div><input type="range" min="20" max="100" value="88" id="densityRange" class="density" />
+        <div class="panel-kicker" style="margin-top:9px">ORNAMENT DENSITY</div><input type="range" min="20" max="100" value="88" id="densityRange" aria-label="Ornament density" class="density" />
         <div class="border-studies" id="borderStudies"></div>
         <div class="note">These are deliberately rendered as overlay contours on a solid plate. The chamfer is explained by a second contour, key, rail, or field rather than cutting material out of the panel.</div>
       </section>
@@ -324,40 +450,32 @@ function fmtShort(d){return d.toISOString().slice(0,16).replace('T',' ')+'Z'}
 function fmtDuration(ms){const sign=ms<0?'−':'',a=Math.abs(ms),days=a/86400000;if(days>=1)return sign+days.toFixed(days<10?1:0)+'d';const h=a/3600000;if(h>=1)return sign+h.toFixed(1)+'h';return sign+(a/60000).toFixed(0)+'m'}
 function moonLitPath(phase,cx=200,cy=200,r=172){const p=norm(phase),pts=[],steps=96,rad=p*DEG;if(p<=180){for(let j=0;j<=steps;j++){const y=-r+2*r*j/steps,x=Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}for(let j=steps;j>=0;j--){const y=-r+2*r*j/steps,x=Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}}else{for(let j=0;j<=steps;j++){const y=-r+2*r*j/steps,x=-Math.cos(rad)*Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}for(let j=steps;j>=0;j--){const y=-r+2*r*j/steps,x=-Math.sqrt(Math.max(0,r*r-y*y));pts.push([cx+x,cy+y])}}return 'M '+pts.map(q=>q[0].toFixed(2)+' '+q[1].toFixed(2)).join(' L ')+' Z'}
 
-function framePath(style,inner=0){const o=inner?4.5:1.6,c=inner?5.5:8;switch(style){
-  case 'split':return `M ${o} ${14+inner} L ${14+inner} ${o} H ${67-inner} L ${75-inner} ${8+inner} H ${98-o} V ${80-inner} L ${81-inner} ${98-o} H ${28+inner} L ${22+inner} ${92-inner} H ${o} Z`;
-  case 'ward':return `M ${o} ${9+inner} H ${35-inner} L ${42-inner} ${o} H ${82-inner} L ${98-o} ${16+inner} V ${72-inner} L ${90-inner} ${80-inner} V ${98-o} H ${20+inner} L ${o} ${82-inner} V ${28+inner} L ${10+inner} ${20+inner} Z`;
-  case 'rail':return `M ${o} 20 V ${o} H 58 M 70 ${o} H ${98-o} V 40 M ${98-o} 60 V ${98-o} H 62 M 40 ${98-o} H ${o} V 60 M ${o} 40 V 20`;
-  default:return `M ${o} ${16+inner} L ${16+inner} ${o} H ${84-inner} L ${98-o} ${16+inner} V ${82-inner} L ${82-inner} ${98-o} H ${18+inner} L ${o} ${82-inner} Z`;
-}}
-function cornerSeal(cx,cy,s=5){return `<g class="seal"><rect x="${cx-s/2}" y="${cy-s/2}" width="${s}" height="${s}" transform="rotate(45 ${cx} ${cy})"/><circle cx="${cx}" cy="${cy}" r="${s*1.18}" class="seal"/><path d="M ${cx-s*.7} ${cy} H ${cx+s*.7} M ${cx} ${cy-s*.7} V ${cy+s*.7}"/></g>`}
-function frameSvg(style='temple'){
- const outer=framePath(style,0),inner=framePath(style,3),inner2=framePath(style,6.5);
- return `<svg class="frame-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-   <path class="outer" d="${outer}"/><path class="inner" d="${inner}"/><path class="inner2" d="${inner2}"/>
-   <path class="band" d="M 10 12 H 28 L 34 8 H 66 L 72 12 H 90 M 90 88 H 72 L 66 92 H 34 L 28 88 H 10"/>
-   <path class="aux" d="M 10 25 H 20 L 25 20 H 75 L 80 25 H 90 M 10 75 H 20 L 25 80 H 75 L 80 75 H 90"/>
-   <path class="aux2" d="M 17 14 L 25 22 M 83 14 L 75 22 M 17 86 L 25 78 M 83 86 L 75 78"/>
-   <path class="micro" d="M 8 34 H 18 M 8 38 H 15 M 82 34 H 92 M 85 38 H 92 M 8 62 H 18 M 8 66 H 15 M 82 62 H 92 M 85 66 H 92"/>
-   <g class="cross"><path d="M8 50 H19 M81 50 H92 M50 8 V17 M50 83 V92"/><path d="M12 12 L18 18 M88 12 L82 18 M12 88 L18 82 M88 88 L82 82"/></g>
-   <g class="keys"><rect class="key gold" x="47.8" y="1.2" width="4.4" height="4.4" transform="rotate(45 50 3.4)"/><rect class="key" x="2.1" y="47.8" width="4.4" height="4.4" transform="rotate(45 4.3 50)"/><rect class="key" x="93.5" y="47.8" width="4.4" height="4.4" transform="rotate(45 95.7 50)"/><rect class="key gold" x="47.8" y="94.4" width="4.4" height="4.4" transform="rotate(45 50 96.6)"/><circle class="rail-dot" cx="50" cy="8" r=".7"/><circle class="rail-dot" cx="8" cy="50" r=".7"/><circle class="rail-dot" cx="92" cy="50" r=".7"/><circle class="rail-dot" cx="50" cy="92" r=".7"/></g>
-   <g class="micro"><path d="M 25 8 L 31 14 L 37 8 M 63 8 L 69 14 L 75 8 M 25 92 L 31 86 L 37 92 M 63 92 L 69 86 L 75 92"/></g>
-   <g class="seal-fill"><path d="M 13 13 L 18 9 L 23 13 L 18 18 Z"/><path d="M 87 13 L 82 9 L 77 13 L 82 18 Z"/><path d="M 13 87 L 18 82 L 23 87 L 18 91 Z"/><path d="M 87 87 L 82 82 L 77 87 L 82 91 Z"/></g>
-   ${cornerSeal(50,8.5,5.3)}${cornerSeal(8.5,50,5.3)}${cornerSeal(91.5,50,5.3)}${cornerSeal(50,91.5,5.3)}
-   <circle class="glow-dot" cx="22" cy="22" r="1.2"/><circle class="glow-dot alt" cx="78" cy="22" r="1.2"/><circle class="glow-dot" cx="78" cy="78" r="1.2"/><circle class="glow-dot alt" cx="22" cy="78" r="1.2"/>
-   <text class="tinytext" x="50" y="13.4" text-anchor="middle">MOON XVIII</text>
- </svg>`
+// Draw borders in CSS pixels so corner engraving never stretches across the readings.
+function frameSvg(style='temple',width=300,height=300){
+ const w=Math.max(32,width),h=Math.max(32,height),c=Math.min(style==='temple'?22:style==='ward'?15:9,w/8,h/8);
+ const contour=(p,k)=>`M ${p+k} ${p} H ${w-p-k} L ${w-p} ${p+k} V ${h-p-k} L ${w-p-k} ${h-p} H ${p+k} L ${p} ${h-p-k} V ${p+k} Z`;
+ let engraving='';
+ for(const [x,y,rot] of [[12,12,0],[w-12,12,90],[w-12,h-12,180],[12,h-12,270]])engraving+=`<g transform="translate(${x} ${y}) rotate(${rot})"><path class="aux2" d="M 0 38 V 12 L 12 0 H 38 M 5 32 V 15 L 15 5 H 32"/><path class="band" d="M 0 27 L 27 0"/><path class="aux" d="M 5 22 L 22 5 M 9 26 L 26 9"/></g>`;
+ return `<svg class="frame-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="outer" d="${contour(2,c)}" ${style==='rail'?'stroke-dasharray="80 18"':''}/><path class="inner" d="${contour(6,c)}"/><path class="inner2" d="${contour(10,c)}"/>${engraving}<path class="cross" d="M ${w/2-28} 6 H ${w/2+28} M ${w/2-28} ${h-6} H ${w/2+28} M 6 ${h/2-22} V ${h/2+22} M ${w-6} ${h/2-22} V ${h/2+22}"/><path class="key gold" d="M ${w/2} 0 l 5 6 l -5 6 l -5 -6 Z M ${w/2} ${h-12} l 5 6 l -5 6 l -5 -6 Z"/><circle class="rail-dot" cx="6" cy="${h/2}" r="1.6"/><circle class="rail-dot" cx="${w-6}" cy="${h/2}" r="1.6"/></svg>`;
 }
-function installFrames(root=document){root.querySelectorAll('.frame').forEach(el=>{if(el.querySelector(':scope > .frame-svg'))return;el.insertAdjacentHTML('afterbegin',frameSvg(el.dataset.frame||'temple'))})}
+function drawFrame(el){el.querySelector(':scope > .frame-svg')?.remove();el.insertAdjacentHTML('afterbegin',frameSvg(el.dataset.frame||'temple',el.clientWidth,el.clientHeight))}
+const frameObserver=new ResizeObserver(entries=>entries.forEach(({target})=>drawFrame(target)));
+function installFrames(root=document){root.querySelectorAll('.frame').forEach(el=>{drawFrame(el);frameObserver.observe(el)})}
 installFrames();
 
 const moonCard=$('#moonCard'),orbit=$('#orbitSvg'),phaseStrip=$('#phaseStrip'),borderLab=$('#borderLab'),modeHelp=$('#modeHelp'),tooltip=$('#tooltip');
-let displayTime=new Date(),live=true,playing=false,speed=1,lastPerf=performance.now(),activeMode='phase',activeFrame='temple';
+let displayTime=new Date(),live=true,playing=false,speed=1,lastPerf=performance.now(),lastRender=0,activeMode='phase',activeFrame='temple';
 
 function phaseStripBuild(){phaseStrip.innerHTML='';for(let i=0;i<8;i++){const b=document.createElement('button');b.className='phase-jump';b.dataset.phase=i*45;b.innerHTML=`<b>${phaseGlyph(i)}</b><small>${['NEW','WAX C','FIRST Q','WAX G','FULL','WAN G','LAST Q','WAN C'][i]}</small>`;b.addEventListener('click',()=>jumpToPhase(i*45));phaseStrip.appendChild(b)}}
 phaseStripBuild();
 
-function moonTexture(){const g=$('#moonTexture');let html='';const craters=[[128,112,20],[255,95,15],[282,174,22],[116,238,14],[210,267,28],[302,272,11],[175,158,9],[244,216,8],[92,185,7]];craters.forEach(([x,y,r],i)=>html+=`<circle class="moon-crater" cx="${x}" cy="${y}" r="${r}" opacity="${.18+(i%3)*.05}"/>`);html+='<path class="moon-detail" d="M88 155 Q135 120 175 136 T267 126 M106 266 Q168 226 246 250 T309 235 M145 78 Q170 102 198 96 T246 82"/>';g.innerHTML=html}
+function moonTexture(){
+ const g=$('#moonTexture');let html='';let seed=18;
+ const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+ for(let i=0;i<180;i++){const angle=rand()*Math.PI*2,radius=Math.sqrt(rand())*164,x=200+Math.cos(angle)*radius,y=200+Math.sin(angle)*radius,r=1+rand()*9;html+=`<circle class="moon-crater" cx="${x}" cy="${y}" r="${r}" opacity="${.01+rand()*.055}"/><path class="moon-detail" d="M ${x-r} ${y} a ${r} ${r} 0 0 1 ${r} ${-r}"/>`}
+
+ g.innerHTML=html;
+}
 moonTexture();
 
 function nearestEclipse(date){const future=NASA_ECLIPSES.find(e=>e.date>=date);return future||NASA_ECLIPSES[NASA_ECLIPSES.length-1]}
@@ -365,11 +483,15 @@ function fmtLon(lon){return norm(lon).toFixed(2)+'°'}
 function nextPhaseTarget(a,target){const delta=norm(target-a.phase);return new Date(displayTime.getTime()+delta/360*SYNODIC*86400000)}
 function buildTopPhaseBand(a){const labels=['NEW','FIRST Q','FULL','LAST Q'];const vals=[0,90,180,270];$('#topPhaseBand').innerHTML=vals.map((v,i)=>`<div class="phase-mini"><b>${phaseGlyph(v/45)}</b><small>${labels[i]}</small></div>`).join('')}
 function buildStageOrnaments(a){const svg=$('#stageSvg');const cx=300,cy=246,r=214,inner=186;let h='';
+  h+=`<g fill="none"><path stroke="#a388d46b" stroke-width="1" d="M12 222 V30 H151 L223 90 M588 222 V30 H449 L377 90 M20 222 V39 H146 L209 94 M580 222 V39 H454 L391 94 M32 170 L166 36 M568 170 L434 36 M44 170 L173 41 M556 170 L427 41"/><path stroke="#d4bd7855" d="M38 231 A262 262 0 0 1 562 231 M43 231 A257 257 0 0 1 557 231"/><path stroke="#b5da804d" stroke-width="2" d="M48 231 A252 252 0 0 1 552 231"/><path stroke="#d4bd7844" d="M24 95 L82 37 L140 95 L82 153 Z M576 95 L518 37 L460 95 L518 153 Z"/><circle stroke="#a388d459" cx="82" cy="95" r="26"/><circle stroke="#a388d459" cx="518" cy="95" r="26"/></g>`;
   h+=`<circle class="arch-guide" cx="${cx}" cy="${cy}" r="${r}"/><circle class="arch-guide alt" cx="${cx}" cy="${cy}" r="${inner}"/>`;
   for(let d=0;d<360;d+=30){const A=(d-90)*DEG,x1=cx+Math.cos(A)*(inner-18),y1=cy+Math.sin(A)*(inner-18),x2=cx+Math.cos(A)*(r+16),y2=cy+Math.sin(A)*(r+16);h+=`<line class="radial-grid" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" opacity="${d%90===0?.7:.35}"/>`}
   const pts=[]; for(let i=0;i<8;i++){const A=(i*Math.PI/4)-Math.PI/2;pts.push([cx+Math.cos(A)*238,cy+Math.sin(A)*238]);}
   for(let i=0;i<8;i++){const [x,y]=pts[i], [x2,y2]=pts[(i+2)%8]; h+=`<line class="ritual-star" x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" opacity="${i%2?'.45':'.22'}"/>`;}
-  for(let i=0;i<8;i++){const ang=(i*45-90)*DEG,x=cx+Math.cos(ang)*(r+2),y=cy+Math.sin(ang)*(r+2),cur=Math.round(a.phase/45)%8===i;h+=`<circle class="phase-arch-dot" cx="${x}" cy="${y}" r="${cur?3.5:2.1}" opacity="${cur?1:.68}"/><text class="phase-arch-glyph" x="${cx+Math.cos(ang)*(r+24)}" y="${cy+Math.sin(ang)*(r+24)}">${phaseGlyph(i)}</text>`}
+  const names=['NEW','WAX C','FIRST Q','WAX G','FULL','WAN G','LAST Q','WAN C'];
+  for(let i=0;i<8;i++){const ang=(198+i*144/7)*DEG,x=cx+Math.cos(ang)*245,y=cy+Math.sin(ang)*245,cur=Math.round(a.phase/45)%8===i;h+=`<circle cx="${x}" cy="${y}" r="13" fill="#060d11" stroke="${cur?'#d4bd78':'#d4bd7830'}"/><text class="phase-arch-glyph" x="${x}" y="${y}">${phaseGlyph(i)}</text><text class="phase-arch-label" x="${x}" y="${y+22}">${names[i]}</text>`}
+  for(let d=0;d<360;d+=3){const A=d*DEG,R=224,l=d%15===0?7:3;h+=`<line class="radial-grid" x1="${cx+Math.cos(A)*R}" y1="${cy+Math.sin(A)*R}" x2="${cx+Math.cos(A)*(R+l)}" y2="${cy+Math.sin(A)*(R+l)}"/>`}
+
   const tri=(x,y,s,rot=0)=>`<g transform="translate(${x} ${y}) rotate(${rot})"><path class="seal" d="M 0 ${-s} L ${s*.86} ${s*.5} L ${-s*.86} ${s*.5} Z"/><path class="aux2" d="M 0 ${-s*.55} L ${s*.45} ${s*.23} L ${-s*.45} ${s*.23} Z"/></g>`;
   h+=tri(136,94,22)+tri(464,94,22)+tri(136,418,22,180)+tri(464,418,22,180);
   h+=`<path class="aux" d="M ${cx-140} ${cy+172} Q ${cx} ${cy+226} ${cx+140} ${cy+172}"/><path class="aux2" d="M ${cx-100} ${cy+184} Q ${cx} ${cy+210} ${cx+100} ${cy+184}"/>`;
@@ -438,9 +560,9 @@ function helpFor(mode,a){const map={
   border:`<b>BORDER LAB</b> The main card becomes a live test bench for reusable contour families: solid backing plate, nested structural rails, explainable chamfers, corner keys, crossrails, field gaps, and optional invocation-trace motion.`};return map[mode]}
 function updateModeVisibility(a){modeHelp.innerHTML=helpFor(activeMode,a);borderLab.classList.toggle('open',activeMode==='border');orbit.style.opacity=activeMode==='phase'?'.9':activeMode==='position'?'1':activeMode==='nodes'?'1':activeMode==='eclipses'?'1':'.72';orbit.querySelectorAll('.sun-line,.sun-tip,.moon-longitude-tip').forEach(e=>e.style.opacity=activeMode==='position'||activeMode==='eclipses'?1:.35);orbit.querySelectorAll('.node-glyph,.node-label').forEach(e=>e.style.opacity=activeMode==='nodes'||activeMode==='eclipses'?1:.38);orbit.querySelectorAll('.eclipse-arc').forEach(e=>e.style.opacity=activeMode==='eclipses'&&a.season>.05?.9:'');}
 
-function render(){const a=astronomy(displayTime);$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
-function setTime(d,goLive=false){displayTime=new Date(d);live=goLive;render()}
-function tick(now){const dt=(now-lastPerf)/1000;lastPerf=now;if(live)displayTime=new Date();else if(playing)displayTime=new Date(displayTime.getTime()+dt*speed*1000);render();requestAnimationFrame(tick)}
+function render(){const a=astronomy(displayTime);$$('.tab-btn,.phase-jump,.speed-btn,.frame-btn,.toggle-btn').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));$('#moonLit').setAttribute('d',moonLitPath(a.phase));$('#illumBig').textContent=(a.illum*100).toFixed(1)+'%';$('#phaseName').textContent=phaseName(a.phase)+' · '+a.age.toFixed(2)+' DAYS';buildTopPhaseBand(a);buildStageOrnaments(a);buildOrbit(a);updatePanels(a);updateModeVisibility(a);$('#clockModeLabel').textContent=live?'LIVE UTC':playing?`SIM ${speed}×`:'SCRUBBED UTC';if(document.activeElement!==$('#clockInput'))$('#clockInput').value=new Date(displayTime.getTime()-displayTime.getTimezoneOffset()*60000).toISOString().slice(0,16);return a}
+function setTime(d,goLive=false){displayTime=new Date(d);live=goLive;$('#liveBtn').classList.toggle('active',live);render()}
+function tick(now){const dt=(now-lastPerf)/1000;lastPerf=now;if(live)displayTime=new Date();else if(playing)displayTime=new Date(displayTime.getTime()+dt*speed*1000);if(now-lastRender>=100){render();lastRender=now}requestAnimationFrame(tick)}
 
 $$('.tab-btn').forEach(b=>b.addEventListener('click',()=>{activeMode=b.dataset.mode;document.body.dataset.mode=activeMode;$$('.tab-btn').forEach(x=>x.classList.toggle('active',x===b));render()}));
 $('#liveBtn').addEventListener('click',()=>{live=true;playing=false;$('#playBtn').textContent='PAUSE';$('#playBtn').classList.remove('active');$('#liveBtn').classList.add('active');setTime(new Date(),true)});
@@ -451,14 +573,14 @@ $('#clockInput').addEventListener('change',e=>{const d=new Date(e.target.value);
 $$('.speed-btn').forEach(b=>b.addEventListener('click',()=>{speed=+b.dataset.speed;$$('.speed-btn').forEach(x=>x.classList.toggle('active',x===b));if(!live&&!playing){playing=true;$('#playBtn').textContent='PAUSE';$('#playBtn').classList.add('active')}}));
 $('#jumpEclipse').addEventListener('click',()=>{const n=nearestEclipse(displayTime);live=false;playing=false;$('#liveBtn').classList.remove('active');$('#playBtn').textContent='PLAY';$('#playBtn').classList.remove('active');setTime(new Date(n.date.getTime()-6*3600000))});
 
-function updateMainFrame(){moonCard.dataset.frame=activeFrame;moonCard.querySelector(':scope > .frame-svg')?.remove();moonCard.insertAdjacentHTML('afterbegin',frameSvg(activeFrame));}
+function updateMainFrame(){moonCard.dataset.frame=activeFrame;drawFrame(moonCard)}
 $$('.frame-btn').forEach(b=>b.addEventListener('click',()=>{activeFrame=b.dataset.frameChoice;$$('.frame-btn').forEach(x=>x.classList.toggle('active',x===b));$$('.border-sample').forEach(x=>x.classList.toggle('active',x.dataset.style===activeFrame));updateMainFrame()}));
 $('#keysToggle').addEventListener('click',e=>{moonCard.classList.toggle('no-keys');e.currentTarget.classList.toggle('active',!moonCard.classList.contains('no-keys'))});
 $('#crossToggle').addEventListener('click',e=>{moonCard.classList.toggle('no-cross');e.currentTarget.classList.toggle('active',!moonCard.classList.contains('no-cross'))});
 $('#traceToggle').addEventListener('click',e=>{moonCard.classList.toggle('trace-on');e.currentTarget.classList.toggle('active',moonCard.classList.contains('trace-on'))});
 $('#fieldToggle').addEventListener('click',e=>{const on=e.currentTarget.classList.toggle('active');document.documentElement.style.setProperty('--line2',on?'rgba(73,223,255,.14)':'rgba(73,223,255,.04)');moonCard.style.boxShadow=on?'0 14px 36px var(--shadow),0 0 0 7px rgba(73,223,255,.018),0 0 0 15px rgba(199,102,255,.014)':'0 14px 36px var(--shadow)'});
 $('#densityRange').addEventListener('input',e=>document.documentElement.style.setProperty('--ornament-alpha',(e.target.value/100).toFixed(2)));
-const studies=$('#borderStudies');['temple','split','ward','rail'].forEach(st=>{const d=document.createElement('div');d.className='border-sample frame '+(st===activeFrame?'active':'');d.dataset.style=st;d.dataset.frame=st;d.innerHTML=`<label>${st.toUpperCase()}</label>`;studies.appendChild(d);d.insertAdjacentHTML('afterbegin',frameSvg(st));d.addEventListener('click',()=>{$(`.frame-btn[data-frame-choice="${st}"]`).click()})});
+const studies=$('#borderStudies');['temple','split','ward','rail'].forEach(st=>{const d=document.createElement('button');d.type='button';d.setAttribute('aria-label',st+' frame');d.className='border-sample frame '+(st===activeFrame?'active':'');d.dataset.style=st;d.dataset.frame=st;d.innerHTML=`<label>${st.toUpperCase()}</label>`;studies.appendChild(d);drawFrame(d);frameObserver.observe(d);d.addEventListener('click',()=>{$(`.frame-btn[data-frame-choice="${st}"]`).click()})});
 
 function tipContent(kind){const a=astronomy(displayTime);if(kind==='moon')return `<strong>LUNAR APERTURE</strong>${phaseName(a.phase)} · ${(a.illum*100).toFixed(2)}% illuminated<br>Phase angle ${a.phase.toFixed(3)}° · distance ${Math.round(a.distanceKm).toLocaleString()} km<br>Nested rings, glyphs, and border ornaments are flavor geometry bound to the same display clock.`;return ''}
 function showTip(ev,kind){tooltip.innerHTML=tipContent(kind);tooltip.classList.add('open');moveTip(ev)}function moveTip(ev){let x=ev.clientX+14,y=ev.clientY+14;if(x+270>innerWidth)x=ev.clientX-275;if(y+120>innerHeight)y=ev.clientY-125;tooltip.style.left=Math.max(8,x)+'px';tooltip.style.top=Math.max(8,y)+'px'}
