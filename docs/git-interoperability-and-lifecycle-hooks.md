@@ -1,7 +1,7 @@
 # Git interoperability and generic lifecycle hooks
 
 **Status:** draft; exploratory design note. Not normative semantics and not a milestone commitment. [`technical-spec.md`](technical-spec.md) § *Project state, configuration, and Git coexistence* is authoritative for the coexistence model; this note carries prior art, rationale, and proposals that are not yet settled  
-**Scope:** why external tooling layers on Git rather than replacing it, which Git/forge failure modes are worth answering, how the tentative hook shape relates to the coexistence model already settled in the technical specification, the case for lifecycle hooks being generic rather than Git-specific, the hooks-versus-declared-effects trade-off and where hook stance is declared, why GIWRI commands are unavailable inside an execution view, and why reusable components need no recursion mechanism  
+**Scope:** why external tooling layers on Git rather than replacing it, the shape an inbound push would have to take to be a Capture and how a Chronicle could be explicitly bound to a ref, which Git/forge failure modes are worth answering, how the tentative hook shape relates to the coexistence model already settled in the technical specification, the case for lifecycle hooks being generic rather than Git-specific, the hooks-versus-declared-effects trade-off and where hook stance is declared, why GIWRI commands are unavailable inside an execution view, and why reusable components need no recursion mechanism  
 **Non-goals:** replacing Git for ordinary source control, freezing CLI syntax, specifying a forge integration, committing to a hosted service, restating the coexistence model in [`technical-spec.md`](technical-spec.md), or weakening the authority rule in [`experimental-version-control.md`](experimental-version-control.md)
 
 This note records a design discussion about GIWRI's relationship to Git. It is written to be revisited, not to be enforced.
@@ -120,6 +120,40 @@ The Capture direction is already covered: Git provenance is recorded as an obser
 
 The trailer is the cheapest useful thing in this note. It is not integration; it is evidence, and it makes the answer to "which run produced this commit?" survive in a repository that GIWRI may never see again.
 
+## Inbound pushes are a Capture, and a bound Chronicle may advance
+
+The two seams above assume the mutable project root is a directory GIWRI observes. There is a second way mutable state can arrive: a Git repository that GIWRI itself serves as a remote, into which someone who has never installed GIWRI pushes. Nothing in this section is settled; it is the shape a push would have to take to fit the model that already exists, written down so the model is not bent later to fit a push.
+
+**A push is a Capture with a different codec.** The pack that arrives is mutable external state crossing into immutable recorded state, which is exactly what Capture is. The objects become content-addressed payload, the pushed tree receives a tree identity through the same Capture path a directory import uses, and the push is recorded as an observation with provenance. What Capture takes is still decided by `giwri.toml`. Git's own `pre-receive` and `post-receive` are the natural validate-then-record points, so no new lifecycle is needed.
+
+**Two identities arrive with every push, at different strengths.** The transport identity is whoever the served remote authenticated, by key or token, and it is strong attribution for the push. The author and committer fields inside the commits are self-reported and may say anything; they are recorded as a claim at the weaker strength [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md) already provides for, and a signed commit may raise it. The served remote never promotes the weak claim to the strong one.
+
+**Without a binding, a push records and nothing advances.** The objects and the tree exist as facts, the pushed ref is a recorded proposal that a Chronicle could later select, and no maintained lineage moves. This is the default because it is the only behavior that needs no policy.
+
+### A Chronicle may carry an explicit binding to a ref
+
+The open question below asks whether a Chronicle maps to a Git branch strongly enough to synchronize. The answer this note proposes is: never by name, and only by an explicit recorded fact on the Chronicle that names the ref it is bound to and the policy that binding carries. Name-based inference is the coupling this note exists to avoid; a recorded binding is a decision someone made, with provenance.
+
+With a binding in place, one push composes Capture and Promotion, the way [`bloodline-advancement-semantics.md`](bloodline-advancement-semantics.md) already allows a convenience action to compose Record and Advance. Recording the tree and advancing the Chronicle's Quill remain separate facts even when one push causes both. The correspondence to Git's protocol is close enough that nothing needs translating:
+
+- A push is a compare-and-set from an old ref value to a new one. That old value is the observed frontier of [`project-state-lineage-and-selection.md`](project-state-lineage-and-selection.md) § *Promotion / Advance is the selection event*: the pusher's parent tree is the Capture of the Quill they observed.
+- A fast-forward push is ordinary ancestry-monotonic advancement.
+- A branch deletion against a bound ref is a request to Inter the Chronicle, and the resurrection ambiguity that document already describes covers a deletion racing a push.
+- A ref moved by any other means does not move the Quill. Refs remain a projection of selection, never its source.
+
+**The one real choice is the non-fast-forward push, and the binding carries it.** Git refuses a non-fast-forward push; GIWRI records rival claimants and asks for the succession to be settled. Both are legitimate, and neither should be imposed on the other silently:
+
+- *Refuse* mirrors Git. The pusher sees the familiar fetch-first rejection, the objects are still recorded, and the Chronicle does not change.
+- *Rival* mirrors GIWRI. The push is accepted, the Chronicle now has rival Quills, and the succession has to be settled explicitly. The hazard is that the pusher's Git client believes the push succeeded while the projected ref may not move. Whatever serves the remote must make the rivalry visible, or the outcome reads as data loss to someone who only sees Git.
+
+### Grimoires and Bloodlines are excluded from this crossing, deliberately
+
+A Grimoire is its own history envelope. It may be attached to several projects, and execution data references both a Bloodline's RitualRevision and a ProjectState, so a Grimoire has no single repository to be mapped to. A Ritual document inside a pushed tree is therefore ordinary content of that project state and nothing more: no RitualRevision is recorded from a push, no Scion moves, and no attachment of a Grimoire to a project is inferred from the tree. Authoring a Ritual remains a GIWRI operation.
+
+This is an exclusion, not a decision that the mapping is impossible. Any rule for deriving Grimoire-side facts from a repository would have to invent the relationship between a Grimoire and a repository, and inventing it under Git's one-tree-per-repository constraint is how name-based coupling would come back. Until that relationship is settled on its own terms, inbound Git interoperability is project-state only.
+
+**What this asks of the model now.** Three things should stay representable as the history vocabulary evolves, so that this shape remains available later without a schema change: a Chronicle can hold an explicit external-binding fact; Promotion can carry an observed-frontier precondition and a non-fast-forward policy; and Capture's codec set can grow a pack codec beside the directory one.
+
 ## Hooks versus declared effects
 
 Central lifecycle hooks and per-Summon declared effects look like competing answers to the same question. They are not, and the trade-off is real but narrower than it appears.
@@ -209,7 +243,8 @@ Designing the hooks generically costs almost nothing now and prevents Git assump
 ## Open questions
 
 - Should a previously exported Git commit be recognizable on re-Capture, so a round trip is idempotent rather than producing a new project state each time? The trailer makes this possible, but the semantics of "same state, different Git commit" need deciding.
-- Does a Chronicle map to a Git branch strongly enough to synchronize automatically, or should the correspondence stay manual and per-Publish? Automatic synchronization reintroduces name-based coupling, which is the failure mode this note is trying to avoid.
+- Does a Chronicle map to a Git branch strongly enough to synchronize automatically, or should the correspondence stay manual and per-Publish? Automatic synchronization reintroduces name-based coupling, which is the failure mode this note is trying to avoid. § *Inbound pushes are a Capture* proposes the middle: an explicit recorded binding on the Chronicle, never inference from a name, with the non-fast-forward policy carried by the binding. Whether that binding also governs the export direction, so a Publish to a bound Chronicle moves the ref, is still open.
+- How a Grimoire relates to a repository at all, given that a Grimoire may be attached to several projects. Until that is settled, inbound Git interoperability is project-state only (§ *Grimoires and Bloodlines are excluded from this crossing*).
 - How should payload-sparse replicas behave under export, given that a Git projection cannot represent a state whose payload is archived rather than resident? A projection that silently exports a hydrated subset is a correctness trap.
 - Should hook stance remain explicit on each Summon, or may a Grimoire supply a default inherited by its later RitualRevisions? A Grimoire-level default could reduce repeated authoring within one evolving workflow, but it would create another authority layer whose inheritance and revision semantics would need to be explicit.
 - Should hook configuration be shareable through tracked `giwri.toml`, given that a clone then inherits push destinations it may not be entitled to use?
