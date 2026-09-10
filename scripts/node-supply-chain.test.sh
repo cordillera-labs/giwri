@@ -59,16 +59,24 @@ ${out}"
 # ---------------------------------------------------------------------------
 # The real installed graph passes. This is the allow-list's positive fixture:
 # it is a claim about this workspace's licenses, so it is asserted against this
-# workspace. It also exercises the advisory stage, the one stage that needs the
-# registry.
+# workspace, and it needs that workspace installed (an uninstalled tree reports
+# every license as "Unknown"). The advisory stage is skipped here on purpose:
+# it is the one stage that asks the registry, and the gate itself runs it
+# immediately after this harness in CI and in scripts/desktop-check.sh, so a
+# second round trip would prove nothing and would let a registry hiccup fail
+# the witness before the gate ran.
 # ---------------------------------------------------------------------------
-run_gate
+run_gate GIWRI_NODE_SKIP_AUDIT=1
 if (( status != 0 )); then
     fail "the real installed graph did not pass the gate; output:
 ${out}"
 fi
 if [[ "${out}" != *"every license on the allow-list"* ]]; then
     fail "the passing run did not report that it judged the licenses; output:
+${out}"
+fi
+if [[ "${out}" != *"advisory audit skipped by request"* ]]; then
+    fail "the witness-mode run did not say it skipped the audit; output:
 ${out}"
 fi
 

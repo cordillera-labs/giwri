@@ -83,8 +83,12 @@ desktop_library_preflight() {
     fi
 }
 
+# Both preflights run here, before the node half, so a host that lacks the
+# libraries is refused where the log begins rather than after the install,
+# typecheck, lint, build, and registry audit it would otherwise pay for first.
+desktop_library_preflight
+
 if [ "${preflight_only}" = true ]; then
-    desktop_library_preflight
     echo "GIWRI desktop gate preflights passed."
     exit 0
 fi
@@ -102,11 +106,12 @@ bash ./scripts/node-supply-chain.sh
 
 # --- the Rust half ---------------------------------------------------------
 
-desktop_library_preflight
-
+# --all-features on both, as the root gate passes it: the crate declares no
+# features today, and the flag is what keeps that fact from becoming a gap
+# the day it does.
 cargo fmt --check --manifest-path "${manifest}"
-cargo clippy --all-targets --manifest-path "${manifest}" -- -D warnings
-cargo test --manifest-path "${manifest}"
+cargo clippy --all-targets --all-features --manifest-path "${manifest}" -- -D warnings
+cargo test --all-features --manifest-path "${manifest}"
 # The satellite workspace is excluded from the root workspace and so is
 # invisible to the root `cargo deny check`; apps/giwri-desktop/src-tauri/deny.toml
 # gates its graph separately (docs/engineering-rules.md, "Supply-chain gate").

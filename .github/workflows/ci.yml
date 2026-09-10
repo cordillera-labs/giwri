@@ -190,9 +190,9 @@ jobs:
         #
         # The two newer witnesses -- node-supply-chain.test.sh and
         # desktop-check.test.sh -- are deliberately absent here: the `desktop`
-        # job below runs both, immediately before the checks they witness, and
-        # one of them talks to the npm registry. Running them twice per change
-        # would buy nothing.
+        # job below runs both, immediately before the checks they witness, on
+        # an installed node workspace this job does not have. Running them
+        # twice per change would buy nothing.
         run: |
           bash ./scripts/alias-check.test.sh
           bash ./scripts/rules-check.test.sh
@@ -358,12 +358,23 @@ jobs:
         # Pinned per TOOL-S3, the same version and the same
         # command-v-is-existence-only caveat as the quality job's install.
         run: cargo install cargo-deny --version "=0.20.2" --locked
+      - name: Install the pinned node workspace
+        # Before the witnesses, not only inside the gate: node-supply-chain.test.sh's
+        # positive fixture judges this workspace's real licenses, and
+        # `pnpm licenses list` reads each package's license from its installed
+        # package.json -- on a tree that has not been installed, every package
+        # reports "Unknown" and the witness fails before the gate ever runs. The
+        # gate installs again with the same flags, which is a no-op on a tree the
+        # lock already describes.
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Desktop gate witnesses
         # The witnesses run immediately before the checks they witness, the way
         # the duplication and rules pairs do in the quality job: a check whose
         # witness test does not run in CI can silently stop recognizing its
         # target. desktop-check.test.sh drives only the host-library preflight,
-        # with pkg-config shadowed, so it builds nothing.
+        # with pkg-config shadowed, so it builds nothing; node-supply-chain.test.sh
+        # judges the installed graph's licenses and leaves the one registry
+        # round trip, the advisory audit, to the gate itself.
         run: |
           bash ./scripts/desktop-check.test.sh
           bash ./scripts/node-supply-chain.test.sh

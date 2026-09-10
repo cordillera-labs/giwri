@@ -38,9 +38,12 @@ giwri_jscpd_ensure() {
     pinned_version="$(python3 -c \
         'import json,sys; print(json.load(open(sys.argv[1]))["devDependencies"]["jscpd"])' \
         "${repo_root}/package.json" 2>/dev/null || true)"
-    if [[ ! "${pinned_version}" =~ ^[0-9] ]]; then
+    # The same shape scripts/node-supply-chain.sh demands of the packageManager
+    # pin: a full major.minor.patch and nothing after it, so a partial version
+    # or a pre-release tag is refused along with a range.
+    if [[ ! "${pinned_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         echo "the duplication check needs an exact jscpd version in ${repo_root}/package.json" >&2
-        echo "devDependencies.jscpd is '${pinned_version}', which is not an exact version." >&2
+        echo "devDependencies.jscpd is '${pinned_version}', which is not an exact major.minor.patch version." >&2
         return 1
     fi
     if [ -r "${repo_root}/node_modules/jscpd/package.json" ]; then

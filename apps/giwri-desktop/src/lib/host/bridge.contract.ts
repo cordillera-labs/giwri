@@ -1,7 +1,10 @@
 // Compile-time assertion module for the host bridge selection contract.
 //
-// vitest is deliberately not added for this scaffold; svelte-check (`pnpm
-// check`) is the enforcement mechanism. Every assertion below is a type-only
+// Named `.contract.ts`, not `.test.ts`, on purpose: nothing here runs under a
+// test runner, and a `*.test.ts` glob (an IDE test explorer, a future vitest
+// step) would list it as a runnable test that does nothing. vitest is
+// deliberately not added for this scaffold; svelte-check (`pnpm check`) is the
+// enforcement mechanism. Every assertion below is a type-only
 // construct: a `satisfies` check, an exhaustiveness check over a union, or a
 // call whose return type would fail to typecheck if it changed shape. None
 // of it executes or asserts at runtime; a broken contract fails `pnpm

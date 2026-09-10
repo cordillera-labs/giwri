@@ -1704,6 +1704,19 @@ if [[ -s "${pnpm_log}" ]]; then
     fail "ensure: a range pin still installed something: $(cat "${pnpm_log}")"
 fi
 
+# So is a pre-release or partial version: exact means major.minor.patch, the
+# same shape scripts/node-supply-chain.sh demands of the packageManager pin.
+for inexact in '"5.1.1-beta.1"' '"5.1"'; do
+    inexact_root="$(ensure_root "${inexact}" 5.1.1)"
+    ensure_run "${inexact_root}" 5.1.1
+    if (( ensure_status == 0 )); then
+        fail "ensure: the inexact pin ${inexact} was accepted: ${ensure_out}"
+    fi
+    if [[ "${ensure_out}" != *"not an exact major.minor.patch version"* ]]; then
+        fail "ensure: the refusal of ${inexact} did not name the required shape: ${ensure_out}"
+    fi
+done
+
 # So is a manifest that names no jscpd at all: an empty read must refuse rather
 # than compare against nothing.
 printf '{\n  "devDependencies": {}\n}\n' > "${range_root}/package.json"

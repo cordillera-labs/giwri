@@ -28,12 +28,16 @@ set -euo pipefail
 #
 # Usage: scripts/node-supply-chain.sh
 #
-# GIWRI_NODE_ROOT names another directory to gate instead of this checkout, and
+# GIWRI_NODE_ROOT names another directory to gate instead of this checkout,
 # GIWRI_NODE_LICENSES_JSON names a `pnpm licenses list --json` report to judge
-# instead of asking pnpm for this checkout's. Both exist so
-# scripts/node-supply-chain.test.sh can present a graph carrying a disallowed
-# license, or a manifest with no pin, without installing either; the gate never
-# sets them.
+# instead of asking pnpm for this checkout's, and GIWRI_NODE_SKIP_AUDIT=1 ends
+# the run after the license stage. All three exist for
+# scripts/node-supply-chain.test.sh: the first two so it can present a graph
+# carrying a disallowed license, or a manifest with no pin, without installing
+# either; the third so its positive fixture judges this workspace's real
+# licenses without a second registry round trip -- the advisory audit runs
+# once per gate, by the gate itself, which follows the witness in both CI and
+# scripts/desktop-check.sh. The gate never sets any of them.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 repo_root="$(pwd)"
@@ -155,6 +159,11 @@ print(f"node supply-chain gate: {judged} packages, every license on the allow-li
 PYTHON
 
 # --- 3. advisories ---------------------------------------------------------
+
+if [ "${GIWRI_NODE_SKIP_AUDIT:-}" = "1" ]; then
+    echo "GIWRI node supply-chain gate: licenses judged; advisory audit skipped by request (witness mode)."
+    exit 0
+fi
 
 # Last, because it is the one question that needs the registry. A non-zero exit
 # means either a high/critical advisory or a registry that could not be
