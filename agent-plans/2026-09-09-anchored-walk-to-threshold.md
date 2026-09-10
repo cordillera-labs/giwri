@@ -186,13 +186,13 @@ the mechanism taking the mode as a parameter, which is a signature change Scope
 forbids. They move, and the citation of `docs/portable-tree-and-effect-semantics.md`
 beside them moves too, as the record of where the number came from.
 
-**D9, D10, D11 — three questions raised in review and not yet answered.** Named
-here rather than left implicit in checklist items that cannot be executed without
-them.
+**D9, D10, D11 — three questions raised in review, ratified by the owner on
+2026-09-09 on the recommendations below.** Named here rather than left implicit
+in checklist items that cannot be executed without them.
 
-- **D9 (item 1.4): from what output are the two crates' coverage figures read?**
+- **D9 (item 1.6): from what output are the two crates' coverage figures read?**
   `scripts/coverage.sh` prints a per-file table, and the repository gate is a
-  workspace total; there is no per-crate figure to record. *Recommendation: the
+  workspace total; there is no per-crate figure to record. *Ratified: the
   item says to sum the per-file rows under `crates/giwri-engine/src/` and
   `crates/giwri-threshold/src/` separately, and to record the workspace totals
   beside them, because the workspace total is the number the gate actually
@@ -201,15 +201,15 @@ them.
   in the library, or an integration test?** A `#[cfg(test)]` `use` must be a real
   use — an unused import is denied under `-D warnings` — which means constructing
   a `Directory`, which means a temporary directory inside a library test.
-  *Recommendation: an integration test under `crates/giwri-sandbox/tests/`, which
+  *Ratified: an integration test under `crates/giwri-sandbox/tests/`, which
   is the shape `giwri-threshold/tests/auto_reaped_children.rs` already uses and
   which touches no library code. `scripts/coverage.sh` runs `--lib`, so an
   integration test is invisible to the coverage gate — right for a witness that
   exists to compile, and one more reason to prefer it. Item 1.5 is written to
-  this recommendation and changes if the owner ratifies otherwise.*
+  it.*
 - **D11 (item 1.2): is the no-GIWRI-dependency assertion scoped to
   `giwri-threshold` alone, deliberately?** `giwri-domain` has a comparable
-  property. *Recommendation: scope it to `giwri-threshold` and say the scope is
+  property. *Ratified: scope it to `giwri-threshold` and say the scope is
   deliberate — it is the crate whose position beneath every consumer invites the
   dependency, where `giwri-domain`'s freedom from I/O is already enforced by
   `scripts/portable-check.sh`. Extending it is a later question, not this
@@ -247,11 +247,11 @@ The crate's own documentation states its position: "Beside `giwri-domain`, not b
 The moved behavior is guarded by tests that already exist and must not change. What does not yet exist is a guard on the *structure*, and those are written red.
 
 - [ ] Record the full inventory of `anchored_walk`'s current tests (names, count) from a clean `cargo test -p giwri-engine` run, as the list that must survive the move intact.
-- [ ] Add a `scripts/rules-check.sh` assertion that `crates/giwri-threshold/Cargo.toml` names no `giwri-` crate in any dependency table, with a `rules-check.test.sh` fixture. **Red first:** confirm it fails against a manifest that names one, before the move gives it something to protect.
+- [ ] Add a `scripts/rules-check.sh` assertion that `crates/giwri-threshold/Cargo.toml` names no `giwri-` crate in any dependency table, with a `rules-check.test.sh` fixture. Scoped to `giwri-threshold` alone, deliberately (D11); the assertion's comment says why and that widening it is a later question. **Red first:** confirm it fails against a manifest that names one, before the move gives it something to protect.
 - [ ] Land the replacement for `publish.rs`'s `a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_established` **before the move**, from the spike's measured shape, and confirm it fails under the spike's mutation (forcing `established = false` must drop `out/src` from `created`). It is a better test in the engine's own crate whether or not the move follows, and landing it first means the move does not have to carry a test rewrite in the same diff. Comment loudly that it couples to the `expanded/<physical identity>` cache layout.
 - [ ] Record the `NodeCreation::Incomplete` accounting arm as a deliberate gap, with the spike's reasoning: the honest route is `RLIMIT_NOFILE` exhaustion, which works exactly but is process-wide and broke an unrelated test at default parallelism. A `DEFERRED.md` entry, not a silent omission.
 - [ ] Add a compile-level witness that the sandbox can reach the mechanism — an integration test under `crates/giwri-sandbox/tests/` that opens a `giwri_threshold::anchored_walk::Directory` on a temporary directory (D10). **Red first:** it does not compile today, and that failure *is* the defect this plan closes.
-- [ ] Run `scripts/coverage.sh` (no arguments) before any move and record both crates' figures, so the after-figures are compared against measurement rather than memory.
+- [ ] Run `scripts/coverage.sh` (no arguments) before any move and record both crates' figures (D9): sum the per-file rows under `crates/giwri-engine/src/` and `crates/giwri-threshold/src/` separately, and record the workspace totals beside them, so the after-figures are compared against measurement rather than memory.
 
 ### 2. Split policy from mechanism
 
