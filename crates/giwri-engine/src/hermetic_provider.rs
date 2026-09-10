@@ -70,10 +70,10 @@
 //! credential file — `~/.docker/config.json`, by way of `docker_credential` —
 //! is forbidden, and no such dependency exists in this workspace.
 
-use crate::anchored_walk::EnginePrivateLocation;
 use crate::bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_blob_cache::BlobCache;
 use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
 use crate::hermetic_store_resolution::{

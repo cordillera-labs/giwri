@@ -29,8 +29,14 @@ name = "giwri_threshold"
 # whose dependency on it is declared unconditionally for exactly that reason, so
 # the gating here is checked by that run rather than merely promised by this
 # comment.
+# `dir` beyond the workspace selection, and nothing else: the anchored walk
+# lists a directory through the descriptor it is already holding, rather than
+# by reopening the path it came from, which is the one thing the workspace set
+# does not already enable. Everything else the walk reaches for — `openat`,
+# `openat2`, `fstatat`, `mkdirat`, `fchmod`, `symlinkat`, `readlinkat`,
+# `renameat2`, `flock` — rides `fs`, which is in the workspace set already.
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { workspace = true }
+nix = { workspace = true, features = ["dir"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

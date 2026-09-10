@@ -60,7 +60,6 @@
 //! Chronicle's Quill moves by an explicit selection that is a separate record
 //! family, and this one has no opinion about it.
 
-use crate::anchored_walk::{Directory, ReservedNamePolicy};
 use crate::capture_walk::{
     CaptureBoundary, CaptureError, RefinedBoundary, preserve_root_at, preserve_subtree_at,
 };
@@ -68,6 +67,7 @@ use crate::git_provenance::{GitProvenance, observe_git_at};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
 };
+use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_definition::{
     AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
     RefinementError, authority_envelope, read_authority_envelope, validate_refinement,
@@ -78,6 +78,7 @@ use giwri_domain::{
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };
+use giwri_threshold::anchored_walk::Directory;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};

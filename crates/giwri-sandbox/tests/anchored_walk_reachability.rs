@@ -32,12 +32,14 @@ fn the_sandbox_side_of_the_edge_can_hold_a_descriptor_anchored_directory() {
     let held = Directory::open(root.path()).expect("the anchor opens");
 
     assert_eq!(
-        held.inspect(OsStr::new("scope")).expect("the entry classifies"),
+        held.inspect(OsStr::new("scope"))
+            .expect("the entry classifies"),
         NodeState::File,
         "what stands at the name is answered through the held descriptor"
     );
     assert_eq!(
-        held.inspect(OsStr::new("absent")).expect("absence is an answer"),
+        held.observe(OsStr::new("absent"))
+            .expect("absence is an answer where the caller asked for one"),
         NodeState::Absent,
     );
     assert!(

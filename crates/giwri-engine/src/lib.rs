@@ -195,11 +195,11 @@
 
 mod activation;
 mod ambiguous;
-mod anchored_walk;
 mod bootstrap_runtime;
 mod boundary_failure;
 mod capture;
 mod capture_walk;
+mod engine_private_location;
 mod exec_records;
 mod execution_view;
 mod git_provenance;
@@ -214,6 +214,7 @@ mod projection;
 mod publish;
 mod publish_mutation;
 mod record_encoding;
+mod reserved_name_policy;
 mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
@@ -323,13 +324,14 @@ mod hermetic_store_least_authority_conformance;
 
 pub use activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome, plan_reuse};
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
-// Only what this crate's own public contract carries: `NodeState` is the
-// vocabulary a recorded collision and a destination pre-state are stated in,
-// and `ReservedNamePolicy` is an argument of `preserve_subtree`. The rest of
-// the descriptor walk — the held anchor, its inspection result, and the two
-// creation outcomes — is mechanism no signature exposes, so it stays inside
-// the crate where it can be reshaped without breaking anybody.
-pub use anchored_walk::{EnginePrivateLocation, NodeState, ReservedNamePolicy};
+// One name, and it is this crate's own vocabulary rather than the walk's:
+// `EnginePrivateLocation` says which half of a path is somebody's claim about
+// where their storage is and which half is nobody's. The mechanism that
+// resolves it belongs to `giwri_threshold::anchored_walk` now, and a crate
+// that wants the mechanism names that crate — this one stopped being the way
+// through to it. `NodeState` and `ReservedNamePolicy` stood here too, and no
+// crate outside this one ever named either, so both are deleted rather than
+// forwarded.
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
@@ -345,6 +347,7 @@ pub use capture_walk::{
     Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_anchored,
     preserve_root, preserve_subtree, preserve_subtree_at,
 };
+pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,

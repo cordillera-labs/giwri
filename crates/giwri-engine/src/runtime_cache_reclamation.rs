@@ -113,10 +113,8 @@
 //! Undecodable evidence and recordless entries are reported and held; handling
 //! them is `DEFERRED.md`'s, not this module's.
 
-use crate::anchored_walk::{
-    AnchoredDirectory, Directory, EnginePrivateLocation, NodeIdentity, NodeState,
-};
 use crate::capture::ProjectAnchor;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::exec_records::{Waking, WakingResultFacts};
 use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
@@ -127,6 +125,7 @@ use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_
 use giwri_definition::{OciImmutability, OciReference};
 use giwri_domain::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
+use giwri_threshold::anchored_walk::{AnchoredDirectory, Directory, NodeIdentity, NodeState};
 use posix::fcntl::Flock;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -2159,7 +2158,7 @@ mod tests {
             directory: &Directory,
             a: &OsStr,
             b: &OsStr,
-        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+        ) -> std::io::Result<giwri_threshold::anchored_walk::Exchanged> {
             self.seen.set(self.seen.get() + 1);
             if self.seen.get() == self.exchange {
                 return Err(std::io::Error::other("this link is not moving"));
@@ -2184,7 +2183,7 @@ mod tests {
             directory: &Directory,
             a: &OsStr,
             b: &OsStr,
-        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+        ) -> std::io::Result<giwri_threshold::anchored_walk::Exchanged> {
             let exchanged = directory.exchange_within(a, b)?;
             if !self.swapped.replace(true) {
                 std::fs::rename(self.project.nix(), &self.displaced).expect("a writable cache");
@@ -3574,7 +3573,7 @@ mod tests {
             directory: &Directory,
             a: &OsStr,
             b: &OsStr,
-        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
+        ) -> std::io::Result<giwri_threshold::anchored_walk::Exchanged> {
             self.seen.set(self.seen.get() + 1);
             if self.seen.get() == self.at {
                 // Through the held directory rather than by pathname, so the
@@ -3667,8 +3666,8 @@ mod tests {
             _directory: &Directory,
             _a: &OsStr,
             _b: &OsStr,
-        ) -> std::io::Result<crate::anchored_walk::Exchanged> {
-            Ok(crate::anchored_walk::Exchanged::Unsupported)
+        ) -> std::io::Result<giwri_threshold::anchored_walk::Exchanged> {
+            Ok(giwri_threshold::anchored_walk::Exchanged::Unsupported)
         }
     }
 

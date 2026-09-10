@@ -134,6 +134,26 @@ Every production execution of a `std::process::Command` goes through it. The
 crate owns *how*; when a ceiling fires, whether a group is the right unit, and
 what a breach is worth stay with the engine and the sandbox.
 
+The filesystem is the crate's second subject, and the same subject underneath.
+A path re-resolved between the question "what is there?" and the action "put
+this here" can be redirected by a symbolic link swapped in during the gap,
+exactly as an identifier reaped between the check and the signal can be reused
+by an unrelated process; both are answered by holding a descriptor and acting
+through the one that is held. So `giwri_threshold::anchored_walk` owns the
+descriptor-anchored walk — an anchor opened once, every name resolved against it
+by one component with `openat(O_NOFOLLOW | O_DIRECTORY)`, creation written
+through the descriptor a descent produced, and nothing ever resolved twice.
+Capture and Publish reach it from `giwri-engine`, and the sandbox helper reaches
+it from the other side of the dependency edge, which is the whole reason it
+lives here rather than in either.
+
+What the walk does *not* own is which paths a caller may touch, what a collision
+means, or what gets recorded: those stay in `giwri-engine`, with
+`ReservedNamePolicy`, which knows what `.giwri` means to a project, and
+`EnginePrivateLocation`, which knows which half of a path is somebody's claim
+and which half is nobody's. The test that decides where an item belongs is one
+question — does it know anything about GIWRI, or only about the kernel?
+
 Group leadership is a parameter of starting rather than a property of it,
 because `docs/execution-sandbox-isolation.md` records that GIWRI's two sandbox
 backends end a Waking by different mechanisms on purpose. Only a

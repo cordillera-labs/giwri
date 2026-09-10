@@ -92,7 +92,6 @@
 //! than paths. There is no link, no shared inode, and no route from a published
 //! file back into engine-authoritative storage.
 
-use crate::anchored_walk::{Created, Directory, NodeCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::name_acquisition::{HostMutations, Mutations};
 use crate::publish_mutation::{
@@ -103,6 +102,7 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, path_array, path_member, path_value,
     paths, record_identity,
 };
+use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_definition::{
     AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
 };
@@ -114,6 +114,7 @@ use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
 };
+use giwri_threshold::anchored_walk::{Created, Directory, NodeCreation, NodeState};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -5683,7 +5684,7 @@ mod tests {
             directory: &Directory,
             a: &OsStr,
             b: &OsStr,
-        ) -> io::Result<crate::anchored_walk::Exchanged> {
+        ) -> io::Result<giwri_threshold::anchored_walk::Exchanged> {
             let spent = match self.exchanges_left.get() {
                 Some(0) => true,
                 Some(left) => {
@@ -5695,7 +5696,7 @@ mod tests {
             if self.without_exchange || spent {
                 // No bookkeeping: the fallback the caller takes from here does
                 // its own move through `rename`, which counts it.
-                return Ok(crate::anchored_walk::Exchanged::Unsupported);
+                return Ok(giwri_threshold::anchored_walk::Exchanged::Unsupported);
             }
             // An exchange *is* a move, and every script here is written in
             // moves — so it takes its turn in the same sequence renames do, or
@@ -7978,15 +7979,8 @@ mod tests {
             .expect("the cache directories");
         fs::write(&blocked, b"not a directory\n").expect("the blockade");
 
-        let outcome = publish_safe(
-            &tree,
-            &destination,
-            authority(),
-            &store,
-            &cache,
-            &registry,
-        )
-        .expect("a partial attempt is still a recorded outcome");
+        let outcome = publish_safe(&tree, &destination, authority(), &store, &cache, &registry)
+            .expect("a partial attempt is still a recorded outcome");
 
         let reported = outcome.outcome();
         assert_eq!(reported.keyword(), "partial", "{reported:?}");

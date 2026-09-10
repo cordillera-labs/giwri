@@ -107,7 +107,7 @@
 //! this lineage states: a process that legitimately receives a credential may
 //! still leak it by its own means, and nothing here claims otherwise.
 
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_provider::{NixRuntimeProvider, tests::authority_for, tests::graph as ritual};
 use crate::hermetic_store_fixture::{ScriptedNix, authorized_waking};
 use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};

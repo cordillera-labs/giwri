@@ -65,7 +65,7 @@
 //! cosmetic one. Reclaiming *complete* entries no realization references any
 //! more is retention's question, not this module's; `DEFERRED.md` records it.
 
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use giwri_definition::OciDigest;
 use sha2::{Digest as _, Sha256};
 use std::fs;

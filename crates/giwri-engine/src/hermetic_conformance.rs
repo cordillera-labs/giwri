@@ -16,7 +16,7 @@
 //! the convention `crates/giwri-sandbox/tests/kernel_isolation.rs` already
 //! establishes for measurements a gate cannot make for itself.
 
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_blob_cache::sha256_of;
 use crate::hermetic_provider::tests::{authority, sourced_graph};
 use crate::hermetic_provider::{OciRuntimeProvider, SelectedRealization, select_provider};
