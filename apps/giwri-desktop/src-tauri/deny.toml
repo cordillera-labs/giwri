@@ -1,0 +1,84 @@
+# Supply-chain gate for the desktop Tauri host, which lives outside the root
+# workspace (see this directory's Cargo.toml `[workspace]` note and the root
+# Cargo.toml `exclude` comment). The root `cargo deny check` never walks this
+# graph, yet CI builds it, so it needs its own gate for the same reason
+# tools/complexity and lints/giwri_lints do: a dependency graph the repository
+# builds is a dependency graph the repository is answerable for.
+#
+# Run: `cargo deny --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml check`
+
+[advisories]
+# Fail on any RustSec advisory, yanked crate, or unmaintained crate in the
+# graph, same as the root policy.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+# Six unmaintained-crate advisories, every one of them reached only through
+# Tauri's own graph and none of them a vulnerability: RustSec classes them as
+# unmaintained, not as a defect with an exploit. None has a safe upgrade
+# available at tauri 2.11.5 / tauri-build 2.6.3, and this crate cannot patch
+# what it does not depend on directly. They are recorded here with the path
+# that brings each in, so a Tauri upgrade that drops one is visible as an
+# unmatched ignore rather than as silence.
+ignore = [
+    # unic-*: the whole open-i18n/rust-unic family, reached through
+    # urlpattern -> tauri-utils. Recommended replacements are `icu_properties`
+    # and `unicode-ident`; that migration is urlpattern's to make.
+    { id = "RUSTSEC-2025-0075", reason = "unic-char-range, via urlpattern -> tauri-utils -> tauri; no upgrade exists" },
+    { id = "RUSTSEC-2025-0080", reason = "unic-common, via unic-ucd-version -> unic-ucd-ident -> urlpattern -> tauri-utils; no upgrade exists" },
+    { id = "RUSTSEC-2025-0081", reason = "unic-char-property, via unic-ucd-ident -> urlpattern -> tauri-utils; no upgrade exists" },
+    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version, via unic-ucd-ident -> urlpattern -> tauri-utils; no upgrade exists" },
+    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident, via urlpattern -> tauri-utils; no upgrade exists" },
+    # proc-macro-error 1.0.4, a build-time proc-macro dependency only, reached
+    # through glib-macros -> glib -> the gtk3 bindings. Superseded upstream by
+    # proc-macro-error2; the gtk-rs 0.18 line has not moved.
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, build-time only, via glib-macros -> glib -> gtk/webkit2gtk bindings" },
+]
+
+[licenses]
+# Exactly what this graph carries, and nothing it does not — the root policy's
+# rule, applied to a much larger graph. Listing a license no crate here uses
+# would read as permission granted rather than as the set reviewed, and
+# cargo-deny reports each unmatched allowance for that reason.
+version = 2
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "Unlicense",
+    # Beyond the root policy's set, each carried by this graph and by no root
+    # dependency:
+    #
+    # Mozilla Public License 2.0, file-level copyleft with no effect on a
+    # separate work that merely links it. Carried by Servo's CSS machinery
+    # (cssparser, cssparser-macros, dtoa-short, selectors) beneath
+    # dom_query -> tauri-utils/wry, and by option-ext beneath dirs.
+    "MPL-2.0",
+    # Apache-2.0 with the LLVM exception, i.e. Apache-2.0 minus its patent and
+    # attribution friction. Carried by target-lexicon beneath
+    # cfg-expr -> system-deps, the build-time pkg-config resolver every gtk-rs
+    # -sys crate uses.
+    "Apache-2.0 WITH LLVM-exception",
+]
+confidence-threshold = 0.9
+
+# No `private = { ignore = true }` here, unlike tools/complexity/deny.toml.
+# That exemption exists because the complexity tool carries no `license` field
+# at all; `giwri-desktop` declares `license = "Apache-2.0"`, which is on the
+# allow-list above, so it is checked like any other crate rather than skipped.
+
+[bans]
+# Duplicate versions are a review signal, not an automatic failure, same as
+# the root policy. The Tauri graph carries many by construction.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

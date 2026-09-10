@@ -31,3 +31,13 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 bash ./scripts/require-git-floor.sh
 cargo test --workspace --all-features
 ./scripts/coverage.sh
+# The desktop leg. The Tauri host crate is a satellite Cargo workspace, so
+# nothing above this line ever saw it: the root workspace's clippy, tests, and
+# coverage are deliberately isolated from its ~700-crate dependency graph. That
+# isolation is about Cargo's workspace commands, not about what the repository
+# holds itself to — once GIWRI has a first-class desktop application, the
+# all-repository gate should fail when that application cannot pass its own
+# checks. scripts/desktop-check.sh is exactly what CI's `desktop` job runs, and
+# it refuses a host that lacks the WebKitGTK development libraries up front,
+# with the install line; scripts/bootstrap-dev.sh names them too.
+bash ./scripts/desktop-check.sh

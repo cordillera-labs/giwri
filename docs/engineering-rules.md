@@ -344,6 +344,19 @@ dependency graph the repository builds is a dependency graph it answers for, and
 excluding a crate from the root workspace excludes it from the root gate rather
 than from the policy.
 
+`apps/giwri-desktop/src-tauri`, the desktop application's Tauri host crate, is
+the third such member and the largest: joining the root workspace would put the
+whole Tauri dependency graph under the root's clippy, tests, 100% coverage gate,
+dylint, portable check, packaging build, and `cargo deny`, and would make every
+one of those jobs need the WebKitGTK development libraries. It is a satellite
+workspace with its own `deny.toml`, narrowed to the licenses that graph actually
+carries, and `scripts/desktop-check.sh` (locally and in CI's `desktop` job) runs
+`cargo deny --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml check`
+beside the other three. Its **node** dependencies are answered for separately,
+by `scripts/node-supply-chain.sh` (see the duplication section's account of the
+closed npm exemption): the rule above is about dependency graphs, not about
+which package manager resolves them.
+
 The permissive licenses those dependencies carry impose one obligation:
 attribution. `scripts/attributions.sh` (cargo-about, config in
 `packaging/about/`) generates `THIRD-PARTY-LICENSES.txt` — every shipped crate
@@ -470,8 +483,13 @@ A successful check, a skipped check, and a check that never ran are distinct sta
 Diagnostics should identify the violated path/object/invariant whenever practical. `architecture violation` is weaker than `crates/giwri-domain/src/utils.rs: generic module name 'utils' is forbidden`.
 
 Host requirements are stated up front by the check that has them, not discovered
-by the failures they cause. Node is named by `scripts/bootstrap-dev.sh` and the
-duplication check's preflight; Git is held to a floor (currently 2.43, the
+by the failures they cause. Node and pnpm are named by
+`scripts/bootstrap-dev.sh` and by the duplication, node supply-chain, and
+desktop checks' preflights; the WebKitGTK development libraries the desktop
+application links against are named by `scripts/bootstrap-dev.sh` and by
+`scripts/desktop-check.sh`'s preflight, with the exact `apt install` line,
+because the alternative is discovering them inside `webkit2gtk-sys`'s build
+script after a long install and build; Git is held to a floor (currently 2.43, the
 provenance observer's `ATTRIBUTE_SOURCE_SINCE`) by `scripts/require-git-floor.sh`,
 run by `bootstrap-dev.sh`, `scripts/coverage.sh`, `scripts/check.sh`, and CI's
 `test` and `coverage` jobs before any build. The
@@ -489,6 +507,8 @@ The repository hook exists for short feedback loops. It is bypassable and theref
 The hook is the fast head of the gate, by construction rather than by assertion: `.githooks/pre-commit` runs `scripts/pre-commit.sh` — the repository rules, the duplication check with its witness, and `cargo fmt --all --check` — and `scripts/check.sh` runs that same script first and then everything that needs a build (clippy, tests, coverage). A hook that costs the full gate is a hook nobody installs; this one runs no cargo build. Measured on the workspace at `7247f20` (2026-09-07, four cores): alias witness 1.0 s, rules witness 1.8 s, rules check 2.3 s, duplication witness 13.2 s (it runs the pinned scanner some fifteen times over planted trees, the one place the scanner's own behaviour is pinned), duplication check 4.4 s (scan 0.5 s, judge 3.5 s), `cargo fmt --check` 1.6 s — about 25 s when every stage runs. `check.sh` warns when `core.hooksPath` is not `.githooks` (`scripts/bootstrap-dev.sh` sets it), so a checkout without the seatbelt says so where the gate begins. An untriaged production clone, an empty or stale `clone-accepted:` marker, or a rule violation refuses the change with the site printed; `--no-verify` remains the documented bypass, and CI is unchanged as the authority.
 
 The **checks** in that list are unconditional; the **witness harnesses** are not. A harness exists because a guard that silently stops recognizing its target is worse than no guard, and that risk arrives only when the guard itself is edited — so the hook runs a harness when its subject has changed, and everything else runs every time. `scripts/lib/pre-commit-witnesses.sh` is the mapping, a pure function of the changed paths that `scripts/pre-commit.test.sh` drives directly; editing the hook body or the mapping obliges all of them, since neither has a subject narrower than "the selection is still right". A change touching no checker pays about 8 s instead of 25 s. This narrows what a revision waits for, not what the repository is held to: `scripts/check.sh` passes `--all`, and CI runs every harness unconditionally, so nothing reaches `main` on the strength of a skipped witness.
+
+Two of those harnesses arrived with the desktop application: `scripts/node-supply-chain.test.sh` and `scripts/desktop-check.test.sh`. Both are in the `--all` set and in the path mapping, so a change to the node graph's manifest, lockfile, or either gate runs the one that witnesses it. `node-supply-chain.test.sh` asks the npm registry once (it exercises the real graph, which is the only graph its allow-list describes) and so is the one harness in the set that needs the network; `desktop-check.test.sh` drives only the host-library preflight, with `pkg-config` shadowed, and builds nothing. In CI they run in the `desktop` job, immediately before the checks they witness, rather than in the quality job's Repository-rules step: nothing is gained by running them twice per change.
 
 The hook also drops git's own environment before running anything. Git exports `GIT_DIR` and `GIT_INDEX_FILE` to its hooks — relative in a normal clone, but **absolute in a linked worktree** — and they outrank `git -C` on every nested invocation. The witness harnesses build scratch repositories and run `git add` inside them, so an inherited `GIT_INDEX_FILE` sends those writes into the developer's real index instead of the fixture's, after which the harness passes, the hook passes, and git records a tree nobody wrote. `scripts/pre-commit.sh` therefore unsets them at its head, and `scripts/pre-commit.test.sh` witnesses the property by running the hook with the absolute pair pointed at a scratch index and asserting that index is untouched. Anything else the hook grows must stay equally free of the invoking repository's environment.
 
@@ -511,6 +531,28 @@ A second narrowing is deliberately excluded from this classification: which crat
 ### A superseded run releases its runner instead of finishing anyway
 
 The workflow's `concurrency` group is keyed by ref *and* event class, so a re-push to a pull-request branch cancels the run it superseded -- a run that no longer describes the tip of the branch is not worth finishing. `main`, a `release/**` branch, a `v*` tag, and a `workflow_dispatch` are exempt from cancellation: each of those runs is either the sole authority for what a ref actually is (`main`) or may be mid-upload of a release artifact, and losing that work to a second push would be a regression, not a speedup. The event class is the second half of that guarantee: GitHub decides cancellation from the arriving run's `cancel-in-progress`, never from the value of the run already holding the group, so a dispatched run is protected from another event only by not sharing a group with it -- `cancel-in-progress` alone cannot say "cancellable by my own kind, not by yours".
+
+### The all-repository gate includes the desktop leg, deliberately
+
+`scripts/check.sh` ends with `bash ./scripts/desktop-check.sh`, which is exactly
+what CI's `desktop` job runs: the pinned pnpm install, `svelte-check`, the lint,
+the production web build, `scripts/node-supply-chain.sh`, and then the Tauri
+host crate's `cargo fmt`, clippy, tests, and `cargo deny` behind a pkg-config
+preflight for the WebKitGTK libraries.
+
+This is a choice, not an oversight. Making the Tauri crate a satellite workspace
+keeps its dependency graph out of the root `cargo ... --workspace` commands,
+coverage, dylint, the portable check, packaging, and the root `cargo deny` —
+that isolation is about Cargo's workspace commands. It is not an exemption from
+the repository's top-level quality gate: once GIWRI has a first-class desktop
+application, the all-repository gate should fail when that application cannot
+pass its own checks. The cost is a host requirement, which is why
+`scripts/bootstrap-dev.sh` names Node 22, pnpm, and the WebKitGTK development
+packages, and why the preflight refuses a host that lacks them with the exact
+`apt install` line rather than through a build-script error. A host that
+intentionally works only on the root Rust workspace can still run the individual
+root Cargo and script gates directly; the canonical all-repository gate includes
+desktop.
 
 ### The local aggregate mirrors CI's git-floor preflight
 
@@ -679,23 +721,38 @@ They match the corpbook repository's jscpd settings deliberately, so the two
 repositories' numbers stay comparable; that comparability is a manual invariant
 to hold when touching them, not a checked one.
 
-jscpd is this repository's first npm dependency, and it arrives the way the Rust
-graph's tools do: a minimal `package.json` and `package-lock.json` at the
-repository root, installed with `npm ci --ignore-scripts`, invoking the local
-binary. A bare `npx --yes jscpd@X` is refused — it resolves its transitive tree
+jscpd was this repository's first npm dependency, and for a while it was the
+only one: a minimal `package.json` and lockfile at the repository root,
+installed with `--ignore-scripts`, invoking the local binary. A bare
+`npx --yes jscpd@X` was, and remains, refused — it resolves its transitive tree
 and platform binary from the network at check time with no integrity record.
-This is an explicit, justified exemption from the supply-chain section above: the
-npm graph carries no analogue of `cargo deny`, the graph is tiny (jscpd plus one
-platform binary), and **the lockfile is the integrity boundary**. Revisit it if
-that graph grows — and it is expected to: a future GIWRI website will likely be
-a SvelteKit application, the corpbook stack. When real node tooling arrives,
-adopt pnpm and a workspace at that point (its strict layout and shared store
-earn their keep on a real dependency tree, and one package manager should own
-the whole graph), fold this check's dependency into it, and give the grown graph
-a supply-chain gate analogous to `cargo deny` rather than extending this
-exemption. Node is a host requirement named by
-`scripts/bootstrap-dev.sh` and by the check's own preflight, rather than
-something CI discovers is missing.
+That arrangement carried an explicit, justified exemption from the supply-chain
+section above, on the evidence that the npm graph carried no analogue of
+`cargo deny`, that the graph was tiny (jscpd plus one platform binary), and that
+**the lockfile was the integrity boundary**. The exemption was written with its
+own expiry: revisit it when the graph grows, adopt pnpm and a workspace at that
+point, fold this check's dependency into it, and give the grown graph a
+supply-chain gate analogous to `cargo deny` rather than extending the exemption.
+
+That moment arrived with `apps/giwri-desktop` (the Svelte + Tauri desktop
+application), and the exemption is closed rather than extended. The node graph
+is now one pnpm workspace — `pnpm-workspace.yaml` at the root, the root
+`package.json` pinning an exact `packageManager`, `pnpm-lock.yaml` as the
+integrity boundary, and every gate installing with
+`pnpm install --frozen-lockfile --ignore-scripts`. jscpd is a member of it:
+`scripts/lib/duplication-scan.sh` reads jscpd's **exact** pin from the root
+`package.json` (a range is refused, because a range would let a routine install
+change the scanner and therefore the duplication numbers silently) and installs
+the locked tree with pnpm when what is in place diverges. The grown graph's gate
+is `scripts/node-supply-chain.sh`: it asserts the packageManager pin and the
+lockfile, refuses any license not on an allow-list that holds exactly what the
+installed graph carries, and fails on a high or critical `pnpm audit` advisory
+— with an unreachable registry a refusal rather than a pass, since an advisory
+gate that could not ask is not one that passed. It runs in CI's `desktop` job
+and from `scripts/check.sh` (through `scripts/desktop-check.sh`), with its own
+witness (`scripts/node-supply-chain.test.sh`) immediately before it. Node and
+pnpm are host requirements named by `scripts/bootstrap-dev.sh` and by each
+check's own preflight, rather than something CI discovers is missing.
 
 The CI step blocks, with its witness test (`scripts/duplication.test.sh`) run
 immediately before it, the way the repository rules check's pair runs, and the

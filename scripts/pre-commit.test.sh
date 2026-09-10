@@ -116,19 +116,26 @@ expect_witnesses 'the rules checker pulls its own witness only' \
 expect_witnesses 'the alias checker pulls its own witness only' \
     'alias-check.test.sh' scripts/alias-check.py
 expect_witnesses 'the hook body pulls every witness, including its own' \
-    'alias-check.test.sh duplication.test.sh pre-commit.test.sh rules-check.test.sh' \
+    'alias-check.test.sh desktop-check.test.sh duplication.test.sh node-supply-chain.test.sh pre-commit.test.sh rules-check.test.sh' \
     scripts/pre-commit.sh
 expect_witnesses 'the selection library pulls every witness, including its own' \
-    'alias-check.test.sh duplication.test.sh pre-commit.test.sh rules-check.test.sh' \
+    'alias-check.test.sh desktop-check.test.sh duplication.test.sh node-supply-chain.test.sh pre-commit.test.sh rules-check.test.sh' \
     scripts/lib/pre-commit-witnesses.sh
 expect_witnesses 'several changed paths union their witnesses without repeating' \
     'duplication.test.sh rules-check.test.sh' \
     scripts/rules-check.sh scripts/duplication.sh scripts/duplication-judge.py
 expect_witnesses 'no changed paths at all needs no witness' ''
-# scripts/check.sh's own shape is asserted by duplication.test.sh (the hook must
-# be the first stage of the gate), which makes it a subject of that harness.
-expect_witnesses 'the gate script is a subject of the duplication witness' \
-    'duplication.test.sh' scripts/check.sh
+# scripts/check.sh's own shape is asserted by two harnesses — duplication.test.sh
+# (the hook must be the first stage of the gate) and desktop-check.test.sh (the
+# gate must still run the desktop leg) — which makes it a subject of both.
+expect_witnesses 'the gate script is a subject of the duplication and desktop witnesses' \
+    'desktop-check.test.sh duplication.test.sh' scripts/check.sh
+expect_witnesses 'the root manifest pulls the jscpd pin and node graph witnesses' \
+    'duplication.test.sh node-supply-chain.test.sh' package.json
+expect_witnesses 'the node lockfile pulls the node supply-chain witness' \
+    'node-supply-chain.test.sh' pnpm-lock.yaml
+expect_witnesses 'the desktop gate pulls its own witness only' \
+    'desktop-check.test.sh' scripts/desktop-check.sh
 
 # --- the --witness mode --------------------------------------------------
 #

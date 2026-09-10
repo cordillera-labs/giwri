@@ -1602,6 +1602,135 @@ if [[ "$(cut -d' ' -f1 <<< "${three_ip}" | sort -u | wc -l)" != 1 ]]; then
 fi
 
 # ===========================================================================
+# giwri_jscpd_ensure: where the scanner's version comes from, and how the tree
+# is put in place. The pin lives in the root package.json and the tree is
+# installed with pnpm from the lock; an inexact pin is refused, because a range
+# would let a routine install change the scanner — and therefore the
+# duplication numbers — silently. Driven against scratch roots with `pnpm`
+# shadowed on PATH, so nothing here installs anything.
+# ===========================================================================
+ensure_bin="${tmp_dir}/ensure-bin"
+mkdir -p "${ensure_bin}"
+pnpm_log="${tmp_dir}/pnpm-invocations"
+# The shim records how it was called and then does what the real install would
+# do for this fixture: put the pinned jscpd in place.
+cat > "${ensure_bin}/pnpm" <<'SHIM'
+#!/usr/bin/env bash
+printf '%s\n' "$* (cwd=$PWD)" >> "${GIWRI_TEST_PNPM_LOG}"
+mkdir -p node_modules/jscpd node_modules/.bin
+printf '{"version": "%s"}\n' "${GIWRI_TEST_PNPM_INSTALLS}" > node_modules/jscpd/package.json
+printf '#!/usr/bin/env bash\nexit 0\n' > node_modules/.bin/jscpd
+chmod +x node_modules/.bin/jscpd
+SHIM
+chmod +x "${ensure_bin}/pnpm"
+
+# ensure_root <pin> [installed-version] — a scratch root whose package.json
+# carries <pin>, optionally with a jscpd already in place at another version.
+ensure_root() {
+    local root="${tmp_dir}/ensure-${2:-none}-${RANDOM}"
+    mkdir -p "${root}"
+    printf '{\n  "devDependencies": {\n    "jscpd": %s\n  }\n}\n' "$1" > "${root}/package.json"
+    if [[ -n "${2:-}" ]]; then
+        mkdir -p "${root}/node_modules/jscpd" "${root}/node_modules/.bin"
+        printf '{"version": "%s"}\n' "$2" > "${root}/node_modules/jscpd/package.json"
+        printf '#!/usr/bin/env bash\nexit 0\n' > "${root}/node_modules/.bin/jscpd"
+        chmod +x "${root}/node_modules/.bin/jscpd"
+    fi
+    printf '%s\n' "${root}"
+}
+
+ensure_out=''
+ensure_status=0
+ensure_run() {
+    : > "${pnpm_log}"
+    set +e
+    ensure_out="$(PATH="${ensure_bin}:${PATH}" GIWRI_TEST_PNPM_LOG="${pnpm_log}" \
+        GIWRI_TEST_PNPM_INSTALLS="$2" giwri_jscpd_ensure "$1" 2>&1)"
+    ensure_status=$?
+    set -e
+}
+
+# The pin is read from package.json, and a tree already at that version is
+# accepted without installing anything.
+matching_root="$(ensure_root '"9.9.9"' 9.9.9)"
+ensure_run "${matching_root}" 9.9.9
+if (( ensure_status != 0 )); then
+    fail "ensure: a tree already at the pinned version was not accepted: ${ensure_out}"
+fi
+if [[ "${ensure_out}" != "${matching_root}/node_modules/.bin/jscpd" ]]; then
+    fail "ensure: the scanner path was not printed: ${ensure_out}"
+fi
+if [[ -s "${pnpm_log}" ]]; then
+    fail "ensure: an up-to-date tree was reinstalled anyway: $(cat "${pnpm_log}")"
+fi
+
+# A tree at another version diverges from the pin and is replaced, with the
+# frozen lock and no install scripts. This is the assertion that pins the
+# install command itself: --frozen-lockfile is what makes the lock the
+# integrity boundary, and --ignore-scripts is what keeps a package's install
+# script from running on a developer host or a runner.
+stale_root="$(ensure_root '"9.9.9"' 1.0.0)"
+ensure_run "${stale_root}" 9.9.9
+if (( ensure_status != 0 )); then
+    fail "ensure: a diverging tree was not repaired: ${ensure_out}"
+fi
+if ! grep -q -- 'install --frozen-lockfile --ignore-scripts' "${pnpm_log}"; then
+    fail "ensure: the install was not 'pnpm install --frozen-lockfile --ignore-scripts': $(cat "${pnpm_log}")"
+fi
+if ! grep -q -- "cwd=${stale_root}" "${pnpm_log}"; then
+    fail "ensure: the install did not run from the root it was given: $(cat "${pnpm_log}")"
+fi
+
+# No tree at all: same install.
+absent_root="$(ensure_root '"9.9.9"')"
+ensure_run "${absent_root}" 9.9.9
+if (( ensure_status != 0 )); then
+    fail "ensure: an absent tree was not installed: ${ensure_out}"
+fi
+if ! grep -q -- 'install --frozen-lockfile --ignore-scripts' "${pnpm_log}"; then
+    fail "ensure: an absent tree was not installed from the lock: $(cat "${pnpm_log}")"
+fi
+
+# An inexact pin is refused, and the refusal names the value it read.
+range_root="$(ensure_root '"^5.1.1"' 5.1.1)"
+ensure_run "${range_root}" 5.1.1
+if (( ensure_status == 0 )); then
+    fail "ensure: a range pin was accepted: ${ensure_out}"
+fi
+if [[ "${ensure_out}" != *"'^5.1.1'"* ]]; then
+    fail "ensure: the refusal did not name the inexact pin: ${ensure_out}"
+fi
+if [[ -s "${pnpm_log}" ]]; then
+    fail "ensure: a range pin still installed something: $(cat "${pnpm_log}")"
+fi
+
+# So is a manifest that names no jscpd at all: an empty read must refuse rather
+# than compare against nothing.
+printf '{\n  "devDependencies": {}\n}\n' > "${range_root}/package.json"
+ensure_run "${range_root}" 5.1.1
+if (( ensure_status == 0 )); then
+    fail "ensure: a manifest with no jscpd pin was accepted: ${ensure_out}"
+fi
+
+# The host preflight names pnpm, not npm: pnpm owns the whole node graph now,
+# and an npm-installed tree beside it would not be the tree the lock describes.
+minimal_bin="${tmp_dir}/minimal-bin"
+mkdir -p "${minimal_bin}"
+for tool in node python3; do
+    ln -sf "$(command -v "${tool}")" "${minimal_bin}/${tool}"
+done
+set +e
+ensure_out="$(PATH="${minimal_bin}" giwri_jscpd_ensure "${matching_root}" 2>&1)"
+ensure_status=$?
+set -e
+if (( ensure_status == 0 )); then
+    fail 'ensure: a host without pnpm was accepted'
+fi
+if [[ "${ensure_out}" != *"pnpm"* ]]; then
+    fail "ensure: the host refusal did not name pnpm: ${ensure_out}"
+fi
+
+# ===========================================================================
 # The hook's blocking stage over a fixture repository. scripts/duplication.sh
 # judges the repository named by GIWRI_DUPLICATION_ROOT with this checkout's
 # tooling: an unmarked clone is a non-zero exit, and the same tree with the

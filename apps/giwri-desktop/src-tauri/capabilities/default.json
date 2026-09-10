@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least-privilege capability for the main window. Grants no permission at all: a custom command registered through generate_handler! declares no permission of its own and is therefore callable without one. core:default is deliberately absent - it aggregates the app, event, image, menu, path, resources, tray, webview, and window APIs, none of which the substrate probe needs.",
+  "windows": ["main"],
+  "permissions": []
+}
