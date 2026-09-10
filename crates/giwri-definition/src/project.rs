@@ -393,7 +393,7 @@ mod tests {
     use crate::document::SCHEMA_VERSION;
     use crate::error::DefinitionErrorKind;
     use crate::scope::CapturePatternError;
-    use giwri_domain::LogicalPathError;
+    use giwri_domain::{LogicalPathError, ProjectIdError};
 
     /// The `giwri.toml` example of `docs/authored-surface-schema.md`.
     const EXAMPLE: &str = r#"giwri_schema = "0.4.0"
@@ -1150,21 +1150,23 @@ exclude = [
     /// located refusal rather than a default or a silently carried string.
     #[test]
     fn a_malformed_project_identity_is_refused_where_it_is_declared() {
-        for value in ["\"not-a-uuid\"", "\"16fd2706-8baf-433b-82eb-8c7fada847da\""] {
+        for (value, refusal) in [
+            ("\"not-a-uuid\"", ProjectIdError::MalformedUuid),
+            (
+                "\"16fd2706-8baf-433b-82eb-8c7fada847da\"",
+                ProjectIdError::NotVersion7,
+            ),
+        ] {
             let error = ProjectConfig::parse(&format!(
                 "giwri_schema = \"0.4.0\"\n[project]\nid = {value}\nname = \"p\"\n"
             ))
             .expect_err("a project identity is a version 7 UUID");
             assert_eq!(error.location(), "project.id");
-            assert!(
-                matches!(
-                    error.kind(),
-                    DefinitionErrorKind::MalformedProjectIdentity(_)
-                ),
-                "{:?}",
-                error.kind()
+            assert_eq!(
+                error.kind(),
+                &DefinitionErrorKind::MalformedProjectIdentity(refusal)
             );
-            assert!(error.to_string().contains("project identity"), "{error}");
+            assert!(error.to_string().contains("project identity"));
         }
 
         // And it must be a string at all, rather than whatever TOML scalar the

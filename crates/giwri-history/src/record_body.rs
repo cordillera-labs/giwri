@@ -1473,8 +1473,7 @@ mod tests {
         assert_eq!(refused.code(), "missing_record_member");
         assert!(
             refused.location().ends_with(":project"),
-            "the refusal names the missing member: {}",
-            refused.location()
+            "the refusal names the missing member"
         );
 
         // And a `project` that is not a project identity is refused too, rather
