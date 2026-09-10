@@ -1,7 +1,7 @@
 # Plan: the descriptor-anchored walk moves to the crate that owns the boundary
 
 **Date:** 2026-09-09
-**Status:** In Progress
+**Status:** Complete
 **Scope:** `crates/giwri-engine/src/anchored_walk.rs` is the repository's descriptor-anchored filesystem mechanism — per-component `openat(O_NOFOLLOW | O_DIRECTORY)`, creation through the descriptor a descent produced, and no re-resolution of an inspected name. It is the mechanism `giwri-threshold` was created to hold, and it lives in a crate the one site with a live defect of exactly its kind cannot reach: `giwri-engine` depends on `giwri-sandbox`, so the sandbox helper's `bind_scope` cannot use it. This plan moves the mechanism to `giwri-threshold`, leaves the two policy types behind in the engine, and changes no behavior anywhere. It is a relocation rather than a redesign — no call is added, removed, or reordered — but it is **not byte-mechanical**, and an earlier draft of this plan was wrong to claim it was. Four classes of edit are unavoidable inside the moved body, each enumerable and each required to be visible in review: the platform crate is spelled `posix` in the engine and `nix` in the destination; `pub(crate)` items widen as far as the engine consumes them; three intra-doc links break; and exactly three functions are renamed — `open_engine_private_beneath`, `create_engine_private_beneath` and the private `engine_private_beneath`, which are kernel mechanism wearing an engine name and are named nowhere outside the module. Every *type* that carries GIWRI vocabulary stays behind. Nothing else in the moved body changes. Outside it, one Publish test is rewritten to force its outcome from real filesystem state instead of a `#[cfg(test)]` hook that cannot cross a crate boundary — measured, not assumed.
 **Consumes:** `crates/giwri-engine/src/anchored_walk.rs` and its sixteen consumer modules; `agent-plans/2026-09-08-os-boundary-crate.md`, whose `Does not implement` names this as the next plan; `DEFERRED.md` entries "Race-resistant descriptor-relative boundary containment" (Completed — the entry that produced the module), "Descriptor-based scope binding (TOCTOU)" and "Descriptor-anchored lookup of an expanded materialization-cache entry" (both Pending), and BCAW-M4 inside the `publish.rs` decomposition entry at `DEFERRED.md:503`, which already records a decision about `EnginePrivateLocation`; `docs/boundary-summon-semantics.md` §5.1, which records the anchor model; `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs` `bind_scope`, as the consumer that motivates the move but is not changed by it.
 **Unblocks:** the hardening half of `agent-plans/2026-09-03-sandbox-scope-toctou-exploit-and-hardening-plan.md`, which becomes *hold, `fstat`, `descriptor_path()`* instead of building a descriptor mechanism inside the sandbox helper; the `DEFERRED.md` materialization-cache anchoring, whose own entry says it waits only for "a slice of its own"; any later filesystem crossing on the sandbox side of the dependency edge; a possible future boundary lint for path re-resolution, on the model of the process rules; and `agent-plans/2026-09-09-threshold-typed-refusals.md`, which gives the boundary crate a refusal type per module and must wait for the walk to be in the boundary crate first — the reason the walk's tests assert on error prose is that every refusal it mints is an `io::Error`, and round 4 of this plan's review is where that was named.
@@ -292,14 +292,14 @@ They are not checklist items because they are already true.
 
 ### 5. Validation
 
-- [ ] `cargo fmt --all --check`.
-- [ ] `scripts/rules-check.sh`, including the new assertion.
-- [ ] `scripts/check.sh` — architecture checks, pedantic Clippy with warnings denied, the full workspace suite, **and the coverage gate**: `check.sh:33` runs `./scripts/coverage.sh`, which takes no arguments. Running coverage separately after this pays for a second instrumented build of the whole workspace for nothing.
-- [ ] `scripts/portable-check.sh` — the gate that proves the new module's platform gating is right, and the one `scripts/check.sh` does not run.
-- [ ] `scripts/dylint.sh` over the whole workspace.
-- [ ] Compare the coverage figures `check.sh` produced against those recorded in step 1 — no second run. The moved tests move with their code, so both crates should hold; a drop means the split left a test behind or took one it should not have.
-- [ ] Confirm the recorded test inventory from step 1 survives, by name and count, across the two crates.
-- [ ] Run `cargo clean` in the worktree before reporting completion.
+- [x] `cargo fmt --all --check`.
+- [x] `scripts/rules-check.sh`, including the new assertion.
+- [x] `scripts/check.sh` — architecture checks, pedantic Clippy with warnings denied, the full workspace suite, **and the coverage gate**: `check.sh:33` runs `./scripts/coverage.sh`, which takes no arguments. Running coverage separately after this pays for a second instrumented build of the whole workspace for nothing.
+- [x] `scripts/portable-check.sh` — the gate that proves the new module's platform gating is right, and the one `scripts/check.sh` does not run.
+- [x] `scripts/dylint.sh` over the whole workspace.
+- [x] Compare the coverage figures `check.sh` produced against those recorded in step 1 — no second run. The moved tests move with their code, so both crates should hold; a drop means the split left a test behind or took one it should not have.
+- [x] Confirm the recorded test inventory from step 1 survives, by name and count, across the two crates.
+- [x] Run `cargo clean` in the worktree before reporting completion.
 
 ## Risks
 
@@ -369,6 +369,31 @@ Two stay in `giwri-engine` with `ReservedNamePolicy`:
 `the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary` and
 `the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics`.
 The other thirty-seven move.
+
+### Coverage after the move (items 5.3 and 5.6)
+
+The same `scripts/coverage.sh`, run by `scripts/check.sh`:
+
+| | files | regions | missed | region cover | functions | missed | lines | missed (summary) |
+|---|---|---|---|---|---|---|---|---|
+| `crates/giwri-engine/src/` | 56 | 70,345 | 607 | 99.14% | 3,628 | 0 | 42,102 | 7 |
+| `crates/giwri-threshold/src/` | 2 | 3,160 | 51 | 98.39% | 178 | 0 | 1,527 | 1 |
+| workspace `TOTAL` | | 147,999 | 1,135 | 99.23% | 7,821 | 0 | 90,616 | 13 |
+
+The arithmetic holds, and holds exactly where it should. Regions: the engine
+loses 2,558 and `giwri-threshold` gains 2,558; the old `anchored_walk.rs` had
+2,681, and 2,558 + 81 (`reserved_name_policy.rs`) + 42
+(`engine_private_location.rs`) is 2,681. Functions: 143 before, 130 + 5 + 8
+after, and both crates stay at 100%. Workspace functions are 7,821 before and
+after.
+
+Two differences, both accounted for. One more region is missed workspace-wide
+(1,134 → 1,135), inside the moved module, and the region gate is 99% against a
+measured 99.23%. Twenty fewer lines are counted (90,636 → 90,616), which is the
+rustfmt reflow the shorter names produce: `AnchoredDirectory::open_beneath(…)`
+fits on lines that `open_engine_private_beneath(…)` had to be broken across.
+Line and function gates are unchanged at 100%, and the lcov export reports zero
+uncovered lines.
 
 ### D7 applied to every item (item 2.3)
 
