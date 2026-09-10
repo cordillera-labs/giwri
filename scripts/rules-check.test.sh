@@ -425,6 +425,79 @@ if [[ "${output}" != *"names giwri-definition"* ]]; then
     exit 1
 fi
 
+# A `{ workspace = true }` entry carries no package name of its own: Cargo
+# resolves it, and any `package =` redirection, from the workspace root
+# manifest's own `[workspace.dependencies]` table. A checker that only ever
+# reads the member manifest's own table entry would see no `package` key on
+# this dict and fall back to the key name `alias`, which does not start with
+# `giwri-`/`giwri_` — walking straight past the ban this fixture's root
+# manifest sets up.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+
+[dependencies]
+alias = { workspace = true }
+THRESHOLD
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace]
+members = ["crates/*"]
+
+[workspace.dependencies]
+alias = { package = "giwri-domain", path = "crates/giwri-domain" }
+MANIFEST
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a workspace-inherited alias of giwri-domain was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"names giwri-domain"* ]]; then
+    echo 'rules-check test failed: the workspace-inherited alias diagnostic did not name the package' >&2
+    exit 1
+fi
+
+git -C "${repo}" rm -q --cached Cargo.toml
+rm "${repo}/Cargo.toml"
+
+# A threshold manifest that is not valid TOML at all must fail the check
+# loudly, naming the parse failure, rather than silently reading as "no
+# violations found" because the parser's own stdout came back empty.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+this is not valid TOML at all { [
+THRESHOLD
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a malformed giwri-threshold manifest was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"could not be parsed as TOML"* ]]; then
+    echo 'rules-check test failed: the malformed-manifest diagnostic did not name the parse failure' >&2
+    exit 1
+fi
+
+# An unexpected crash in threshold-dependency-check.py itself — as opposed to
+# a violation, or a manifest it recognizes as malformed and reports on — must
+# fail rules-check.sh loudly rather than being folded into `|| true` on a
+# process substitution, which would leave the invariant silently unevaluated.
+# A root Cargo.toml that is a directory rather than a file raises
+# IsADirectoryError, which the script does not treat as a parse failure to
+# report and exits 0 for — the exception propagates, giving a nonzero exit.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+THRESHOLD
+mkdir -p "${repo}/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a crashing threshold-dependency-check.py was silently accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"threshold-dependency-check.py exited"* ]]; then
+    echo 'rules-check test failed: the crash was not reported as an unexpected exit' >&2
+    exit 1
+fi
+rm -rf "${repo}/Cargo.toml"
+
 git -C "${repo}" rm -q --cached crates/giwri-threshold/Cargo.toml
 rm -rf "${repo}/crates/giwri-threshold"
 git -C "${repo}" add -A .

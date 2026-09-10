@@ -69,46 +69,36 @@ done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
 # names `giwri-sandbox` and `giwri-domain` in its prose, and a line-oriented
 # scan would either fail on the comments or be written narrowly enough to miss
 # the declaration it exists to catch.
+#
+# scripts/threshold-dependency-check.py owns the actual parsing — including
+# resolving a `workspace = true` dependency through the workspace root
+# manifest's own `[workspace.dependencies]` table, the indirection a purely
+# member-local reading of the manifest would miss. That script always exits 0
+# and prints one line per violation, including a violation line when the
+# manifest it was given cannot be read or parsed, so that "no output" and
+# "the invariant was actually evaluated and found clean" are never
+# indistinguishable here. Its exit status is still checked explicitly, rather
+# than folded into `|| true` on a process substitution: under `set -e`, a
+# nonzero exit from a command substituted via `<(...)` does not by itself
+# abort the script, so only an explicit check turns an unexpected crash in
+# the checker itself into a failure of this script, instead of silently
+# passing with the invariant unevaluated.
 threshold_manifest="${repo_root}/crates/giwri-threshold/Cargo.toml"
 if [[ -f "${threshold_manifest}" ]]; then
+    set +e
+    threshold_output="$(python3 "${script_dir}/threshold-dependency-check.py" \
+        "${threshold_manifest}" "${repo_root}/Cargo.toml")"
+    threshold_status=$?
+    set -e
+    if (( threshold_status != 0 )); then
+        printf 'rules-check.sh: threshold-dependency-check.py exited %d unexpectedly:\n%s\n' \
+            "${threshold_status}" "${threshold_output}" >&2
+        exit 1
+    fi
     while IFS= read -r violation; do
         [[ -z "${violation}" ]] && continue
         violations+=("${violation}")
-    done < <(python3 - "${threshold_manifest}" <<'BOUNDARY_CRATE' || true
-import sys
-import tomllib
-
-TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
-
-
-def declarations(node, trail):
-    """Every (table path, dependency name, package name) the document declares."""
-    if not isinstance(node, dict):
-        return
-    for key, value in node.items():
-        if key in TABLES and isinstance(value, dict):
-            for name, spec in value.items():
-                package = name
-                if isinstance(spec, dict):
-                    package = spec.get("package", name)
-                yield (".".join(trail + [key]), name, package)
-        elif isinstance(value, dict):
-            yield from declarations(value, trail + [key])
-
-
-with open(sys.argv[1], "rb") as manifest:
-    document = tomllib.load(manifest)
-
-for table, name, package in declarations(document, []):
-    if not (package.startswith("giwri-") or package.startswith("giwri_")):
-        continue
-    print(
-        f"crates/giwri-threshold/Cargo.toml: [{table}] names {package}; "
-        "the operating-system boundary crate depends on no GIWRI crate, "
-        "in any dependency table"
-    )
-BOUNDARY_CRATE
-    )
+    done <<< "${threshold_output}"
 fi
 
 while IFS= read -r -d '' path; do
