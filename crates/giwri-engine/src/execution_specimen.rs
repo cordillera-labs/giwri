@@ -138,7 +138,7 @@ impl Project {
 
 pub(crate) fn ritual(body: &str) -> ValidatedRitual {
     let document = format!(
-        "giwri_schema = \"0.3.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.4.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
          [ritual.summon.build]\n{body}"
     );
     let parsed = RitualDocument::parse(&document)

@@ -19,7 +19,7 @@ use giwri_definition::SchemaVersion;
 use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ContentDigest, DigestDomain,
     ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
-    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, RecordId,
+    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, ProjectId, RecordId,
     SelectionSource, WakingId,
 };
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
@@ -41,6 +41,13 @@ pub(crate) fn identity_at<T: HistoryIdentity>(index: u64) -> T {
     .expect("the identity is built for its own family")
 }
 
+/// The project every fixture observation is attributed to. Fixed rather than
+/// minted, for the same reason every other fixture identity is: a pinned
+/// canonical body must stay byte-identical from run to run.
+pub(crate) fn project() -> ProjectId {
+    ProjectId::from_uuid(uuid_at(0x9100)).expect("the fixture spells a version 7 UUID")
+}
+
 /// The narrowest authority context: no executor, no message.
 pub(crate) fn authority() -> AuthorityContext {
     AuthorityContext::new(
@@ -57,6 +64,7 @@ pub(crate) fn authority() -> AuthorityContext {
         InvocationCause::Direct {
             interface: Interface::Cli,
         },
+        project(),
     )
 }
 
@@ -74,6 +82,7 @@ pub(crate) fn rich_authority() -> AuthorityContext {
             activation: ActivationId::from_uuid(uuid_at(0x9002)).expect("a version 7 UUID"),
             waking: WakingId::from_uuid(uuid_at(0x9003)).expect("a version 7 UUID"),
         },
+        project(),
     )
     .with_executor(Some(
         ExecutorInstanceId::from_uuid(uuid_at(0x9004)).expect("a version 7 UUID"),
@@ -248,6 +257,7 @@ pub(crate) const NARROW_AUTHORITY: &str = concat!(
     r#""authority":{"invocation":{"cause":"direct","interface":"cli"},"#,
     r#""principal":{"assurance":"asserted","principal":{"kind":"human","#,
     r#""label":"alex","stable_id":"H7"},"selection_source":"configured_default"},"#,
+    r#""project":"01920000-0000-7000-8000-000000009100","#,
     r#""timestamp":{"clock":"synchronized","utc_ms":1724700000000}}"#
 );
 

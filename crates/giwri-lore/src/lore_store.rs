@@ -415,8 +415,11 @@ impl LoreStore {
 
     /// Records one already-built history observation.
     ///
-    /// This is the seam the one-way legacy importer admits through, so a
-    /// migrated record meets exactly the validation an authored one does.
+    /// This is the seam that admits a record built outside the ordinary
+    /// authoring operations (`track`, `record`, `import`), so a probe can
+    /// construct an adversarial or forged record and exercise the same
+    /// validation an authored one meets, rather than a parallel check written
+    /// only for tests.
     ///
     /// # Errors
     ///
@@ -1012,9 +1015,8 @@ impl LoreStore {
     /// A revision's normalized digests and normalization schema are *derived*
     /// from its authored bytes, so they are never taken on trust: a record whose
     /// claims do not recompute would answer every later divergence comparison
-    /// with a lie. Both the one-way legacy importer and exhaustive verification
-    /// go through this, so a forged claim fails the same way whichever door it
-    /// arrived through.
+    /// with a lie. Exhaustive verification goes through this, so a forged claim
+    /// fails the same way whichever door it arrived through.
     ///
     /// # Errors
     ///

@@ -39,6 +39,9 @@ pub(crate) fn authority() -> AuthorityContext {
         InvocationCause::Direct {
             interface: Interface::Cli,
         },
+        "01920000-0000-7000-8000-000000000001"
+            .parse()
+            .expect("the probe spells a version 7 UUID"),
     )
 }
 
@@ -58,7 +61,7 @@ pub(crate) struct Probe {
 impl Probe {
     /// A minimal Ritual root document.
     pub(crate) const BASE: &'static str = concat!(
-        "giwri_schema = \"0.3.1\"\n\n",
+        "giwri_schema = \"0.4.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );

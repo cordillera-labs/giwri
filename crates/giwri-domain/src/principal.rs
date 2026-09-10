@@ -10,7 +10,7 @@
 
 use crate::{
     ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
-    ObservationTimestamp, PrincipalId, WakingId,
+    ObservationTimestamp, PrincipalId, ProjectId, WakingId,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -377,10 +377,17 @@ deserialize_from_string!(OperationMessage, OperationMessage::new);
 /// observation.
 ///
 /// The dimensions stay independent by construction: `principal` names whose
-/// authority was exercised, `invocation` names the immediate cause, `executor`
-/// names the pseudonymous environment that physically performed the operation,
+/// authority was exercised, `project` names the project the authority was
+/// exercised *for*, `invocation` names the immediate cause, `executor` names the
+/// pseudonymous environment that physically performed the operation,
 /// `timestamp` is advisory chronology with no causal force, and `message` is
-/// optional annotation that alters nothing. Content authorship and source
+/// optional annotation that alters nothing.
+///
+/// `project` is required rather than optional because a member that may be
+/// absent cannot carry the guarantee it exists to make — that any observation in
+/// a store several projects reach can be told apart from the others. It is
+/// attribution and never authorization: it is a claim by whoever holds the
+/// project, and nothing in GIWRI consults it to decide anything. Content authorship and source
 /// provenance stay outside this envelope, because the principal who records or
 /// imports pre-existing content is not thereby its author.
 ///
@@ -393,6 +400,7 @@ pub struct AuthorityContext {
     timestamp: ObservationTimestamp,
     principal: PrincipalUse,
     invocation: InvocationCause,
+    project: ProjectId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     executor: Option<ExecutorInstanceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -405,11 +413,13 @@ impl AuthorityContext {
         timestamp: ObservationTimestamp,
         principal: PrincipalUse,
         invocation: InvocationCause,
+        project: ProjectId,
     ) -> Self {
         Self {
             timestamp,
             principal,
             invocation,
+            project,
             executor: None,
             message: None,
         }
@@ -443,6 +453,15 @@ impl AuthorityContext {
     #[must_use]
     pub const fn invocation(&self) -> &InvocationCause {
         &self.invocation
+    }
+
+    /// The project this authority was exercised for.
+    ///
+    /// This is attribution, not authorization: it is a claim by whoever holds
+    /// the project, and no GIWRI decision may rest on it.
+    #[must_use]
+    pub const fn project(&self) -> ProjectId {
+        self.project
     }
 
     #[must_use]
@@ -778,11 +797,14 @@ mod tests {
         let invocation = InvocationCause::Direct {
             interface: Interface::Cli,
         };
-        let minimal = AuthorityContext::new(timestamp(), principal.clone(), invocation.clone());
+        let project = ProjectId::generate();
+        let minimal =
+            AuthorityContext::new(timestamp(), principal.clone(), invocation.clone(), project);
 
         assert_eq!(minimal.timestamp(), timestamp());
         assert_eq!(minimal.principal(), &principal);
         assert_eq!(minimal.invocation(), &invocation);
+        assert_eq!(minimal.project(), project);
         assert!(minimal.executor().is_none());
         assert!(minimal.message().is_none());
 
@@ -820,9 +842,21 @@ mod tests {
                 Assurance::Asserted,
             ),
             invocation,
+            project,
         )
         .with_executor(Some(executor));
         assert_eq!(other.executor(), full.executor());
         assert_ne!(other.principal(), full.principal());
+
+        // And the same principal may act for a different project: attribution
+        // and whose authority was exercised are independent dimensions too.
+        let elsewhere = AuthorityContext::new(
+            timestamp(),
+            principal,
+            minimal.invocation().clone(),
+            ProjectId::generate(),
+        );
+        assert_eq!(elsewhere.principal(), minimal.principal());
+        assert_ne!(elsewhere.project(), minimal.project());
     }
 }

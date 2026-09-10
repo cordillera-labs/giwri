@@ -1318,6 +1318,47 @@ mod tests {
         );
     }
 
+    /// **Attribution survives an identity-compatible history join.** Two
+    /// replicas of one project each record a fact the other has not seen. The
+    /// join is an identity-preserving union rather than a rewrite, so both
+    /// legitimate concurrent facts survive it — and every record in the joined
+    /// history still says which project recorded it, because the attribution is
+    /// inside the body the union preserves.
+    #[test]
+    fn attribution_survives_an_identity_compatible_join_between_two_replicas() {
+        const HERE: u64 = 15;
+        const THERE: u64 = 16;
+
+        let mut union = base();
+        union.push(fixture::child(HERE, grimoire(), &[R2]).into());
+        union.extend(base());
+        union.push(fixture::child(THERE, grimoire(), &[R2]).into());
+
+        let joined = HistoryClosure::assemble(union).expect("two replicas of one project converge");
+
+        assert!(
+            joined.revision(revision(HERE)).is_some() && joined.revision(revision(THERE)).is_some(),
+            "legitimate concurrent facts both survive the join"
+        );
+
+        let project = fixture::project();
+        for record in joined.revisions() {
+            assert_eq!(
+                record.authority().project(),
+                project,
+                "the join preserves what each body said, attribution included"
+            );
+        }
+        assert_eq!(
+            joined
+                .grimoire(grimoire())
+                .expect("the Grimoire is in the joined history")
+                .authority()
+                .project(),
+            project
+        );
+    }
+
     /// Copied observations reconverge by identity; a different body under one
     /// identity is an integrity failure that changes nothing.
     #[test]
@@ -1530,6 +1571,7 @@ mod tests {
                 ),
                 fixture::authority().principal().clone(),
                 fixture::authority().invocation().clone(),
+                fixture::project(),
             ),
             None,
         );

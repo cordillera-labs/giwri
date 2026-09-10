@@ -137,6 +137,16 @@ Conversely, one principal may act through multiple executors.
 
 The existing privacy rules for executor identity remain unchanged: executor identity belongs to executor-local GIWRI state and does not require IP addresses, MAC addresses, usernames, hardware serial numbers, or raw machine identifiers.
 
+## Project attribution is a fifth, independent dimension
+
+`ProjectId` — the project's own durable identity, minted by `giwri init` and declared in `giwri.toml` — answers a question none of principal, invocation cause, executor, or authorship answer: **which project was this authority exercised for?** It is a required member of `AuthorityContext`, the shared provenance envelope, so it rides beside `principal`, `invocation`, the optional `executor`, and the optional `message` on every authority-bearing observation rather than being inferred from any of them. Schema mechanics belong to [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md) §3; this section states what the dimension means and where it reaches.
+
+**It reaches every authority-bearing observation and nothing else.** All six history families (`Grimoire`, `RitualRevision`, `TetherResolution`, `Bloodline`, `BloodlineAdvance`, `GrimoireDerivation`) carry the envelope, and so do Capture, Publish, and boundary-failure in the engine — nine families in total, each reached through the one canonicalization rather than nine independent encoders. A `RitualRevision` recorded into a Grimoire consumed by three projects says which of them recorded it.
+
+The execution families — `Waking`, `WakingResult`, `ActivationResolution`, `ReuseDecision`, `TerminalDisposition` — carry no provenance envelope and are not given one by this dimension. That is a deliberate boundary, not an oversight: **the project is attributed where authority is exercised, and everything downstream is caused by that.** An operator exercises authority by running `giwri`; the admission Capture that follows is authority-bearing and names the project. A Waking is not itself an exercise of authority, it is a consequence of one already recorded. Repeating the same fact on every consequence is exactly what treating durable history as an immutable causal fact graph rather than a record-per-fact ledger exists to avoid — see [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md).
+
+**Recovering a run's project is therefore a join, not a member read, and the join is honestly incomplete.** As of 2026-09-09, no `GraphInstance` record body exists, no `GraphInstanceId` is minted in production, and the admission Capture a run performs is durably indistinguishable from a hand-typed `giwri capture` — its cause is `direct`, carrying no execution identity at all. The strongest durable run correlator that exists is `ExecutionContinuationId`, shared by every boundary-caused record and every `Waking` body within one run. A run that performs at least one boundary Capture or Publish is attributable through that correlator, because each boundary crossing carries the attribution directly. A run that performs none is not attributable at all once the process exits. Closing that gap — a durable run-identity edge from an execution back to the authority that admitted it — is a separate decision with its own cost, and this dimension does not take it.
+
 ## Invocation and causal context
 
 A principal says **who or what exercised authority**. Invocation/cause says **how and why this operation occurred**.
@@ -340,3 +350,7 @@ These are implementation/schema details around a settled semantic model, not rea
 > **GIWRI never infers human-versus-agent identity from incidental process behavior.**
 
 > **Preserving content does not assign authorship; recording or importing content does not prove its prior author.**
+
+> **A project is attributed where authority is exercised, and everything downstream is caused by that.**
+
+> **Attribution is not authorization.** A `ProjectId` is a claim in an authored file that whoever holds the project may edit. That is sound evidence for statistics — attribution occasionally wrong degrades an average, and the party editing it is the party whose data it is — and it is never a basis for an access decision. Enforcement, if ever built, belongs to whatever serves a shared store, and it must treat the identity as a label to verify rather than a credential to trust.

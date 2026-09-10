@@ -968,6 +968,7 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
 mod tests {
     use super::*;
     use crate::activation::{ActivationPlan, AttemptCoordinates};
+    use crate::attribution_fixture::fixture_project;
     use crate::dataflow_fixture as fixture;
     use crate::exec_records::{
         CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult, record_terminal,
@@ -1112,7 +1113,7 @@ mod tests {
             std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
             std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
             let config = giwri_definition::ProjectConfig::parse(
-                "giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
@@ -1125,6 +1126,7 @@ mod tests {
                         continuation: ExecutionContinuationId::generate(),
                         activation,
                     },
+                    fixture_project(),
                 )
                 .with_executor(Some(ExecutorInstanceId::generate())),
                 open.content(),
@@ -1175,7 +1177,7 @@ mod tests {
             std::fs::create_dir_all(&root).expect("the fixture directory");
             std::fs::write(root.join("note.txt"), b"note\n").expect("written");
             let config = giwri_definition::ProjectConfig::parse(
-                "giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
@@ -1187,6 +1189,7 @@ mod tests {
                     giwri_domain::InvocationCause::Direct {
                         interface: giwri_domain::Interface::Cli,
                     },
+                    fixture_project(),
                 ),
                 open.content(),
                 open.registry(),

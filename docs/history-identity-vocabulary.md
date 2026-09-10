@@ -140,6 +140,16 @@ new Grimoire from an existing RitualRevision
 
 Future cross-Grimoire operations may include import, extraction, derivation, or explicit correspondence/reconciliation workflows. Their exact record family, CLI spelling, and whether several operations share one generalized derivation record remain open. The frozen boundary is that none of them may smuggle cross-Grimoire ancestry into `RitualRevision.parents`.
 
+### Copying and forking a project follow the same pattern
+
+A project carries its own durable identity, `ProjectId`, minted once by `giwri init` and declared in `giwri.toml`. It is not a history entity — it does not sit in the Grimoire/RitualRevision/Bloodline graph above — but it answers the same question that pattern exists to answer for a Grimoire: is this the same enduring thing, or a new one derived from it? The law is the Grimoire fork pattern applied one level up.
+
+> **A copy preserves the identity; a fork mints a new one and records derivation.**
+
+`cp -r`, a clone, a restored backup, and a deliberate fork are indistinguishable to the filesystem — intent is not observable at copy time — so the default must be chosen, and it is preservation. A byte-for-byte copy of a project directory keeps the same `ProjectId`, exactly as `RitualRevisionId`, `GrimoireId`, and every other durable identity in `giwri-domain` survive a copy unchanged. This is the recoverable default: an undeclared fork reads as one project with a confusing history, which can be sorted out later, where a copy that silently minted a new identity fragments analysis irreversibly and announces nothing.
+
+A deliberate fork is the opposite of a silent copy: it is an explicit act that mints a new `ProjectId` and records a separate provenance fact naming the project it was forked from, following exactly the shape a Grimoire fork already uses above — new identity, plus a fact naming the original, never a claimed edge in the identity's own ancestry. No such command exists yet; `giwri init` only mints an identity for a project that has none. The law is recorded now because its shape is settled, and it is asserted by a test only once something exists to perform it.
+
 ## Project-state history: Chronicle and Quill
 
 Project-state history is a separate state domain.
@@ -182,6 +192,7 @@ GIWRI-owned history vocabulary should remain distinct from source-control vocabu
 | **Chronicle** | named maintained ProjectState history |
 | **Quill** | ProjectState revision currently nominated by one Chronicle |
 | **Strand** | execution-side traversal/path vocabulary |
+| **`ProjectId`** | the project's own durable identity, not a history entity; the attribution every authority-bearing observation carries |
 
 The useful questions therefore have different answers:
 
@@ -193,6 +204,7 @@ which maintained workflow continuation?  -> BloodlineId
 where does that Bloodline currently point? -> Scion, or divergent rival claimants
 which maintained project-state history?  -> Chronicle
 where does that Chronicle currently point? -> Quill
+which project was this observation attributed to? -> ProjectId, carried on the observation's `AuthorityContext`
 ```
 
 ## Current M1 implementation and later surface migration

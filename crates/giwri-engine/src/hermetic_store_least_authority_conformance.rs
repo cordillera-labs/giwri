@@ -192,7 +192,7 @@ impl SecretSource for Vault {
 /// realized from one installable, differing only in the authority they carry.
 fn separated_graph() -> ValidatedRitual {
     ritual(&format!(
-        "giwri_schema = \"0.3.1\"\n\
+        "giwri_schema = \"0.4.0\"\n\
          [ritual]\nname = \"nix-least-authority\"\ndefault-runtime = \"offline-test\"\n\
          entries = [\"agent\", \"offline-test\", \"publish\"]\n\
          [ritual.runtime.agent]\n\

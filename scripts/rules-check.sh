@@ -281,15 +281,17 @@ authored_key_literals() {
     '
 }
 
-# Prose may name the manifest — it is described in doc comments all over the
-# tree — so comments are masked and only what survives is code. The mask is
-# lexical rather than a Rust tokenizer, but it is not a truncation at the
-# first `//`: that would cut `"https://example.com/giwri.toml"` at the scheme
-# and lose the re-spelling the rule exists to catch. A `//` opens a comment
-# only at line start or after whitespace, `/* ... */` spans are stripped
-# across lines, and neither form is recognized inside the other.
-code_outside_comments_naming() {
-    awk -v name="giwri.toml" '
+# Prose may name the manifest, or discuss the attribution invariant below —
+# both are described in doc comments all over the tree — so comments are
+# masked and only what survives is code. The mask is lexical rather than a
+# Rust tokenizer, but it is not a truncation at the first `//`: that would cut
+# `"https://example.com/giwri.toml"` at the scheme and lose the re-spelling
+# the rule exists to catch. A `//` opens a comment only at line start or after
+# whitespace, `/* ... */` spans are stripped across lines, and neither form is
+# recognized inside the other. Both content filters below that need to ignore
+# comments share this one mask() definition rather than keeping their own
+# copies to drift apart.
+read -r -d '' mask_awk_fn <<'AWK_FN' || true
         function mask(text,   out, i, n, pair, previous) {
             out = ""
             n = length(text)
@@ -313,12 +315,52 @@ code_outside_comments_naming() {
             }
             return out
         }
+AWK_FN
+
+code_outside_comments_naming() {
+    awk -v name="giwri.toml" "${mask_awk_fn}"'
         {
             separator = index($0, ":")
             if (index(mask(substr($0, separator + 1)), name) > 0) { print $0 }
         }
     '
 }
+
+# **Attribution is not authorization.** `AuthorityContext::project` names the
+# project an authority-bearing observation was recorded for. It is a *claim* in
+# an authored file that whoever holds the project may edit, honoured because
+# they are entitled to make it — which is fine for attribution and is never a
+# basis for an access decision, because a decision may not rest on an assertion
+# by the party the decision is about.
+#
+# This is a negative universal — *nothing* consults it to decide anything — and
+# a unit test cannot witness one: a test sees the sites it was written about,
+# where a rule sees every site there is.
+#
+# The forbidden shape is narrow and mechanical: the accessor appearing beside a
+# comparison, a boolean connective, a branch keyword, or a membership test,
+# which is what consulting a value in order to decide something looks like.
+# Recording it, rendering it, and passing it along are untouched, and are all
+# production does with it. The accessor spelling `.project()` is reserved for
+# this one meaning; a second type growing a same-named accessor should be named
+# something else rather than quietly widening what this rule reads.
+attribution_consulted_as_a_decision() {
+    awk "${mask_awk_fn}"'
+        {
+            separator = index($0, ":")
+            text = mask(substr($0, separator + 1))
+            if (index(text, ".project()") == 0) { next }
+            if (index(text, "==") || index(text, "!=") || index(text, "&&") \
+                || index(text, "||") || index(text, "if ") || index(text, "match ") \
+                || index(text, "matches!") || index(text, ".contains")) {
+                print $0
+            }
+        }
+    '
+}
+
+scan_production_region any_crate_source attribution_consulted_as_a_decision \
+    'the project attribution is consulted to decide something; attribution is not authorization'
 
 scan_production_region definition_crate_source authored_key_literals \
     'authored key spelled at the read site; import it from giwri_definition::grammar'
@@ -356,7 +398,7 @@ if (( ${#violations[@]} > 0 )); then
     for violation in "${violations[@]}"; do
         printf '  - %s\n' "${violation}" >&2
     done
-    printf '\nEvery module name must state its responsibility, GIWRI persistence terminology must distinguish Preserve from Record, and the authored grammar has one home.\n' >&2
+    printf '\nEvery module name must state its responsibility, GIWRI persistence terminology must distinguish Preserve from Record, the authored grammar has one home, and project attribution is never consulted to decide anything.\n' >&2
     exit 1
 fi
 

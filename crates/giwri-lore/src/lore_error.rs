@@ -11,8 +11,7 @@
 //! What remains in this enumeration is only what the *domain facade* itself
 //! decides: whether a project binding exists, whether a working document has an
 //! identity to compare, whether an author meant to record identical content,
-//! what a named selection expectation resolved to, and — for the one-way
-//! importer alone — whether the retired M1 layout could be read at all.
+//! and what a named selection expectation resolved to.
 //!
 //! The house style matches [`giwri_definition::DefinitionError`]: location and
 //! kind are carried separately and rendered as `"{location}: {kind}"`.
@@ -49,22 +48,6 @@ pub enum LoreErrorKind {
     /// The working definition is byte-identical to the revision the Bloodline
     /// selects, and recording that authoring event must be explicit.
     IdenticalContent,
-    /// The retired M1 layout is not present beneath this engine-private root.
-    LegacyStoreAbsent,
-    /// The retired M1 layout could not be read.
-    UnreadableLegacyStore(String),
-    /// The retired M1 layout holds an entry it never defined.
-    UnexpectedLegacyEntry(String),
-    /// A retired M1 record's bytes are not one of that layout's records.
-    MalformedLegacyRecord(String),
-    /// A retired M1 record's embedded identity disagrees with the storage key
-    /// that named it.
-    LegacyStorageKeyMismatch { expected: String, found: String },
-    /// A retired M1 preserved definition is absent.
-    MissingLegacyDefinition,
-    /// A retired M1 preserved definition is not the bytes its content digest
-    /// names.
-    LegacyDefinitionDigestMismatch,
     /// The rebuildable content index diverges from the immutable object
     /// layout. A metadata defect only: the content itself is verified
     /// separately, and this kind never claims anything about it.
@@ -90,13 +73,6 @@ impl LoreErrorKind {
             Self::BloodlineUnselected => "bloodline_unselected",
             Self::ExpectedScionMismatch { .. } => "expected_head_mismatch",
             Self::IdenticalContent => "identical_content",
-            Self::LegacyStoreAbsent => "legacy_store_absent",
-            Self::UnreadableLegacyStore(_) => "unreadable_legacy_store",
-            Self::UnexpectedLegacyEntry(_) => "unexpected_legacy_entry",
-            Self::MalformedLegacyRecord(_) => "malformed_legacy_record",
-            Self::LegacyStorageKeyMismatch { .. } => "storage_key_mismatch",
-            Self::MissingLegacyDefinition => "missing_snapshot_payload",
-            Self::LegacyDefinitionDigestMismatch => "snapshot_digest_mismatch",
             Self::ContentIndexDefect(_) => "content_index_defect",
             Self::Storage(error) => error.kind().code(),
             Self::History(error) => error.code(),
@@ -132,29 +108,6 @@ impl fmt::Display for LoreErrorKind {
             ),
             Self::IdenticalContent => f.write_str(
                 "the working definition is byte-identical to the Scion; recording an authoring event for identical content must be explicit",
-            ),
-            Self::LegacyStoreAbsent => {
-                f.write_str("no retired M1 definition-revision layout is present here")
-            }
-            Self::UnreadableLegacyStore(message) => {
-                write!(f, "could not read the retired M1 layout: {message}")
-            }
-            Self::UnexpectedLegacyEntry(name) => write!(
-                f,
-                "the retired M1 layout does not define an entry named '{name}'"
-            ),
-            Self::MalformedLegacyRecord(reason) => {
-                write!(f, "the retired M1 record is malformed: {reason}")
-            }
-            Self::LegacyStorageKeyMismatch { expected, found } => write!(
-                f,
-                "the record's embedded identity ({found}) does not match its storage key ({expected})"
-            ),
-            Self::MissingLegacyDefinition => f.write_str(
-                "the revision's preserved definition text is missing from the retired M1 layout",
-            ),
-            Self::LegacyDefinitionDigestMismatch => f.write_str(
-                "the preserved definition bytes are not the bytes their content digest names",
             ),
             Self::ContentIndexDefect(defect) => write!(
                 f,
@@ -338,48 +291,6 @@ mod tests {
             .to_string(),
             "this Bloodline selects nothing, not the expected R1; re-read the Scion and record against it"
         );
-    }
-
-    /// The one-way importer's own rejections. They are separate from the
-    /// facade's because they describe a layout nothing writes any more.
-    #[test]
-    fn every_retired_layout_kind_has_a_stable_message() {
-        let cases = [
-            (
-                LoreErrorKind::LegacyStoreAbsent,
-                "no retired M1 definition-revision layout is present here",
-            ),
-            (
-                LoreErrorKind::UnreadableLegacyStore("no such file".to_owned()),
-                "could not read the retired M1 layout: no such file",
-            ),
-            (
-                LoreErrorKind::UnexpectedLegacyEntry("notes.txt".to_owned()),
-                "the retired M1 layout does not define an entry named 'notes.txt'",
-            ),
-            (
-                LoreErrorKind::MalformedLegacyRecord("expected '{'".to_owned()),
-                "the retired M1 record is malformed: expected '{'",
-            ),
-            (
-                LoreErrorKind::LegacyStorageKeyMismatch {
-                    expected: "A".to_owned(),
-                    found: "B".to_owned(),
-                },
-                "the record's embedded identity (B) does not match its storage key (A)",
-            ),
-            (
-                LoreErrorKind::MissingLegacyDefinition,
-                "the revision's preserved definition text is missing from the retired M1 layout",
-            ),
-            (
-                LoreErrorKind::LegacyDefinitionDigestMismatch,
-                "the preserved definition bytes are not the bytes their content digest names",
-            ),
-        ];
-        for (kind, message) in cases {
-            assert_eq!(kind.to_string(), message);
-        }
     }
 
     /// A wrapped rejection is carried whole: it keeps the other taxonomy's own

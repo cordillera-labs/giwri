@@ -1,7 +1,7 @@
 //! `giwri ritual …`: establishing, inspecting, and recording Ritual history.
 //!
-//! Every subcommand but `verify` and `migrate` takes exactly one plain
-//! positional Ritual document path (no `--file` alternative), and all of them
+//! Every subcommand but `verify` takes exactly one plain positional Ritual
+//! document path (no `--file` alternative), and all of them
 //! read the global `--project` flag as the project root, defaulting to the
 //! current directory. The command spelling is deliberately transitional; the
 //! semantics beneath it are not.
@@ -46,13 +46,13 @@ use giwri_definition::grammar::project_config::ritual_binding;
 use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
-    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, SelectionSource,
+    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, ProjectId, SelectionSource,
 };
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
     AdvanceOutcome, BoundRitual, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
-    ImportPlan, LegacyImport, LoreError, LoreErrorKind, LoreStore, RecordIntent,
-    RitualRegistration, RitualStatus, RivalPolicy, StoreAudit, import_legacy_layout,
+    ImportPlan, LoreError, LoreErrorKind, LoreStore, RecordIntent, RitualRegistration,
+    RitualStatus, RivalPolicy, StoreAudit,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -563,40 +563,6 @@ fn verify_summary_line(payload: &RitualVerifyPayload) -> String {
     rendered
 }
 
-/// The `--json` payload of `ritual migrate`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RitualMigratePayload {
-    pub grimoires: usize,
-    pub revisions: usize,
-    pub bloodlines: usize,
-    pub advances: usize,
-    pub definitions: usize,
-    pub reconverged: usize,
-}
-
-fn migrate_payload(summary: &LegacyImport) -> RitualMigratePayload {
-    RitualMigratePayload {
-        grimoires: summary.grimoires,
-        revisions: summary.revisions,
-        bloodlines: summary.bloodlines,
-        advances: summary.advances,
-        definitions: summary.definitions,
-        reconverged: summary.reconverged,
-    }
-}
-
-fn migrate_summary_line(payload: &RitualMigratePayload) -> String {
-    format!(
-        "migrated: {} Grimoire(s), {} revision(s), {} continuation(s), {} selection(s), {} preserved definition(s); {} already held",
-        payload.grimoires,
-        payload.revisions,
-        payload.bloodlines,
-        payload.advances,
-        payload.definitions,
-        payload.reconverged
-    )
-}
-
 fn absolute(path: &Path) -> PathBuf {
     lexically_normalized(&std::path::absolute(path).expect("the current directory is available"))
 }
@@ -680,7 +646,10 @@ fn parse_revision_id(value: &str) -> Result<RitualRevisionId, GiwriError> {
 /// The principal is recorded as unknown because it *is* unknown: stable local
 /// principal profiles are separate deferred work, and GIWRI never infers
 /// human-versus-agent identity from process heuristics.
-fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriError> {
+fn invocation_authority(
+    note: Option<&str>,
+    project: ProjectId,
+) -> Result<AuthorityContext, GiwriError> {
     let message = note
         .map(|text| {
             OperationMessage::new(text)
@@ -700,6 +669,7 @@ fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriErr
         InvocationCause::Direct {
             interface: Interface::Cli,
         },
+        project,
     )
     .with_message(message))
 }
@@ -809,7 +779,6 @@ pub fn run(
             name.as_deref(),
             note.as_deref(),
         ),
-        RitualCommand::Migrate => run_migrate(json, &root),
         RitualCommand::Verify => run_verify(json, &root),
     }
 }
@@ -824,7 +793,7 @@ fn run_track(
     let tracked_path = tracked_path_of(project_root, path)?;
     let name = parse_name("--name", name)?;
     let text = read_and_validate(path)?;
-    let authority = invocation_authority(note)?;
+    let authority = invocation_authority(note, project_bindings(project_root)?.project.id)?;
     let mut store = LoreStore::initialize(project_root)?;
     let registration = store.track(&authority, &name, tracked_path.as_str(), &text)?;
     let payload = track_payload(name.as_str(), &tracked_path, &registration);
@@ -868,8 +837,8 @@ fn run_record(
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_and_validate(path)?;
     let expected = expect_head.map(parse_revision_id).transpose()?;
-    let authority = invocation_authority(note)?;
     let config = project_bindings(project_root)?;
+    let authority = invocation_authority(note, config.project.id)?;
     let mut store = LoreStore::open(project_root)?;
     let bound = require_bound(&store, Some(&config), &tracked_path)?;
     let outcome = store.record(
@@ -909,8 +878,8 @@ fn run_snapshot(
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_text(path)?;
-    let authority = invocation_authority(note)?;
     let config = project_bindings(project_root)?;
+    let authority = invocation_authority(note, config.project.id)?;
     let mut store = LoreStore::open(project_root)?;
     let (alias, binding) = require_binding(Some(&config), &tracked_path)?;
     let grimoire = store.resolve_grimoire(alias, binding)?;
@@ -933,7 +902,7 @@ fn run_import(
     note: Option<&str>,
 ) -> Result<RitualReport, GiwriError> {
     let text = read_text(path)?;
-    let authority = invocation_authority(note)?;
+    let authority = invocation_authority(note, project_bindings(project_root)?.project.id)?;
     let mut store = LoreStore::initialize(project_root)?;
     let (alias, tracked_path, plan) = if new_root {
         let tracked_path = tracked_path_of(project_root, path)?;
@@ -963,18 +932,6 @@ fn run_import(
     )))
 }
 
-fn run_migrate(json: bool, project_root: &Path) -> Result<RitualReport, GiwriError> {
-    let mut store = LoreStore::initialize(project_root)?;
-    let summary = import_legacy_layout(&mut store, project_root)?;
-    let payload = migrate_payload(&summary);
-    Ok(RitualReport::sound(render_success(
-        json,
-        Vec::new(),
-        payload.clone(),
-        |_| migrate_summary_line(&payload),
-    )))
-}
-
 fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriError> {
     let store = LoreStore::open(project_root)?;
     let payload = verify_payload(&store.verify());
@@ -996,17 +953,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n\n",
+        "giwri_schema = \"0.4.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n\n",
+        "giwri_schema = \"0.4.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1053,7 +1010,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             );
             Self { directory }
         }
@@ -1100,7 +1057,9 @@ mod tests {
             write(
                 self.directory.path(),
                 "giwri.toml",
-                &format!("giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
+                &format!(
+                    "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{stanza}"
+                ),
             );
         }
     }
@@ -1135,8 +1094,10 @@ mod tests {
         );
 
         let config = ProjectConfig::parse(&format!(
-            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n{} = \"p\"\n\n{stanza}",
+            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n\
+             {} = \"01920000-0000-7000-8000-000000000001\"\n{} = \"p\"\n\n{stanza}",
             project_grammar::TABLE,
+            project_grammar::ID,
             project_grammar::NAME,
         ))
         .expect("what the emitter prints, the manifest parser reads");
@@ -1393,7 +1354,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1585,7 +1546,7 @@ mod tests {
         write(
             bare.path(),
             "giwri.toml",
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         );
         for action in ["status", "verify"] {
             let mut args = vec![
@@ -1668,7 +1629,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],
@@ -1719,97 +1680,6 @@ mod tests {
             project.ritual_json(&["status", &file])["error"]["code"],
             "no_default_bloodline"
         );
-    }
-
-    /// The one-way migration is reachable, reports what it brought across, and
-    /// says so plainly when there is nothing to migrate.
-    #[test]
-    fn migrate_reports_an_absent_retired_layout_rather_than_assuming_one() {
-        let project = Project::new();
-        assert_eq!(
-            project.ritual_json(&["migrate"])["error"]["code"],
-            "legacy_store_absent"
-        );
-    }
-
-    #[test]
-    fn migrate_records_an_equivalent_history_from_a_retired_layout() {
-        let project = Project::new();
-        let lore = project
-            .directory
-            .path()
-            .join(giwri_lore::ENGINE_STATE_DIRECTORY)
-            .join("lore");
-        for relative in ["revisions", "rituals", "snapshots"] {
-            fs::create_dir_all(lore.join(relative)).unwrap();
-        }
-
-        // One retired lineage with one root revision and its head pointer.
-        let lineage = "0198f2c4-0000-7000-8000-00000000a1b2";
-        let revision = "0198f2c4-0000-7000-8000-00000000c3d4";
-        let identity = giwri_definition::DocumentIdentity::compute(BASE).unwrap().0;
-        let digest = identity.definition_text();
-        let mut hex = String::new();
-        for byte in digest.bytes() {
-            let _ = write!(hex, "{byte:02x}");
-        }
-        fs::write(lore.join("snapshots").join(&hex), BASE).unwrap();
-        fs::write(
-            lore.join("revisions").join(format!("{revision}.json")),
-            format!(
-                concat!(
-                    "{{\"binding\":\"bound\",\"definition_schema_version\":\"0.3.1\",",
-                    "\"definition_text\":\"{}\",\"lineage\":\"{}\",",
-                    "\"normalized_definition\":\"{}\",\"origin\":\"registered\",",
-                    "\"parents\":[],\"record_schema\":\"giwri.lore.definition-revision/v1\",",
-                    "\"revision\":\"{}\"}}"
-                ),
-                digest,
-                lineage,
-                identity.normalized_definition(),
-                revision
-            ),
-        )
-        .unwrap();
-        fs::write(
-            lore.join("rituals").join(format!("{lineage}.json")),
-            format!(
-                concat!(
-                    "{{\"head\":\"{}\",\"lineage\":\"{}\",\"name\":\"ci\",",
-                    "\"record_schema\":\"giwri.lore.registered-ritual/v1\",",
-                    "\"tracked_path\":\"ci.toml\"}}"
-                ),
-                revision, lineage
-            ),
-        )
-        .unwrap();
-
-        let rendered = project.ritual(&["migrate"]).0;
-        assert!(
-            rendered.starts_with(
-                "migrated: 1 Grimoire(s), 1 revision(s), 1 continuation(s), 1 selection(s), 1 preserved definition(s); 0 already held"
-            ),
-            "{rendered}"
-        );
-
-        let payload = project.ritual_json(&["migrate"])["payload"].clone();
-        assert_eq!(
-            payload["reconverged"], 4,
-            "a second migration of one past reconverges rather than duplicating it"
-        );
-        assert_eq!(
-            project.ritual_json(&["verify"])["payload"]["sound"],
-            true,
-            "the migrated history verifies through the ordinary walk"
-        );
-
-        // The derived identities are exactly the retired ones, re-familied.
-        project.declare(&format!(
-            "[ritual.ci]\npath = \"ci.toml\"\ngrimoire = \"grimoire:{lineage}\"\ndefault_bloodline = \"bloodline:{lineage}\"\n"
-        ));
-        let status = project.ritual_json(&["status", &project.file()])["payload"].clone();
-        assert_eq!(status["scion"], format!("ritual_revision:{revision}"));
-        assert_eq!(status["divergence"]["level"], "clean");
     }
 
     /// The renderers are pure functions over the facade's outcomes, so the
@@ -1901,6 +1771,10 @@ mod tests {
             giwri_domain::InvocationCause::Direct {
                 interface: giwri_domain::Interface::Cli,
             },
+            project_bindings(project.directory.path())
+                .expect("the fixture project is initialized")
+                .project
+                .id,
         );
         *store
             .track(&authority, &Name::new("ci").unwrap(), "ci.toml", BASE)
