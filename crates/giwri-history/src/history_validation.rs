@@ -1334,8 +1334,7 @@ mod tests {
         union.extend(base());
         union.push(fixture::child(THERE, grimoire(), &[R2]).into());
 
-        let joined =
-            HistoryClosure::assemble(union).expect("two replicas of one project converge");
+        let joined = HistoryClosure::assemble(union).expect("two replicas of one project converge");
 
         assert!(
             joined.revision(revision(HERE)).is_some() && joined.revision(revision(THERE)).is_some(),

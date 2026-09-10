@@ -798,12 +798,8 @@ mod tests {
             interface: Interface::Cli,
         };
         let project = ProjectId::generate();
-        let minimal = AuthorityContext::new(
-            timestamp(),
-            principal.clone(),
-            invocation.clone(),
-            project,
-        );
+        let minimal =
+            AuthorityContext::new(timestamp(), principal.clone(), invocation.clone(), project);
 
         assert_eq!(minimal.timestamp(), timestamp());
         assert_eq!(minimal.principal(), &principal);

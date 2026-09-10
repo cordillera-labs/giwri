@@ -966,9 +966,9 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
 /// is portable, but the one place a GIWRI process comes into being is not.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use crate::attribution_fixture::fixture_project;
     use super::*;
     use crate::activation::{ActivationPlan, AttemptCoordinates};
+    use crate::attribution_fixture::fixture_project;
     use crate::dataflow_fixture as fixture;
     use crate::exec_records::{
         CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult, record_terminal,

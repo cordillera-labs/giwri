@@ -794,7 +794,9 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n");
+        let project = fixture(
+            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        );
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",

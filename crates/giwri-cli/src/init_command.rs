@@ -14,8 +14,8 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_definition::SCHEMA_VERSION;
-use giwri_domain::ProjectId;
 use giwri_definition::grammar::documents::PROJECT_MANIFEST;
+use giwri_domain::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

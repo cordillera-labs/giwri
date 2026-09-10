@@ -543,8 +543,8 @@ fn pairs_truthfully(
 
 #[cfg(test)]
 mod tests {
-    use crate::attribution_fixture::fixture_project;
     use super::*;
+    use crate::attribution_fixture::fixture_project;
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, Interface, InvocationCause,
         ObservationTimestamp, PrincipalCandidates,

@@ -1057,7 +1057,9 @@ mod tests {
             write(
                 self.directory.path(),
                 "giwri.toml",
-                &format!("giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{stanza}"),
+                &format!(
+                    "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{stanza}"
+                ),
             );
         }
     }

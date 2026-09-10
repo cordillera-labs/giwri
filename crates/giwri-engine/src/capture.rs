@@ -1013,8 +1013,8 @@ mod anchoring {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribution_fixture::fixture_project;
     use super::*;
+    use crate::attribution_fixture::fixture_project;
     use giwri_domain::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
     };
@@ -1080,10 +1080,7 @@ mod tests {
         )
         .expect("UTF-8");
 
-        let before = good.replace(
-            &format!(r#""project":"{}","#, authority().project()),
-            "",
-        );
+        let before = good.replace(&format!(r#""project":"{}","#, authority().project()), "");
         assert_ne!(before, good, "the case rewrites something");
 
         let refused = CaptureRecord::decode(before.as_bytes())

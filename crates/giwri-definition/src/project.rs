@@ -567,7 +567,9 @@ exclude = [
     }
 
     fn bound(bindings: &str) -> String {
-        format!("giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{bindings}")
+        format!(
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{bindings}"
+        )
     }
 
     /// A project consumes a Grimoire through an ordinary configuration alias.
@@ -1027,9 +1029,11 @@ exclude = [
         assert_eq!(syntax.location(), "giwri.toml");
         assert!(syntax.to_string().contains("invalid TOML"));
 
-        let unversioned = ProjectConfig::parse("[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n")
-            .err()
-            .unwrap();
+        let unversioned = ProjectConfig::parse(
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        )
+        .err()
+        .unwrap();
         assert_eq!(unversioned.location(), "giwri_schema");
         assert_eq!(unversioned.kind(), &DefinitionErrorKind::MissingKey);
 
@@ -1165,10 +1169,9 @@ exclude = [
 
         // And it must be a string at all, rather than whatever TOML scalar the
         // author reached for.
-        let mistyped = ProjectConfig::parse(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = 1\nname = \"p\"\n",
-        )
-        .expect_err("an integer is not a project identity");
+        let mistyped =
+            ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = 1\nname = \"p\"\n")
+                .expect_err("an integer is not a project identity");
         assert_eq!(mistyped.location(), "project.id");
     }
 

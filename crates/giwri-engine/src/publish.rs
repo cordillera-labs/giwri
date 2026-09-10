@@ -2824,8 +2824,8 @@ fn place_file_bytes(
 
 #[cfg(test)]
 mod tests {
-    use crate::attribution_fixture::fixture_project;
     use super::*;
+    use crate::attribution_fixture::fixture_project;
     use crate::capture::capture;
     use crate::capture_walk::{CaptureBoundary, preserve_root};
     use crate::execution_view::aliases_beneath;

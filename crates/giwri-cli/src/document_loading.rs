@@ -240,7 +240,9 @@ mod tests {
 
     #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
-        let file = write_fixture("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n");
+        let file = write_fixture(
+            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        );
         let config = load_project(file.path()).unwrap();
         assert_eq!(config.project.name, "p");
 

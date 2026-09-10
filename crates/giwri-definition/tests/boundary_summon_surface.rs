@@ -246,8 +246,7 @@ fn retired_effect_binding_and_old_schema_are_ordinarily_refused() {
         DefinitionErrorKind::UnknownValue { .. }
     ));
 
-    let old = document("command = [\"true\"]")
-        .replace(giwri_definition::SCHEMA_VERSION, "0.2.3");
+    let old = document("command = [\"true\"]").replace(giwri_definition::SCHEMA_VERSION, "0.2.3");
     assert_eq!(
         RitualDocument::parse(&old)
             .expect_err("this build refuses the retired authored surface")
