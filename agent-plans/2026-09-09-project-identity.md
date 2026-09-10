@@ -1,7 +1,7 @@
 # Plan: a project has a durable identity, carried by the provenance envelope
 
 **Date:** 2026-09-09
-**Status:** In Progress
+**Status:** Complete
 **Scope:** GIWRI has no project identity. Nothing in the identity vocabulary names a project, and the one signal that could have served — the project root path — is deliberately erased before a record is written. That is right for portability and wrong for provenance: an observation cannot be attributed to the project it was made for, so one project's history cannot be scoped out of a store several projects share, and one project's history cannot be amalgamated across the machines it ran on. This plan mints a `ProjectId` and carries it as a **required** member of `AuthorityContext`, the provenance envelope every authority-bearing observation already carries through one canonicalization. It is a breaking change with no migration path, by owner decision on 2026-09-09: there is no data worth preserving yet, the few existing projects are updated in place, the retired-store importer is deleted rather than taught to attribute, and records written before it are refused by the required member's own absence. It fixes the two laws that are expensive to revisit — a copy preserves identity while a fork is an explicit act, and attribution is not authorization — and it states plainly which observations this reaches and which it does not.
 **Consumes:** `crates/giwri-domain/src/principal.rs` (`AuthorityContext`); `crates/giwri-definition/src/authority_envelope.rs` (`authority_envelope`, the one canonicalization); `crates/giwri-history/src/record_body.rs` (`BodyWriter::authority`, `read_authority`); `docs/persistence-schema-freeze-requirements.md` §3 and §5; `docs/principal-and-invocation-provenance.md`; `docs/history-identity-vocabulary.md`; `docs/execution-identity-and-environment.md`; `docs/definition-revision-store.md`; `crates/giwri-engine/src/capture.rs` `PROJECT_ROOT_TOKEN`.
 **Unblocks:** shared-Grimoire residency — a store several projects reach, which cannot be designed until observations in it can be told apart; retrospective analysis across projects; scoped access to one project's history.
@@ -152,7 +152,7 @@ The one place it departs from the observation identities is its error type: `Pro
 - [x] `cargo fmt --all --check`, `scripts/rules-check.sh`. Both clean (`rules-check.test.sh` too, including the four new attribution fixtures).
 - [x] `scripts/check.sh`, which includes the coverage gate at `check.sh:33`; do not run `scripts/coverage.sh` again afterwards. Passed in full: pre-commit witnesses, the duplication ratchet (production 0.44%, steady against the 0.47% baseline), pedantic Clippy with warnings denied, 40 test binaries, and coverage at **100.00% functions, 99.99% regions, zero uncovered lines**.
 - [x] `scripts/portable-check.sh` and `scripts/dylint.sh`, neither of which `check.sh` runs. Both exit 0.
-- [ ] `cargo clean` in the worktree before reporting completion.
+- [x] `cargo clean` in the worktree before reporting completion. Done, after `cargo fmt --all --check`, `scripts/rules-check.sh`, and the detached `scripts/check.sh` all passed at commit `636874d`.
 
 ## Risks
 
