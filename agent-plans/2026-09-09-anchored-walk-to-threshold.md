@@ -250,8 +250,8 @@ The moved behavior is guarded by tests that already exist and must not change. W
 - [x] Add a `scripts/rules-check.sh` assertion that `crates/giwri-threshold/Cargo.toml` names no `giwri-` crate in any dependency table, with a `rules-check.test.sh` fixture. Scoped to `giwri-threshold` alone, deliberately (D11); the assertion's comment says why and that widening it is a later question. **Red first:** confirm it fails against a manifest that names one, before the move gives it something to protect.
 - [x] Land the replacement for `publish.rs`'s `a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_established` **before the move**, from the spike's measured shape, and confirm it fails under the spike's mutation (forcing `established = false` must drop `out/src` from `created`). It is a better test in the engine's own crate whether or not the move follows, and landing it first means the move does not have to carry a test rewrite in the same diff. Comment loudly that it couples to the `expanded/<physical identity>` cache layout.
 - [x] Record the `NodeCreation::Incomplete` accounting arm as a deliberate gap, with the spike's reasoning: the honest route is `RLIMIT_NOFILE` exhaustion, which works exactly but is process-wide and broke an unrelated test at default parallelism. A `DEFERRED.md` entry, not a silent omission.
-- [ ] Add a compile-level witness that the sandbox can reach the mechanism — an integration test under `crates/giwri-sandbox/tests/` that opens a `giwri_threshold::anchored_walk::Directory` on a temporary directory (D10). **Red first:** it does not compile today, and that failure *is* the defect this plan closes.
-- [ ] Run `scripts/coverage.sh` (no arguments) before any move and record both crates' figures (D9): sum the per-file rows under `crates/giwri-engine/src/` and `crates/giwri-threshold/src/` separately, and record the workspace totals beside them, so the after-figures are compared against measurement rather than memory.
+- [x] Add a compile-level witness that the sandbox can reach the mechanism — an integration test under `crates/giwri-sandbox/tests/` that opens a `giwri_threshold::anchored_walk::Directory` on a temporary directory (D10). **Red first:** it does not compile today, and that failure *is* the defect this plan closes.
+- [x] Run `scripts/coverage.sh` (no arguments) before any move and record both crates' figures (D9): sum the per-file rows under `crates/giwri-engine/src/` and `crates/giwri-threshold/src/` separately, and record the workspace totals beside them, so the after-figures are compared against measurement rather than memory.
 
 ### 2. Split policy from mechanism
 
@@ -369,6 +369,21 @@ Two stay in `giwri-engine` with `ReservedNamePolicy`:
 `the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary` and
 `the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics`.
 The other thirty-seven move.
+
+### Coverage before the move (item 1.6, D9)
+
+`scripts/coverage.sh` on the pre-move tree, per-file rows summed by crate:
+
+| | files | regions | missed | region cover | functions | missed | lines | missed (summary) |
+|---|---|---|---|---|---|---|---|---|
+| `crates/giwri-engine/src/` | 55 | 72,903 | 657 | 99.10% | 3,758 | 0 | 43,330 | 8 |
+| `crates/giwri-threshold/src/` | 1 | 602 | 0 | 100.00% | 48 | 0 | 319 | 0 |
+| workspace `TOTAL` | | 147,999 | 1,134 | 99.23% | 7,821 | 0 | 90,636 | 13 |
+
+`anchored_walk.rs` alone: 2,681 regions, 50 missed (98.14%); 143 functions, none
+missed; 1,306 lines. The summary's missed-line counts are the merge artifact
+`scripts/coverage.sh` documents — the lcov export reports zero uncovered lines,
+and the line gate passed on that.
 
 ### The seven renamed tests (item 2.9, D6, round 4's Q1)
 
