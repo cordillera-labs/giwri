@@ -370,6 +370,66 @@ rm -rf "${repo}/crates/demo/src/marker.rs" "${repo}/crates/giwri-definition"
 git -C "${repo}" add -A .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
+# `giwri-threshold` is the operating-system boundary crate, and its whole
+# position depends on depending on no GIWRI crate at all. The rule reads every
+# dependency table, including a target-gated one and a `dev-dependencies`, and
+# it reads the package a renamed key actually resolves to — a ban a rename
+# walks past is not a ban.
+mkdir -p "${repo}/crates/giwri-threshold"
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+
+# Prose may name a GIWRI crate: this manifest explains why `giwri-sandbox`
+# declares its edge unconditionally, and an explanation is not a dependency.
+[dependencies]
+nix = { version = "0.31" }
+
+[dev-dependencies]
+tempfile = { version = "3" }
+THRESHOLD
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+printf 'giwri-domain = { path = "../giwri-domain" }
+' \
+    >> "${repo}/crates/giwri-threshold/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a GIWRI dev-dependency on the boundary crate was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"[dev-dependencies] names giwri-domain"* ]]; then
+    echo 'rules-check test failed: the boundary-crate diagnostic did not name the table and crate' >&2
+    exit 1
+fi
+
+# A target-gated table is a dependency table, and a renamed key is still the
+# package it names. Both forms are how the ban would be walked past by accident
+# rather than on purpose.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+posix = { package = "nix", version = "0.31" }
+vocabulary = { package = "giwri-definition", path = "../giwri-definition" }
+THRESHOLD
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a renamed GIWRI dependency in a gated table was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"names giwri-definition"* ]]; then
+    echo 'rules-check test failed: the renamed-dependency diagnostic did not name the package' >&2
+    exit 1
+fi
+
+git -C "${repo}" rm -q --cached crates/giwri-threshold/Cargo.toml
+rm -rf "${repo}/crates/giwri-threshold"
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 # The platform crate's two workspace declarations must stay one package at one
 # version: Cargo cannot inherit a dependency under a second key, so the alias
 # is a second declaration nothing but this check holds together. This is

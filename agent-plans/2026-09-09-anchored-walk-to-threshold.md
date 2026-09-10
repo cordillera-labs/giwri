@@ -1,7 +1,7 @@
 # Plan: the descriptor-anchored walk moves to the crate that owns the boundary
 
 **Date:** 2026-09-09
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** `crates/giwri-engine/src/anchored_walk.rs` is the repository's descriptor-anchored filesystem mechanism — per-component `openat(O_NOFOLLOW | O_DIRECTORY)`, creation through the descriptor a descent produced, and no re-resolution of an inspected name. It is the mechanism `giwri-threshold` was created to hold, and it lives in a crate the one site with a live defect of exactly its kind cannot reach: `giwri-engine` depends on `giwri-sandbox`, so the sandbox helper's `bind_scope` cannot use it. This plan moves the mechanism to `giwri-threshold`, leaves the two policy types behind in the engine, and changes no behavior anywhere. It is a relocation rather than a redesign — no call is added, removed, or reordered — but it is **not byte-mechanical**, and an earlier draft of this plan was wrong to claim it was. Four classes of edit are unavoidable inside the moved body, each enumerable and each required to be visible in review: the platform crate is spelled `posix` in the engine and `nix` in the destination; `pub(crate)` items widen as far as the engine consumes them; three intra-doc links break; and exactly three functions are renamed — `open_engine_private_beneath`, `create_engine_private_beneath` and the private `engine_private_beneath`, which are kernel mechanism wearing an engine name and are named nowhere outside the module. Every *type* that carries GIWRI vocabulary stays behind. Nothing else in the moved body changes. Outside it, one Publish test is rewritten to force its outcome from real filesystem state instead of a `#[cfg(test)]` hook that cannot cross a crate boundary — measured, not assumed.
 **Consumes:** `crates/giwri-engine/src/anchored_walk.rs` and its sixteen consumer modules; `agent-plans/2026-09-08-os-boundary-crate.md`, whose `Does not implement` names this as the next plan; `DEFERRED.md` entries "Race-resistant descriptor-relative boundary containment" (Completed — the entry that produced the module), "Descriptor-based scope binding (TOCTOU)" and "Descriptor-anchored lookup of an expanded materialization-cache entry" (both Pending), and BCAW-M4 inside the `publish.rs` decomposition entry at `DEFERRED.md:503`, which already records a decision about `EnginePrivateLocation`; `docs/boundary-summon-semantics.md` §5.1, which records the anchor model; `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs` `bind_scope`, as the consumer that motivates the move but is not changed by it.
 **Unblocks:** the hardening half of `agent-plans/2026-09-03-sandbox-scope-toctou-exploit-and-hardening-plan.md`, which becomes *hold, `fstat`, `descriptor_path()`* instead of building a descriptor mechanism inside the sandbox helper; the `DEFERRED.md` materialization-cache anchoring, whose own entry says it waits only for "a slice of its own"; any later filesystem crossing on the sandbox side of the dependency edge; a possible future boundary lint for path re-resolution, on the model of the process rules; and `agent-plans/2026-09-09-threshold-typed-refusals.md`, which gives the boundary crate a refusal type per module and must wait for the walk to be in the boundary crate first — the reason the walk's tests assert on error prose is that every refusal it mints is an `io::Error`, and round 4 of this plan's review is where that was named.
@@ -246,8 +246,8 @@ The crate's own documentation states its position: "Beside `giwri-domain`, not b
 
 The moved behavior is guarded by tests that already exist and must not change. What does not yet exist is a guard on the *structure*, and those are written red.
 
-- [ ] Record the full inventory of `anchored_walk`'s current tests (names, count) from a clean `cargo test -p giwri-engine` run, as the list that must survive the move intact.
-- [ ] Add a `scripts/rules-check.sh` assertion that `crates/giwri-threshold/Cargo.toml` names no `giwri-` crate in any dependency table, with a `rules-check.test.sh` fixture. Scoped to `giwri-threshold` alone, deliberately (D11); the assertion's comment says why and that widening it is a later question. **Red first:** confirm it fails against a manifest that names one, before the move gives it something to protect.
+- [x] Record the full inventory of `anchored_walk`'s current tests (names, count) from a clean `cargo test -p giwri-engine` run, as the list that must survive the move intact.
+- [x] Add a `scripts/rules-check.sh` assertion that `crates/giwri-threshold/Cargo.toml` names no `giwri-` crate in any dependency table, with a `rules-check.test.sh` fixture. Scoped to `giwri-threshold` alone, deliberately (D11); the assertion's comment says why and that widening it is a later question. **Red first:** confirm it fails against a manifest that names one, before the move gives it something to protect.
 - [ ] Land the replacement for `publish.rs`'s `a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_established` **before the move**, from the spike's measured shape, and confirm it fails under the spike's mutation (forcing `established = false` must drop `out/src` from `created`). It is a better test in the engine's own crate whether or not the move follows, and landing it first means the move does not have to carry a test rewrite in the same diff. Comment loudly that it couples to the `expanded/<physical identity>` cache layout.
 - [ ] Record the `NodeCreation::Incomplete` accounting arm as a deliberate gap, with the spike's reasoning: the honest route is `RLIMIT_NOFILE` exhaustion, which works exactly but is process-wide and broke an unrelated test at default parallelism. A `DEFERRED.md` entry, not a silent omission.
 - [ ] Add a compile-level witness that the sandbox can reach the mechanism — an integration test under `crates/giwri-sandbox/tests/` that opens a `giwri_threshold::anchored_walk::Directory` on a temporary directory (D10). **Red first:** it does not compile today, and that failure *is* the defect this plan closes.
@@ -310,6 +310,82 @@ They are not checklist items because they are already true.
 **The diff is large and mechanical, which is the dangerous combination.** 3,034 lines moving between crates with sixteen import sites is exactly the shape in which a behavioral change hides unnoticed. The mitigation is that every edit to the moved body falls into one of the four classes named in Scope — the `posix`-to-`nix` respelling, the visibility widenings, three intra-doc links, and D6's three function renames. No signature, no order and no condition changes. A hunk that is none of those four is a defect.
 
 An earlier draft claimed the diff would show only a module path, a gate and a removed type. It would not, and a plan that promises a cleaner diff than it can deliver trains its reviewer to wave through the hunks that do not match.
+
+## Execution record
+
+_Measured during execution on 2026-09-09, in the worktree at
+`plans/anchored-walk-to-threshold`. Kept here so items 5.6 and 5.7 are checked
+against measurement rather than memory._
+
+### Test inventory before the move (item 1.1)
+
+`cargo test -p giwri-engine --lib -- --list`: **871** tests, of which **39** are
+`anchored_walk::tests::`. `cargo test -p giwri-threshold --lib -- --list`: **16**
+tests.
+
+The thirty-nine, as they stood:
+
+- `a_created_file_carries_its_mode_and_bytes_from_the_descriptor`
+- `a_created_symlink_holds_the_recorded_bytes_verbatim`
+- `a_directory_emptied_beneath_the_walk_is_still_confirmed_and_removed`
+- `a_directory_replaced_between_its_creation_and_its_proof_is_not_given_a_mode`
+- `a_directory_swapped_in_before_the_descent_is_refused_with_its_contents_intact`
+- `a_fresh_directory_lands_at_its_stated_mode_whatever_the_umask_is`
+- `a_kernel_without_the_whole_path_resolver_still_refuses_every_link`
+- `a_reader_classifies_and_consumes_through_one_descriptor`
+- `a_recreated_leaf_is_refused_though_its_kind_device_and_inode_all_match`
+- `an_advisory_lock_answers_with_the_hold_or_with_the_refusal`
+- `an_anchored_descent_refuses_a_non_directory_component`
+- `an_anchored_directory_refuses_a_parent_that_changed_identity`
+- `an_engine_private_anchor_creates_the_remainder_it_is_asked_for`
+- `an_engine_private_anchor_descends_the_whole_remainder`
+- `an_engine_private_anchor_refuses_a_remainder_that_is_not_ordinary_names`
+- `an_engine_private_anchor_refuses_a_symlinked_final_component`
+- `an_engine_private_anchor_refuses_a_symlinked_intermediate_component`
+- `an_engine_private_creation_refuses_a_link_at_a_component`
+- `an_exchange_swaps_two_names_atomically_or_reports_that_it_cannot`
+- `an_unsearchable_directory_refuses_every_question_asked_of_it`
+- `descending_a_symlink_is_refused_rather_than_followed`
+- `descent_classifies_every_node_kind_the_path_walk_can_meet`
+- `directory_creation_coexists_with_a_directory_and_refuses_everything_else`
+- `entry_names_omit_the_two_self_referential_entries`
+- `identity_answers_absence_and_carries_refusals`
+- `inspection_answers_the_kind_alone_and_refuses_absence`
+- `one_held_directory_lists_the_same_entries_every_time`
+- `reading_a_node_swapped_to_a_fifo_is_a_refusal_rather_than_a_hang`
+- `reading_an_absent_symlink_is_the_kernels_own_refusal`
+- `reading_through_the_descriptor_never_follows_a_link`
+- `removing_an_absent_tree_names_the_disappearance`
+- `resolutions_that_disagree_are_refused_rather_than_chosen_between`
+- `the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics`
+- `the_component_walk_agrees_with_the_kernels_own_beneath_resolver`
+- `the_engine_private_anchor_agrees_with_the_whole_path_resolver`
+- `the_removal_recheck_refuses_a_different_object`
+- `the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary`
+- `the_working_directory_and_the_filesystem_root_are_both_anchors`
+- `unix_millis_carries_an_instant_and_refuses_the_unnameable`
+
+Two stay in `giwri-engine` with `ReservedNamePolicy`:
+`the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary` and
+`the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics`.
+The other thirty-seven move.
+
+### The seven renamed tests (item 2.9, D6, round 4's Q1)
+
+| Before | After |
+|---|---|
+| `an_engine_private_anchor_refuses_a_symlinked_final_component` | `a_beneath_anchor_refuses_a_symlinked_final_component` |
+| `an_engine_private_anchor_refuses_a_symlinked_intermediate_component` | `a_beneath_anchor_refuses_a_symlinked_intermediate_component` |
+| `an_engine_private_anchor_descends_the_whole_remainder` | `a_beneath_anchor_descends_the_whole_remainder` |
+| `an_engine_private_anchor_creates_the_remainder_it_is_asked_for` | `a_beneath_anchor_creates_the_remainder_it_is_asked_for` |
+| `an_engine_private_creation_refuses_a_link_at_a_component` | `a_beneath_creation_refuses_a_link_at_a_component` |
+| `an_engine_private_anchor_refuses_a_remainder_that_is_not_ordinary_names` | `a_beneath_anchor_refuses_a_remainder_that_is_not_ordinary_names` |
+| `the_engine_private_anchor_agrees_with_the_whole_path_resolver` | `the_beneath_anchor_agrees_with_the_whole_path_resolver` |
+
+The two remaining tests of the nine —
+`a_kernel_without_the_whole_path_resolver_still_refuses_every_link` and
+`resolutions_that_disagree_are_refused_rather_than_chosen_between` — carry no
+engine vocabulary in their names and move unrenamed.
 
 ---
 

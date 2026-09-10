@@ -50,6 +50,67 @@ while IFS= read -r -d '' path; do
     fi
 done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
 
+# `giwri-threshold` depends on no other GIWRI crate, in any dependency table.
+# That is what its own documentation claims — "beside `giwri-domain`, not
+# beneath it" — and what lets `scripts/portable-check.sh` reach it cheaply
+# through `giwri-sandbox`. It is also the property its position invites an
+# author to spend: the crate sits beneath every consumer, so a GIWRI type is
+# always within one manifest line of it, and the crate becomes the dumping
+# ground its documentation says it must not be. A `dev-dependencies` edge is
+# no weaker: a test that needs GIWRI vocabulary is a test whose subject belongs
+# in the crate that owns the vocabulary.
+#
+# Scoped to `giwri-threshold` alone, deliberately. `giwri-domain` has a
+# comparable property — no I/O at all — but that one is already enforced, by
+# `scripts/portable-check.sh` compiling for a foreign target. Whether any other
+# crate should carry a dependency ban is a later question and not this rule's.
+#
+# Parsed with a real TOML reader for `alias-check.py`'s reason: this manifest
+# names `giwri-sandbox` and `giwri-domain` in its prose, and a line-oriented
+# scan would either fail on the comments or be written narrowly enough to miss
+# the declaration it exists to catch.
+threshold_manifest="${repo_root}/crates/giwri-threshold/Cargo.toml"
+if [[ -f "${threshold_manifest}" ]]; then
+    while IFS= read -r violation; do
+        [[ -z "${violation}" ]] && continue
+        violations+=("${violation}")
+    done < <(python3 - "${threshold_manifest}" <<'BOUNDARY_CRATE' || true
+import sys
+import tomllib
+
+TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def declarations(node, trail):
+    """Every (table path, dependency name, package name) the document declares."""
+    if not isinstance(node, dict):
+        return
+    for key, value in node.items():
+        if key in TABLES and isinstance(value, dict):
+            for name, spec in value.items():
+                package = name
+                if isinstance(spec, dict):
+                    package = spec.get("package", name)
+                yield (".".join(trail + [key]), name, package)
+        elif isinstance(value, dict):
+            yield from declarations(value, trail + [key])
+
+
+with open(sys.argv[1], "rb") as manifest:
+    document = tomllib.load(manifest)
+
+for table, name, package in declarations(document, []):
+    if not (package.startswith("giwri-") or package.startswith("giwri_")):
+        continue
+    print(
+        f"crates/giwri-threshold/Cargo.toml: [{table}] names {package}; "
+        "the operating-system boundary crate depends on no GIWRI crate, "
+        "in any dependency table"
+    )
+BOUNDARY_CRATE
+    )
+fi
+
 while IFS= read -r -d '' path; do
     in_src=false
     IFS='/' read -r -a components <<< "${path}"
