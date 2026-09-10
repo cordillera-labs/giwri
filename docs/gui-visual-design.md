@@ -1287,7 +1287,7 @@ Representative standalone interactive references are kept under [`design/prototy
 - [mobile Ritual viewer](../design/prototypes/mobile-ritual-viewer/index.html);
 - [desktop Ritual viewer](../design/prototypes/desktop-ritual-viewer/index.html).
 
-The committed prototype files are design evidence and interaction references, not normative semantics or production frontend architecture.
+The preserved prototype files are design evidence and interaction references, not normative semantics or production frontend architecture.
 
 Useful findings so far:
 
