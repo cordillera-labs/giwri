@@ -149,9 +149,9 @@ The one place it departs from the observation identities is its error type: `Pro
 
 ### 5. Validation
 
-- [ ] `cargo fmt --all --check`, `scripts/rules-check.sh`.
-- [ ] `scripts/check.sh`, which includes the coverage gate at `check.sh:33`; do not run `scripts/coverage.sh` again afterwards.
-- [ ] `scripts/portable-check.sh` and `scripts/dylint.sh`, neither of which `check.sh` runs.
+- [x] `cargo fmt --all --check`, `scripts/rules-check.sh`. Both clean (`rules-check.test.sh` too, including the four new attribution fixtures).
+- [x] `scripts/check.sh`, which includes the coverage gate at `check.sh:33`; do not run `scripts/coverage.sh` again afterwards. Passed in full: pre-commit witnesses, the duplication ratchet (production 0.44%, steady against the 0.47% baseline), pedantic Clippy with warnings denied, 40 test binaries, and coverage at **100.00% functions, 99.99% regions, zero uncovered lines**.
+- [x] `scripts/portable-check.sh` and `scripts/dylint.sh`, neither of which `check.sh` runs. Both exit 0.
 - [ ] `cargo clean` in the worktree before reporting completion.
 
 ## Risks
