@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-09
 **Status:** Not Started
-**Scope:** `crates/giwri-engine/src/anchored_walk.rs` is the repository's descriptor-anchored filesystem mechanism — per-component `openat(O_NOFOLLOW | O_DIRECTORY)`, creation through the descriptor a descent produced, and no re-resolution of an inspected name. It is the mechanism `giwri-threshold` was created to hold, and it lives in a crate the one site with a live defect of exactly its kind cannot reach: `giwri-engine` depends on `giwri-sandbox`, so the sandbox helper's `bind_scope` cannot use it. This plan moves the mechanism to `giwri-threshold`, leaves the one policy type behind in the engine, and changes no behavior anywhere. It is a relocation rather than a redesign — no call is added, removed, or reordered — but it is **not byte-mechanical**, and an earlier draft of this plan was wrong to claim it was. Three classes of edit are unavoidable inside the moved body, each enumerable and each required to be visible in review: the platform crate is spelled `posix` in the engine and `nix` in the destination; `pub(crate)` items widen as far as the engine consumes them; and two intra-doc links break. Nothing in the moved body is renamed, because everything that carries GIWRI vocabulary stays behind. Nothing else in the moved body changes. Outside it, one Publish test is rewritten to force its outcome from real filesystem state instead of a `#[cfg(test)]` hook that cannot cross a crate boundary — measured, not assumed.
+**Scope:** `crates/giwri-engine/src/anchored_walk.rs` is the repository's descriptor-anchored filesystem mechanism — per-component `openat(O_NOFOLLOW | O_DIRECTORY)`, creation through the descriptor a descent produced, and no re-resolution of an inspected name. It is the mechanism `giwri-threshold` was created to hold, and it lives in a crate the one site with a live defect of exactly its kind cannot reach: `giwri-engine` depends on `giwri-sandbox`, so the sandbox helper's `bind_scope` cannot use it. This plan moves the mechanism to `giwri-threshold`, leaves the two policy types behind in the engine, and changes no behavior anywhere. It is a relocation rather than a redesign — no call is added, removed, or reordered — but it is **not byte-mechanical**, and an earlier draft of this plan was wrong to claim it was. Four classes of edit are unavoidable inside the moved body, each enumerable and each required to be visible in review: the platform crate is spelled `posix` in the engine and `nix` in the destination; `pub(crate)` items widen as far as the engine consumes them; three intra-doc links break; and exactly three functions are renamed — `open_engine_private_beneath`, `create_engine_private_beneath` and the private `engine_private_beneath`, which are kernel mechanism wearing an engine name and are named nowhere outside the module. Every *type* that carries GIWRI vocabulary stays behind. Nothing else in the moved body changes. Outside it, one Publish test is rewritten to force its outcome from real filesystem state instead of a `#[cfg(test)]` hook that cannot cross a crate boundary — measured, not assumed.
 **Consumes:** `crates/giwri-engine/src/anchored_walk.rs` and its sixteen consumer modules; `agent-plans/2026-09-08-os-boundary-crate.md`, whose `Does not implement` names this as the next plan; `DEFERRED.md` entries "Race-resistant descriptor-relative boundary containment" (Completed — the entry that produced the module), "Descriptor-based scope binding (TOCTOU)" and "Descriptor-anchored lookup of an expanded materialization-cache entry" (both Pending), and BCAW-M4 inside the `publish.rs` decomposition entry at `DEFERRED.md:503`, which already records a decision about `EnginePrivateLocation`; `docs/boundary-summon-semantics.md` §5.1, which records the anchor model; `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs` `bind_scope`, as the consumer that motivates the move but is not changed by it.
 **Unblocks:** the hardening half of `agent-plans/2026-09-03-sandbox-scope-toctou-exploit-and-hardening-plan.md`, which becomes *hold, `fstat`, `descriptor_path()`* instead of building a descriptor mechanism inside the sandbox helper; the `DEFERRED.md` materialization-cache anchoring, whose own entry says it waits only for "a slice of its own"; any later filesystem crossing on the sandbox side of the dependency edge; and a possible future boundary lint for path re-resolution, on the model of the process rules.
 **Does not implement:** the TOCTOU exploit measurement (T0 remains that plan's, and is not this plan's to pre-empt); the `bind_scope` hardening itself, which needs T0's result first; the materialization-cache lookup change; the capture-allowlist plan's reserved-grammar consolidation; a filesystem dylint rule; any new filesystem semantics, any new authored surface, and any behavioral change whatsoever.
@@ -11,7 +11,7 @@
 
 > Moving the mechanism changes nothing about what it does. Every behavior that held in `giwri-engine` holds identically in `giwri-threshold`, and the only observable difference is which crates can reach it.
 
-The edits the move *does* require are listed in Scope and enumerated in phase 2. They are changes of spelling, visibility, and naming — none of them changes what a call does. A reviewer's job is to confirm that every hunk in the moved body falls into one of those four classes, and to treat any hunk that does not as a defect.
+The edits the move *does* require are listed in Scope and enumerated in phase 2. They are changes of spelling, visibility, linking and naming — none of them changes what a call does. A reviewer's job is to confirm that every hunk in the moved body falls into one of those four classes, and to treat any hunk that does not as a defect.
 
 A relocation that quietly alters behavior is the failure this plan is shaped against. `CLAUDE.md` states the governing rule: when refactoring behavior intended to remain semantically unchanged, preserve the existing behavioral contract with tests *before* replacing the old path.
 
@@ -62,9 +62,8 @@ so the next reader of a musl build failure finds the answer beside the cause.
 `pub use giwri_threshold::anchored_walk::…` in the engine would leave the
 consumers untouched and leave the engine looking like the mechanism's owner,
 which is the confusion the move exists to end. `crates/giwri-engine/src/lib.rs:332`
-re-exports `NodeState` and `EnginePrivateLocation` as part of the engine's own
-public surface; those keep their spelling, because they are the engine's
-vocabulary rather than a redirect to somebody else's module.
+re-exports three names — `EnginePrivateLocation`, `NodeState` and
+`ReservedNamePolicy`; D8 decides what becomes of that line.
 
 **D4 — this move is sequenced before the TOCTOU plan's T2, and independently of
 its T0 and T1.** See "Sibling plans" for what that changes and what it does not.
@@ -130,13 +129,31 @@ authority policy stated in GIWRI's vocabulary, and the descriptor discipline is
 how it is enforced rather than what it is. It stays, by the same test that keeps
 `ReservedNamePolicy`.
 
-`AnchoredDirectory::open_engine_private_beneath` therefore cannot travel with
-`AnchoredDirectory`: it takes a type the engine keeps. It becomes an engine-side
-composition over the moved primitive, as do `create_engine_private_beneath` and
-the private `engine_private_beneath`. That shape — a thin engine composition
-over a boundary-crate mechanism — is not a concession. It is what the split
-looks like wherever policy and mechanism meet, and `EnginePrivateLocation` is
-policy.
+The functions that share its name do **not** stay with it, and an earlier
+version of this decision was wrong to say they did. `open_engine_private_beneath`,
+`create_engine_private_beneath` and the private `engine_private_beneath`
+(`:1336`, `:1353`, `:1357`) are inherent methods of `AnchoredDirectory` — a
+type that moves, and Rust admits no inherent `impl` on another crate's type.
+`engine_private_beneath` reads `Directory.held`, `Directory::fd`,
+`AnchoredDirectory::last`, `FRESH_DIRECTORY_MODE` and `beneath_without_symlinks`,
+all private to the moved body, and calls the `#[cfg(test)]` seam
+`tamper_between_resolutions` at `:1380`; the eleven tests at `:2800-3025` that
+exercise the three set `WITHOUT_OPENAT2` and `BETWEEN_RESOLUTIONS`. Keeping them
+in the engine would mean five new boundary-crate API items for one caller and
+two `#[cfg(test)]` seams consumed across a crate boundary — the F1 defect the
+spike closed, back one level down.
+
+Put D7's test to the *functions* and the answer is plain: `engine_private_beneath`
+takes a root and a remainder, opens the root the ordinary way, descends the
+remainder no-follow, creates with `mkdirat` through the held parent, and
+cross-checks the whole path against `openat2`. It knows nothing about GIWRI.
+It moves, with its two wrappers and its eleven tests, under names that carry no
+engine vocabulary: `AnchoredDirectory::open_beneath`,
+`AnchoredDirectory::create_beneath`, and the private `beneath`. None of the
+three is named outside the module (measured: zero sites), so the rename's whole
+cost is inside the moved body. `EnginePrivateLocation::open` and `::create`
+(`:1664`, `:1673`) become the engine's two-line composition over them, which is
+the shape the split takes wherever policy and mechanism meet.
 
 `DEFERRED.md:503`'s BCAW-M4 reached the same conclusion, and nothing here
 overturns it. Note for accuracy that BCAW-M4 is a *carried finding* under a
@@ -148,7 +165,9 @@ item, not only the ones a consumer happens to name.** One question decides each:
 *does this know anything about GIWRI, or only about the kernel?*
 `ReservedNamePolicy` knows what `.giwri` means to a project, and stays.
 `EnginePrivateLocation` knows what a claim is, and stays. A `Directory` knows
-only how to hold a descriptor and refuse a symbolic link, and moves.
+only how to hold a descriptor and refuse a symbolic link, and moves. A function
+that opens a remainder beneath a root without following a link knows nothing
+about what the remainder is *for*, and moves under a name that says so (D6).
 
 The set the test must cover is larger than the twenty-six `pub(crate)` items
 this plan first named. Forty-four items are already `pub`, and moving the module
@@ -159,8 +178,13 @@ GIWRI's answer to what a created directory and a preserved file may permit, and
 one of them cites `docs/portable-tree-and-effect-semantics.md`, which is a
 GIWRI semantics document rather than a kernel manual. Whether a mode policy
 belongs in the crate that owns *how* to set a mode is exactly the question this
-test exists to ask, and it must be asked of them explicitly rather than settled
-by their being private.
+test exists to ask — and for these two the answer is forced rather than chosen.
+Every reader of both is mechanism that moves: `FRESH_DIRECTORY_MODE` at `:790`
+(`settle_fresh_directory`) and `:1416` (`beneath`), `OWNER_EXECUTE` at `:929`
+(`read_file`). A constant read only by moving code cannot stay behind without
+the mechanism taking the mode as a parameter, which is a signature change Scope
+forbids. They move, and the citation of `docs/portable-tree-and-effect-semantics.md`
+beside them moves too, as the record of where the number came from.
 
 **D9, D10, D11 — three questions raised in review and not yet answered.** Named
 here rather than left implicit in checklist items that cannot be executed without
@@ -179,7 +203,10 @@ them.
   a `Directory`, which means a temporary directory inside a library test.
   *Recommendation: an integration test under `crates/giwri-sandbox/tests/`, which
   is the shape `giwri-threshold/tests/auto_reaped_children.rs` already uses and
-  which touches no library code.*
+  which touches no library code. `scripts/coverage.sh` runs `--lib`, so an
+  integration test is invisible to the coverage gate — right for a witness that
+  exists to compile, and one more reason to prefer it. Item 1.5 is written to
+  this recommendation and changes if the owner ratifies otherwise.*
 - **D11 (item 1.2): is the no-GIWRI-dependency assertion scoped to
   `giwri-threshold` alone, deliberately?** `giwri-domain` has a comparable
   property. *Recommendation: scope it to `giwri-threshold` and say the scope is
@@ -195,9 +222,9 @@ them.
 prevents `giwri-cli` from naming `giwri-threshold`: it already depends on
 `giwri-sandbox`, which depends on it, so the missing edge is a manifest line
 nobody has needed. So there is no gating decision to take. The two unused
-re-exports are deleted as dead surface, `giwri-cli` declares `giwri-threshold`
-and names the relocated type directly, and ownership is legible at every call
-site.
+re-exports are deleted as dead surface, and the line keeps only
+`EnginePrivateLocation`, which stays in the engine (D6) and is the engine's own
+vocabulary. `giwri-cli` is untouched.
 
 ## Sibling plans
 
@@ -223,27 +250,28 @@ The moved behavior is guarded by tests that already exist and must not change. W
 - [ ] Add a `scripts/rules-check.sh` assertion that `crates/giwri-threshold/Cargo.toml` names no `giwri-` crate in any dependency table, with a `rules-check.test.sh` fixture. **Red first:** confirm it fails against a manifest that names one, before the move gives it something to protect.
 - [ ] Land the replacement for `publish.rs`'s `a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_established` **before the move**, from the spike's measured shape, and confirm it fails under the spike's mutation (forcing `established = false` must drop `out/src` from `created`). It is a better test in the engine's own crate whether or not the move follows, and landing it first means the move does not have to carry a test rewrite in the same diff. Comment loudly that it couples to the `expanded/<physical identity>` cache layout.
 - [ ] Record the `NodeCreation::Incomplete` accounting arm as a deliberate gap, with the spike's reasoning: the honest route is `RLIMIT_NOFILE` exhaustion, which works exactly but is process-wide and broke an unrelated test at default parallelism. A `DEFERRED.md` entry, not a silent omission.
-- [ ] Add a compile-level witness that the sandbox can reach the mechanism — a `#[cfg(test)]` use of `giwri_threshold::anchored_walk::Directory` inside `giwri-sandbox`. **Red first:** it does not compile today, and that failure *is* the defect this plan closes.
+- [ ] Add a compile-level witness that the sandbox can reach the mechanism — an integration test under `crates/giwri-sandbox/tests/` that opens a `giwri_threshold::anchored_walk::Directory` on a temporary directory (D10). **Red first:** it does not compile today, and that failure *is* the defect this plan closes.
 - [ ] Run `scripts/coverage.sh` (no arguments) before any move and record both crates' figures, so the after-figures are compared against measurement rather than memory.
 
 ### 2. Split policy from mechanism
 
-- [ ] Create `crates/giwri-threshold/src/anchored_walk.rs` (D1). The move list is derived from the module's declarations rather than from a grep of its call sites, because the latter misses `use` continuation lines: `Directory` (:491), `HeldNode` (:502), `AnchoredDirectory` (:528), `NodeState` (:154), `NodeIdentity` (:208), `AccessState` (:324), `ACCESS_BITS` (:314), `NodeCreation` (:341), `Created` (:379), `Exchanged` (:476), `WITHOUT_OPENAT2`, the free functions, and the module documentation that argues for them. Re-derive the list against the tree at execution time and reconcile any difference before moving anything — it moved once already.
+- [ ] Create `crates/giwri-threshold/src/anchored_walk.rs` (D1). The move list is derived from the module's declarations rather than from a grep of its call sites, because the latter misses `use` continuation lines: `Directory` (:491), `HeldNode` (:502), `AnchoredDirectory` (:528), `NodeState` (:154), `NodeIdentity` (:208), `AccessState` (:324), `ACCESS_BITS` (:314), `NodeCreation` (:341), `Created` (:379), `Exchanged` (:476), `WITHOUT_OPENAT2`, the free functions, the three `AnchoredDirectory` methods D6 renames (:1336, :1353, :1357) with their eleven tests (:2800-3025), and the module documentation that argues for them. Re-derive the list against the tree at execution time and reconcile any difference before moving anything — it moved once already.
 - [ ] Leave `ReservedNamePolicy` and its `giwri_definition` import in `giwri-engine`, in a module of its own, with the **two** tests that exercise it against the authored Capture vocabulary (counted, not recalled).
 - [ ] Apply D7's one test to every remaining item — does it know anything about GIWRI, or only about the kernel? — and record the answer for each of the twenty-six `pub(crate)` items rather than deciding them one at a time during the move.
 - [ ] Gate the new module `#[cfg(target_os = "linux")]` (D2) and state the linux-gnu residual — `renameat2` behind `exchange_within` — in its documentation.
 - [ ] Declare the module in `crates/giwri-threshold/src/lib.rs` beside `process`, and extend the crate doc: the crate's subject was always "touching the operating system correctly", and a filesystem name resolved twice is the same class of defect as a process identifier reaped before it is signalled. Say that in one paragraph rather than leaving the second module unexplained.
 - [ ] Move the tests that belong to the moved types, and confirm against the invariant above that none of them needs a GIWRI crate. `tempfile` is already in `giwri-threshold`'s dev-dependencies.
-- [ ] Carry the four test seams across as ordinary `#[cfg(test)]` items — `AFTER_MKDIR`, `BEFORE_DESCENT`, `BETWEEN_RESOLUTIONS`, and `WITHOUT_OPENAT2`, whose injection point is a `#[cfg(test)]` block inside a production function body at `:1735` rather than a call to a tamper helper, and their thread-locals. All three are used only from inside the module once `publish.rs` stops reaching for one, so `#[cfg(test)]` continues to reach them in the new crate. No feature is added to `giwri-threshold`, and its dependency-free surface is unchanged.
-- [ ] Leave `EnginePrivateLocation` in the engine (D6), and with it `open_engine_private_beneath`, `create_engine_private_beneath` and the private `engine_private_beneath`, which take or compose it. They become engine-side compositions over the moved `AnchoredDirectory`. Nothing is renamed and `DEFERRED.md:503` needs no amendment.
+- [ ] Carry the four test seams across as ordinary `#[cfg(test)]` items — `AFTER_MKDIR`, `BEFORE_DESCENT`, `BETWEEN_RESOLUTIONS`, and `WITHOUT_OPENAT2`, whose injection point is a `#[cfg(test)]` block inside a production function body at `:1735` rather than a call to a tamper helper, and their thread-locals. All four are used only from inside the module once `publish.rs` stops reaching for one **and the three `beneath` functions move with their tests (D6)** — `tamper_between_resolutions` is called from `engine_private_beneath` at `:1380`, and the tests at `:2980` and `:3021` flip `WITHOUT_OPENAT2` and `BETWEEN_RESOLUTIONS`, so leaving those functions behind would consume two seams cross-crate. With them moved, `#[cfg(test)]` continues to reach every seam in the new crate. No feature is added to `giwri-threshold`, and its dependency-free surface is unchanged.
+- [ ] Leave `EnginePrivateLocation` in the engine (D6). Its `open` and `create` (:1664, :1673) become the engine's composition over the moved `AnchoredDirectory::open_beneath` / `create_beneath`. It is exercised by no test inside the module (measured: zero `EnginePrivateLocation::` sites in `anchored_walk.rs`; its 47 uses are other engine modules and `giwri-cli`), so no test moves on its account. `DEFERRED.md:503` needs no amendment.
+- [ ] Rename `open_engine_private_beneath` → `open_beneath`, `create_engine_private_beneath` → `create_beneath`, `engine_private_beneath` → `beneath` in the moved body (D6). Every site is inside the module: three declarations, the two `EnginePrivateLocation` callers, the doc references at :1275, :1351, :1573, :1663, :1672, and the eleven tests. Rewrite the doc comments so they stop saying "engine-private" and say what the mechanism guarantees: the root is the caller's claim, every component of the remainder is descended no-follow.
 
 ### 3. Repoint the consumers
 
 - [ ] Rewrite the imports in all sixteen consumer modules, adding no re-export shim (D3).
 - [ ] Shrink `giwri-engine`'s public re-export at `lib.rs:332` per D8: delete `NodeState` and `ReservedNamePolicy`, which no crate outside the engine names, and rewrite the comment above it at `lib.rs:328` — "mechanism no signature exposes, so it stays inside the crate" stops being true the moment the mechanism is another crate's.
 - [ ] Leave `giwri-cli` untouched. With `EnginePrivateLocation` staying, the one type the CLI names from this re-export stays too, so no manifest edit and no call-site change is needed — the collapse of the re-export is a deletion of two unused names, not a redirection.
-- [ ] Widen the `pub(crate)` items the engine still consumes, per D7, renaming any that carry engine vocabulary rather than leaving them behind.
-- [ ] Repair the two `crate::`-relative intra-doc links in the moved body, which resolve to the engine today and will not resolve in their new home.
+- [ ] Widen the `pub(crate)` items the engine still consumes, per D7. Nothing is renamed in this item; the only renames are D6's three functions.
+- [ ] Repair the three broken intra-doc links in the moved body: the two `crate::`-relative links at :58, which resolve to the engine today and will not in their new home, and `[`Self::open_engine_private`]` at :1275, which is broken already (no such method; nothing runs `cargo doc`) and is rewritten by D6's rename anyway.
 - [ ] Delete `crates/giwri-engine/src/anchored_walk.rs`'s moved half; the file either becomes the policy module or is removed in favor of one.
 - [ ] Respell the platform crate in the moved body: the engine binds it as `posix` under its vocabulary rule, `giwri-threshold` names it `nix`, at twenty-eight measured sites. This is one of the four edit classes; every hunk it produces is a rename and nothing else. Moving the module out of the engine is what makes the alias unnecessary, which is the vocabulary rule being honored rather than worked around.
 - [ ] Confirm the engine's `posix` alias is still needed by what remains, and rewrite the feature justification at `crates/giwri-engine/Cargo.toml:47`, which explains `fs` and `dir` by naming `anchored_walk` — a module this crate will no longer have. Drop any feature only the moved code required.
@@ -278,7 +306,7 @@ They are not checklist items because they are already true.
 
 **A test that needs GIWRI vocabulary is a signal, not an obstacle.** If one is found mid-move, the answer is to leave it and its type in the engine, not to add a dev-dependency. The invariant is the point of the exercise.
 
-**The diff is large and mechanical, which is the dangerous combination.** 3,034 lines moving between crates with sixteen import sites is exactly the shape in which a behavioral change hides unnoticed. The mitigation is that every edit to the moved body falls into one of the three classes named in Scope — the `posix`-to-`nix` respelling, the visibility widenings, and two intra-doc links. No signature, no order, no condition and no name changes. A hunk that is none of those three is a defect.
+**The diff is large and mechanical, which is the dangerous combination.** 3,034 lines moving between crates with sixteen import sites is exactly the shape in which a behavioral change hides unnoticed. The mitigation is that every edit to the moved body falls into one of the four classes named in Scope — the `posix`-to-`nix` respelling, the visibility widenings, three intra-doc links, and D6's three function renames. No signature, no order and no condition changes. A hunk that is none of those four is a defect.
 
 An earlier draft claimed the diff would show only a module path, a gate and a removed type. It would not, and a plan that promises a cleaner diff than it can deliver trains its reviewer to wave through the hunks that do not match.
 
@@ -365,3 +393,22 @@ above the threshold §2 names, meaning most of what round 2 found was created by
 the fold rather than surviving the original plan. Round 2 recommends one narrow
 round. The reversal deletes rather than adds, so what remains for a third round
 is the bookkeeping this fold performed and the three new decisions D9–D11.
+
+### Round 3 — `agent-plans/2026-09-09-anchored-walk-to-threshold-review-round-3.md`
+
+Reviewed directly by the session that wrote the fold, at the owner's request.
+Six findings (1 blocking, 3 major, 2 minor), all created by the round-2 fold:
+a reversal is a fold too.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| P1 D6 keeps three functions that are inherent methods on a departing type, read its private fields, and call a `#[cfg(test)]` seam — F1 one level down | blocking | **fixed** — D6 now applies D7's test to the functions: they are kernel mechanism under an engine name, and move with their eleven tests as `open_beneath` / `create_beneath` / `beneath`. `EnginePrivateLocation::open`/`create` are the composition. A rename class of three names, all in-module, is restored to Scope |
+| P2 D3, D8, items 3.3/3.4 still describe the fold that moved the type | major | **fixed** — D3 states the three re-exported names and defers to D8; D8 no longer has the CLI naming a relocated type; item 3.4 renames nothing |
+| P3 "four classes" in one place, three in two others | major | **fixed** — four everywhere, and honestly: the fourth is P1's rename |
+| P4 D7 leaves the mode constants as an open question whose answer is forced | major | **fixed** — every reader of both is moving mechanism; they move, with their citation |
+| P5 item 1.5 prescribes a `cfg(test)` witness against D10's recommendation | minor | **fixed** — item 1.5 follows D10, with the `--lib` note |
+| P6 a third intra-doc link at :1275 is already broken | minor | **fixed** — item 3.5 counts three |
+
+**Convergence:** blocking 2 → 1 → 0 after this fold, second-order share 6 of 6
+in round 3. Round 3 recommends one narrow round because P1 changes what moves.
+
