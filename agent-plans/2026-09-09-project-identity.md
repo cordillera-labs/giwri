@@ -1,112 +1,133 @@
-# Plan: a project has a durable identity, and observations say which project they were for
+# Plan: a project has a durable identity, carried by the provenance envelope
 
 **Date:** 2026-09-09
 **Status:** Not Started
-**Scope:** GIWRI has no project identity. Nothing in the identity vocabulary names a project, and the one place a project's identity could reach durable history — the project root path — is deliberately erased before a record is written. That is correct for portability and wrong for provenance: a run cannot be attributed to the project it was run for, so history from several projects cannot be scoped to one, and history from one project cannot be amalgamated across the machines it ran on. This plan mints a `ProjectId`, states where it lives and what it means, attaches attribution to the GraphInstance and to standalone boundary observations, and fixes the two laws that are hard to change later: a copy preserves identity while a fork is an explicit act, and attribution is not authorization.
-**Consumes:** `docs/history-identity-vocabulary.md` (the identity summary and its cross-Grimoire fork pattern); `docs/persistence-schema-freeze-requirements.md` §3, §5 and the additive-widening precedent; `docs/execution-identity-and-environment.md` (executor identity, and the copy/merge invariance law); `docs/decentralized-project-state.md`; `docs/definition-revision-store.md` (the Grimoire binding a project already declares); `docs/principal-and-invocation-provenance.md`; `crates/giwri-engine/src/capture.rs` `PROJECT_ROOT_TOKEN`.
-**Unblocks:** shared-Grimoire residency — a store several projects reach, which cannot be designed until runs in it can be told apart; retrospective analysis across projects, which is the EAGE thesis's own instrument; scoped access to one project's history; and reclamation phrased as "everything this project accounted for" rather than only as reference counting.
-**Does not implement:** the shared Grimoire store itself, its resolution order, or any residency mechanism; access control or any enforcement of scoping; a fork command; a project-state schema change; any change to `ExecutorInstanceId` or the pseudonymous machine-identity work; any change to what `PROJECT_ROOT_TOKEN` does.
+**Scope:** GIWRI has no project identity. Nothing in the identity vocabulary names a project, and the one signal that could have served — the project root path — is deliberately erased before a record is written. That is right for portability and wrong for provenance: an observation cannot be attributed to the project it was made for, so one project's history cannot be scoped out of a store several projects share, and one project's history cannot be amalgamated across the machines it ran on. This plan mints a `ProjectId` and carries it as an optional member of `AuthorityContext`, the provenance envelope every authority-bearing observation already carries through one canonicalization. It fixes the two laws that are expensive to revisit — a copy preserves identity while a fork is an explicit act, and attribution is not authorization — and it states plainly which observations this reaches and which it does not.
+**Consumes:** `crates/giwri-domain/src/principal.rs` (`AuthorityContext`); `crates/giwri-definition/src/authority_envelope.rs` (`authority_envelope`, the one canonicalization); `crates/giwri-history/src/record_body.rs` (`BodyWriter::authority`, `read_authority`); `docs/persistence-schema-freeze-requirements.md` §3 and §5; `docs/principal-and-invocation-provenance.md`; `docs/history-identity-vocabulary.md`; `docs/execution-identity-and-environment.md`; `docs/definition-revision-store.md`; `crates/giwri-engine/src/capture.rs` `PROJECT_ROOT_TOKEN`.
+**Unblocks:** shared-Grimoire residency — a store several projects reach, which cannot be designed until observations in it can be told apart; retrospective analysis across projects; scoped access to one project's history.
+**Does not implement:** the shared Grimoire store, its resolution order, or any residency mechanism; access control or enforcement of any scoping; a fork command; attribution on the execution record families, which carry no provenance envelope today and are not given one here; any change to `ExecutorInstanceId` or the machine-identity work; any change to `PROJECT_ROOT_TOKEN`.
 
-## Why now rather than later
+## Why the envelope, and why not a record member
 
-Freeze has not happened. `docs/persistence-schema-freeze-requirements.md` records changes permissible "only because this work precedes freeze", and additive widening of a record body is an established, governed operation there rather than a novelty. After freeze this becomes a migration; before it, it is a member.
+The provenance envelope already exists, is already shared, and already carries the *other* half of this question. `AuthorityContext` is `timestamp`, `principal`, `invocation`, an optional `executor` and an optional `message` — so *where* an observation happened is already an optional member of this shape, and *what project it was for* is its natural neighbour. `docs/persistence-schema-freeze-requirements.md` §3 reserved the space in advance: the actor/origin dimension must be "capable of representing … experiment/cohort ownership/labels", carried by "the common `AuthorityContext` shape".
 
-The irreversibility is the argument. Once a shared store holds runs from several projects with nothing distinguishing them, they cannot be separated afterwards — no later identity can reconstruct which project an existing record was for. Every other question here can be revisited; that one cannot.
+There is exactly one canonicalization of it — `giwri_definition::authority_envelope`, which `crates/giwri-history/src/record_body.rs:339` calls "the one canonicalization of this envelope in the workspace … two hand-written encoders of one provenance could disagree". One change reaches every family that carries it.
+
+An earlier version of this plan attached attribution to the `GraphInstance` record instead. That was wrong three ways, and the corrections are the reason this version exists: there is no `GraphInstance` record body to widen; nothing durably carries a `GraphInstanceId` in production, `InvocationCause::Workflow` being the only carrier and never constructed; and the six history families, which are precisely what shared-Grimoire residency is about, could never have reached a GraphInstance at all.
 
 ## What is established, and how
 
-Measured against `c690984`. Anything not listed is a question for the work rather than a premise of it.
+Measured against `c690984`. Anything not here is a question for the work rather than a premise of it.
 
 | Claim | Evidence |
 |---|---|
-| No project identity exists | `crates/giwri-domain/src/lib.rs:27-32` exports the whole identity vocabulary — `ExpansionSiteId`, `GraphDefinitionId`, `PrincipalId`, `StorageObjectId`, and fourteen observation ids. None names a project |
-| The closest concept is a branch, not a project | `docs/history-identity-vocabulary.md:172` — Chronicle is "named maintained ProjectState history"; one project may maintain several. Chronicle and Quill are the only rows in that table with no ID type named |
-| The project root is deliberately erased from records | `crates/giwri-engine/src/capture.rs:486` — `PROJECT_ROOT_TOKEN = "<project_root>"`, the token an absolute root is replaced by before it reaches history |
-| A project already declares which Grimoire it consumes, by identity | `docs/definition-revision-store.md:66` — "A Grimoire is a portable historical entity. It floats across projects: a project consumes one and never owns its identity", bound in `giwri.toml` as `grimoire = "grimoire:…"` |
-| Identity must survive copy and merge | `docs/execution-identity-and-environment.md:339` — graph-instance and observation identities must be unchanged when project histories are copied or merged |
-| Location-derived identity is already refused for the executor | `docs/execution-identity-and-environment.md:183` — executor identity is machine-local and referenced by project observations, because a copied project would otherwise make two machines appear to be one executor |
-| Residency may not contaminate identity | `docs/persistence-schema-freeze-requirements.md` §5 — physical placement, residency policy and observed placement are distinct from logical content identity |
-| Additive widening is governed, not forbidden | Same document, the 2026-09-05 and 2026-09-06 entries: `Waking` widened additively with `policy` and `key`; a non-additive absorption advanced `WAKING_RECORD_SCHEMA` 4 → 5 and refuses pre-bump bodies rather than migrating them |
-| The fork pattern already exists one level up | `docs/history-identity-vocabulary.md:111` — a forked Grimoire "receives a new `GrimoireId`" and "a separate authoritative provenance/correspondence fact records that Grimoire B … was forked or derived from Grimoire A" |
-| Every durable identity is UUIDv7 | `crates/giwri-domain/src/observation.rs:33`, the canonical check shared by every durable identity in the crate |
+| No project identity exists anywhere | `crates/giwri-domain/src/lib.rs:27-32`; independently re-attacked across every crate and document in review round 1 and not falsified |
+| The project root is deliberately erased from records | `crates/giwri-engine/src/capture.rs:486` — `PROJECT_ROOT_TOKEN = "<project_root>"` |
+| The envelope already carries an optional machine axis | `crates/giwri-domain/src/principal.rs:392-400` — `executor: Option<ExecutorInstanceId>` and `message: Option<OperationMessage>` |
+| An absent optional member is **not emitted** | `crates/giwri-definition/src/authority_envelope.rs:275-287` — `if let Some(executor) = … { members.push(…) }`, the same for `message` |
+| There is one canonicalization of the envelope | `crates/giwri-history/src/record_body.rs:339`, and `read_authority` at `:813` delegating to `read_authority_envelope` |
+| Nine families carry the envelope | six history families (`grimoire`, `bloodline`, `ritual_revision`, `tether`, `derivation`, `advance`) and three engine families (`capture`, `publish`, `boundary_failure`) |
+| The execution families carry **no** envelope | `grep -c AuthorityContext crates/giwri-engine/src/exec_records.rs` → `0` |
+| Additive *in shape* is not the same as needing no bump | `crates/giwri-engine/src/exec_records.rs:415` — "Both are additive in *shape* and still a version bump, because the decoder claims them: a body written before them is refused rather than read as a Waking that happened to declare `never`" |
+| `giwri.toml` refuses unknown keys, and `[project] id` is a pinned refusal today | verified in review round 1 against `crates/giwri-definition/src/project.rs` |
+| `giwri_schema` is `0.3.1` | `crates/giwri-definition/src/project.rs:384` |
+| Identity must survive copy and merge | `docs/execution-identity-and-environment.md:339` |
+| Location-derived identity is already refused for the executor | `docs/execution-identity-and-environment.md:183` |
+| A duplicated `ProjectId` across replicas is **not** an integrity failure | `docs/causal-history-and-convergence-semantics.md:400` scopes same-identity/different-body to record identity; verified in review round 1 |
+| Nothing else a copy duplicates is supposed to be unique | `ExecutorInstanceId` is generated per invocation and never persisted; verified in review round 1 |
+| The fork pattern exists one level up | `docs/history-identity-vocabulary.md:129` — a forked Grimoire receives a new `GrimoireId` plus a separate provenance fact naming what it derived from |
+
+## Why this is genuinely additive, where the `Waking` widening was not
+
+The distinction is not "optional versus required" as a matter of taste — it is what absence *means*.
+
+`Waking`'s `policy` and `key` were additive in shape and still bumped the schema, because absence there would have to be **invented**: every Waking had a declared reuse policy, so a body without one cannot be read as a Waking that declared `never` without fabricating an authorial declaration. Refusing is the truthful answer.
+
+A project attribution is the opposite. A body without one is a body that **does not name a project**, and that is a true statement about it — the same statement `executor`'s absence already makes about an observation whose executor was not recorded. Nothing is invented by reading absence as absence.
+
+The byte-level consequence follows: an absent optional member is not emitted, so every record written before this change is byte-identical afterwards and its digest is unchanged. The claim to verify — not assume — is that `read_authority_envelope` tolerates the new member's absence the way it must already tolerate `executor`'s. Phase 1 asserts it rather than reasoning about it.
 
 ## The decisions this plan settles
 
-**1. A project has one durable `ProjectId`, and it is minted rather than derived.**
-UUIDv7, per the law every other durable identity answers to. Minted by `giwri init`. Derived from nothing — not the path, not the host, not the content — because every candidate source is either machine-specific (and `PROJECT_ROOT_TOKEN` exists to keep such things out of history) or changes when the project changes (and an identity that moves when its subject is edited identifies a state, not an entity).
+**1. One durable `ProjectId`, minted rather than derived.** UUIDv7, per the law every durable identity in `giwri-domain` answers to. Minted by `giwri init`. Derived from nothing — every candidate source is either machine-specific, which is what `PROJECT_ROOT_TOKEN` exists to keep out of history, or changes when the project changes, which identifies a state rather than an entity.
 
-**2. It lives in `giwri.toml`, beside the Grimoire binding.**
-It has to travel with the project, because a copy must keep it. `giwri.toml` is the project's own authored surface and is already where the project says which history it consumes. This makes the identity **a claim** in the same sense the project root is a claim: an assertion by whoever holds the project, honoured because they are the ones entitled to make it. Decision 5 is what keeps that honest.
+**2. It is declared in `giwri.toml`, in a `[project]` table.** It must travel with the project, because a copy must keep it. It is therefore **a claim** in the same sense the project root is a claim: an assertion by whoever holds the project, honoured because they are entitled to make it. Decision 5 keeps that honest. Note `[project] id` is a *pinned refusal* in the parser today, so the change includes retiring that refusal and its test.
 
-**3. Attribution attaches at the GraphInstance, not to every record family.**
-A GraphInstance is the root of a run and already pins the exact project state that run used. One additive member there attributes the entire tree beneath it by reference, rather than widening fourteen families with the same fact. The exception is an observation with no GraphInstance above it — standalone Capture exists outside Ritual execution — which carries its own attribution for the same reason the `StdioFragment` family carries its own `RecordId`: a fact that belongs to no group cannot borrow one.
+**3. Attribution rides `AuthorityContext` as an optional member.** One change to one canonicalization, reaching all nine authority-bearing families including every history family. Nothing is repeated per record family, and no family gains an envelope it does not have.
 
-**4. A copy preserves the identity; a fork is an explicit act that mints a new one and records derivation.**
-Intent is not observable at copy time: `cp -r`, a clone, a restored backup and a deliberate fork are indistinguishable to the filesystem. So the default must be chosen, and preserving is the safe direction — an undeclared fork appears as one project with a confusing history, which is legible and recoverable, where a copy that silently minted a new identity fragments analysis irreversibly and nothing announces it. When a fork is declared, it follows the pattern `docs/history-identity-vocabulary.md:111` already sets for Grimoires: new identity, plus a separate provenance fact naming what it was derived from. Keeping the original *and* minting a new one is one operation, not a choice between two.
+**4. A copy preserves the identity; a fork mints a new one and records derivation.** Intent is not observable at copy time — `cp -r`, a clone, a restored backup and a deliberate fork are indistinguishable to the filesystem — so the default must be chosen, and preserving fails in the recoverable direction: an undeclared fork reads as one project with a confusing history, where a copy that silently minted a new identity fragments analysis irreversibly and announces nothing. A declared fork follows `docs/history-identity-vocabulary.md:129`: new identity, plus a separate provenance fact naming the original.
 
-**5. Attribution is not authorization, and the boundary is stated so it cannot be assumed away.**
-A `ProjectId` in `giwri.toml` is editable by whoever holds the project. For statistics and analysis that is fine — attribution that is occasionally wrong degrades an average, and the party editing it is the party whose data it is. For scoped access it is not: an authorization decision may not rest on an assertion made by the party requesting access. Enforcement, if it is ever wanted, belongs to whatever serves a shared store, treating the identity as a label it verifies rather than a credential it trusts. This is written into the vocabulary document because the failure mode is a later reader seeing "runs are attributed to projects" and building a security boundary on a filter.
+**5. Attribution is not authorization.** A `ProjectId` in an authored file is editable by whoever holds the project. That is fine for statistics — attribution occasionally wrong degrades an average, and the party editing it is the party whose data it is — and it is not a basis for access control, which may not rest on an assertion by the party requesting access. Enforcement, if ever wanted, belongs to whatever serves a shared store, treating the identity as a label it verifies rather than a credential it trusts.
 
-## Non-goals, stated because they are adjacent and tempting
+## What this reaches, and what it does not
 
-The shared Grimoire store is **not** built here. This plan makes it designable and deliberately stops there — §5 of the freeze document already forbids residency from contaminating identity, and the way to honour that is for the identity to land first and know nothing about where anything is stored.
+It reaches every authority-bearing observation: all six history families, and Capture, Publish and boundary-failure in the engine. A RitualRevision recorded into a Grimoire consumed by three projects will say which of them recorded it, which is the case shared-Grimoire residency turns on.
 
-No enforcement, no fork command, no change to the machine-identity work, and no change to `PROJECT_ROOT_TOKEN`. Path erasure stays exactly as it is: the identity is what replaces the path as a provenance signal, so removing the erasure would defeat the reason the identity is minted.
+It does **not** reach the execution families. `Waking`, `WakingResult`, `ActivationResolution`, `ReuseDecision` and `TerminalDisposition` carry no provenance envelope, and this plan does not give them one — that would be a claimed member on versioned families, which is the bump the `Waking` precedent describes, and it is a separate decision with its own cost.
+
+That is defensible rather than merely convenient, and the reason belongs in the vocabulary document: **the project is attributed where authority is exercised, and everything downstream is caused by that.** An operator ran `giwri` against this project; the admission Capture records that exercise of authority and names the project. A Waking is not an authority-bearing observation, it is a consequence of one. Repeating the fact on every consequence is what an immutable causal fact graph exists to avoid.
+
+The cost is that recovering a run's project is a **join** rather than a member read, and Q1 is whether that join is always available.
 
 ## Open questions for the owner
 
-**Q1 — what attributes an operation run outside a project?** Standalone Capture exists with no Ritual execution around it; whether it also exists with no `giwri.toml` around it decides whether attribution is `Option<ProjectId>` or mandatory. *Recommendation: establish this from the CLI's project resolution before phase 2, and prefer an absent attribution to a synthetic one — a record that says "no project" is true, and a record naming a minted placeholder is not.*
+**Q1 — is a run always reachable to an attributed observation?** Every GraphInstance admission performs exactly one project Capture, which is authority-bearing and would carry the attribution. Whether every execution record can be joined back to it durably is not established: `project.capture` is a dataflow slot, not a record edge, and `InvocationCause::Workflow` names a graph instance but is never constructed in production. *Recommendation: establish this in phase 1 before anything is written. If the join is unavailable for some runs, the honest answers are to say so as a stated limitation or to construct `InvocationCause::Workflow` where it belongs — not to widen the execution families by reflex.*
 
-**Q2 — does this ride the capture-allowlist plan's `giwri_schema` bump or take its own?**
-`agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md` moves `giwri.toml` to `0.4.0` with a deliberate breaking change; today's tree is `0.3.1`. Adding a key is additive and would ordinarily be `0.3.2`. *Recommendation: coordinate rather than race — if the allowlist plan lands first, this rides `0.4.0` and needs no bump of its own; if this lands first, it takes `0.3.2` and the allowlist plan's `0.4.0` absorbs it. Whichever executes second reads this line.*
+**Q2 — the `giwri.toml` change is larger than a key.** The surface is closed, acceptance is equality rather than compatibility, `[project] id` is a pinned refusal, and the sibling capture-allowlist plan measured this same bump as "hundreds of fixtures plus the four examples". *Recommendation: land after that plan's `0.4.0` and ride it, rather than paying the fixture cost twice. If this must go first, it takes `0.3.2` and pays it.*
 
-**Q3 — where does the type live?**
-`GrimoireId` and the history identities live in `giwri-history`; `PrincipalId` and the pure identity vocabulary live in `giwri-domain::identity`. A `ProjectId` is vocabulary rather than history. *Recommendation: the type in `giwri-domain::identity` beside `PrincipalId`, its parsing and its `giwri.toml` binding in `giwri-definition` beside `ProjectConfig` — the same split `LogicalPath` already has.*
+**Q3 — where does the type live?** `PrincipalId` and the identity vocabulary are in `giwri-domain::identity`, and `giwri-domain` parses its own identities rather than delegating. *Recommendation: type and parsing in `giwri-domain::identity` beside `PrincipalId`; only the `giwri.toml` binding in `giwri-definition`.*
+
+**Q4 — does anything digest the envelope in a way an added member would disturb?** The envelope is canonicalized and digested; a record written with an attribution has different bytes than the same record without one. That is correct for new records and irrelevant for old ones, but whether any *equivalence* — a reuse key, a correspondence check — compares envelopes across records is not established. *Recommendation: establish before phase 3. This is the question whose wrong answer is most expensive.*
 
 ## Implementation checklist
 
-### 1. The tests that state the laws, written first
+### 1. Establish what is not yet known, and write the laws as failing tests
 
-- [ ] A `ProjectId` round-trips its canonical `project:<uuid>` spelling, refuses a non-UUIDv7, and two generated identities are always distinct. Mirrors the existing observation-id suite.
-- [ ] A project parsed from a `giwri.toml` without the key is refused, or reports absence, per Q1's answer — one test per branch of that answer, written once Q1 is settled.
-- [ ] **The copy law:** a project directory copied byte for byte yields the same `ProjectId`, and a GraphInstance recorded from each copy attributes to the same project. This is the law most easily broken by a later convenience and the one with no recovery.
-- [ ] **The fork law:** a declared fork mints a new `ProjectId` and records a derivation fact naming the original; the original's records are unchanged and still attribute to it.
-- [ ] **The attribution-is-not-authorization law:** a test that a record's attribution is a stated member and not consulted by any admission or access decision. If nothing today can consult it, the test is a witness that nothing does, and it fails the moment something starts.
-- [ ] A GraphInstance body written before the widening decodes without migration — the additive property, asserted rather than assumed.
-- [ ] Attribution survives an identity-compatible history join: two replicas of one project's history merge without duplicating or reconciling the attribution.
+- [ ] Answer Q1 by measurement: trace whether an arbitrary execution record can be joined to its GraphInstance's admission Capture durably, and record the answer with evidence. Nothing else in this plan proceeds on an assumption about it.
+- [ ] Answer Q4 by measurement: enumerate every digest and equivalence that includes an authority envelope, and record whether an added optional member disturbs any of them.
+- [ ] Assert that `read_authority_envelope` decodes a body written without the new member — the additive property, witnessed rather than reasoned about, before the member exists.
+- [ ] Assert that a record written without an attribution is byte-identical and digest-identical to one written by the current build.
+- [ ] **The copy law:** a project directory copied byte for byte yields the same `ProjectId`, and observations recorded from each copy attribute to the same project.
+- [ ] **The fork law:** a declared fork mints a new `ProjectId` and records a derivation fact naming the original; the original's records are unchanged.
+- [ ] **The attribution-is-not-authorization law:** a witness that no admission or access decision consults the attribution. It fails the moment something starts to.
+- [ ] Attribution survives an identity-compatible history join between two replicas of one project.
 
 ### 2. The identity
 
-- [ ] `ProjectId` in `giwri-domain::identity` (Q3), UUIDv7, with the canonical check every durable identity shares.
-- [ ] The `giwri.toml` key, parsed in `giwri-definition` beside the existing Grimoire binding, refusing a malformed value with a located error rather than defaulting.
-- [ ] `giwri init` mints one and writes it. `ritual track` reports rather than writes, per that command's existing law; `init` is the one place that authors this file.
+- [ ] `ProjectId` in `giwri-domain::identity` (Q3), UUIDv7, canonical `project:<uuid>` spelling, sharing the check every durable identity uses.
+- [ ] The `[project] id` key in `giwri.toml`, retiring the pinned refusal and its test, refusing a malformed value with a located error rather than defaulting.
+- [ ] `giwri init` mints one and writes it. Decide and state what an already-initialized project does — `init` does not overwrite, so an existing project has no route to an id without one.
 - [ ] The `giwri_schema` consequence, per Q2.
 
-### 3. Attribution on the record
+### 3. Attribution on the envelope
 
-- [ ] Widen the GraphInstance body additively with the project attribution, and state in `docs/persistence-schema-freeze-requirements.md` that it is additive and why — the document records each widening with its reason, and an unexplained member is the thing it exists to prevent.
-- [ ] Attribute standalone boundary observations that have no GraphInstance above them.
-- [ ] Confirm no other family needs it, by reference: every record beneath a GraphInstance reaches it, and a record that cannot is either standalone or a defect.
+- [ ] `project: Option<ProjectId>` on `AuthorityContext`, beside `executor`, with the same constructor discipline.
+- [ ] Emit it in `authority_envelope` only when present, exactly as `executor` and `message` are emitted, and read it as optional.
+- [ ] Populate it at every site that constructs an `AuthorityContext` inside a project, and leave it absent where there is no project.
+- [ ] State the widening in `docs/persistence-schema-freeze-requirements.md` with its reason and with why it needs no version bump — that absence means absence rather than an invented value — since that document records each widening and an unexplained one is what it exists to prevent.
 
 ### 4. Say what it means
 
-- [ ] `docs/history-identity-vocabulary.md`: a `ProjectId` row in the identity summary, and the question it answers — *which project was this for?* — beside the others.
-- [ ] The copy and fork laws, in the same document, beside the cross-Grimoire fork pattern they follow.
-- [ ] The attribution-is-not-authorization law, stated as a law rather than as a note.
-- [ ] `docs/decentralized-project-state.md`: how attribution behaves under convergence, since project state is copyable and mergeable by design.
-- [ ] A `DEFERRED.md` entry for shared-Grimoire residency and resolution, now that its prerequisite exists and it can be stated precisely rather than vaguely.
+- [ ] `docs/history-identity-vocabulary.md`: a `ProjectId` row in the identity summary at `:172`, and the question it answers beside the others.
+- [ ] The copy and fork laws, beside the cross-Grimoire fork pattern at `:129` they follow.
+- [ ] The attribution-is-not-authorization law, as a law.
+- [ ] What attribution reaches and what it does not, and why authority-bearing observations are the right carrier.
+- [ ] `docs/decentralized-project-state.md`: how attribution behaves under convergence.
+- [ ] A `DEFERRED.md` entry for shared-Grimoire residency and resolution, now statable precisely.
 
 ### 5. Validation
 
 - [ ] `cargo fmt --all --check`, `scripts/rules-check.sh`.
-- [ ] `scripts/check.sh` — which includes the coverage gate at `check.sh:33`; do not run `scripts/coverage.sh` again afterwards.
+- [ ] `scripts/check.sh`, which includes the coverage gate at `check.sh:33`; do not run `scripts/coverage.sh` again afterwards.
 - [ ] `scripts/portable-check.sh` and `scripts/dylint.sh`, neither of which `check.sh` runs.
 - [ ] `cargo clean` in the worktree before reporting completion.
 
 ## Risks
 
-**The copy law is the one that cannot be recovered from.** Everything else here is revisable; a copy that silently mints a new identity produces fragmented history that no later change can reassemble, because the records do not retain what they would need. Phase 1 writes that test before anything exists to pass it.
+**Q4 is the expensive one.** If some equivalence compares authority envelopes across records, an added member changes what compares equal, and that is a correctness change wearing the costume of a schema addition. Phase 1 settles it before phase 3 exists.
 
-**A claim in an editable file will be mistaken for a guarantee.** Decision 5 anticipates this and phase 1 gives it a test, but the durable mitigation is the documented law rather than the test — the test can only witness that nothing consults it *today*.
+**The copy law cannot be recovered from.** Everything else here is revisable; a copy that silently mints a new identity produces fragmented history no later change can reassemble.
 
-**Widening a record family is exactly where a freeze document earns its keep.** The widening here is additive and the precedent is established, but "additive" is a claim about a decoder, not a wish: phase 1 asserts a pre-widening body still decodes, rather than reasoning that it must.
+**A claim in an editable file will be mistaken for a guarantee.** The test can only witness that nothing consults it today; the durable mitigation is the documented law.
+
+**The `giwri.toml` surface is closed and its acceptance is equality.** Q2's cost is measured, not estimated, and it is the reason to sequence rather than race.
