@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn the_record_carries_no_root_pointer_and_no_project() {
+    fn the_record_carries_no_root_pointer_and_no_owning_project() {
         let encoded =
             String::from_utf8(fixture::grimoire(1).to_canonical_bytes().expect("encodes"))
                 .expect("UTF-8");
@@ -158,7 +158,6 @@ mod tests {
             "current_revision",
             "latest_revision",
             "bloodlines",
-            "project",
             "owner_project",
         ] {
             assert!(
@@ -166,6 +165,24 @@ mod tests {
                 "the Grimoire record must not carry '{absent}': {encoded}"
             );
         }
+
+        // A Grimoire floats across projects: a project *consumes* one and never
+        // owns its identity. The provenance envelope's `project` is a different
+        // fact — whose authority recorded this observation, not whose Grimoire
+        // it is — so it appears exactly once, inside `authority`, and the
+        // record grows no ownership pointer beside it.
+        assert_eq!(
+            encoded.matches(r#""project":"#).count(),
+            1,
+            "attribution is recorded once, in the envelope: {encoded}"
+        );
+        assert!(
+            encoded.contains(&format!(
+                r#""selection_source":"configured_default"}},"project":"{}""#,
+                fixture::project()
+            )),
+            "and the one occurrence is the envelope's: {encoded}"
+        );
     }
 
     #[test]

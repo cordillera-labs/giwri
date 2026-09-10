@@ -9,7 +9,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::{Name, SlotRef};
 use crate::scope::{CapturePattern, ViewPath};
-use giwri_domain::{LogicalPath, RecordId, RecordKind};
+use giwri_domain::{LogicalPath, ProjectId, RecordId, RecordKind};
 
 pub(crate) type Result<T> = std::result::Result<T, DefinitionError>;
 
@@ -137,6 +137,15 @@ impl<'a> ValueReader<'a> {
                 found: id.kind(),
             }))
         }
+    }
+
+    /// The project's durable identity, parsed rather than adopted: a value
+    /// that is not an identity attributes nothing, so it is a located refusal
+    /// rather than a default.
+    pub(crate) fn project_identity(&self) -> Result<ProjectId> {
+        self.string()?
+            .parse()
+            .map_err(|error| self.error(DefinitionErrorKind::MalformedProjectIdentity(error)))
     }
 
     pub(crate) fn capture_pattern(&self) -> Result<CapturePattern> {

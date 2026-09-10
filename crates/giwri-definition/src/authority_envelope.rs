@@ -13,7 +13,8 @@
 //! # What the shape promises
 //!
 //! The envelope's dimensions stay independent in the bytes exactly as they are
-//! in the type: `timestamp`, `principal`, and `invocation` are always present,
+//! in the type: `timestamp`, `principal`, `invocation`, and `project` are
+//! always present,
 //! and `executor` and `message` are **absent members** rather than empty values
 //! when they do not apply — an absent dimension is not a dimension with nothing
 //! in it.
@@ -37,8 +38,8 @@ use crate::canonical_json::CanonicalJson;
 use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
     ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
-    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, SelectionSource,
-    WakingId,
+    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, ProjectId,
+    SelectionSource, WakingId,
 };
 use std::fmt;
 use std::str::FromStr;
@@ -270,6 +271,10 @@ pub fn authority_envelope(
     let mut members = vec![
         ("invocation".to_owned(), invocation),
         ("principal".to_owned(), principal),
+        (
+            "project".to_owned(),
+            CanonicalJson::string(authority.project().to_string()),
+        ),
         ("timestamp".to_owned(), timestamp),
     ];
     if let Some(executor) = authority.executor() {
@@ -481,6 +486,8 @@ pub fn read_authority_envelope<R: EnvelopeReader>(
     };
     invocation.close()?;
 
+    let project_text = authority.required_text("project")?;
+    let project = identity::<R, ProjectId>(&authority, "project", &project_text)?;
     let executor = match authority.optional_text("executor")? {
         None => None,
         Some(text) => Some(identity::<R, ExecutorInstanceId>(
@@ -500,6 +507,7 @@ pub fn read_authority_envelope<R: EnvelopeReader>(
         ObservationTimestamp::new(utc_ms, clock),
         PrincipalUse::new(actor, selection_source, assurance),
         cause,
+        project,
     )
     .with_executor(executor)
     .with_message(message))
@@ -514,6 +522,14 @@ mod tests {
         WakingId,
     };
 
+    /// A fixed identity, so a pinned canonical body stays byte-identical from
+    /// run to run.
+    fn project() -> ProjectId {
+        "01920000-0000-7000-8000-000000000001"
+            .parse()
+            .expect("a version 7 UUID")
+    }
+
     fn narrow() -> AuthorityContext {
         AuthorityContext::new(
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
@@ -521,6 +537,7 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Cli,
             },
+            project(),
         )
     }
 
@@ -541,6 +558,7 @@ mod tests {
                 activation: ActivationId::generate(),
                 waking: WakingId::generate(),
             },
+            project(),
         )
         .with_executor(Some(ExecutorInstanceId::generate()))
         .with_message(Some(
@@ -565,6 +583,7 @@ mod tests {
                 r#"{"invocation":{"cause":"direct","interface":"cli"},"#,
                 r#""principal":{"assurance":"asserted","principal":{"kind":"unknown"},"#,
                 r#""selection_source":"unknown"},"#,
+                r#""project":"01920000-0000-7000-8000-000000000001","#,
                 r#""timestamp":{"clock":"synchronized","utc_ms":1724700000000}}"#,
             )
         );
@@ -584,6 +603,7 @@ mod tests {
                 continuation,
                 activation,
             },
+            project(),
         ));
         assert_eq!(
             rendered,
@@ -593,14 +613,42 @@ mod tests {
                     r#""continuation":"{continuation}"}},"#,
                     r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
                     r#""selection_source":"unknown"}},"#,
+                    r#""project":"{project}","#,
                     r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}}"#,
                 ),
+                project = project(),
                 activation = activation,
                 continuation = continuation,
             )
         );
         assert!(!rendered.contains("waking"), "{rendered}");
         assert!(!rendered.contains("graph_instance"), "{rendered}");
+    }
+
+    /// The project attribution is a **required** member: it is in the bytes of
+    /// the narrowest envelope there is, beside the three dimensions that were
+    /// always present, and it is never an absent member the way `executor` and
+    /// `message` are.
+    #[test]
+    fn the_project_attribution_is_emitted_unconditionally() {
+        for authority in [narrow(), rich()] {
+            let rendered = encoded(&authority);
+            assert!(
+                rendered.contains(&format!(r#""project":"{}""#, authority.project())),
+                "{rendered}"
+            );
+        }
+
+        // Two projects recording the same operation are two different bodies,
+        // which is the whole point: the attribution is inside the digest.
+        let one = narrow();
+        let other = AuthorityContext::new(
+            one.timestamp(),
+            one.principal().clone(),
+            one.invocation().clone(),
+            ProjectId::generate(),
+        );
+        assert_ne!(encoded(&one), encoded(&other));
     }
 
     /// An absent optional dimension has no member at all, because absence is
@@ -661,6 +709,7 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Other,
             },
+            project(),
         ))
         .expect_err("2^63-1 has no exact JCS number");
 

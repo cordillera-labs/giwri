@@ -1016,6 +1016,7 @@ mod tests {
                 ObservationTimestamp::new(utc_ms, ClockQuality::Unknown),
                 authority().principal().clone(),
                 authority().invocation().clone(),
+                authority().project(),
             )
         };
 
@@ -1455,6 +1456,39 @@ mod tests {
         String::from_utf8(writer.finish().expect("encodes")).expect("UTF-8")
     }
 
+    /// A body written before the project attribution existed carries no
+    /// `project` member, and the required member's own absence is what refuses
+    /// it. No version constant moved to make that happen: the refusal is the
+    /// reader's, and it names the member that is missing.
+    #[test]
+    fn an_envelope_written_before_the_attribution_is_refused_by_the_missing_member() {
+        let authority = authority();
+        let good = enveloped(&authority);
+        let before = good.replace(&format!(r#""project":"{}","#, authority.project()), "");
+        assert_ne!(before, good, "the case rewrites something");
+
+        let mut reader = read(before.as_bytes()).expect("still well-formed JSON");
+        let refused = read_authority(&mut reader, "authority")
+            .expect_err("an unattributed body is not read as an attributed one");
+        assert_eq!(refused.code(), "missing_record_member");
+        assert!(
+            refused.location().ends_with(":project"),
+            "the refusal names the missing member: {}",
+            refused.location()
+        );
+
+        // And a `project` that is not a project identity is refused too, rather
+        // than adopted as whatever text the body happened to carry.
+        let malformed = good.replace(&authority.project().to_string(), "not-a-uuid");
+        let mut reader = read(malformed.as_bytes()).expect("still well-formed JSON");
+        assert_eq!(
+            read_authority(&mut reader, "authority")
+                .expect_err("a project identity is parsed, not adopted")
+                .code(),
+            "malformed_member_value"
+        );
+    }
+
     /// The one canonical reader reads every cause the one canonical encoder
     /// writes — the boundary cause included, which no history record produces
     /// but every reader of an envelope must be able to read.
@@ -1469,6 +1503,7 @@ mod tests {
                 continuation,
                 activation,
             },
+            authority().project(),
         );
         let bytes = enveloped(&boundary).into_bytes();
         let mut reader = read(&bytes).expect("reads");

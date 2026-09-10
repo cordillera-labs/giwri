@@ -13,15 +13,19 @@ pub mod document {
     ];
 }
 
-/// The `[project]` table: the human label a project carries.
+/// The `[project]` table: the durable identity a project carries, and the
+/// human label beside it.
 pub mod project {
     /// `[project]`.
     pub const TABLE: &str = "project";
+    /// `[project].id` — the project's durable identity, minted by `giwri init`
+    /// and preserved by every copy of the directory.
+    pub const ID: &str = "id";
     /// `[project].name` — a description, not a GIWRI identity.
     pub const NAME: &str = "name";
 
     /// Every key `[project]` admits.
-    pub const KEYS: &[&str] = &[NAME];
+    pub const KEYS: &[&str] = &[ID, NAME];
 }
 
 /// The `[capture]` table: the maximum project Capture boundary.

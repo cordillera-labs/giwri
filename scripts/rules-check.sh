@@ -320,6 +320,42 @@ code_outside_comments_naming() {
     '
 }
 
+# **Attribution is not authorization.** `AuthorityContext::project` names the
+# project an authority-bearing observation was recorded for. It is a *claim* in
+# an authored file that whoever holds the project may edit, honoured because
+# they are entitled to make it — which is fine for attribution and is never a
+# basis for an access decision, because a decision may not rest on an assertion
+# by the party the decision is about.
+#
+# This is a negative universal — *nothing* consults it to decide anything — and
+# a unit test cannot witness one: a test sees the sites it was written about,
+# where a rule sees every site there is.
+#
+# The forbidden shape is narrow and mechanical: the accessor appearing beside a
+# comparison, a boolean connective, a branch keyword, or a membership test,
+# which is what consulting a value in order to decide something looks like.
+# Recording it, rendering it, and passing it along are untouched, and are all
+# production does with it. The accessor spelling `.project()` is reserved for
+# this one meaning; a second type growing a same-named accessor should be named
+# something else rather than quietly widening what this rule reads.
+attribution_consulted_as_a_decision() {
+    awk '
+        {
+            separator = index($0, ":")
+            text = substr($0, separator + 1)
+            if (index(text, ".project()") == 0) { next }
+            if (index(text, "==") || index(text, "!=") || index(text, "&&") \
+                || index(text, "||") || index(text, "if ") || index(text, "match ") \
+                || index(text, "matches!") || index(text, ".contains")) {
+                print $0
+            }
+        }
+    '
+}
+
+scan_production_region any_crate_source attribution_consulted_as_a_decision \
+    'the project attribution is consulted to decide something; attribution is not authorization'
+
 scan_production_region definition_crate_source authored_key_literals \
     'authored key spelled at the read site; import it from giwri_definition::grammar'
 
@@ -356,7 +392,7 @@ if (( ${#violations[@]} > 0 )); then
     for violation in "${violations[@]}"; do
         printf '  - %s\n' "${violation}" >&2
     done
-    printf '\nEvery module name must state its responsibility, GIWRI persistence terminology must distinguish Preserve from Record, and the authored grammar has one home.\n' >&2
+    printf '\nEvery module name must state its responsibility, GIWRI persistence terminology must distinguish Preserve from Record, the authored grammar has one home, and project attribution is never consulted to decide anything.\n' >&2
     exit 1
 fi
 

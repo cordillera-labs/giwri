@@ -757,7 +757,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.3.1\"\n",
+                "giwri_schema = \"0.4.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -774,7 +774,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n",
+        "giwri_schema = \"0.4.0\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -815,7 +815,7 @@ mod tests {
         let boundary = |body: &str| {
             format!(
                 concat!(
-                    "giwri_schema = \"0.3.1\"\n",
+                    "giwri_schema = \"0.4.0\"\n",
                     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                     "name = \"r\"\n",
                     "entries = [\"only\"]\n",
@@ -890,7 +890,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n",
+            "giwri_schema = \"0.4.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n",
+            "giwri_schema = \"0.4.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -1066,24 +1066,35 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes moved to `0.3.0`, and the overlay domain — which that
-    /// row deliberately did not move — still records `0.0.1`, so every stored
-    /// `normalized-fault-overlay` digest survives the bump byte for byte. The
-    /// Ritual domain, which the row did move, records the new version and
-    /// therefore deliberately changes every normalized-Ritual identity.
+    /// the author writes has moved to `0.4.0`, and the overlay domain — which
+    /// no row has ever moved — still records `0.0.1`, so every stored
+    /// `normalized-fault-overlay` digest survives every bump byte for byte.
+    ///
+    /// The `0.4.0` row moved only the `giwri.toml` surface, so the Ritual
+    /// domain stands still across it too and still records `0.3.1`, the version
+    /// the `0.3.1` row gave it. Two domains unmoved by one authored bump is the
+    /// same property the overlay has demonstrated all along, and the authored
+    /// constant and a domain version being different numbers at the same time
+    /// is exactly what the table exists to make possible.
     ///
     /// The overlay bytes below are the byte-identity claim itself: they are the
     /// same literal this test pinned before the Runtime bump, before the
-    /// second provider tag joined `source`, and before boundary Summons moved
-    /// the Ritual surface, unedited across all three.
+    /// second provider tag joined `source`, before boundary Summons moved the
+    /// Ritual surface, and before the project identity moved the manifest
+    /// surface, unedited across all four.
     #[test]
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.3.1");
+        assert_eq!(SCHEMA_VERSION, "0.4.0");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
-        assert_eq!(schemas.ritual.to_string(), "0.3.1");
+        assert_eq!(
+            schemas.ritual.to_string(),
+            "0.3.1",
+            "the `0.4.0` row moved only the manifest surface, so the Ritual domain stands still"
+        );
+        assert_eq!(schemas.project.to_string(), "0.2.0");
 
         let overlay = FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -1140,7 +1151,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n",
+            "giwri_schema = \"0.4.0\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -1201,7 +1212,7 @@ mod tests {
         let sourced = |declaration: &str| {
             ritual_record(&format!(
                 concat!(
-                    "giwri_schema = \"0.3.1\"\n",
+                    "giwri_schema = \"0.4.0\"\n",
                     "[ritual]\n",
                     "default-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
@@ -1243,7 +1254,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n",
+            "giwri_schema = \"0.4.0\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",
@@ -1466,7 +1477,7 @@ mod tests {
     #[test]
     fn a_stdin_declaration_is_recorded_as_its_authored_table() {
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n",
+            "giwri_schema = \"0.4.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"minimal\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",

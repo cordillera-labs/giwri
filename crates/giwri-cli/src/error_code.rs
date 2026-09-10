@@ -53,6 +53,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnknownKey(_) => "unknown_key",
         DefinitionErrorKind::UnexpectedType { .. } => "unexpected_type",
         DefinitionErrorKind::MalformedSchemaVersion(_) => "malformed_schema_version",
+        DefinitionErrorKind::MalformedProjectIdentity(_) => "malformed_project_identity",
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
@@ -375,6 +376,12 @@ mod tests {
                     giwri_definition::SchemaVersionError::ComponentCount,
                 ),
                 "malformed_schema_version",
+            ),
+            (
+                DefinitionErrorKind::MalformedProjectIdentity(
+                    giwri_domain::ProjectIdError::NotVersion7,
+                ),
+                "malformed_project_identity",
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
@@ -821,7 +828,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

@@ -278,6 +278,10 @@ mod hermetic_store_fixture;
 #[cfg(all(test, target_os = "linux"))]
 mod provider_neutrality_conformance;
 
+// The one project every record fixture in this crate attributes to.
+#[cfg(test)]
+mod attribution_fixture;
+
 #[cfg(test)]
 mod dataflow_fixture;
 

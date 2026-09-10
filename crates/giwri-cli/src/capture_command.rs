@@ -133,7 +133,7 @@ pub(crate) fn run_anchored(
     let outcome = capture_at(
         anchored,
         &config,
-        invocation_authority(),
+        invocation_authority(config.project.id),
         content.as_ref(),
         &registry,
     )
@@ -162,11 +162,70 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         )
         .unwrap();
         fs::write(directory.path().join("src.txt"), "hello\n").unwrap();
         directory
+    }
+
+    /// **The copy law.** Two byte-for-byte copies of one project directory are
+    /// one project, and observations recorded from either attribute to it.
+    ///
+    /// Intent is not observable at copy time — `cp -r`, a clone, a restored
+    /// backup and a deliberate fork are indistinguishable to the filesystem —
+    /// so preserving is the default, because an undeclared fork reads as one
+    /// project with a confusing history where a silently reminted identity
+    /// fragments analysis irreversibly and announces nothing.
+    ///
+    /// What is asserted here is the *attribution on the recorded observation*,
+    /// not that the two files hold the same text: that the copies read alike is
+    /// a property of the copy, and proves nothing about GIWRI.
+    #[test]
+    fn observations_recorded_from_two_copies_of_one_project_attribute_to_one_project() {
+        let held = project();
+        let copy = TempDir::new().unwrap();
+        for entry in fs::read_dir(held.path()).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), copy.path().join(entry.file_name())).unwrap();
+        }
+
+        let attributed = |root: &Path| {
+            let anchored = ProjectAnchor::open(root).unwrap();
+            let config = read_anchored_project(&anchored).unwrap();
+            let observation = DurabilityObservation::unobserved();
+            let (content, index) =
+                open_content_substrate_anchored(&anchored, &observation).unwrap();
+            let registry = DurableRecordRegistry::observed_by_with_content_index(
+                content.clone(),
+                observation,
+                index.as_ref(),
+            );
+            let outcome = capture_at(
+                &anchored,
+                &config,
+                invocation_authority(config.project.id),
+                content.as_ref(),
+                &registry,
+            )
+            .unwrap();
+            (
+                outcome.record().authority().project(),
+                outcome.record().observation(),
+            )
+        };
+
+        let (here, here_observation) = attributed(held.path());
+        let (there, there_observation) = attributed(copy.path());
+
+        assert_eq!(
+            here, there,
+            "a copy is the same project, so its observations attribute to it"
+        );
+        assert_ne!(
+            here_observation, there_observation,
+            "two observations are still two independently created facts"
+        );
     }
 
     /// Every one of the ways a Capture can fail maps to its own stable machine
@@ -338,7 +397,7 @@ mod tests {
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
             ),
         )

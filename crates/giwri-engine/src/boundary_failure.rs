@@ -543,6 +543,7 @@ fn pairs_truthfully(
 
 #[cfg(test)]
 mod tests {
+    use crate::attribution_fixture::fixture_project;
     use super::*;
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, Interface, InvocationCause,
@@ -563,6 +564,7 @@ mod tests {
                 continuation: ExecutionContinuationId::generate(),
                 activation,
             },
+            fixture_project(),
         )
         .with_executor(Some(ExecutorInstanceId::generate()))
     }
@@ -773,6 +775,7 @@ mod tests {
                     continuation,
                     activation: id,
                 },
+                fixture_project(),
             ),
         );
 
@@ -786,6 +789,7 @@ mod tests {
                     r#""continuation":"{continuation}"}},"#,
                     r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
                     r#""selection_source":"unknown"}},"#,
+                    r#""project":"01920000-0000-7000-8000-000000000001","#,
                     r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}},"#,
                     r#""established":["/w/out"],"id":"{record}","kind":"publish","#,
                     r#""location":"out","refusal":"partial after 1 path(s)","schema":1}}"#
@@ -931,6 +935,7 @@ mod tests {
                     continuation: ExecutionContinuationId::generate(),
                     activation: id,
                 },
+                fixture_project(),
             ),
         );
         let terminal = TerminalDisposition::new(
@@ -1010,6 +1015,7 @@ mod tests {
                 ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
                 PrincipalCandidates::none().select(),
                 invocation,
+                fixture_project(),
             )
             .with_executor(Some(ExecutorInstanceId::generate()))
         };

@@ -24,7 +24,10 @@ pub use authority::{
 pub use content_ref::ContentRef;
 pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError, render_bare_hex};
 pub use error::{BindingError, ErrorCode};
-pub use identity::{ExpansionSiteId, GraphDefinitionId, IdError, PrincipalId, StorageObjectId};
+pub use identity::{
+    ExpansionSiteId, GraphDefinitionId, IdError, PrincipalId, ProjectId, ProjectIdError,
+    StorageObjectId,
+};
 pub use observation::{
     ActivationId, AttentionId, CaptureObservationId, ExecutionContinuationId, ExecutorInstanceId,
     ExpansionInstanceId, GateId, GraphInstanceId, IntermentEventId, MappedOccurrenceId,

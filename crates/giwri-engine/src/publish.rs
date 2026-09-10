@@ -2824,6 +2824,7 @@ fn place_file_bytes(
 
 #[cfg(test)]
 mod tests {
+    use crate::attribution_fixture::fixture_project;
     use super::*;
     use crate::capture::capture;
     use crate::capture_walk::{CaptureBoundary, preserve_root};
@@ -2861,11 +2862,12 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Cli,
             },
+            fixture_project(),
         )
     }
 
     fn config() -> ProjectConfig {
-        ProjectConfig::parse("giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n")
+        ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n")
             .expect("the fixture configuration parses")
     }
 
@@ -4265,6 +4267,7 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Cli,
             },
+            fixture_project(),
         );
 
         let refused = publish_safe(
@@ -4414,6 +4417,7 @@ mod tests {
             r#""authority":{"invocation":{"cause":"direct","interface":"cli"},"#,
             r#""principal":{"assurance":"asserted","principal":{"kind":"unknown"},"#,
             r#""selection_source":"unknown"},"#,
+            r#""project":"01920000-0000-7000-8000-000000000001","#,
             r#""timestamp":{"clock":"synchronized","utc_ms":1724700000000}}"#
         );
         assert_eq!(
@@ -4514,6 +4518,7 @@ mod tests {
                 continuation,
                 activation,
             },
+            fixture_project(),
         )
         .with_executor(Some(executor));
 
@@ -4529,6 +4534,7 @@ mod tests {
                     r#""continuation":"{continuation}"}},"#,
                     r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
                     r#""selection_source":"unknown"}},"#,
+                    r#""project":"01920000-0000-7000-8000-000000000001","#,
                     r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}},"#,
                     r#""destination":{{"pre_state":"absent","root":"{destination}"}},"#,
                     r#""id":"{id}","mode":"safe","#,
@@ -6569,6 +6575,7 @@ mod tests {
             r#""authority":{"invocation":{"cause":"direct","interface":"cli"},"#,
             r#""principal":{"assurance":"asserted","principal":{"kind":"unknown"},"#,
             r#""selection_source":"unknown"},"#,
+            r#""project":"01920000-0000-7000-8000-000000000001","#,
             r#""timestamp":{"clock":"synchronized","utc_ms":1724700000000}}"#
         );
 
@@ -8018,6 +8025,7 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Cli,
             },
+            fixture_project(),
         );
 
         let refused = publish_safe(

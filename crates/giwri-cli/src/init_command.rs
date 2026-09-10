@@ -14,6 +14,7 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_definition::SCHEMA_VERSION;
+use giwri_domain::ProjectId;
 use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -35,6 +36,12 @@ pub struct InitPayload {
 /// current schema accepts.
 fn starter_configuration(name: &str) -> String {
     let name = escape_toml_basic_string(name);
+    // Minted here and nowhere else. A project's identity is established once,
+    // when the project is; every copy of the directory preserves it, and a
+    // fork is a deliberate act that mints a new one and records what it
+    // derived from. There is no migration command for an already-initialized
+    // project: those are edited by hand, by owner decision.
+    let id = ProjectId::generate();
     format!(
         r#"# giwri project configuration.
 #
@@ -47,6 +54,11 @@ fn starter_configuration(name: &str) -> String {
 giwri_schema = "{SCHEMA_VERSION}"
 
 [project]
+# This project's durable identity: what every observation recorded for it is
+# attributed to. A copy of this directory preserves it; only a deliberate fork
+# mints a new one. It is a claim, not a credential — nothing in GIWRI consults
+# it to decide anything.
+id = "{id}"
 name = "{name}"
 
 # --- Capture ----------------------------------------------------------------
@@ -218,6 +230,26 @@ mod tests {
             config.capture.include.is_none() && config.capture.exclude.is_empty(),
             "the Capture boundary defaults to the whole root until authored"
         );
+    }
+
+    /// Every project established is a different project. `init` is the one
+    /// place an identity is minted, so two of them must never agree — a shared
+    /// identity would attribute two projects' observations to one, and no
+    /// later change could take them apart again.
+    #[test]
+    fn two_initialized_projects_mint_different_identities() {
+        let here = TempDir::new().unwrap();
+        let there = TempDir::new().unwrap();
+        run(false, here.path()).unwrap();
+        run(false, there.path()).unwrap();
+
+        let identity = |root: &std::path::Path| {
+            ProjectConfig::parse(&fs::read_to_string(root.join("giwri.toml")).unwrap())
+                .expect("the starter parses")
+                .project
+                .id
+        };
+        assert_ne!(identity(here.path()), identity(there.path()));
     }
 
     /// The template's commented *stanzas*, uncommented.

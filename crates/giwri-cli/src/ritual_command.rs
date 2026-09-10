@@ -46,7 +46,7 @@ use giwri_definition::grammar::project_config::ritual_binding;
 use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
-    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, SelectionSource,
+    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, ProjectId, SelectionSource,
 };
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
@@ -646,7 +646,10 @@ fn parse_revision_id(value: &str) -> Result<RitualRevisionId, GiwriError> {
 /// The principal is recorded as unknown because it *is* unknown: stable local
 /// principal profiles are separate deferred work, and GIWRI never infers
 /// human-versus-agent identity from process heuristics.
-fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriError> {
+fn invocation_authority(
+    note: Option<&str>,
+    project: ProjectId,
+) -> Result<AuthorityContext, GiwriError> {
     let message = note
         .map(|text| {
             OperationMessage::new(text)
@@ -666,6 +669,7 @@ fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriErr
         InvocationCause::Direct {
             interface: Interface::Cli,
         },
+        project,
     )
     .with_message(message))
 }
@@ -789,7 +793,7 @@ fn run_track(
     let tracked_path = tracked_path_of(project_root, path)?;
     let name = parse_name("--name", name)?;
     let text = read_and_validate(path)?;
-    let authority = invocation_authority(note)?;
+    let authority = invocation_authority(note, project_bindings(project_root)?.project.id)?;
     let mut store = LoreStore::initialize(project_root)?;
     let registration = store.track(&authority, &name, tracked_path.as_str(), &text)?;
     let payload = track_payload(name.as_str(), &tracked_path, &registration);
@@ -833,8 +837,8 @@ fn run_record(
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_and_validate(path)?;
     let expected = expect_head.map(parse_revision_id).transpose()?;
-    let authority = invocation_authority(note)?;
     let config = project_bindings(project_root)?;
+    let authority = invocation_authority(note, config.project.id)?;
     let mut store = LoreStore::open(project_root)?;
     let bound = require_bound(&store, Some(&config), &tracked_path)?;
     let outcome = store.record(
@@ -874,8 +878,8 @@ fn run_snapshot(
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_text(path)?;
-    let authority = invocation_authority(note)?;
     let config = project_bindings(project_root)?;
+    let authority = invocation_authority(note, config.project.id)?;
     let mut store = LoreStore::open(project_root)?;
     let (alias, binding) = require_binding(Some(&config), &tracked_path)?;
     let grimoire = store.resolve_grimoire(alias, binding)?;
@@ -898,7 +902,7 @@ fn run_import(
     note: Option<&str>,
 ) -> Result<RitualReport, GiwriError> {
     let text = read_text(path)?;
-    let authority = invocation_authority(note)?;
+    let authority = invocation_authority(note, project_bindings(project_root)?.project.id)?;
     let mut store = LoreStore::initialize(project_root)?;
     let (alias, tracked_path, plan) = if new_root {
         let tracked_path = tracked_path_of(project_root, path)?;
@@ -949,17 +953,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n\n",
+        "giwri_schema = \"0.4.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n\n",
+        "giwri_schema = \"0.4.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1006,7 +1010,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             );
             Self { directory }
         }
@@ -1053,7 +1057,7 @@ mod tests {
             write(
                 self.directory.path(),
                 "giwri.toml",
-                &format!("giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
+                &format!("giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{stanza}"),
             );
         }
     }
@@ -1088,8 +1092,10 @@ mod tests {
         );
 
         let config = ProjectConfig::parse(&format!(
-            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n{} = \"p\"\n\n{stanza}",
+            "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n\
+             {} = \"01920000-0000-7000-8000-000000000001\"\n{} = \"p\"\n\n{stanza}",
             project_grammar::TABLE,
+            project_grammar::ID,
             project_grammar::NAME,
         ))
         .expect("what the emitter prints, the manifest parser reads");
@@ -1346,7 +1352,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1538,7 +1544,7 @@ mod tests {
         write(
             bare.path(),
             "giwri.toml",
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         );
         for action in ["status", "verify"] {
             let mut args = vec![
@@ -1621,7 +1627,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],
@@ -1763,6 +1769,10 @@ mod tests {
             giwri_domain::InvocationCause::Direct {
                 interface: giwri_domain::Interface::Cli,
             },
+            project_bindings(project.directory.path())
+                .expect("the fixture project is initialized")
+                .project
+                .id,
         );
         *store
             .track(&authority, &Name::new("ci").unwrap(), "ci.toml", BASE)

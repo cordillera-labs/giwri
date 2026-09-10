@@ -379,6 +379,35 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // A project declares its own durable identity: `[project].id`, required.
+    // This moves only the `giwri.toml` surface, and it is the first breaking
+    // change that surface has taken — a manifest accepted before this row is
+    // refused after it, because the key is required rather than optional — so
+    // the project domain advances its pre-1.0 minor, and the authored constant
+    // advances its own minor for the same reason. The Ritual and fault-overlay
+    // surfaces are untouched, so both versions deliberately stay where they
+    // were and every normalized identity taken under them is byte-identical
+    // across this row.
+    (
+        "0.4.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 1,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 2,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
@@ -557,7 +586,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.3.1\"\n",
+                "giwri_schema = \"0.4.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -573,7 +602,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.3.1\"\n",
+                "giwri_schema = \"0.4.0\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -1002,6 +1031,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.4.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 1
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 2,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -1014,9 +1063,11 @@ mod tests {
         // sixth — the Milestone 2.3 N1 second provider tag — do the same, the
         // seventh — boundary Summons — moves only the Ritual surface, and the
         // eighth — the one-way STDIO boundary — moves only the Ritual surface
-        // additively.
-        assert_eq!(SCHEMA_TABLE.len(), 9);
-        let (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth) = (
+        // additively, and the ninth — the project's own durable identity —
+        // moves only the project surface, the first row since the first to
+        // leave the Ritual domain standing still.
+        assert_eq!(SCHEMA_TABLE.len(), 10);
+        let (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
@@ -1026,6 +1077,7 @@ mod tests {
             SCHEMA_TABLE[6].1,
             SCHEMA_TABLE[7].1,
             SCHEMA_TABLE[8].1,
+            SCHEMA_TABLE[9].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -1095,6 +1147,16 @@ mod tests {
             (eighth.fault_overlay, eighth.project),
             (ninth.fault_overlay, ninth.project),
             "and, again, moves neither of the domains it does not touch"
+        );
+        assert_ne!(
+            ninth.project, tenth.project,
+            "a required `[project].id` moves the manifest surface"
+        );
+        assert_eq!(
+            (ninth.ritual, ninth.fault_overlay),
+            (tenth.ritual, tenth.fault_overlay),
+            "and is the first row since the first to leave the Ritual domain \
+             standing still, so every normalized-Ritual identity survives it"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
@@ -1289,7 +1351,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.3.1\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.4.0\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");
