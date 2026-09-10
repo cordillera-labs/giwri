@@ -2,9 +2,10 @@
 
 **Date:** 2026-09-09
 **Status:** Not Started
-**Scope:** GIWRI has no project identity. Nothing in the identity vocabulary names a project, and the one signal that could have served — the project root path — is deliberately erased before a record is written. That is right for portability and wrong for provenance: an observation cannot be attributed to the project it was made for, so one project's history cannot be scoped out of a store several projects share, and one project's history cannot be amalgamated across the machines it ran on. This plan mints a `ProjectId` and carries it as a **required** member of `AuthorityContext`, the provenance envelope every authority-bearing observation already carries through one canonicalization. It is a breaking change with no migration path, by owner decision on 2026-09-09: there is no run data worth preserving yet, the few existing projects are updated in place, and records written before it are refused by the schema check that already exists rather than read as unattributed. It fixes the two laws that are expensive to revisit — a copy preserves identity while a fork is an explicit act, and attribution is not authorization — and it states plainly which observations this reaches and which it does not.
+**Scope:** GIWRI has no project identity. Nothing in the identity vocabulary names a project, and the one signal that could have served — the project root path — is deliberately erased before a record is written. That is right for portability and wrong for provenance: an observation cannot be attributed to the project it was made for, so one project's history cannot be scoped out of a store several projects share, and one project's history cannot be amalgamated across the machines it ran on. This plan mints a `ProjectId` and carries it as a **required** member of `AuthorityContext`, the provenance envelope every authority-bearing observation already carries through one canonicalization. It is a breaking change with no migration path, by owner decision on 2026-09-09: there is no data worth preserving yet, the few existing projects are updated in place, the retired-store importer is deleted rather than taught to attribute, and records written before it are refused by the required member's own absence. It fixes the two laws that are expensive to revisit — a copy preserves identity while a fork is an explicit act, and attribution is not authorization — and it states plainly which observations this reaches and which it does not.
 **Consumes:** `crates/giwri-domain/src/principal.rs` (`AuthorityContext`); `crates/giwri-definition/src/authority_envelope.rs` (`authority_envelope`, the one canonicalization); `crates/giwri-history/src/record_body.rs` (`BodyWriter::authority`, `read_authority`); `docs/persistence-schema-freeze-requirements.md` §3 and §5; `docs/principal-and-invocation-provenance.md`; `docs/history-identity-vocabulary.md`; `docs/execution-identity-and-environment.md`; `docs/definition-revision-store.md`; `crates/giwri-engine/src/capture.rs` `PROJECT_ROOT_TOKEN`.
 **Unblocks:** shared-Grimoire residency — a store several projects reach, which cannot be designed until observations in it can be told apart; retrospective analysis across projects; scoped access to one project's history.
+**Deletes:** `crates/giwri-lore/src/legacy_import.rs` and the one-way M1 migration `docs/definition-revision-store.md` documents. Owner decision on 2026-09-09: no M1 data matters, and no importer is wanted today. This is a product statement, not a refactor — the path closes, and anyone still holding an M1 store is out of luck.
 **Does not implement:** the shared Grimoire store, its resolution order, or any residency mechanism; access control or enforcement of any scoping; a fork command; attribution on the execution record families, which carry no provenance envelope today and are not given one here; any change to `ExecutorInstanceId` or the machine-identity work; any change to `PROJECT_ROOT_TOKEN`.
 
 ## Why the envelope, and why not a record member
@@ -21,52 +22,35 @@ Measured against `c690984`. Anything not here is a question for the work rather 
 
 | Claim | Evidence |
 |---|---|
-| No project identity exists anywhere | `crates/giwri-domain/src/lib.rs:27-32`; independently re-attacked across every crate and document in review round 1 and not falsified |
+| No project identity exists anywhere | `crates/giwri-domain/src/lib.rs:27-32`, and no other crate or document names one |
 | The project root is deliberately erased from records | `crates/giwri-engine/src/capture.rs:486` — `PROJECT_ROOT_TOKEN = "<project_root>"` |
 | The envelope already carries an optional machine axis | `crates/giwri-domain/src/principal.rs:392-400` — `executor: Option<ExecutorInstanceId>` and `message: Option<OperationMessage>` |
 | An absent optional member is **not emitted** | `crates/giwri-definition/src/authority_envelope.rs:275-287` — `if let Some(executor) = … { members.push(…) }`, the same for `message` |
 | There is one canonicalization of the envelope | `crates/giwri-history/src/record_body.rs:339`, and `read_authority` at `:813` delegating to `read_authority_envelope` |
 | Nine families carry the envelope | six history families (`grimoire`, `bloodline`, `ritual_revision`, `tether`, `derivation`, `advance`) and three engine families (`capture`, `publish`, `boundary_failure`) |
-| The execution families carry **no** envelope | `grep -c AuthorityContext crates/giwri-engine/src/exec_records.rs` → `0` |
+| The execution families carry **no** envelope | `grep -c AuthorityContext crates/giwri-engine/src/exec_records.rs` → `0`. The Waking carries `executor`, `authorized_at`, `continuation` and `activation` instead |
 | Additive *in shape* is not the same as needing no bump | `crates/giwri-engine/src/exec_records.rs:415` — "Both are additive in *shape* and still a version bump, because the decoder claims them: a body written before them is refused rather than read as a Waking that happened to declare `never`" |
-| `giwri.toml` refuses unknown keys, and `[project] id` is a pinned refusal today | verified in review round 1 against `crates/giwri-definition/src/project.rs` |
-| `giwri_schema` is `0.3.1` | `crates/giwri-definition/src/project.rs:384` |
+| `giwri.toml` refuses unknown keys; `[project] id` is refused incidentally, as a plausible-key sample in an error-catalogue test | `crates/giwri-definition/src/project.rs:1024` |
+| `giwri_schema` is `0.3.1`, and the `project` document domain carries its own version in the schema table | `crates/giwri-definition/src/document.rs` |
 | Identity must survive copy and merge | `docs/execution-identity-and-environment.md:339` |
 | Location-derived identity is already refused for the executor | `docs/execution-identity-and-environment.md:183` |
-| A duplicated `ProjectId` across replicas is **not** an integrity failure | `docs/causal-history-and-convergence-semantics.md:400` scopes same-identity/different-body to record identity; verified in review round 1 |
-| Nothing else a copy duplicates is supposed to be unique | `ExecutorInstanceId` is generated per invocation and never persisted; verified in review round 1 |
+| A duplicated `ProjectId` across replicas is **not** an integrity failure | `docs/causal-history-and-convergence-semantics.md:400` scopes same-identity/different-body to record identity |
+| Nothing else a copy duplicates is supposed to be unique | `ExecutorInstanceId` is generated per invocation and never persisted |
 | The fork pattern exists one level up | `docs/history-identity-vocabulary.md:129` — a forked Grimoire receives a new `GrimoireId` plus a separate provenance fact naming what it derived from |
 
-## Why a breaking change is the right shape here
+## Why required, and why nothing needs a version bump
 
-The owner settled this on 2026-09-09: no migration path, existing projects updated in place, old records left to expire. That is available because nothing durable depends on them yet, and taking it makes the design **simpler than the optional-member version it replaces**.
+The owner settled the premise on 2026-09-09: no data matters, existing projects are edited in place, and no importer is wanted. Two consequences follow, and together they make this smaller than any earlier version of the plan.
 
-An optional member would have existed for one reason: to let bodies written before the change decode as "not attributed". But there is no legitimate unattributed case going forward. Every command resolves a project before doing anything — `crates/giwri-cli/src/execute.rs` holds the anchor once and every stage receives it — so an observation with no project is not a state the system can reach, only a state old bytes are in. Encoding that as an `Option` would carry a permanent "some records are unattributable" branch through every consumer, forever, to describe data that is about to be discarded.
+**Required is available, because the only project-less construction site is going.** The workspace has five production sites that build an `AuthorityContext`. `crates/giwri-cli/src/provenance.rs:27` is the main CLI path and has a project. `crates/giwri-cli/src/ritual_command.rs:693` has one too — `resolve_project` resolves it and discards only the *held anchor*, returning the path. `crates/giwri-definition/src/authority_envelope.rs:499` is the decoder rather than a construction. `crates/giwri-lore/src/history_probe.rs:32` is test support. The fifth is `legacy_import.rs:545`, which genuinely has none — an imported observation predates the concept, and its own documentation refuses to attribute authorship to whoever ran the migration. Deleting the importer leaves every remaining site with a project available.
 
-A required member says the true thing instead: **every authority-bearing observation names the project it was made for.** That is the guarantee the whole plan exists to provide, and an optional member never provides it.
+That matters beyond convenience. `legacy_import` derives a record identity from its input rather than minting a fresh `UUIDv7`, so two replicas importing one retired store produce bodies that must be byte-identical. A required project member would have made them differ, turning a convergence law into the same-identity/different-body integrity failure `docs/causal-history-and-convergence-semantics.md:400` forbids. It is also the **only** place in the tree where a record identity is a function of its inputs, so deleting it closes that whole class rather than one instance of it.
 
-The refusal machinery already exists and needs no invention. Each record body carries a `schema` integer — written at `crates/giwri-history/src/record_body.rs:300`, read and checked at `:442`, with `:1076` pinning that "a future layout is not this one". Bumping a family's schema is exactly how this repository has made a breaking body change before: `WAKING_RECORD_SCHEMA` advanced 4 → 5 when the ceilings absorption was non-additive, and pre-bump bodies are refused rather than migrated.
+**No version bump is needed, because a required member's absence is already a refusal.** The envelope reader's accessors are required or optional by name — `required_text` and its siblings at `crates/giwri-definition/src/authority_envelope.rs:318` — so a body written before this change fails to decode on the missing member, with no schema constant moving.
 
-So the cost is enumerable, and smaller than a per-family sweep. There is one
-workspace-wide `CANONICAL_RECORD_SCHEMA`, written through a single site —
-`crates/giwri-engine/src/record_encoding.rs:65` — reached by `body()` for every
-family that has not diverged, and `crates/giwri-history/src/record_body.rs:28`
-states the same law for the history side: "Every body carries
-`CANONICAL_RECORD_SCHEMA` as its `schema` member." Exactly one family has ever
-diverged, through `body_with_schema`: the Waking, at
-`crates/giwri-engine/src/exec_records.rs:704`, which carries no authority
-envelope and is therefore untouched by this change.
+That is the whole reason not to reach for `CANONICAL_RECORD_SCHEMA`, and reaching for it would have been a serious mistake. It is not only a record-layout marker: `document_normalization.rs:279`'s `schema_marker()` puts it inside the normalized-definition, normalized-run-metadata, normalized-fault-overlay and elaborated-graph records, which are **content identities**. Bumping it to announce an authority-envelope change would re-identify every `DocumentIdentity` in GIWRI. It also would not even have cut cleanly: the Waking gates on its own `WAKING_RECORD_SCHEMA` and would have survived the bump while `WakingResult` did not, splitting an atomicity group.
 
-**So the breaking cut is one constant.** Every family carrying the envelope
-rides it, and the work is in the fixtures that pin canonical bytes rather than
-in hunting per-family numbers.
-
-The consequence to state plainly: bumping a *workspace-wide* constant refuses
-every old body, including families whose content did not change. Under the
-owner's decision that no existing data matters, that is not a cost — it is one
-coherent cut line across the store instead of a ragged edge where some families
-refuse and others do not. If that decision is ever revisited, this is the
-sentence that has to be revisited with it.
+So `CANONICAL_RECORD_SCHEMA` stays at 1, no content identity moves, and the refusal comes from the member itself. If a better diagnostic is ever wanted — "this body is layout 1, I read layout 2" rather than "missing member `project`" — the mechanism already exists in `body_with_schema`, and it is a later question rather than this plan's.
 
 ## The decisions this plan settles
 
@@ -74,7 +58,7 @@ sentence that has to be revisited with it.
 
 **2. It is declared in `giwri.toml`, in a `[project]` table.** It must travel with the project, because a copy must keep it. It is therefore **a claim** in the same sense the project root is a claim: an assertion by whoever holds the project, honoured because they are entitled to make it. Decision 5 keeps that honest. The `[project]` table already exists and already requires `name`. `id` is refused today only incidentally — `crates/giwri-definition/src/project.rs:1024` uses `id = 1` as its sample of an unknown key in the closed-surface test — so the change includes giving that test a different sample rather than retiring a deliberate reservation. The few projects that exist are edited in place; there is no migration command and none is wanted.
 
-**3. Attribution rides `AuthorityContext` as a required member.** One change to one canonicalization, reaching all nine authority-bearing families including every history family. Nothing is repeated per record family, and no family gains an envelope it does not have. Required rather than optional because there is no reachable state in which an observation has no project, and a member that may be absent cannot carry the guarantee this plan exists to make.
+**3. Attribution rides `AuthorityContext` as a required member.** One change to one canonicalization, reaching all nine authority-bearing families including every history family. Nothing is repeated per record family, and no family gains an envelope it does not have. Required rather than optional because, once the importer is deleted, every site that constructs one has a project available — and a member that may be absent cannot carry the guarantee this plan exists to make.
 
 **4. A copy preserves the identity; a fork mints a new one and records derivation.** Intent is not observable at copy time — `cp -r`, a clone, a restored backup and a deliberate fork are indistinguishable to the filesystem — so the default must be chosen, and preserving fails in the recoverable direction: an undeclared fork reads as one project with a confusing history, where a copy that silently minted a new identity fragments analysis irreversibly and announces nothing. A declared fork follows `docs/history-identity-vocabulary.md:129`: new identity, plus a separate provenance fact naming the original.
 
@@ -86,19 +70,19 @@ It reaches every authority-bearing observation: all six history families, and Ca
 
 It does **not** reach the execution families. `Waking`, `WakingResult`, `ActivationResolution`, `ReuseDecision` and `TerminalDisposition` carry no provenance envelope, and this plan does not give them one — that would be a claimed member on versioned families, which is the bump the `Waking` precedent describes, and it is a separate decision with its own cost.
 
-That is defensible rather than merely convenient, and the reason belongs in the vocabulary document: **the project is attributed where authority is exercised, and everything downstream is caused by that.** An operator ran `giwri` against this project; the admission Capture records that exercise of authority and names the project. A Waking is not an authority-bearing observation, it is a consequence of one. Repeating the fact on every consequence is what an immutable causal fact graph exists to avoid.
+That is defensible rather than merely convenient, and the reason belongs in the vocabulary document: **the project is attributed where authority is exercised, and everything downstream is caused by that.** Stated as the intended shape rather than as an established fact — `crates/giwri-engine/src/instance_recovery.rs:843` records that a `direct` cause "belongs to none", so the join is not universal today, and Q1 settles what it actually covers. An operator ran `giwri` against this project; the admission Capture records that exercise of authority and names the project. A Waking is not an authority-bearing observation, it is a consequence of one. Repeating the fact on every consequence is what an immutable causal fact graph exists to avoid.
 
 The cost is that recovering a run's project is a **join** rather than a member read, and Q1 is whether that join is always available.
 
 ## Open questions for the owner
 
-**Q1 — is a run always reachable to an attributed observation?** _(narrowed: every command resolves a project before acting, so the question is only about the join, never about whether a project existed.)_ Every GraphInstance admission performs exactly one project Capture, which is authority-bearing and would carry the attribution. Whether every execution record can be joined back to it durably is not established: `project.capture` is a dataflow slot, not a record edge, and `InvocationCause::Workflow` names a graph instance but is never constructed in production. *Recommendation: establish this in phase 1 before anything is written. If the join is unavailable for some runs, the honest answers are to say so as a stated limitation or to construct `InvocationCause::Workflow` where it belongs — not to widen the execution families by reflex.*
+**Q1 — is a run always reachable to an attributed observation?** _(narrowed: every site that constructs an authority context has a project once the importer is gone, so the question is only about the join, never about whether a project existed. The earlier form of this narrowing — "every command resolves a project" — is false: `validate`, `inspect` and static `why` do not, and they construct no authority context either, which is why it does not matter.)_ Every GraphInstance admission performs exactly one project Capture, which is authority-bearing and would carry the attribution. Whether every execution record can be joined back to it durably is not established: `project.capture` is a dataflow slot, not a record edge, and `InvocationCause::Workflow` names a graph instance but is never constructed in production. *Recommendation: establish this in phase 1 before anything is written. If the join is unavailable for some runs, the honest answers are to say so as a stated limitation or to construct `InvocationCause::Workflow` where it belongs — not to widen the execution families by reflex.*
 
 **Q2 — the `giwri.toml` change is larger than a key.** The surface is closed, acceptance is equality rather than compatibility, `[project] id` is a pinned refusal, and the sibling capture-allowlist plan measured this same bump as "hundreds of fixtures plus the four examples". *Recommendation: land after that plan's `0.4.0` and ride it, rather than paying the fixture cost twice. If this must go first, it takes `0.3.2` and pays it.*
 
 **Q3 — where does the type live?** `PrincipalId` and the identity vocabulary are in `giwri-domain::identity`, and `giwri-domain` parses its own identities rather than delegating. *Recommendation: type and parsing in `giwri-domain::identity` beside `PrincipalId`; only the `giwri.toml` binding in `giwri-definition`.*
 
-**Q4 — does anything digest the envelope in a way an added member would disturb?** The envelope is canonicalized and digested; a record written with an attribution has different bytes than the same record without one. That is correct for new records and irrelevant for old ones, but whether any *equivalence* — a reuse key, a correspondence check — compares envelopes across records is not established. *Recommendation: establish before phase 3. This is the question whose wrong answer is most expensive.*
+**Q4 — answered, and closed by the importer's deletion.** The reuse key does not contain the authority envelope: its members are `command`, `environment`, `envelope`, `inputs`, `layout`, `runtime`, `secrets`, `slots` and an optional `stdin` (`crates/giwri-engine/src/reuse_key.rs:206-247`), and its `envelope` member is the *execution* envelope — a trap for anyone grepping the word. The equivalence that could have broken is not across records but across two derivations of one record identity, which existed in exactly one place, `legacy_import`, now deleted. _Superseded, kept because the trap is worth naming:_ The envelope is canonicalized and digested; a record written with an attribution has different bytes than the same record without one. That is correct for new records and irrelevant for old ones, but whether any *equivalence* — a reuse key, a correspondence check — compares envelopes across records is not established. *Recommendation: establish before phase 3. This is the question whose wrong answer is most expensive.*
 
 ## Implementation checklist
 
@@ -106,11 +90,11 @@ The cost is that recovering a run's project is a **join** rather than a member r
 
 - [ ] Answer Q1 by measurement: trace whether an arbitrary execution record can be joined to its GraphInstance's admission Capture durably, and record the answer with evidence. Nothing else in this plan proceeds on an assumption about it.
 - [ ] Answer Q4 by measurement: enumerate every digest and equivalence that includes an authority envelope, and record whether an added optional member disturbs any of them.
-- [ ] Assert that a body written at the previous schema is **refused**, per family, rather than read as unattributed — the breaking property, witnessed rather than assumed, with a refusal that names the schema it found.
-- [ ] Confirm the schema cut is the single `CANONICAL_RECORD_SCHEMA` and that no family carrying the envelope has diverged through `body_with_schema` — the Waking is the only divergence today and carries no envelope, but that is a fact to re-measure at execution rather than inherit from this plan.
+- [ ] Assert that a body written before the change is **refused** by the required member's own absence, uniformly across every family carrying the envelope, and that the refusal names the missing member.
+- [ ] Confirm no family carrying the envelope decodes it by any route but `read_authority_envelope`, so the refusal is uniform rather than ragged — a fact to re-measure at execution rather than inherit from this plan.
 - [ ] **The copy law:** a project directory copied byte for byte yields the same `ProjectId`, and observations recorded from each copy attribute to the same project.
-- [ ] **The fork law:** a declared fork mints a new `ProjectId` and records a derivation fact naming the original; the original's records are unchanged.
-- [ ] **The attribution-is-not-authorization law:** a witness that no admission or access decision consults the attribution. It fails the moment something starts to.
+- [ ] State the fork law in documentation only. It gets **no test here**: `Does not implement` excludes a fork command and no project-derivation record family exists, so a test would be red with nothing to make it green. The law is written down now because its shape is decided; it is asserted when something can perform it.
+- [ ] **The attribution-is-not-authorization law** as a `scripts/rules-check.sh` assertion with a `rules-check.test.sh` fixture, not a unit test. It is a negative universal — *nothing* consults the attribution for an access decision — and a test witnesses only the sites it knows about where a repository rule scans every site there is.
 - [ ] Attribution survives an identity-compatible history join between two replicas of one project.
 
 ### 2. The identity
@@ -118,14 +102,16 @@ The cost is that recovering a run's project is a **join** rather than a member r
 - [ ] `ProjectId` in `giwri-domain::identity` (Q3), UUIDv7, canonical `project:<uuid>` spelling, sharing the check every durable identity uses.
 - [ ] The `[project] id` key in `giwri.toml`, retiring the pinned refusal and its test, refusing a malformed value with a located error rather than defaulting.
 - [ ] `giwri init` mints one and writes it. Already-initialized projects are edited by hand, by owner decision — no migration command, and the plan does not build one.
-- [ ] The `giwri_schema` consequence, per Q2.
+- [ ] The `giwri_schema` consequence, per Q2 — which is the `project` domain's own version in `document.rs`'s schema table, not only the `giwri_schema` string, and 320 occurrences of that string were measured.
+- [ ] Delete `crates/giwri-lore/src/legacy_import.rs` and its tests, and remove the one-way M1 migration from `docs/definition-revision-store.md`, saying the path is closed rather than leaving it documented and absent.
 
 ### 3. Attribution on the envelope
 
 - [ ] `project: ProjectId` on `AuthorityContext`, required, taken by `AuthorityContext::new` alongside the timestamp, principal and invocation it already takes — so a context cannot be constructed without one and no call site can forget.
 - [ ] Emit it unconditionally in `authority_envelope` and read it as required.
-- [ ] Bump `CANONICAL_RECORD_SCHEMA` once, and update every fixture that pins canonical bytes.
-- [ ] State the change in `docs/persistence-schema-freeze-requirements.md` as a non-additive one with its version bumps and its reason, the way the ceilings absorption is recorded — that document records each such change, and an unexplained one is what it exists to prevent.
+- [ ] Thread the project to the history families' authority-construction sites, carrying the identity out of the same read that produced the project anchor. Reading `giwri.toml` again at the construction site would be a second resolution of one name — the seam `read_anchored_project` exists to close — and this must not re-open it. This is the largest single piece of work in the plan.
+- [ ] Move no schema constant. Update every fixture that pins canonical bytes, of which review round 2 measured 76 sites across 24 files.
+- [ ] State the change in `docs/persistence-schema-freeze-requirements.md`: a required member added to the shared envelope, refusing pre-change bodies by its own absence, with no version constant moved and why — `CANONICAL_RECORD_SCHEMA` is a content-identity marker as well as a layout one, and moving it would have re-identified every `DocumentIdentity` to announce an authority change.
 
 ### 4. Say what it means
 
@@ -154,3 +140,35 @@ The cost is that recovering a run's project is a **join** rather than a member r
 **The breaking change is cheap only while it is true that no data matters.** That is true on 2026-09-09 and stops being true silently. If this plan waits, the premise must be re-established rather than inherited — it is the one assumption here with an expiry date and no alarm attached to it.
 
 **The `giwri.toml` surface is closed and its acceptance is equality.** Q2's cost is measured, not estimated, and it is the reason to sequence rather than race.
+
+---
+
+## Review history
+
+_Everything below this line records how the plan reached its present shape. It is strippable: nothing above depends on it._
+
+### Round 1 — the mechanism was wrong
+
+Fifteen findings, four blocking. The thesis survived an exhaustive attempt to falsify it — no project identity exists anywhere — and the mechanism did not. The plan attached attribution to a `GraphInstance` record body that has no struct, encoder, decoder or writer, reached "by reference" through an `InvocationCause::Workflow` production never constructs, and left the six history families with no route to attribution at all. Replaced wholesale with the shared provenance envelope, which was already in the tree and already reserved for this dimension by freeze requirement §3.
+
+### Round 2 — the requiredness argument was wrong, and the schema lever was worse
+
+Fifteen new findings, four blocking, against a mechanism no reviewer had seen. Eight of round 1's findings resolved, four dissolved with the old attachment point, three partly. Seven load-bearing claims were verified independently; four held exactly and three did not.
+
+| Finding | Disposition |
+|---|---|
+| N1 a required member breaks `legacy_import`'s replica-determinism law | **dissolved** — the importer is deleted by owner decision, closing the only place in the tree where a record identity is derived rather than minted |
+| N2 "every command resolves a project" is false | **fixed** — the claim is replaced by the one that matters, that every *authority-construction site* has a project once the importer is gone. `validate`, `inspect` and static `why` resolve none and construct none |
+| N3 the history families have no project at their construction site | **fixed** — an item, and named as the largest single piece of work. It must not re-open the resolution seam `read_anchored_project` closes |
+| N4 `CANONICAL_RECORD_SCHEMA` is also a content-identity marker | **dissolved** — no schema constant moves at all; a required member's absence is already a refusal |
+| N5 the cut is ragged: the Waking survives the bump, `WakingResult` does not | **dissolved** with N4 |
+| N6 the fork law is a red test with nothing to implement | **fixed** — documentation only, asserted when something can perform it |
+| N7 attribution-is-not-authorization "witness" names no mechanism | **fixed** — a `rules-check.sh` rule, because a negative universal is not a unit test |
+| N8 Q4 looks in the wrong place | **fixed** — answered outright, and the `envelope`-member trap in the reuse key is named |
+| N9 the `giwri.toml` cost is uncarried | **fixed** — the `project` domain's own version named, 320 occurrences measured |
+| N10 the admission-Capture join is stated as settled | **fixed** — stated as intent, with `instance_recovery.rs:843`'s "belongs to none" beside it |
+| N11–N15 citation and residue defects | **fixed** — evidence rows cite the tree rather than a review round, and the schema citation no longer points at a test |
+
+**What round 2 verified and found holding:** nine families carry the envelope, exactly as claimed; `exec_records.rs` carries none; `CANONICAL_RECORD_SCHEMA` is one workspace-wide constant with the Waking its only divergence; nothing depends on reading bodies at the current schema; `[project] id` is incidental; and Q3's `giwri-domain` placement is right.
+
+**Convergence:** blocking 4 → 4, but the two rounds attacked different mechanisms, so the trend is not yet a reading. Second-order share was 13/15 in round 2, expected after a wholesale replacement and an alarm if it repeats. Three premise failures went into round 2, all from grep lines read without their surrounding code; the fold has re-measured each.
