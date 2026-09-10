@@ -92,7 +92,6 @@
 //! than paths. There is no link, no shared inode, and no route from a published
 //! file back into engine-authoritative storage.
 
-use crate::anchored_walk::{Created, Directory, NodeCreation, NodeState, ReservedNamePolicy};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::name_acquisition::{HostMutations, Mutations};
 use crate::publish_mutation::{
@@ -103,6 +102,7 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, path_array, path_member, path_value,
     paths, record_identity,
 };
+use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_definition::{
     AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
 };
@@ -114,6 +114,7 @@ use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
 };
+use giwri_threshold::anchored_walk::{Created, Directory, NodeCreation, NodeState};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -5683,7 +5684,7 @@ mod tests {
             directory: &Directory,
             a: &OsStr,
             b: &OsStr,
-        ) -> io::Result<crate::anchored_walk::Exchanged> {
+        ) -> io::Result<giwri_threshold::anchored_walk::Exchanged> {
             let spent = match self.exchanges_left.get() {
                 Some(0) => true,
                 Some(left) => {
@@ -5695,7 +5696,7 @@ mod tests {
             if self.without_exchange || spent {
                 // No bookkeeping: the fallback the caller takes from here does
                 // its own move through `rename`, which counts it.
-                return Ok(crate::anchored_walk::Exchanged::Unsupported);
+                return Ok(giwri_threshold::anchored_walk::Exchanged::Unsupported);
             }
             // An exchange *is* a move, and every script here is written in
             // moves — so it takes its turn in the same sequence renames do, or
@@ -7929,16 +7930,33 @@ mod tests {
         }
     }
 
-    /// A directory whose creation succeeded and whose mode then did not is a
-    /// destination that exists, and the attempt says so.
+    /// A directory this attempt brought into existence is progress it keeps
+    /// accounting for after something else stops the attempt.
     ///
-    /// `mkdirat` returns no descriptor, so the walk has to look the name up
-    /// again to apply the published mode — and a directory swapped in during
-    /// that window does not get it. The creation is refused, and the refusal
-    /// carries the fact that the path is now occupied by something this attempt
-    /// brought about. Reporting it as a plain failure with no established path
-    /// would tell a recovery the destination was untouched, and it would then
-    /// collide with the very directory this attempt made.
+    /// `place_all` pushes a directory into `created` the moment
+    /// `create_directory` reports it fresh, before anything beneath it is
+    /// placed, so any honest refusal at the next step produces the shape this
+    /// asserts. Reporting it as a plain failure with no established path would
+    /// tell a recovery the destination was untouched, and the recovery would
+    /// then collide with the very directory this attempt made.
+    ///
+    /// The refusal is real filesystem state rather than an injected one. The
+    /// walk's own tamper seams are `#[cfg(test)]` and reach only inside the
+    /// crate that holds them, so a test that raced through one would stop
+    /// racing the moment the walk moved — silently, and still passing. What
+    /// stops this attempt instead is the materialization cache: the directory
+    /// the bytes of `src/lib.rs` have to expand into is already occupied by an
+    /// ordinary file, so that one value cannot be produced while every other
+    /// entry of the tree places normally.
+    ///
+    /// **This couples to the cache's `expanded/<physical identity>` layout**,
+    /// which the hook version did not. A change to that layout is a change to
+    /// this test, and the coupling is stated here rather than discovered from
+    /// a failure.
+    ///
+    /// One thing the hook did cover is not covered here, deliberately: the
+    /// `NodeCreation::Incomplete` accounting arm. `DEFERRED.md` records why,
+    /// and what the honest route to it would cost.
     #[test]
     fn a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_established() {
         let store = store();
@@ -7947,39 +7965,23 @@ mod tests {
         let workspace = TempDir::new().expect("a temporary workspace");
         let tree = source(&store, root.path());
         let destination = workspace.path().join("out");
+        let cache = cache(workspace.path());
 
-        // The nested `src` directory, and only it: the destination root is
-        // created ordinarily, so the attempt reaches the tree walk and the
-        // refusal lands where a partially applied publication accounts for its
-        // progress. The replacement is a directory this process owns on the
-        // same filesystem which is not empty — the one thing a directory
-        // `mkdirat` just returned from cannot be.
-        crate::anchored_walk::AFTER_MKDIR.with(|slot| {
-            *slot.borrow_mut() = Some(Box::new(|within: &Directory, name: &OsStr| {
-                if name != OsStr::new("src") {
-                    return;
-                }
-                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                let _ = within.remove(name, true);
-                #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                let _ = std::fs::create_dir(within.descriptor_path().join(name));
-                if let Ok(theirs) = within.descend(name) {
-                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-                    let _ = theirs.create_file(OsStr::new("theirs"), b"mine\n", 0o600);
-                }
-            }));
-        });
-        let outcome = publish_safe(
-            &tree,
-            &destination,
-            authority(),
-            &store,
-            &cache(workspace.path()),
-            &registry,
-        );
-        crate::anchored_walk::AFTER_MKDIR.with(|slot| *slot.borrow_mut() = None);
+        let value = store
+            .preserve(DigestDomain::FileContent, b"pub fn main() {}\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let blocked = cache
+            .root()
+            .join("expanded")
+            .join(giwri_store::physical_identity(&value).as_str());
+        fs::create_dir_all(blocked.parent().expect("the expanded directory"))
+            .expect("the cache directories");
+        fs::write(&blocked, b"not a directory\n").expect("the blockade");
 
-        let outcome = outcome.expect("a partial attempt is still a recorded outcome");
+        let outcome = publish_safe(&tree, &destination, authority(), &store, &cache, &registry)
+            .expect("a partial attempt is still a recorded outcome");
+
         let reported = outcome.outcome();
         assert_eq!(reported.keyword(), "partial", "{reported:?}");
         assert!(
@@ -7990,11 +7992,11 @@ mod tests {
             destination.join("src").is_dir(),
             "and it really is there, which is why saying so matters"
         );
+        let refusal = reported.refusal().expect("a partial names its refusal");
+        assert_eq!(refusal.path(), destination.join("src").join("lib.rs"));
         assert!(
-            reported
-                .refusal()
-                .is_some_and(|refusal| refusal.message().contains("left exactly as it is")),
-            "{reported:?}"
+            !destination.join("src").join("lib.rs").exists(),
+            "nothing was placed in it, which is what a partial says"
         );
     }
 

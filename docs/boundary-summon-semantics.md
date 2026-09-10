@@ -171,7 +171,7 @@ V1 Publish destinations are project-root-relative. `.giwri`, `.git`, CAS/registr
 
 ### 5.1 The descriptor-anchored walk, and what it settles
 
-Both boundary crossings resolve paths through one primitive: an **anchor**, which is a directory the engine holds open, and a descent that resolves exactly one component at a time against the descriptor it is holding. Nothing the walk has inspected is ever resolved again — the descriptor a descent produced is the descriptor the creation writes through, and a file's mode is applied to the descriptor the exclusive creation returned. That is the execution mechanism the paragraph above requires; path spelling remains the static half.
+Both boundary crossings resolve paths through one primitive, `giwri_threshold::anchored_walk`: an **anchor**, which is a directory the walk holds open, and a descent that resolves exactly one component at a time against the descriptor it is holding. The mechanism lives in the operating-system boundary crate rather than in the engine because a name resolved twice is a defect of the same kind wherever it happens — the sandbox helper's scope binding is the second place GIWRI has it — and `docs/engineering-rules.md` records the test that put it there. Nothing the walk has inspected is ever resolved again — the descriptor a descent produced is the descriptor the creation writes through, and a file's mode is applied to the descriptor the exclusive creation returned. That is the execution mechanism the paragraph above requires; path spelling remains the static half.
 
 Three consequences are settled rather than incidental:
 

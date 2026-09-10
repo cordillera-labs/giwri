@@ -51,7 +51,7 @@
 //! means, and nothing here or in the kernel specimen claims otherwise.
 
 use crate::activation::ActivationPlan;
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::exec_records::Waking;
 use crate::execution_view::ExecutionView;
 use crate::hermetic_provider::OciRuntimeProvider;

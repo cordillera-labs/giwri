@@ -86,12 +86,13 @@
 //! all, so the same rejection that stops an author from listing one stops the
 //! walk from entering one. There is no second reserved-name list in this file.
 
-use crate::anchored_walk::{Directory, NodeState, ReservedNamePolicy};
+use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_definition::{
     Capture, CapturePattern, CapturePatternError, Containment, capture_containment,
 };
 use giwri_domain::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
+use giwri_threshold::anchored_walk::{Directory, NodeState};
 use std::ffi::OsStr;
 use std::fmt;
 use std::io;

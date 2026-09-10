@@ -19,7 +19,7 @@
 //! them correctly and records truthfully what it is told.
 
 use crate::activation::ActivationPlan;
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::execution_view::{ExecutionView, HarvestRoot, ResolvedScope};
 use crate::hermetic_provider::tests::{authority, authority_for, nix_sourced_graph};
 use crate::hermetic_provider::{

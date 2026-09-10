@@ -50,6 +50,57 @@ while IFS= read -r -d '' path; do
     fi
 done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
 
+# `giwri-threshold` depends on no other GIWRI crate, in any dependency table.
+# That is what its own documentation claims — "beside `giwri-domain`, not
+# beneath it" — and what lets `scripts/portable-check.sh` reach it cheaply
+# through `giwri-sandbox`. It is also the property its position invites an
+# author to spend: the crate sits beneath every consumer, so a GIWRI type is
+# always within one manifest line of it, and the crate becomes the dumping
+# ground its documentation says it must not be. A `dev-dependencies` edge is
+# no weaker: a test that needs GIWRI vocabulary is a test whose subject belongs
+# in the crate that owns the vocabulary.
+#
+# Scoped to `giwri-threshold` alone, deliberately. `giwri-domain` has a
+# comparable property — no I/O at all — but that one is already enforced, by
+# `scripts/portable-check.sh` compiling for a foreign target. Whether any other
+# crate should carry a dependency ban is a later question and not this rule's.
+#
+# Parsed with a real TOML reader for `alias-check.py`'s reason: this manifest
+# names `giwri-sandbox` and `giwri-domain` in its prose, and a line-oriented
+# scan would either fail on the comments or be written narrowly enough to miss
+# the declaration it exists to catch.
+#
+# scripts/threshold-dependency-check.py owns the actual parsing — including
+# resolving a `workspace = true` dependency through the workspace root
+# manifest's own `[workspace.dependencies]` table, the indirection a purely
+# member-local reading of the manifest would miss. That script always exits 0
+# and prints one line per violation, including a violation line when the
+# manifest it was given cannot be read or parsed, so that "no output" and
+# "the invariant was actually evaluated and found clean" are never
+# indistinguishable here. Its exit status is still checked explicitly, rather
+# than folded into `|| true` on a process substitution: under `set -e`, a
+# nonzero exit from a command substituted via `<(...)` does not by itself
+# abort the script, so only an explicit check turns an unexpected crash in
+# the checker itself into a failure of this script, instead of silently
+# passing with the invariant unevaluated.
+threshold_manifest="${repo_root}/crates/giwri-threshold/Cargo.toml"
+if [[ -f "${threshold_manifest}" ]]; then
+    set +e
+    threshold_output="$(python3 "${script_dir}/threshold-dependency-check.py" \
+        "${threshold_manifest}" "${repo_root}/Cargo.toml")"
+    threshold_status=$?
+    set -e
+    if (( threshold_status != 0 )); then
+        printf 'rules-check.sh: threshold-dependency-check.py exited %d unexpectedly:\n%s\n' \
+            "${threshold_status}" "${threshold_output}" >&2
+        exit 1
+    fi
+    while IFS= read -r violation; do
+        [[ -z "${violation}" ]] && continue
+        violations+=("${violation}")
+    done <<< "${threshold_output}"
+fi
+
 while IFS= read -r -d '' path; do
     in_src=false
     IFS='/' read -r -a components <<< "${path}"

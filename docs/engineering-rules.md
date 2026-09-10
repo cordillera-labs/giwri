@@ -134,6 +134,26 @@ Every production execution of a `std::process::Command` goes through it. The
 crate owns *how*; when a ceiling fires, whether a group is the right unit, and
 what a breach is worth stay with the engine and the sandbox.
 
+The filesystem is the crate's second subject, and the same subject underneath.
+A path re-resolved between the question "what is there?" and the action "put
+this here" can be redirected by a symbolic link swapped in during the gap,
+exactly as an identifier reaped between the check and the signal can be reused
+by an unrelated process; both are answered by holding a descriptor and acting
+through the one that is held. So `giwri_threshold::anchored_walk` owns the
+descriptor-anchored walk — an anchor opened once, every name resolved against it
+by one component with `openat(O_NOFOLLOW | O_DIRECTORY)`, creation written
+through the descriptor a descent produced, and nothing ever resolved twice.
+Capture and Publish reach it from `giwri-engine`, and the sandbox helper reaches
+it from the other side of the dependency edge, which is the whole reason it
+lives here rather than in either.
+
+What the walk does *not* own is which paths a caller may touch, what a collision
+means, or what gets recorded: those stay in `giwri-engine`, with
+`ReservedNamePolicy`, which knows what `.giwri` means to a project, and
+`EnginePrivateLocation`, which knows which half of a path is somebody's claim
+and which half is nobody's. The test that decides where an item belongs is one
+question — does it know anything about GIWRI, or only about the kernel?
+
 Group leadership is a parameter of starting rather than a property of it,
 because `docs/execution-sandbox-isolation.md` records that GIWRI's two sandbox
 backends end a Waking by different mechanisms on purpose. Only a
@@ -239,6 +259,55 @@ than a lint, and it is the stronger of the two.
 What is left is guarded by review and by the crate existing — the weaker guard,
 recorded here so that a later reader knows it is the guard rather than assuming
 the lint covers the class.
+
+### `giwri-threshold` names no GIWRI crate
+
+`giwri-threshold` sits beneath every consumer that reaches the operating
+system — Capture, Publish, and the sandbox helper all depend on it — which
+makes it the crate a GIWRI type is always within one manifest line of. That
+position is exactly what the module-naming rule above calls a dumping
+ground: the lower a crate sits, the less friction there is for an author who
+needs some GIWRI vocabulary to just add the dependency rather than move the
+code that actually needs it down to where `giwri-threshold` already lives.
+The crate's documentation states its own answer to that pressure — "beside
+`giwri-domain`, not beneath it" — and `scripts/rules-check.sh` holds the
+workspace to it: no dependency table in `crates/giwri-threshold/Cargo.toml`,
+including a target-gated one or `dev-dependencies`, may name a package whose
+name starts with `giwri-` or `giwri_`. A test that needs GIWRI vocabulary is a
+test whose subject belongs in the crate that owns the vocabulary, not a
+reason to weaken the boundary crate's own dependency table.
+
+The rule reads what a dependency declaration actually resolves to, not merely
+the key it is declared under: a member-level `package = "..."` rename is
+resolved, and so is a `{ workspace = true }` entry, by following it into the
+workspace root manifest's own `[workspace.dependencies]` table (a member-level
+`package` on the inheriting entry still overrides the workspace-level one,
+matching Cargo's own precedence). A rule that stopped at the member manifest's
+own table would be walked past by exactly the same idiomatic renaming the
+platform-crate alias below already uses for `nix`/`posix`.
+
+The ban is scoped to `giwri-threshold` alone, deliberately. `giwri-domain` has
+a comparable property — no I/O at all — but that one is already enforced, by
+`scripts/portable-check.sh` compiling it for a foreign target: a crate that
+does not touch the operating system fails to build for a target with no
+matching filesystem or process model the moment it depends on one that does.
+Whether any other crate should carry a dependency ban of its own is a later
+question and not this rule's; see
+`agent-plans/2026-09-09-anchored-walk-to-threshold.md` (decision D11) for the
+scoping decision as made.
+
+`scripts/rules-check.test.sh` fixtures cover a direct dependency, a
+`dev-dependency`, a renamed dependency inside a target-gated table, and a
+`{ workspace = true }` dependency resolved through a workspace-level alias —
+each naming a GIWRI crate and each rejected. They also cover a
+`giwri-threshold` manifest that is not valid TOML at all, which the checker
+reports as its own violation rather than reading as "no violations found"
+because nothing else could be evaluated, and an unexpected failure in the
+checker itself, which the surrounding script treats as a hard failure of the
+whole check rather than folding into a swallowed exit code.
+
+The current rule is enforced by `scripts/rules-check.sh`, which delegates the
+manifest parsing to `scripts/threshold-dependency-check.py`.
 
 ## Supply-chain gate
 
