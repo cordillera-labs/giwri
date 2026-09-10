@@ -990,9 +990,7 @@ mod tests {
         let store =
             ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
         let registry = MemoryRecordRegistry::new();
-
-        let crossing = activation();
-        let elsewhere = activation();
+        let (crossing, elsewhere) = (activation(), activation());
         let terminal = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             crossing,

@@ -356,6 +356,10 @@ mod tests {
     }
 
     #[test]
+    // The vocabulary is exhaustive by construction: one row per kind, so the
+    // length is the size of the enumeration rather than a function doing too
+    // much. The same allowance the schema table takes, for the same reason.
+    #[allow(clippy::too_many_lines)]
     fn every_definition_error_kind_has_a_stable_code() {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (DefinitionErrorKind::Syntax(String::new()), "syntax"),
