@@ -294,6 +294,16 @@ Trust is an analytical/filtering dimension, not a reason to rewrite identity dur
 
 An observation copied from another replica remains the same observation.
 
+## Project attribution converges like the observations it labels
+
+`ProjectId` — the project's own durable identity, carried as a required member of every authority-bearing observation's `AuthorityContext` — is not a special case of convergence. It is ordinary content on an ordinary observation, and it converges exactly as [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md) already requires: an identity-compatible join preserves whatever a record already says, attribution included.
+
+Two replicas of one project are the plain case. Both carry the same `ProjectId`, because it travels with the project directory rather than being generated per replica, so every observation each replica records independently and every observation the two exchange still say the same thing about which project they belong to. Joining their histories does not create a conflict to resolve; it is set union over observations that already agree.
+
+A duplicated `ProjectId` across copies is **not** an integrity failure. `docs/causal-history-and-convergence-semantics.md` scopes the same-identity/different-body integrity check to *record* identity — two records claiming one `RecordId` with different bytes. `ProjectId` is not a record identity; nothing constrains how many records, replicas, or observations may legitimately carry the same one, in the same way nothing constrains how many observations may legitimately share one `PrincipalId`. Seeing one `ProjectId` on records from two machines is exactly what a healthy copy looks like, not evidence of a corrupted merge.
+
+What convergence does not do is invent agreement that was never recorded. If two projects that were never one — distinct `ProjectId`s from distinct `giwri init` runs — happen to accumulate a shared Grimoire, their observations converge as the independent facts they are: each keeps its own attribution, and nothing about the join collapses two projects into one or infers a relationship neither project declared.
+
 ## Schema evolution is part of long-term durability
 
 Decentralized histories may outlive the GIWRI version that produced them.

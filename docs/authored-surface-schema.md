@@ -29,7 +29,7 @@ Normalized identity is the canonical identity of what was explicitly authored, m
 giwri_schema = "0.4.0"
 
 [project]
-id = "01920000-0000-7000-8000-000000000001"
+id = "01920000-0000-7000-8000-000000000001"   # the project's own durable identity
 name = "example-service"        # human label; not a GIWRI identity
 
 [capture]
@@ -47,6 +47,8 @@ path = "rituals/ci.toml"        # project-root-relative; one document, one alias
 grimoire = "grimoire:0198f2c4-…"          # required: the history this project consumes
 default_bloodline = "bloodline:0198f2c4-…" # optional: the continuation it maintains
 ```
+
+**`[project] id` is the project's own durable identity.** It is a required `ProjectId` — a bare UUIDv7, minted once by `giwri init` — carried by every authority-bearing observation this project ever records, through the `project` member of `AuthorityContext`. It must travel with the project: a copy of the project directory keeps it, so `id` is a claim the project makes about itself rather than a value derived from where the directory happens to sit. A malformed `id` — not a string, not a UUID, or a UUID that is not version 7 — is refused as a located `giwri.toml` error rather than silently accepted or defaulted. `name` beside it is a human label only, with no identity role; see [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md) for what the identity attributes and [`history-identity-vocabulary.md`](history-identity-vocabulary.md) for the copy and fork laws it follows.
 
 Capture patterns use the **binding path-scope algebra** — a named node and everything beneath it, refined by the narrower scope — not a glob pattern language. A gitignore-style trailing slash is accepted and is *insignificant*: `src` and `src/` are the same entry, because whether a node is a file or a directory is a fact about captured project state rather than about how the entry was punctuated. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
 
