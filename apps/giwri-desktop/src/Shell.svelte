@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import App from "./App.svelte";
 
   type UiIntensity = "subdued" | "ritual" | "deranged";
+
+  const PROFILE_STORAGE_KEY = "giwri.ui-intensity.v1";
 
   const profiles = [
     {
@@ -27,13 +30,45 @@
     },
   ];
 
+  let initialized = $state(false);
   let firstRun = $state(true);
   let intensity: UiIntensity = $state("ritual");
+  let preferencePersistence = $state<"local" | "unavailable">("local");
 
   const selected = $derived(profiles.find((profile) => profile.id === intensity) ?? profiles[1]);
+
+  function isUiIntensity(value: string | null): value is UiIntensity {
+    return value === "subdued" || value === "ritual" || value === "deranged";
+  }
+
+  function persistProfile() {
+    try {
+      window.localStorage.setItem(PROFILE_STORAGE_KEY, intensity);
+      preferencePersistence = "local";
+    } catch {
+      preferencePersistence = "unavailable";
+    }
+    firstRun = false;
+  }
+
+  onMount(() => {
+    try {
+      const storedProfile = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+      if (isUiIntensity(storedProfile)) {
+        intensity = storedProfile;
+        firstRun = false;
+      }
+    } catch {
+      preferencePersistence = "unavailable";
+    } finally {
+      initialized = true;
+    }
+  });
 </script>
 
-{#if firstRun}
+{#if !initialized}
+  <main class="boot-shell" aria-label="Loading GIWRI desktop presentation"></main>
+{:else if firstRun}
   <main class="intensity-shell" data-intensity={intensity}>
     <div class="ambient-grid" aria-hidden="true"></div>
     <div class="field field-a" aria-hidden="true"></div>
@@ -43,7 +78,7 @@
       <div class="brand-sigil" aria-hidden="true">△</div>
       <div>
         <strong>GIWRI</strong>
-        <span>DREAMED ORDER NODE / FIRST-RUN DESIGN FIXTURE</span>
+        <span>DREAMED ORDER NODE / FIRST-RUN PRESENTATION SETUP</span>
       </div>
     </header>
 
@@ -88,10 +123,12 @@
         {/each}
       </div>
 
-      <button class="continue" type="button" onclick={() => (firstRun = false)}>
+      <button class="continue" type="button" onclick={persistProfile}>
         <span>Continue</span><b>→</b><small>{selected.label.toUpperCase()} PROFILE</small>
       </button>
-      <span class="fixture-note">DESIGN FIXTURE · PROFILE IS NOT PERSISTED YET</span>
+      <span class="fixture-note">
+        {preferencePersistence === "local" ? "LOCAL PRESENTATION PREFERENCE · NOT WORKFLOW STATE" : "PREFERENCE STORAGE UNAVAILABLE · SESSION ONLY"}
+      </span>
     </section>
 
     <aside class="advisory instrument">
@@ -118,6 +155,8 @@
   :global(*) { box-sizing: border-box; }
   :global(html), :global(body) { margin: 0; min-width: 980px; min-height: 100vh; background: #050709; }
   :global(button) { font: inherit; }
+
+  .boot-shell { min-height:100vh; background:#050709; }
 
   .intensity-shell {
     --ink: #e9e3d0;
