@@ -12,21 +12,28 @@ import { mockBridge } from "./mock";
  * real GUI<->core request/result/event surface and this probe goes away.
  */
 export interface SubstrateProbe {
-  /**
-   * `giwri_protocol::PROTOCOL_VERSION` as observed by the Tauri host, or
-   * `null` in the browser mock, which never fabricates a value it did not
-   * receive from the host.
-   */
   machine_protocol_version: number | null;
-  /** `CARGO_PKG_VERSION` of the `giwri-desktop` Tauri host crate, or the mock's own stand-in. */
   host_crate_version: string;
-  /** Which transport produced this probe. */
+  transport: "tauri" | "browser-mock";
+}
+
+/**
+ * Read-only implicit project-resolution facts. In Tauri this is produced by
+ * the canonical `giwri_cli::resolve_project(None)` operation; browser mode
+ * reports that host resolution is unavailable rather than fabricating state.
+ */
+export interface ProjectResolutionProbe {
+  resolved: boolean;
+  root: string | null;
+  location: string | null;
+  message: string | null;
   transport: "tauri" | "browser-mock";
 }
 
 /** The one place the frontend reaches the host: request/result today, events later. */
 export interface HostBridge {
   substrateProbe(): Promise<SubstrateProbe>;
+  projectResolutionProbe(): Promise<ProjectResolutionProbe>;
   // Event subscription enters here once a protocol plan defines it; none
   // exists yet, so no subscribe/unsubscribe method is declared.
 }
