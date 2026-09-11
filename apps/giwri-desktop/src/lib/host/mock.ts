@@ -1,4 +1,9 @@
-import type { HostBridge, ProjectResolutionProbe, SubstrateProbe } from "./bridge";
+import type {
+  HostBridge,
+  ProjectResolutionProbe,
+  RitualCatalogProbe,
+  SubstrateProbe,
+} from "./bridge";
 
 /**
  * Browser-only placeholder implementation of {@link HostBridge}, used when
@@ -20,6 +25,17 @@ export const mockBridge: HostBridge = {
       root: null,
       location: null,
       message: "Project resolution requires the Tauri host.",
+      transport: "browser-mock",
+    };
+  },
+
+  async ritualCatalogProbe(): Promise<RitualCatalogProbe> {
+    return {
+      available: false,
+      project_name: null,
+      rituals: [],
+      location: null,
+      message: "Tracked Ritual bindings require the Tauri host.",
       transport: "browser-mock",
     };
   },

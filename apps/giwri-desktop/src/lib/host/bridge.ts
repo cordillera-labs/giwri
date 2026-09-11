@@ -30,10 +30,30 @@ export interface ProjectResolutionProbe {
   transport: "tauri" | "browser-mock";
 }
 
+/** One tracked Ritual alias authored in the resolved project's `giwri.toml`. */
+export interface RitualCatalogEntry {
+  alias: string;
+  path: string;
+}
+
+/**
+ * Read-only project-authored Ritual bindings. This is not filesystem
+ * discovery: only canonical `[ritual.<alias>]` bindings are reported.
+ */
+export interface RitualCatalogProbe {
+  available: boolean;
+  project_name: string | null;
+  rituals: RitualCatalogEntry[];
+  location: string | null;
+  message: string | null;
+  transport: "tauri" | "browser-mock";
+}
+
 /** The one place the frontend reaches the host: request/result today, events later. */
 export interface HostBridge {
   substrateProbe(): Promise<SubstrateProbe>;
   projectResolutionProbe(): Promise<ProjectResolutionProbe>;
+  ritualCatalogProbe(): Promise<RitualCatalogProbe>;
   // Event subscription enters here once a protocol plan defines it; none
   // exists yet, so no subscribe/unsubscribe method is declared.
 }

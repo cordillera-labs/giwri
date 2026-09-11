@@ -1,7 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { HostBridge, ProjectResolutionProbe, SubstrateProbe } from "./bridge";
+import type {
+  HostBridge,
+  ProjectResolutionProbe,
+  RitualCatalogProbe,
+  SubstrateProbe,
+} from "./bridge";
 
 type HostProjectResolutionProbe = Omit<ProjectResolutionProbe, "transport">;
+type HostRitualCatalogProbe = Omit<RitualCatalogProbe, "transport">;
 
 /**
  * Tauri transport implementation of {@link HostBridge}. These commands are
@@ -14,6 +20,11 @@ export const tauriBridge: HostBridge = {
 
   async projectResolutionProbe(): Promise<ProjectResolutionProbe> {
     const probe = await invoke<HostProjectResolutionProbe>("project_resolution_probe");
+    return { ...probe, transport: "tauri" };
+  },
+
+  async ritualCatalogProbe(): Promise<RitualCatalogProbe> {
+    const probe = await invoke<HostRitualCatalogProbe>("ritual_catalog_probe");
     return { ...probe, transport: "tauri" };
   },
 };
