@@ -35,7 +35,7 @@
   let intensity: UiIntensity = $state("ritual");
   let preferencePersistence = $state<"local" | "unavailable">("local");
 
-  const selected = $derived(profiles.find((profile) => profile.id === intensity) ?? profiles[1]);
+  const selected = $derived(profiles.find((profile) => profile.id === intensity) ?? profiles[1]!);
 
   function isUiIntensity(value: string | null): value is UiIntensity {
     return value === "subdued" || value === "ritual" || value === "deranged";
@@ -185,7 +185,7 @@
   .ambient-grid { position:absolute; inset:0; opacity:.2; pointer-events:none; background-image:linear-gradient(rgba(232,226,207,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(232,226,207,.035) 1px,transparent 1px); background-size:48px 48px; mask-image:radial-gradient(circle at center,black 10%,transparent 92%); }
   .field { position:absolute; left:50%; top:48%; translate:-50% -50%; width:min(78vw,1100px); aspect-ratio:1.7; border:1px solid rgba(213,184,107,.16); border-radius:50%; transform:rotate(-7deg); pointer-events:none; opacity:.42; }
   .field::before,.field::after { content:""; position:absolute; inset:12%; border:1px solid rgba(170,124,255,.16); border-radius:50%; transform:rotate(29deg); }
-  .field::after { inset:28%; border-color:rgba(101,217,223,.12); transform:rotate(-38deg); }
+  .field::after { inset:28%; border-color:rgba(101,217,223,.12); transform:rotate(-38deg) scaleY(.7); }
   .field-b { width:min(56vw,780px); transform:rotate(13deg); border-style:dashed; border-color:rgba(180,240,74,.1); }
 
   .instrument { background:linear-gradient(135deg,rgba(18,21,23,.97),rgba(7,9,10,.95)); border:1px solid rgba(213,184,107,.42); box-shadow:inset 0 0 0 1px rgba(232,226,207,.025),0 14px 34px rgba(0,0,0,.28); clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%); }
