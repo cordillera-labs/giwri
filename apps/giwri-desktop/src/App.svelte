@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
   import { selectHostBridge } from "./lib/host/bridge";
+  import { layoutRitualDefinition } from "./lib/ritual-layout";
   import type {
     ProjectResolutionProbe,
     RitualCatalogEntry,
@@ -11,10 +12,10 @@
     RitualDefinitionProbe,
     RitualDefinitionRelation,
   } from "./lib/host/bridge";
+  import type { RitualLayoutNode } from "./lib/ritual-layout";
 
   type Surface = "select" | "viewer";
   type ViewMode = "structure" | "schema";
-  type LayoutNode = RitualDefinitionNode & { x: number; y: number };
 
   let surface: Surface = $state("select");
   let projectResolution: ProjectResolutionProbe | undefined = $state(undefined);
@@ -36,38 +37,15 @@
   );
   const ritualReady = $derived(projectResolved && selectedRitual !== undefined);
 
-  const graphNodes: LayoutNode[] = $derived.by(() => {
-    const source = ritualDefinition?.available ? ritualDefinition.nodes : [];
-    if (source.length === 0) return [];
-
-    const maxRank = Math.max(...source.map((node) => node.rank));
-    const byRank = new Map<number, RitualDefinitionNode[]>();
-    for (const node of source) {
-      const bucket = byRank.get(node.rank) ?? [];
-      bucket.push(node);
-      byRank.set(node.rank, bucket);
-    }
-
-    return source.map((node) => {
-      const peers = byRank.get(node.rank) ?? [node];
-      const peerIndex = peers.findIndex((peer) => peer.name === node.name);
-      const x = maxRank === 0 ? 480 : 120 + (node.rank / maxRank) * 720;
-      const y = peers.length === 1 ? 280 : 120 + (peerIndex / (peers.length - 1)) * 320;
-      return { ...node, x, y };
-    });
-  });
+  const graphLayout = $derived(
+    layoutRitualDefinition(ritualDefinition?.available ? ritualDefinition.nodes : []),
+  );
+  const graphNodes = $derived(graphLayout.nodes);
+  const rankColumns = $derived(graphLayout.rankColumns);
 
   const selected = $derived(
     graphNodes.find((node) => node.name === selectedNodeName) ?? graphNodes[0],
   );
-
-  const rankColumns = $derived.by(() => {
-    const ranks = [...new Set(graphNodes.map((node) => node.rank))].sort((a, b) => a - b);
-    return ranks.map((rank) => ({
-      rank,
-      x: graphNodes.find((node) => node.rank === rank)?.x ?? 480,
-    }));
-  });
 
   onMount(async () => {
     const host = selectHostBridge();
@@ -114,7 +92,7 @@
     }
   }
 
-  function pointFor(name: string): LayoutNode | undefined {
+  function pointFor(name: string): RitualLayoutNode | undefined {
     return graphNodes.find((node) => node.name === name);
   }
 
@@ -364,21 +342,29 @@
           <p>{ritualDefinition.message ?? "The host did not provide a static Ritual projection."}</p>
         </div>
       {:else if ritualDefinition?.available}
-        <svg class="graph" viewBox="0 0 960 560" role="img" aria-label={`Static authored structure for ${ritualDefinition.alias}`}>
+        <svg
+          class="graph"
+          viewBox={`0 0 ${graphLayout.width} ${graphLayout.height}`}
+          role="img"
+          aria-label={`Static authored structure for ${ritualDefinition.alias}`}
+        >
           <defs>
             <pattern id="micro-grid" width="32" height="32" patternUnits="userSpaceOnUse">
               <path d="M32 0H0V32" fill="none" stroke="currentColor" stroke-opacity=".075" />
             </pattern>
           </defs>
-          <rect width="960" height="560" fill="url(#micro-grid)" class="micro-grid" />
-          <path class="scaffold" d="M80 92H880M80 468H880M180 60V500M480 38V522M780 60V500" />
-          <circle class="scaffold ring" cx="480" cy="280" r="214" />
-          <circle class="scaffold ring" cx="480" cy="280" r="154" />
+          <rect width={graphLayout.width} height={graphLayout.height} fill="url(#micro-grid)" class="micro-grid" />
+          <path
+            class="scaffold"
+            d={`M80 92H${graphLayout.width - 80}M80 ${graphLayout.height - 92}H${graphLayout.width - 80}M180 60V${graphLayout.height - 60}M${graphLayout.width / 2} 38V${graphLayout.height - 38}M${graphLayout.width - 180} 60V${graphLayout.height - 60}`}
+          />
+          <circle class="scaffold ring" cx={graphLayout.width / 2} cy={graphLayout.height / 2} r={Math.min(graphLayout.width, graphLayout.height) * 0.38} />
+          <circle class="scaffold ring" cx={graphLayout.width / 2} cy={graphLayout.height / 2} r={Math.min(graphLayout.width, graphLayout.height) * 0.275} />
 
           {#if mode === "schema"}
             <g class="schema-geometry">
               {#each rankColumns as column}
-                <path d={`M${column.x - 76} 86H${column.x + 76}V474H${column.x - 76}Z`} />
+                <path d={`M${column.x - 76} 86H${column.x + 76}V${graphLayout.height - 86}H${column.x - 76}Z`} />
                 <text x={column.x - 60} y="108">RANK {column.rank}</text>
               {/each}
             </g>
@@ -419,7 +405,11 @@
         </svg>
 
         {#if selected}
-          <div class="local-inspector instrument" class:expanded={inspectorExpanded} style={`--node-x: ${selected.x / 9.6}%; --node-y: ${selected.y / 5.6}%;`}>
+          <div
+            class="local-inspector instrument"
+            class:expanded={inspectorExpanded}
+            style={`--node-x: ${(selected.x / graphLayout.width) * 100}%; --node-y: ${(selected.y / graphLayout.height) * 100}%;`}
+          >
             <div class="instrument-heading">
               <span class="eyebrow">STATIC DEFINITION / RANK {selected.rank}</span>
               <button type="button" onclick={() => (inspectorExpanded = !inspectorExpanded)}>{inspectorExpanded ? "COLLAPSE" : "INSPECT"}</button>
