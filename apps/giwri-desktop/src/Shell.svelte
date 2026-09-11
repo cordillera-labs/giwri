@@ -100,7 +100,7 @@
       <p class="lede">The same GIWRI system can be rendered with different visual intensity. This choice changes presentation only.</p>
 
       <div class="profile-frame" role="radiogroup" aria-label="UI intensity">
-        {#each profiles as profile}
+        {#each profiles as profile (profile.id)}
           <button
             type="button"
             role="radio"
