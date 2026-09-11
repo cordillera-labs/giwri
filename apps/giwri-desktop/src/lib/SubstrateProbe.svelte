@@ -76,6 +76,26 @@
 </div>
 
 <style>
+  /*
+   * The startup composition previously carried a switchable visual fixture for
+   * project resolution alongside this canonical host fact. Hide that competing
+   * simulator while the project-selection control itself is being migrated to
+   * host-backed state. There must be only one apparent authority for project
+   * resolution on the screen.
+   */
+  :global(.resolution-stack > .resolution) {
+    display: none;
+  }
+
+  :global(.resolution-stack > .host-link) {
+    order: -1;
+  }
+
+  :global(.resolution-stack > .host-link > summary) {
+    color: #65d9df;
+    letter-spacing: 0.16em;
+  }
+
   .host-instrument {
     display: grid;
     gap: 0.65rem;
