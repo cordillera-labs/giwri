@@ -267,7 +267,7 @@
           <p>{ritualCatalogError}</p>
         {:else if ritualCatalog?.available && ritualCatalog.rituals.length > 0}
           <div class="ritual-catalog" aria-label="Tracked Ritual catalog">
-            {#each ritualCatalog.rituals as ritual}
+            {#each ritualCatalog.rituals as ritual (ritual.alias)}
               <button
                 type="button"
                 class:selected={ritual.alias === selectedRitualAlias}
@@ -363,7 +363,7 @@
 
           {#if mode === "schema"}
             <g class="schema-geometry">
-              {#each rankColumns as column}
+              {#each rankColumns as column (column.rank)}
                 <path d={`M${column.x - 76} 86H${column.x + 76}V${graphLayout.height - 86}H${column.x - 76}Z`} />
                 <text x={column.x - 60} y="108">RANK {column.rank}</text>
               {/each}
@@ -371,17 +371,17 @@
           {/if}
 
           <g class="edges">
-            {#each ritualDefinition.edges as edge}
+            {#each ritualDefinition.edges as edge (`${edge.producer}:${edge.consumer}:${edge.order_only}`)}
               {@const path = edgePath(edge)}
               {#if path}<path class:order-only={edge.order_only} class:value-edge={!edge.order_only} d={path} />{/if}
             {/each}
-            {#each ritualDefinition.relations as relation}
+            {#each ritualDefinition.relations as relation (`${relation.producer}:${relation.consumer}:${relation.kind}`)}
               {@const path = relationPath(relation)}
               {#if path}<path class="structural-relation" d={path} />{/if}
             {/each}
           </g>
 
-          {#each graphNodes as node}
+          {#each graphNodes as node (node.name)}
             <g
               class:selected={selectedNodeName === node.name}
               class:entry={node.is_entry}
