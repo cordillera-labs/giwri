@@ -10,10 +10,8 @@
   onMount(async () => {
     try {
       const bridge = selectHostBridge();
-      [probe, project] = await Promise.all([
-        bridge.substrateProbe(),
-        bridge.projectResolutionProbe(),
-      ]);
+      probe = await bridge.substrateProbe();
+      project = await bridge.projectResolutionProbe();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
