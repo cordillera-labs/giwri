@@ -1,14 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { HostBridge, SubstrateProbe } from "./bridge";
+import type { HostBridge, ProjectResolutionProbe, SubstrateProbe } from "./bridge";
+
+type HostProjectResolutionProbe = Omit<ProjectResolutionProbe, "transport">;
 
 /**
- * Tauri transport implementation of {@link HostBridge}. `substrate_probe`
- * is a disposable scaffold command registered by the `giwri-desktop`
- * satellite crate (`src-tauri/src/lib.rs`), not a command-vocabulary
- * decision; a later protocol plan replaces it.
+ * Tauri transport implementation of {@link HostBridge}. These commands are
+ * provisional shell probes, not a frozen GUI protocol.
  */
 export const tauriBridge: HostBridge = {
   async substrateProbe(): Promise<SubstrateProbe> {
     return invoke<SubstrateProbe>("substrate_probe");
+  },
+
+  async projectResolutionProbe(): Promise<ProjectResolutionProbe> {
+    const probe = await invoke<HostProjectResolutionProbe>("project_resolution_probe");
+    return { ...probe, transport: "tauri" };
   },
 };
