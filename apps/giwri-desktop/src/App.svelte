@@ -18,11 +18,11 @@
   type ViewMode = "structure" | "schema";
 
   let surface: Surface = $state("select");
-  let projectResolution: ProjectResolutionProbe | undefined = $state(undefined);
+  let projectResolution = $state<ProjectResolutionProbe | undefined>(undefined);
   let projectResolutionError: string | undefined = $state(undefined);
-  let ritualCatalog: RitualCatalogProbe | undefined = $state(undefined);
+  let ritualCatalog = $state<RitualCatalogProbe | undefined>(undefined);
   let ritualCatalogError: string | undefined = $state(undefined);
-  let ritualDefinition: RitualDefinitionProbe | undefined = $state(undefined);
+  let ritualDefinition = $state<RitualDefinitionProbe | undefined>(undefined);
   let ritualDefinitionError: string | undefined = $state(undefined);
   let ritualDefinitionLoading = $state(false);
   let selectedRitualAlias: string | undefined = $state(undefined);
@@ -31,8 +31,8 @@
   let legendVisible = $state(false);
   let inspectorExpanded = $state(false);
 
-  const projectResolved = $derived(projectResolution?.resolved === true);
-  const selectedRitual = $derived(
+  const projectResolved = $derived.by(() => projectResolution?.resolved === true);
+  const selectedRitual = $derived.by(() =>
     ritualCatalog?.rituals.find((ritual) => ritual.alias === selectedRitualAlias),
   );
   const ritualReady = $derived(projectResolved && selectedRitual !== undefined);
