@@ -80,7 +80,9 @@
 
 mod project_resolution;
 
-use project_resolution::{project_resolution_probe, ritual_catalog_probe};
+use project_resolution::{
+    project_resolution_probe, ritual_catalog_probe, ritual_definition_probe,
+};
 use serde::Serialize;
 
 /// The disposable scaffold shape the frontend's `HostBridge` reads.
@@ -150,7 +152,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             substrate_probe,
             project_resolution_probe,
-            ritual_catalog_probe
+            ritual_catalog_probe,
+            ritual_definition_probe
         ])
         .run(tauri::generate_context!())
         .expect("the GIWRI desktop host failed to start");

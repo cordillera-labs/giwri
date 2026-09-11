@@ -49,11 +49,52 @@ export interface RitualCatalogProbe {
   transport: "tauri" | "browser-mock";
 }
 
+/** One validated Summon in the selected Ritual's canonical static plan. */
+export interface RitualDefinitionNode {
+  name: string;
+  rank: number;
+  is_entry: boolean;
+  is_template: boolean;
+}
+
+/** One canonical derived producer-to-consumer edge. */
+export interface RitualDefinitionEdge {
+  producer: string;
+  consumer: string;
+  order_only: boolean;
+}
+
+/** One canonical expansion-wiring relation. */
+export interface RitualDefinitionRelation {
+  producer: string;
+  consumer: string;
+  kind: string;
+}
+
+/**
+ * Read-only static graph projection for one tracked Ritual. It deliberately
+ * contains no execution state, history, or empirical measurements.
+ */
+export interface RitualDefinitionProbe {
+  available: boolean;
+  alias: string;
+  path: string | null;
+  nodes: RitualDefinitionNode[];
+  edges: RitualDefinitionEdge[];
+  relations: RitualDefinitionRelation[];
+  expansions: string[];
+  gathers: string[];
+  location: string | null;
+  message: string | null;
+  transport: "tauri" | "browser-mock";
+}
+
 /** The one place the frontend reaches the host: request/result today, events later. */
 export interface HostBridge {
   substrateProbe(): Promise<SubstrateProbe>;
   projectResolutionProbe(): Promise<ProjectResolutionProbe>;
   ritualCatalogProbe(): Promise<RitualCatalogProbe>;
+  ritualDefinitionProbe(alias: string): Promise<RitualDefinitionProbe>;
   // Event subscription enters here once a protocol plan defines it; none
   // exists yet, so no subscribe/unsubscribe method is declared.
 }

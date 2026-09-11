@@ -2,6 +2,7 @@ import type {
   HostBridge,
   ProjectResolutionProbe,
   RitualCatalogProbe,
+  RitualDefinitionProbe,
   SubstrateProbe,
 } from "./bridge";
 
@@ -36,6 +37,22 @@ export const mockBridge: HostBridge = {
       rituals: [],
       location: null,
       message: "Tracked Ritual bindings require the Tauri host.",
+      transport: "browser-mock",
+    };
+  },
+
+  async ritualDefinitionProbe(alias: string): Promise<RitualDefinitionProbe> {
+    return {
+      available: false,
+      alias,
+      path: null,
+      nodes: [],
+      edges: [],
+      relations: [],
+      expansions: [],
+      gathers: [],
+      location: null,
+      message: "Ritual definition projection requires the Tauri host.",
       transport: "browser-mock",
     };
   },
