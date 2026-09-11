@@ -1,0 +1,225 @@
+<script lang="ts">
+  import App from "./App.svelte";
+
+  type UiIntensity = "subdued" | "ritual" | "deranged";
+
+  const profiles = [
+    {
+      id: "subdued" as const,
+      label: "Subdued",
+      posture: "LORE-FREE / RESTRAINED",
+      description: "Reduced ornament, low motion, and a clearer technical emphasis.",
+      sigil: "□",
+    },
+    {
+      id: "ritual" as const,
+      label: "Ritual",
+      posture: "FLAVORED / RESTRAINED EFFECTS",
+      description: "Occult framing, symbolic instruments, and restrained state-driven effects.",
+      sigil: "◇",
+    },
+    {
+      id: "deranged" as const,
+      label: "Deranged",
+      posture: "FULL GPU PRESENTATION TARGET",
+      description: "Lore-forward presentation with the full ambient field and graph-local effects when supported.",
+      sigil: "✦",
+    },
+  ];
+
+  let firstRun = $state(true);
+  let intensity: UiIntensity = $state("ritual");
+
+  const selected = $derived(profiles.find((profile) => profile.id === intensity) ?? profiles[1]);
+</script>
+
+{#if firstRun}
+  <main class="intensity-shell" data-intensity={intensity}>
+    <div class="ambient-grid" aria-hidden="true"></div>
+    <div class="field field-a" aria-hidden="true"></div>
+    <div class="field field-b" aria-hidden="true"></div>
+
+    <header class="brand instrument">
+      <div class="brand-sigil" aria-hidden="true">△</div>
+      <div>
+        <strong>GIWRI</strong>
+        <span>DREAMED ORDER NODE / FIRST-RUN DESIGN FIXTURE</span>
+      </div>
+    </header>
+
+    <aside class="step-rail instrument" aria-label="Initial setup progress">
+      <span class="eyebrow">INITIAL SETUP</span>
+      <ol>
+        <li class="done"><b>1</b><span>Welcome<small>cycle begins</small></span></li>
+        <li class="active"><b>2</b><span>Style<small>choose expression</small></span></li>
+        <li><b>3</b><span>Project Root<small>where worlds live</small></span></li>
+        <li><b>4</b><span>Ritual Paths<small>tools and models</small></span></li>
+        <li><b>5</b><span>Finish<small>begin working</small></span></li>
+      </ol>
+      <p>SAME TOOLS.<br />DIFFERENT WORLDS.</p>
+    </aside>
+
+    <section class="selector" aria-labelledby="intensity-title">
+      <span class="eyebrow center">PRESENTATION PROFILE</span>
+      <h1 id="intensity-title">Choose your interface expression</h1>
+      <p class="lede">The same GIWRI system can be rendered with different visual intensity. This choice changes presentation only.</p>
+
+      <div class="profile-frame" role="radiogroup" aria-label="UI intensity">
+        {#each profiles as profile}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={intensity === profile.id}
+            class="profile"
+            class:selected={intensity === profile.id}
+            class:recommended={profile.id === "ritual"}
+            onclick={() => (intensity = profile.id)}
+          >
+            {#if profile.id === "ritual"}<span class="recommendation">RECOMMENDED</span>{/if}
+            <span class="preview" aria-hidden="true">
+              <i class="preview-ring"></i>
+              <i class="preview-axis"></i>
+              <b>{profile.sigil}</b>
+            </span>
+            <strong>{profile.label}</strong>
+            <small>{profile.posture}</small>
+            <p>{profile.description}</p>
+          </button>
+        {/each}
+      </div>
+
+      <button class="continue" type="button" onclick={() => (firstRun = false)}>
+        <span>Continue</span><b>→</b><small>{selected.label.toUpperCase()} PROFILE</small>
+      </button>
+      <span class="fixture-note">DESIGN FIXTURE · PROFILE IS NOT PERSISTED YET</span>
+    </section>
+
+    <aside class="advisory instrument">
+      <div class="instrument-heading"><span class="eyebrow">STARTUP ADVISORY</span><strong>DISPLAY ONLY</strong></div>
+      <p>This profile affects vocabulary, ornament, motion, and rendering intensity only. It does not alter Ritual semantics, available tools, execution authority, or recorded history.</p>
+      <div class="rule"><span>SEMANTICS</span><b>UNCHANGED</b></div>
+      <div class="rule"><span>CAPABILITIES</span><b>UNCHANGED</b></div>
+      <div class="rule"><span>GPU EFFECTS</span><b>{intensity === "deranged" ? "TARGETED" : intensity === "ritual" ? "RESTRAINED" : "MINIMAL"}</b></div>
+      <small>GPU presentation is a rendering preference, not evidence that a graphics backend is available.</small>
+    </aside>
+
+    <aside class="profile-readout instrument">
+      <span class="eyebrow">CURRENT MASK</span>
+      <strong>{selected.label}</strong>
+      <p>{selected.posture}</p>
+      <span class="maxim">SAME MIND. DIFFERENT MASK.</span>
+    </aside>
+  </main>
+{:else}
+  <App />
+{/if}
+
+<style>
+  :global(*) { box-sizing: border-box; }
+  :global(html), :global(body) { margin: 0; min-width: 980px; min-height: 100vh; background: #050709; }
+  :global(button) { font: inherit; }
+
+  .intensity-shell {
+    --ink: #e9e3d0;
+    --muted: #77807c;
+    --green: #b4f04a;
+    --violet: #aa7cff;
+    --gold: #d5b86b;
+    --cyan: #65d9df;
+    position: relative;
+    min-height: 100vh;
+    overflow: hidden;
+    color: var(--ink);
+    background:
+      radial-gradient(circle at 50% 48%, rgba(91,49,122,.10), transparent 34%),
+      radial-gradient(circle at 50% 50%, rgba(53,123,102,.055), transparent 23%),
+      #050709;
+    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    letter-spacing: .045em;
+  }
+  .intensity-shell[data-intensity="subdued"] { background:#06090b; }
+  .intensity-shell[data-intensity="subdued"] .field { opacity:.14; }
+  .intensity-shell[data-intensity="subdued"] .ambient-grid { opacity:.10; }
+  .intensity-shell[data-intensity="deranged"] { background:radial-gradient(circle at 50% 48%,rgba(116,50,162,.18),transparent 36%),radial-gradient(circle at 48% 52%,rgba(74,150,114,.09),transparent 28%),#040608; }
+  .intensity-shell[data-intensity="deranged"] .field { opacity:.72; filter:drop-shadow(0 0 10px rgba(170,124,255,.16)); }
+
+  .ambient-grid { position:absolute; inset:0; opacity:.2; pointer-events:none; background-image:linear-gradient(rgba(232,226,207,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(232,226,207,.035) 1px,transparent 1px); background-size:48px 48px; mask-image:radial-gradient(circle at center,black 10%,transparent 92%); }
+  .field { position:absolute; left:50%; top:48%; translate:-50% -50%; width:min(78vw,1100px); aspect-ratio:1.7; border:1px solid rgba(213,184,107,.16); border-radius:50%; transform:rotate(-7deg); pointer-events:none; opacity:.42; }
+  .field::before,.field::after { content:""; position:absolute; inset:12%; border:1px solid rgba(170,124,255,.16); border-radius:50%; transform:rotate(29deg); }
+  .field::after { inset:28%; border-color:rgba(101,217,223,.12); transform:rotate(-38deg); }
+  .field-b { width:min(56vw,780px); transform:rotate(13deg); border-style:dashed; border-color:rgba(180,240,74,.1); }
+
+  .instrument { background:linear-gradient(135deg,rgba(18,21,23,.97),rgba(7,9,10,.95)); border:1px solid rgba(213,184,107,.42); box-shadow:inset 0 0 0 1px rgba(232,226,207,.025),0 14px 34px rgba(0,0,0,.28); clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%); }
+  .eyebrow { color:var(--cyan); font-size:.61rem; letter-spacing:.21em; text-transform:uppercase; }
+  .center { color:var(--gold); }
+  .brand { position:absolute; z-index:6; top:24px; left:28px; width:318px; min-height:72px; padding:11px 15px; display:flex; align-items:center; gap:14px; }
+  .brand-sigil { width:45px; height:45px; display:grid; place-items:center; border:1px solid rgba(180,240,74,.38); color:var(--green); font-size:1.45rem; transform:rotate(45deg); }
+  .brand > div:last-child { display:grid; gap:2px; }
+  .brand strong { font-family:Georgia,serif; font-weight:400; font-size:1.65rem; letter-spacing:.23em; }
+  .brand span { color:var(--muted); font:.57rem ui-monospace,monospace; letter-spacing:.07em; }
+
+  .step-rail { position:absolute; z-index:6; left:28px; top:120px; width:230px; padding:14px 14px 16px; }
+  .step-rail ol { list-style:none; margin:15px 0 0; padding:0; position:relative; }
+  .step-rail ol::before { content:""; position:absolute; left:17px; top:18px; bottom:18px; border-left:1px solid rgba(101,217,223,.28); }
+  .step-rail li { position:relative; display:grid; grid-template-columns:36px 1fr; align-items:center; gap:11px; min-height:62px; color:#868f8c; }
+  .step-rail li b { z-index:1; width:34px; height:34px; display:grid; place-items:center; border:1px solid rgba(101,217,223,.4); background:#070a0c; border-radius:50%; font-weight:400; font-size:.72rem; }
+  .step-rail li span { display:grid; gap:3px; font-family:Georgia,serif; font-size:.92rem; }
+  .step-rail li small { color:#65706d; font: .48rem ui-monospace,monospace; letter-spacing:.14em; text-transform:uppercase; }
+  .step-rail li.active { color:#d8e0d9; }
+  .step-rail li.active b { color:var(--green); border-color:var(--green); box-shadow:0 0 14px rgba(180,240,74,.25); }
+  .step-rail li.active small { color:var(--cyan); }
+  .step-rail li.done b { color:var(--cyan); }
+  .step-rail > p { margin:10px 2px 0; padding-top:12px; border-top:1px solid rgba(213,184,107,.15); color:var(--cyan); font-size:.52rem; letter-spacing:.19em; line-height:1.65; }
+
+  .selector { position:absolute; z-index:5; left:50%; top:49%; translate:-50% -50%; width:min(66vw,980px); text-align:center; display:grid; justify-items:center; }
+  .selector h1 { margin:9px 0 7px; font-family:Georgia,serif; font-weight:400; font-size:clamp(2rem,3.5vw,3.75rem); letter-spacing:.01em; text-shadow:0 0 24px rgba(232,226,207,.08); }
+  .lede { max-width:720px; margin:0; color:#b8a7d7; font-family:Georgia,serif; font-size:.92rem; line-height:1.55; }
+  .profile-frame { width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:0; margin-top:36px; border-top:1px solid rgba(213,184,107,.26); border-bottom:1px solid rgba(213,184,107,.26); background:rgba(5,8,10,.52); }
+  .profile { position:relative; min-height:330px; padding:30px 22px 24px; border:0; border-left:1px solid rgba(213,184,107,.22); background:linear-gradient(180deg,rgba(9,12,15,.82),rgba(5,7,9,.9)); color:var(--ink); cursor:pointer; display:grid; justify-items:center; align-content:start; gap:8px; clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,0 100%); }
+  .profile:last-child { border-right:1px solid rgba(213,184,107,.22); }
+  .profile:hover { background:linear-gradient(180deg,rgba(15,20,21,.94),rgba(6,9,10,.95)); }
+  .profile.selected { z-index:2; outline:1px solid var(--green); outline-offset:-6px; box-shadow:0 0 28px rgba(180,240,74,.09),inset 0 0 24px rgba(180,240,74,.035); }
+  .profile:first-child.selected { outline-color:var(--cyan); }
+  .profile:last-child.selected { outline-color:var(--violet); box-shadow:0 0 30px rgba(170,124,255,.12),inset 0 0 24px rgba(170,124,255,.05); }
+  .recommendation { position:absolute; top:-12px; left:18%; right:18%; height:24px; display:grid; place-items:center; background:#07100a; border:1px solid var(--green); color:var(--green); font-size:.53rem; letter-spacing:.18em; }
+  .preview { position:relative; width:128px; height:128px; display:grid; place-items:center; margin:8px 0 7px; }
+  .preview-ring { position:absolute; inset:8px; border:1px solid rgba(213,184,107,.48); border-radius:50%; }
+  .preview-ring::before,.preview-ring::after { content:""; position:absolute; inset:17px; border:1px solid rgba(170,124,255,.38); border-radius:50%; transform:rotate(32deg) scaleY(.55); }
+  .preview-ring::after { inset:31px; border-color:rgba(101,217,223,.38); transform:rotate(-32deg) scaleY(.7); }
+  .preview-axis { position:absolute; width:92px; border-top:1px solid rgba(213,184,107,.42); transform:rotate(60deg); }
+  .preview b { color:var(--green); font:2.4rem Georgia,serif; text-shadow:0 0 12px rgba(180,240,74,.25); }
+  .profile:first-child .preview b { color:var(--cyan); text-shadow:none; }
+  .profile:first-child .preview-ring::before,.profile:first-child .preview-ring::after { display:none; }
+  .profile:last-child .preview b { color:var(--violet); text-shadow:0 0 18px rgba(170,124,255,.45); }
+  .profile:last-child .preview-ring { box-shadow:0 0 20px rgba(170,124,255,.16); }
+  .profile > strong { font-family:Georgia,serif; font-weight:400; font-size:1.35rem; letter-spacing:.02em; }
+  .profile > small { color:var(--cyan); font-size:.52rem; letter-spacing:.16em; }
+  .profile:last-child > small { color:var(--green); }
+  .profile p { max-width:235px; margin:5px 0 0; color:#8e9894; font: .63rem/1.55 ui-monospace,monospace; letter-spacing:.03em; }
+
+  .continue { margin-top:25px; min-width:315px; padding:10px 26px; display:grid; grid-template-columns:1fr 24px; gap:2px 12px; border:1px solid rgba(180,240,74,.62); background:rgba(7,18,13,.94); color:var(--green); cursor:pointer; clip-path:polygon(12px 0,calc(100% - 12px) 0,100% 50%,calc(100% - 12px) 100%,12px 100%,0 50%); box-shadow:0 0 20px rgba(180,240,74,.08); }
+  .continue span { font-family:Georgia,serif; font-size:1rem; color:var(--ink); justify-self:end; }
+  .continue b { grid-row:1 / 3; grid-column:2; align-self:center; font-size:1.25rem; }
+  .continue small { grid-column:1; justify-self:end; font-size:.45rem; letter-spacing:.15em; }
+  .fixture-note { margin-top:8px; color:#5e6865; font:.49rem ui-monospace,monospace; letter-spacing:.13em; }
+
+  .advisory { position:absolute; z-index:6; right:28px; top:120px; width:286px; padding:13px; }
+  .instrument-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:9px; border-bottom:1px solid rgba(213,184,107,.18); }
+  .instrument-heading strong { color:var(--gold); font-size:.55rem; letter-spacing:.12em; font-weight:500; }
+  .advisory p { color:#99a29f; font:.59rem/1.55 ui-monospace,monospace; letter-spacing:.025em; }
+  .rule { display:flex; justify-content:space-between; gap:12px; padding:8px 1px; border-top:1px solid rgba(232,226,207,.08); font-size:.55rem; }
+  .rule span { color:#747e7a; } .rule b { color:var(--green); font-weight:400; }
+  .advisory > small { display:block; margin-top:9px; color:#636d69; font:.52rem/1.45 ui-monospace,monospace; }
+  .profile-readout { position:absolute; right:28px; bottom:28px; width:286px; padding:12px 14px; display:grid; gap:5px; }
+  .profile-readout strong { font-family:Georgia,serif; font-weight:400; font-size:1.1rem; }
+  .profile-readout p { margin:0; color:#7b8581; font-size:.53rem; letter-spacing:.12em; }
+  .maxim { margin-top:7px; padding-top:8px; border-top:1px solid rgba(170,124,255,.18); color:#b590ef; font-size:.5rem; letter-spacing:.18em; }
+
+  @media (max-width:1180px) {
+    .step-rail { width:195px; }
+    .advisory,.profile-readout { width:235px; }
+    .selector { width:min(60vw,760px); }
+    .profile { min-height:300px; padding-inline:14px; }
+    .profile p { font-size:.57rem; }
+  }
+</style>
