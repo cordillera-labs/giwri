@@ -1,14 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { selectHostBridge } from "./host/bridge";
-  import type { SubstrateProbe } from "./host/bridge";
+  import type { ProjectResolutionProbe, SubstrateProbe } from "./host/bridge";
 
   let probe: SubstrateProbe | undefined = $state(undefined);
+  let project: ProjectResolutionProbe | undefined = $state(undefined);
   let error: string | undefined = $state(undefined);
 
   onMount(async () => {
     try {
-      probe = await selectHostBridge().substrateProbe();
+      const bridge = selectHostBridge();
+      [probe, project] = await Promise.all([
+        bridge.substrateProbe(),
+        bridge.projectResolutionProbe(),
+      ]);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -17,8 +22,8 @@
 
 <div class="substrate-probe">
   {#if error}
-    <p>substrate probe failed: {error}</p>
-  {:else if probe}
+    <p>host probe failed: {error}</p>
+  {:else if probe && project}
     <dl>
       <dt>machine_protocol_version</dt>
       <dd>{probe.machine_protocol_version ?? "null"}</dd>
@@ -26,6 +31,15 @@
       <dd>{probe.host_crate_version}</dd>
       <dt>transport</dt>
       <dd>{probe.transport}</dd>
+      <dt>implicit_project_resolution</dt>
+      <dd>{project.resolved ? "resolved" : project.transport === "tauri" ? "unresolved" : "host unavailable"}</dd>
+      {#if project.root}
+        <dt>project_root</dt>
+        <dd>{project.root}</dd>
+      {:else if project.message}
+        <dt>resolution_message</dt>
+        <dd>{project.message}</dd>
+      {/if}
     </dl>
   {:else}
     <p>probing host…</p>
@@ -48,5 +62,6 @@
 
   dd {
     margin: 0 0 0.5rem 0;
+    overflow-wrap: anywhere;
   }
 </style>
