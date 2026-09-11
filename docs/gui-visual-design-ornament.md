@@ -4,6 +4,8 @@
 **Scope:** extension of the symbol, ornament, texture, and GPU-field guidance in [`gui-visual-design.md`](gui-visual-design.md)  
 **Authority boundary:** this document defines presentation rules only. Any ornament derived from GIWRI state remains a projection of canonical state, never a second source of truth.
 
+**Related design note:** [`gui-instrument-materiality.md`](gui-instrument-materiality.md) distinguishes physical, conjured, and hybrid instruments and narrows the allowed mechanical use of jewels, pivots, gears, and other constructed components.
+
 This note develops the visual doctrine around three related ideas:
 
 - ritual ornament should come from a coherent construction grammar rather than unrelated decoration;
