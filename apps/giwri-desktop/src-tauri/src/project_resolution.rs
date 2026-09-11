@@ -201,7 +201,9 @@ pub fn ritual_definition_facts(alias: &str) -> RitualDefinitionProbe {
                 expansions: Vec::new(),
                 gathers: Vec::new(),
                 location: Some(format!("ritual.{alias}")),
-                message: Some("tracked Ritual alias is not authored by the resolved project".to_owned()),
+                message: Some(
+                    "tracked Ritual alias is not authored by the resolved project".to_owned(),
+                ),
             };
         }
     };
@@ -258,8 +260,16 @@ pub fn ritual_definition_facts(alias: &str) -> RitualDefinitionProbe {
                 kind: relation.kind,
             })
             .collect(),
-        expansions: payload.expansions.into_iter().map(|item| item.name).collect(),
-        gathers: payload.gathers.into_iter().map(|item| item.name).collect(),
+        expansions: payload
+            .expansions
+            .into_iter()
+            .map(|item| item.name)
+            .collect(),
+        gathers: payload
+            .gathers
+            .into_iter()
+            .map(|item| item.name)
+            .collect(),
         location: None,
         message: None,
     }
