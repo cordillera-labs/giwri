@@ -2,7 +2,11 @@
   import { onMount } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
   import { selectHostBridge } from "./lib/host/bridge";
-  import type { ProjectResolutionProbe } from "./lib/host/bridge";
+  import type {
+    ProjectResolutionProbe,
+    RitualCatalogEntry,
+    RitualCatalogProbe,
+  } from "./lib/host/bridge";
 
   type Surface = "select" | "viewer";
   type ViewMode = "realized" | "schema" | "empirical";
@@ -18,7 +22,9 @@
   let surface: Surface = $state("select");
   let projectResolution: ProjectResolutionProbe | undefined = $state(undefined);
   let projectResolutionError: string | undefined = $state(undefined);
-  let ritualChosen = $state(false);
+  let ritualCatalog: RitualCatalogProbe | undefined = $state(undefined);
+  let ritualCatalogError: string | undefined = $state(undefined);
+  let selectedRitualAlias: string | undefined = $state(undefined);
   let mode: ViewMode = $state("realized");
   let selectedNode = $state("vigil");
   let legendVisible = $state(false);
@@ -26,22 +32,35 @@
 
   const selected = $derived(nodes.find((node) => node.id === selectedNode) ?? nodes[0]);
   const projectResolved = $derived(projectResolution?.resolved === true);
+  const selectedRitual = $derived(
+    ritualCatalog?.rituals.find((ritual) => ritual.alias === selectedRitualAlias),
+  );
+  const ritualReady = $derived(projectResolved && selectedRitual !== undefined);
 
   onMount(async () => {
+    const host = selectHostBridge();
     try {
-      projectResolution = await selectHostBridge().projectResolutionProbe();
+      projectResolution = await host.projectResolutionProbe();
+      if (projectResolution.resolved) {
+        ritualCatalog = await host.ritualCatalogProbe();
+      }
     } catch (cause) {
-      projectResolutionError = cause instanceof Error ? cause.message : String(cause);
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (projectResolution?.resolved) {
+        ritualCatalogError = message;
+      } else {
+        projectResolutionError = message;
+      }
     }
   });
 
-  function chooseRitual() {
+  function chooseRitual(ritual: RitualCatalogEntry) {
     if (!projectResolved) return;
-    ritualChosen = true;
+    selectedRitualAlias = ritual.alias;
   }
 
   function enterViewer() {
-    if (!projectResolved || !ritualChosen) return;
+    if (!ritualReady) return;
     surface = "viewer";
   }
 </script>
@@ -83,9 +102,9 @@
       <span class="eyebrow center">PROJECT / RITUAL RESOLUTION</span>
       <h1 id="selection-title">Open a project and a Ritual</h1>
       <p class="lede">
-        Resolve an initialized GIWRI project, then choose a Ritual before entering the workstation.
+        Resolve an initialized GIWRI project, then choose one of its tracked Rituals before entering the workstation.
       </p>
-      <span class="fixture-disclaimer">HOST PROJECT RESOLUTION · RITUAL SELECTION REMAINS DESIGN FIXTURE</span>
+      <span class="fixture-disclaimer">HOST PROJECT RESOLUTION · PROJECT-AUTHORED RITUAL BINDINGS</span>
 
       <div class="choice-row">
         <div
@@ -128,45 +147,92 @@
           <b>{projectResolved ? "◇" : "·"}</b>
         </div>
 
-        <button
-          class="choice ritual"
-          class:chosen={ritualChosen}
-          class:locked={!projectResolved}
-          type="button"
-          disabled={!projectResolved}
-          onclick={chooseRitual}
+        <div
+          class="choice ritual ritual-readout"
+          class:chosen={ritualReady}
+          class:locked={!projectResolved || !ritualCatalog?.available}
+          aria-label="Selected tracked Ritual"
         >
           <span class="choice-icon">◇</span>
           <span class="choice-copy">
-            <small>{ritualChosen ? "FIXTURE SELECTED" : projectResolved ? "RITUAL PATH" : "PROJECT REQUIRED"}</small>
-            <strong>{ritualChosen ? "Ritual selected" : "Open Ritual"}</strong>
-            <span>{ritualChosen ? "schema fixture" : "schema · instance · resume"}</span>
+            <small>
+              {ritualCatalogError
+                ? "RITUAL CATALOG FAILED"
+                : selectedRitual
+                  ? "TRACKED RITUAL SELECTED"
+                  : ritualCatalog?.available
+                    ? ritualCatalog.rituals.length > 0
+                      ? "SELECT FROM CATALOG"
+                      : "NO TRACKED RITUALS"
+                    : projectResolved
+                      ? "READING RITUAL CATALOG"
+                      : "PROJECT REQUIRED"}
+            </small>
+            <strong>{selectedRitual?.alias ?? "Choose Ritual"}</strong>
+            <span class="project-detail">
+              {ritualCatalogError ??
+                selectedRitual?.path ??
+                ritualCatalog?.message ??
+                (ritualCatalog?.available && ritualCatalog.rituals.length === 0
+                  ? "No [ritual.<alias>] bindings are authored in giwri.toml"
+                  : "tracked project binding")}
+            </span>
           </span>
-          <b>›</b>
-        </button>
+          <b>{ritualReady ? "◇" : "·"}</b>
+        </div>
       </div>
 
-      <button class="enter-workstation" type="button" disabled={!projectResolved || !ritualChosen} onclick={enterViewer}>
+      <button class="enter-workstation" type="button" disabled={!ritualReady} onclick={enterViewer}>
         <span>ENTER RITUAL VIEWER</span>
-        <small>{projectResolved && ritualChosen ? "HOST PROJECT + FIXTURE RITUAL READY" : "RESOLVE PROJECT + SELECT FIXTURE RITUAL"}</small>
+        <small>{ritualReady ? "HOST PROJECT + TRACKED RITUAL READY" : "RESOLVE PROJECT + SELECT TRACKED RITUAL"}</small>
       </button>
     </section>
 
     <aside class="resolution-stack">
       <section class="ritual-availability instrument">
         <div class="instrument-heading">
-          <span class="eyebrow">RITUAL AVAILABILITY</span>
-          <strong>{projectResolved ? (ritualChosen ? "READY" : "AWAITING") : "LOCKED"}</strong>
+          <span class="eyebrow">TRACKED RITUALS</span>
+          <strong class:ok={ritualReady}>
+            {ritualReady
+              ? "READY"
+              : ritualCatalog?.available
+                ? ritualCatalog.rituals.length > 0
+                  ? "SELECT"
+                  : "EMPTY"
+                : projectResolved
+                  ? "READING"
+                  : "LOCKED"}
+          </strong>
         </div>
         <div class="readout-row">
           <span>PROJECT</span>
-          <b class:good={projectResolved}>{projectResolved ? "host resolved" : "required"}</b>
+          <b class:good={projectResolved}>{projectResolved ? (ritualCatalog?.project_name ?? "host resolved") : "required"}</b>
         </div>
-        <div class="readout-row">
-          <span>RITUAL</span>
-          <b class:good={ritualChosen}>{ritualChosen ? "fixture selected" : "not selected"}</b>
-        </div>
-        <p>Project readiness is a canonical host fact. Ritual discovery remains synthetic until GIWRI exposes an authoritative discovery operation.</p>
+        {#if ritualCatalogError}
+          <p>{ritualCatalogError}</p>
+        {:else if ritualCatalog?.available && ritualCatalog.rituals.length > 0}
+          <div class="ritual-catalog" aria-label="Tracked Ritual catalog">
+            {#each ritualCatalog.rituals as ritual}
+              <button
+                type="button"
+                class:selected={ritual.alias === selectedRitualAlias}
+                onclick={() => chooseRitual(ritual)}
+              >
+                <span>{ritual.alias}</span>
+                <small>{ritual.path}</small>
+                <b>{ritual.alias === selectedRitualAlias ? "◇" : "›"}</b>
+              </button>
+            {/each}
+          </div>
+        {:else if ritualCatalog?.available}
+          <div class="empty-catalog">
+            <strong>NO TRACKED RITUALS</strong>
+            <span>The resolved project authors no [ritual.&lt;alias&gt;] bindings.</span>
+          </div>
+        {:else}
+          <p>{ritualCatalog?.message ?? "Tracked Ritual bindings become available after canonical project resolution."}</p>
+        {/if}
+        <p>Only bindings authored in the resolved project's giwri.toml appear here. The desktop does not scan for arbitrary Ritual files.</p>
       </section>
 
       <details class="host-link instrument">
@@ -186,8 +252,8 @@
       <button class="back-seal" type="button" onclick={() => (surface = "select")}>‹</button>
       <div>
         <span class="eyebrow">PROJECT / RITUAL</span>
-        <strong>DESKTOP UI DESIGN FIXTURE</strong>
-        <span class="machine">ritual://fixture/conjured-workstation</span>
+        <strong>{selectedRitual?.alias ?? "DESKTOP UI DESIGN FIXTURE"}</strong>
+        <span class="machine">{selectedRitual?.path ?? "ritual://fixture/conjured-workstation"}</span>
       </div>
     </header>
 
@@ -371,9 +437,11 @@
   .choice.project-readout { cursor:default; }
   .choice.project-readout:hover { transform:none; }
   .choice.ritual { border-color:rgba(170,124,255,.66); box-shadow:0 0 20px rgba(170,124,255,.08),inset 0 0 0 2px rgba(170,124,255,.06); }
+  .choice.ritual-readout { cursor:default; }
+  .choice.ritual-readout:hover { transform:none; }
   .choice.chosen { filter:brightness(1.13); }
   .choice.locked { opacity:.32; cursor:not-allowed; }
-  .choice.project-readout.locked { opacity:.62; cursor:default; }
+  .choice.project-readout.locked,.choice.ritual-readout.locked { opacity:.62; cursor:default; }
   .choice-icon { width:58px; height:58px; display:grid; place-items:center; font-size:2rem; border:1px solid currentColor; color:var(--green); transform:rotate(45deg); }
   .ritual .choice-icon { color:var(--violet); }
   .choice-copy { display:grid; gap:4px; min-width:0; }
@@ -392,6 +460,17 @@
   .ritual-availability p { margin:8px 0 0; color:#8d9692; font: .59rem/1.5 ui-monospace,monospace; letter-spacing:.025em; }
   .readout-row { display:flex; justify-content:space-between; gap:12px; padding:8px 1px; border-bottom:1px solid rgba(232,226,207,.08); font-size:.59rem; }
   .readout-row span { color:#8b9591; } .readout-row b { color:var(--gold); font-weight:400; } .readout-row b.good { color:var(--green); }
+  .ritual-catalog { display:grid; gap:5px; margin-top:8px; max-height:220px; overflow:auto; }
+  .ritual-catalog button { width:100%; display:grid; grid-template-columns:1fr 20px; gap:3px 8px; align-items:center; padding:8px 9px; border:1px solid rgba(170,124,255,.24); background:rgba(8,8,13,.72); color:#aeb5b1; text-align:left; cursor:pointer; }
+  .ritual-catalog button:hover { border-color:rgba(170,124,255,.56); }
+  .ritual-catalog button.selected { border-color:rgba(180,240,74,.58); box-shadow:inset 2px 0 var(--green); }
+  .ritual-catalog button span { font: .66rem Georgia,serif; color:#ddd7c8; }
+  .ritual-catalog button small { grid-column:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#727c78; font: .49rem ui-monospace,monospace; }
+  .ritual-catalog button b { grid-column:2; grid-row:1 / span 2; justify-self:end; color:var(--violet); font-weight:400; }
+  .ritual-catalog button.selected b { color:var(--green); }
+  .empty-catalog { display:grid; gap:5px; margin-top:8px; padding:10px; border-left:1px solid rgba(213,184,107,.42); background:rgba(213,184,107,.025); }
+  .empty-catalog strong { color:var(--gold); font-size:.6rem; letter-spacing:.12em; }
+  .empty-catalog span { color:#7e8783; font: .54rem/1.4 ui-monospace,monospace; }
   .host-link { padding:8px 10px; font-size:.62rem; }
   .host-link summary { color:var(--cyan); cursor:pointer; letter-spacing:.12em; }
   .selection-footnote { position:absolute; z-index:4; left:28px; bottom:28px; width:300px; padding:12px 14px; }
