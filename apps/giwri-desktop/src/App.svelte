@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
+  import { selectHostBridge } from "./lib/host/bridge";
+  import type { ProjectResolutionProbe } from "./lib/host/bridge";
 
   type Surface = "select" | "viewer";
   type ViewMode = "realized" | "schema" | "empirical";
-  type ResolutionPreview = "implicit-missing" | "explicit-unmarked" | "resolved";
 
   const nodes = [
     { id: "prepare", label: "prepare", x: 120, y: 250, state: "resolved" },
@@ -14,8 +16,8 @@
   ] as const;
 
   let surface: Surface = $state("select");
-  let resolutionPreview: ResolutionPreview = $state("implicit-missing");
-  let projectChosen = $state(false);
+  let projectResolution: ProjectResolutionProbe | undefined = $state(undefined);
+  let projectResolutionError: string | undefined = $state(undefined);
   let ritualChosen = $state(false);
   let mode: ViewMode = $state("realized");
   let selectedNode = $state("vigil");
@@ -23,26 +25,23 @@
   let inspectorExpanded = $state(false);
 
   const selected = $derived(nodes.find((node) => node.id === selectedNode) ?? nodes[0]);
-  const resolutionLabel = $derived(
-    resolutionPreview === "resolved"
-      ? "RESOLVED FIXTURE"
-      : resolutionPreview === "explicit-unmarked"
-        ? "REFUSAL FIXTURE"
-        : "UNRESOLVED FIXTURE",
-  );
+  const projectResolved = $derived(projectResolution?.resolved === true);
 
-  function chooseProject() {
-    projectChosen = true;
-    resolutionPreview = "resolved";
-  }
+  onMount(async () => {
+    try {
+      projectResolution = await selectHostBridge().projectResolutionProbe();
+    } catch (cause) {
+      projectResolutionError = cause instanceof Error ? cause.message : String(cause);
+    }
+  });
 
   function chooseRitual() {
-    if (!projectChosen) return;
+    if (!projectResolved) return;
     ritualChosen = true;
   }
 
   function enterViewer() {
-    if (!projectChosen || !ritualChosen) return;
+    if (!projectResolved || !ritualChosen) return;
     surface = "viewer";
   }
 </script>
@@ -86,30 +85,60 @@
       <p class="lede">
         Resolve an initialized GIWRI project, then choose a Ritual before entering the workstation.
       </p>
-      <span class="fixture-disclaimer">DESIGN FIXTURE · NO HOST PROJECT OR RITUAL IS IMPLIED</span>
+      <span class="fixture-disclaimer">HOST PROJECT RESOLUTION · RITUAL SELECTION REMAINS DESIGN FIXTURE</span>
 
       <div class="choice-row">
-        <button class="choice project" class:chosen={projectChosen} type="button" onclick={chooseProject}>
+        <div
+          class="choice project project-readout"
+          class:chosen={projectResolved}
+          class:locked={!projectResolved}
+          aria-label="Canonical host project resolution"
+        >
           <span class="choice-icon">▱</span>
           <span class="choice-copy">
-            <small>{projectChosen ? "FIXTURE RESOLVED" : "PROJECT ROOT"}</small>
-            <strong>{projectChosen ? "Project selected" : "Open Project"}</strong>
-            <span>{projectChosen ? "initialized root fixture" : "browse · open · resolve"}</span>
+            <small>
+              {projectResolutionError
+                ? "HOST PROBE FAILED"
+                : projectResolved
+                  ? "HOST RESOLVED"
+                  : projectResolution
+                    ? projectResolution.transport === "tauri"
+                      ? "PROJECT REQUIRED"
+                      : "HOST RESOLUTION UNAVAILABLE"
+                    : "HOST RESOLUTION"}
+            </small>
+            <strong>
+              {projectResolutionError
+                ? "Project resolution failed"
+                : projectResolved
+                  ? "Project resolved"
+                  : projectResolution?.transport === "tauri"
+                    ? "No enclosing project"
+                    : projectResolution
+                      ? "Run under Tauri"
+                      : "Reading project root"}
+            </strong>
+            <span class="project-detail">
+              {projectResolutionError ??
+                projectResolution?.root ??
+                projectResolution?.message ??
+                "canonical implicit resolution"}
+            </span>
           </span>
-          <b>›</b>
-        </button>
+          <b>{projectResolved ? "◇" : "·"}</b>
+        </div>
 
         <button
           class="choice ritual"
           class:chosen={ritualChosen}
-          class:locked={!projectChosen}
+          class:locked={!projectResolved}
           type="button"
-          disabled={!projectChosen}
+          disabled={!projectResolved}
           onclick={chooseRitual}
         >
           <span class="choice-icon">◇</span>
           <span class="choice-copy">
-            <small>{ritualChosen ? "FIXTURE SELECTED" : projectChosen ? "RITUAL PATH" : "PROJECT REQUIRED"}</small>
+            <small>{ritualChosen ? "FIXTURE SELECTED" : projectResolved ? "RITUAL PATH" : "PROJECT REQUIRED"}</small>
             <strong>{ritualChosen ? "Ritual selected" : "Open Ritual"}</strong>
             <span>{ritualChosen ? "schema fixture" : "schema · instance · resume"}</span>
           </span>
@@ -117,54 +146,27 @@
         </button>
       </div>
 
-      <button class="enter-workstation" type="button" disabled={!projectChosen || !ritualChosen} onclick={enterViewer}>
+      <button class="enter-workstation" type="button" disabled={!projectResolved || !ritualChosen} onclick={enterViewer}>
         <span>ENTER RITUAL VIEWER</span>
-        <small>{projectChosen && ritualChosen ? "FIXTURE READY" : "SELECT PROJECT + RITUAL"}</small>
+        <small>{projectResolved && ritualChosen ? "HOST PROJECT + FIXTURE RITUAL READY" : "RESOLVE PROJECT + SELECT FIXTURE RITUAL"}</small>
       </button>
     </section>
 
     <aside class="resolution-stack">
-      <section class="resolution instrument" aria-label="Project resolution instrument">
-        <div class="instrument-heading">
-          <span class="eyebrow">PROJECT RESOLUTION</span>
-          <strong class:ok={resolutionPreview === "resolved"}>{resolutionLabel}</strong>
-        </div>
-        <div class="resolution-readout">
-          {#if resolutionPreview === "implicit-missing"}
-            <span class="mark warning">!</span>
-            <div>
-              <strong>No enclosing project</strong>
-              <p>Implicit resolution searches the invocation directory, then ancestors, for the nearest initialized root.</p>
-            </div>
-          {:else if resolutionPreview === "explicit-unmarked"}
-            <span class="mark refusal">×</span>
-            <div>
-              <strong>Explicit root not initialized</strong>
-              <p>An explicitly named directory must itself be an initialized root. GIWRI does not reinterpret it by walking upward.</p>
-            </div>
-          {:else}
-            <span class="mark resolved">◇</span>
-            <div>
-              <strong>Initialized root resolved</strong>
-              <p>This is a visual fixture for the successful resolution state; no filesystem authority is attached.</p>
-            </div>
-          {/if}
-        </div>
-        <div class="resolution-switch" aria-label="Preview project-resolution states">
-          <button class:active={resolutionPreview === "implicit-missing"} type="button" onclick={() => (resolutionPreview = "implicit-missing")}>IMPLICIT</button>
-          <button class:active={resolutionPreview === "explicit-unmarked"} type="button" onclick={() => (resolutionPreview = "explicit-unmarked")}>EXPLICIT</button>
-          <button class:active={resolutionPreview === "resolved"} type="button" onclick={() => (resolutionPreview = "resolved")}>RESOLVED</button>
-        </div>
-      </section>
-
       <section class="ritual-availability instrument">
         <div class="instrument-heading">
           <span class="eyebrow">RITUAL AVAILABILITY</span>
-          <strong>{projectChosen ? (ritualChosen ? "READY" : "AWAITING") : "LOCKED"}</strong>
+          <strong>{projectResolved ? (ritualChosen ? "READY" : "AWAITING") : "LOCKED"}</strong>
         </div>
-        <div class="readout-row"><span>PROJECT</span><b class:good={projectChosen}>{projectChosen ? "fixture selected" : "required"}</b></div>
-        <div class="readout-row"><span>RITUAL</span><b class:good={ritualChosen}>{ritualChosen ? "fixture selected" : "not selected"}</b></div>
-        <p>Selection state above is deliberately synthetic until the host bridge exposes authoritative project/Ritual discovery.</p>
+        <div class="readout-row">
+          <span>PROJECT</span>
+          <b class:good={projectResolved}>{projectResolved ? "host resolved" : "required"}</b>
+        </div>
+        <div class="readout-row">
+          <span>RITUAL</span>
+          <b class:good={ritualChosen}>{ritualChosen ? "fixture selected" : "not selected"}</b>
+        </div>
+        <p>Project readiness is a canonical host fact. Ritual discovery remains synthetic until GIWRI exposes an authoritative discovery operation.</p>
       </section>
 
       <details class="host-link instrument">
@@ -366,15 +368,19 @@
   .choice { min-height:122px; display:grid; grid-template-columns:72px 1fr 24px; align-items:center; gap:12px; padding:18px 20px; background:linear-gradient(140deg,rgba(9,19,17,.96),rgba(5,8,10,.94)); color:var(--ink); border:1px solid; text-align:left; cursor:pointer; clip-path:polygon(0 0,calc(100% - 20px) 0,100% 20px,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%); transition:filter 120ms ease,transform 120ms ease; }
   .choice:hover:not(:disabled) { transform:translateY(-2px); filter:brightness(1.12); }
   .choice.project { border-color:rgba(180,240,74,.62); box-shadow:0 0 20px rgba(180,240,74,.08),inset 0 0 0 2px rgba(180,240,74,.06); }
+  .choice.project-readout { cursor:default; }
+  .choice.project-readout:hover { transform:none; }
   .choice.ritual { border-color:rgba(170,124,255,.66); box-shadow:0 0 20px rgba(170,124,255,.08),inset 0 0 0 2px rgba(170,124,255,.06); }
   .choice.chosen { filter:brightness(1.13); }
   .choice.locked { opacity:.32; cursor:not-allowed; }
+  .choice.project-readout.locked { opacity:.62; cursor:default; }
   .choice-icon { width:58px; height:58px; display:grid; place-items:center; font-size:2rem; border:1px solid currentColor; color:var(--green); transform:rotate(45deg); }
   .ritual .choice-icon { color:var(--violet); }
-  .choice-copy { display:grid; gap:4px; }
+  .choice-copy { display:grid; gap:4px; min-width:0; }
   .choice-copy small { color:var(--cyan); font-size:.53rem; letter-spacing:.16em; }
   .choice-copy strong { font-family:Georgia,serif; font-weight:400; font-size:1.25rem; letter-spacing:.02em; }
   .choice-copy span { color:#87908d; font-size:.57rem; letter-spacing:.12em; }
+  .choice-copy .project-detail { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.025em; }
   .choice b { justify-self:end; font-weight:300; font-size:1.65rem; color:currentColor; }
   .enter-workstation { margin-top:20px; min-width:330px; padding:10px 28px; display:grid; gap:3px; border:1px solid rgba(180,240,74,.5); background:rgba(8,19,14,.88); color:var(--green); cursor:pointer; clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%); }
   .enter-workstation:disabled { opacity:.27; cursor:not-allowed; border-color:rgba(232,226,207,.2); color:#858b88; }
@@ -382,15 +388,8 @@
   .enter-workstation small { font-size:.48rem; letter-spacing:.16em; }
 
   .resolution-stack { position:absolute; z-index:6; right:28px; top:120px; width:286px; display:grid; gap:12px; }
-  .resolution,.ritual-availability { padding:12px; }
-  .resolution-readout { display:grid; grid-template-columns:28px 1fr; gap:9px; padding:13px 2px 11px; min-height:118px; align-items:start; }
-  .resolution-readout .mark { width:22px; height:22px; border:1px solid currentColor; display:grid; place-items:center; font-size:.75rem; }
-  .mark.warning { color:var(--gold); } .mark.refusal { color:var(--refusal); } .mark.resolved { color:var(--green); }
-  .resolution-readout strong { display:block; font-size:.69rem; letter-spacing:.08em; }
-  .resolution-readout p,.ritual-availability p { margin:5px 0 0; color:#8d9692; font: .59rem/1.5 ui-monospace,monospace; letter-spacing:.025em; }
-  .resolution-switch { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; }
-  .resolution-switch button { border:1px solid rgba(101,217,223,.2); background:transparent; color:#68716e; padding:6px 2px; font-size:.48rem; letter-spacing:.1em; cursor:pointer; }
-  .resolution-switch button.active { color:var(--cyan); border-color:rgba(101,217,223,.55); background:rgba(101,217,223,.05); }
+  .ritual-availability { padding:12px; }
+  .ritual-availability p { margin:8px 0 0; color:#8d9692; font: .59rem/1.5 ui-monospace,monospace; letter-spacing:.025em; }
   .readout-row { display:flex; justify-content:space-between; gap:12px; padding:8px 1px; border-bottom:1px solid rgba(232,226,207,.08); font-size:.59rem; }
   .readout-row span { color:#8b9591; } .readout-row b { color:var(--gold); font-weight:400; } .readout-row b.good { color:var(--green); }
   .host-link { padding:8px 10px; font-size:.62rem; }
