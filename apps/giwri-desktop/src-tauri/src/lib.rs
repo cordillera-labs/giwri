@@ -78,6 +78,9 @@
 //! requirement rather than branding. Bundling stays off (`bundle.active` is
 //! `false`); replacing it is a later design decision.
 
+mod project_resolution;
+
+use project_resolution::project_resolution_probe;
 use serde::Serialize;
 
 /// The disposable scaffold shape the frontend's `HostBridge` reads.
@@ -144,7 +147,10 @@ fn substrate_probe() -> SubstrateProbe {
 /// is the only useful behavior for a desktop process whose window never opened.
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![substrate_probe])
+        .invoke_handler(tauri::generate_handler![
+            substrate_probe,
+            project_resolution_probe
+        ])
         .run(tauri::generate_context!())
         .expect("the GIWRI desktop host failed to start");
 }
