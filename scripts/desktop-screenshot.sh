@@ -10,13 +10,17 @@ case "${1:-}" in
         surface="first-run"
         shift
         ;;
+    --selection)
+        surface="selection"
+        shift
+        ;;
     --viewer)
         surface="viewer"
         shift
         ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--viewer] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--viewer] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -69,7 +73,7 @@ export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
 fixture_dir=''
-if [[ "$surface" == "viewer" ]]; then
+if [[ "$surface" == "viewer" || "$surface" == "selection" ]]; then
     # Exercise the real host bridge against a real checked-in Ritual document,
     # while making its project binding explicit in an ephemeral CI-only
     # manifest. The Grimoire identity is syntactically valid authored fixture
@@ -123,10 +127,8 @@ app_pid=$!
 # Discover and capture the mapped X11 drawable itself. Capturing the Xvfb root
 # framebuffer is not sufficient evidence: on a headless GTK/WebKit session the
 # root can remain black even while a child window is mapped and painted.
-# In viewer mode the same X11 session also drives the ordinary keyboard path:
-# choose the recommended first-run profile, select the single explicitly
-# tracked CI Ritual, and enter the viewer. That keeps production application
-# code free of screenshot-only routes or state injection.
+# Selection/viewer modes use the same X11 session and ordinary keyboard path.
+# Production application code receives no screenshot-only route or state.
 uv run --quiet \
     --with 'python-xlib==0.33' \
     --with 'pillow==11.3.0' \
@@ -278,7 +280,7 @@ if initial is None or not initial[0]:
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
-if surface == "viewer":
+if surface in ("selection", "viewer"):
     window.set_input_focus(X.RevertToParent, X.CurrentTime)
     dpy.sync()
 
@@ -289,11 +291,11 @@ if surface == "viewer":
     press_key(dpy, "Return")
     time.sleep(1.5)
 
-    # Project/Ritual selection: the enabled PROJECTS navigation control is
-    # first, followed by the one tracked `viewer` Ritual in this CI manifest.
-    # Selecting it enables ENTER RITUAL VIEWER immediately before it in DOM
+if surface == "viewer":
+    # Project/Ritual selection now has no fake navigation rail. The one tracked
+    # `viewer` Ritual is therefore the first focusable control on this surface;
+    # selecting it enables ENTER RITUAL VIEWER immediately before it in DOM
     # order, so Shift+Tab reaches that action without relying on pixel coords.
-    press_key(dpy, "Tab")
     press_key(dpy, "Tab")
     press_key(dpy, "Return")
     time.sleep(0.5)
