@@ -165,6 +165,7 @@ if found is None:
 window, width, height = found
 image = None
 stddev = 0.0
+mean = 255.0
 unique = 0
 colors = None
 
@@ -177,17 +178,21 @@ for _ in range(60):
     candidate = capture_window(window, width, height)
     stat = ImageStat.Stat(candidate)
     stddev = max(stat.stddev)
+    mean = sum(stat.mean) / len(stat.mean)
     colors = candidate.getcolors(maxcolors=4096)
     unique = 4097 if colors is None else len(colors)
-    if stddev >= 2.0 and unique >= 16:
+    # GIWRI's desktop surfaces are intentionally dark. The brightness bound is
+    # deliberately generous, but rejects WebKit's nearly-white connection
+    # error page, which otherwise has enough text to pass variance/color tests.
+    if stddev >= 2.0 and unique >= 16 and mean < 220.0:
         image = candidate
         break
     time.sleep(0.5)
 
 if image is None:
     print(
-        f"Mapped GIWRI window never produced a painted frame: "
-        f"{width}x{height}, stddev={stddev:.2f}, colors={unique}",
+        f"Mapped GIWRI window never produced a valid application frame: "
+        f"{width}x{height}, mean={mean:.2f}, stddev={stddev:.2f}, colors={unique}",
         file=sys.stderr,
     )
     if app_log.exists():
@@ -197,7 +202,8 @@ if image is None:
 image.save(out, format="PNG")
 print(
     f"Captured mapped GIWRI window {image.width}x{image.height}; "
-    f"pixel stddev={stddev:.2f}, colors={'4096+' if colors is None else unique}"
+    f"mean={mean:.2f}, pixel stddev={stddev:.2f}, "
+    f"colors={'4096+' if colors is None else unique}"
 )
 PY
 
