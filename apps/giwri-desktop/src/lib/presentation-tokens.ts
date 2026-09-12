@@ -256,20 +256,44 @@ const cssTokenWriters: ReadonlyArray<
   ["--giwri-color-severe", (t) => t.semantic.severe],
   ["--giwri-color-structure", (t) => t.semantic.structure],
   ["--giwri-surface-background", (t) => t.material.surfaceBackground],
-  ["--giwri-instrument-border-alpha", (t) => String(t.material.instrumentBorderAlpha)],
-  ["--giwri-instrument-inset-alpha", (t) => String(t.material.instrumentInsetAlpha)],
-  ["--giwri-instrument-shadow-alpha", (t) => String(t.material.instrumentShadowAlpha)],
+  [
+    "--giwri-instrument-border-alpha",
+    (t) => String(t.material.instrumentBorderAlpha),
+  ],
+  [
+    "--giwri-instrument-inset-alpha",
+    (t) => String(t.material.instrumentInsetAlpha),
+  ],
+  [
+    "--giwri-instrument-shadow-alpha",
+    (t) => String(t.material.instrumentShadowAlpha),
+  ],
   ["--giwri-ornament-display", (t) => t.material.ornamentDisplay],
   ["--giwri-chamfer-size", (t) => `${t.material.chamferSizePx}px`],
   ["--giwri-ambient-grid-opacity", (t) => String(t.effects.ambientGridOpacity)],
-  ["--giwri-ambient-field-opacity", (t) => String(t.effects.ambientFieldOpacity)],
+  [
+    "--giwri-ambient-field-opacity",
+    (t) => String(t.effects.ambientFieldOpacity),
+  ],
   ["--giwri-orbit-opacity", (t) => String(t.effects.orbitOpacity)],
   ["--giwri-orbit-halo-alpha", (t) => String(t.effects.orbitHaloAlpha)],
-  ["--giwri-instrument-halo-alpha", (t) => String(t.effects.instrumentHaloAlpha)],
+  [
+    "--giwri-instrument-halo-alpha",
+    (t) => String(t.effects.instrumentHaloAlpha),
+  ],
   ["--giwri-selection-halo-alpha", (t) => String(t.effects.selectionHaloAlpha)],
-  ["--giwri-selection-halo-radius", (t) => `${t.effects.selectionHaloRadiusPx}px`],
-  ["--giwri-value-edge-halo-alpha", (t) => String(t.effects.valueEdgeHaloAlpha)],
-  ["--giwri-control-edge-halo-alpha", (t) => String(t.effects.controlEdgeHaloAlpha)],
+  [
+    "--giwri-selection-halo-radius",
+    (t) => `${t.effects.selectionHaloRadiusPx}px`,
+  ],
+  [
+    "--giwri-value-edge-halo-alpha",
+    (t) => String(t.effects.valueEdgeHaloAlpha),
+  ],
+  [
+    "--giwri-control-edge-halo-alpha",
+    (t) => String(t.effects.controlEdgeHaloAlpha),
+  ],
 ];
 
 export function applyPresentationTokens(
@@ -288,7 +312,8 @@ function isUiIntensity(value: string | null): value is UiIntensity {
 
 function applyToTokenRoots(root: ParentNode): void {
   const roots: Element[] = [];
-  if (root instanceof Element && root.matches("[data-intensity]")) roots.push(root);
+  if (root instanceof Element && root.matches("[data-intensity]"))
+    roots.push(root);
   roots.push(...root.querySelectorAll("[data-intensity]"));
   for (const candidate of roots) {
     if (!(candidate instanceof HTMLElement)) continue;
@@ -302,7 +327,9 @@ function applyToTokenRoots(root: ParentNode): void {
  * Shell owns. A future WebGPU renderer should resolve the same profile through
  * resolveGpuPresentationTokens rather than reading CSS back from the DOM.
  */
-export function installPresentationTokenRuntime(document: Document): () => void {
+export function installPresentationTokenRuntime(
+  document: Document,
+): () => void {
   applyToTokenRoots(document);
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
