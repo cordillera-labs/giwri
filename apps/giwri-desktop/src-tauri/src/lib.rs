@@ -80,9 +80,7 @@
 
 mod project_resolution;
 
-use project_resolution::{
-    project_resolution_probe, ritual_catalog_probe, ritual_definition_probe,
-};
+use project_resolution::{project_resolution_probe, ritual_catalog_probe, ritual_definition_probe};
 use serde::Serialize;
 
 /// The disposable scaffold shape the frontend's `HostBridge` reads.
