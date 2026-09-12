@@ -246,7 +246,8 @@
   .profile-host[data-intensity="subdued"] :global(.choice.ritual) {
     border-color: rgba(143, 199, 202, 0.34);
   }
-  .profile-host[data-intensity="subdued"] :global(.node.selected .outer-contour),
+  .profile-host[data-intensity="subdued"]
+    :global(.node.selected .outer-contour),
   .profile-host[data-intensity="subdued"] :global(.outer-contour) {
     filter: none;
   }
