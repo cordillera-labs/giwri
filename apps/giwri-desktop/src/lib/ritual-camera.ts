@@ -110,10 +110,8 @@ export function zoomRitualCamera(
   const nextHeight = safeExtent(bounds.height) / zoom;
   const proposed = {
     zoom,
-    centerX:
-      worldAnchorX - nextWidth * normalizedAnchor.x + nextWidth / 2,
-    centerY:
-      worldAnchorY - nextHeight * normalizedAnchor.y + nextHeight / 2,
+    centerX: worldAnchorX - nextWidth * normalizedAnchor.x + nextWidth / 2,
+    centerY: worldAnchorY - nextHeight * normalizedAnchor.y + nextHeight / 2,
   };
   const viewport = ritualCameraViewport(bounds, proposed);
 
