@@ -104,10 +104,6 @@ if ! pnpm --filter giwri-desktop lint; then
     echo "desktop formatter/lint gate failed; formatter diff follows:" >&2
     pnpm --filter giwri-desktop format
     git diff -- apps/giwri-desktop >&2
-    echo "GIWRI_FORMATTED_APP_B64_BEGIN" >&2
-    base64 -w0 apps/giwri-desktop/src/App.svelte >&2
-    echo >&2
-    echo "GIWRI_FORMATTED_APP_B64_END" >&2
     exit 1
 fi
 pnpm --filter giwri-desktop build
