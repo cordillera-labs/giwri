@@ -1,10 +1,10 @@
 import { mount } from "svelte";
 import Shell from "./Shell.svelte";
 import { installPresentationTokenRuntime } from "./lib/presentation-tokens";
+import "./presentation-tokens.css";
 import "./viewer-registration.css";
 import "./first-run-art-direction.css";
 import "./selection-surface-art-direction.css";
-import "./presentation-tokens.css";
 
 const target = document.getElementById("app");
 if (!target) {
