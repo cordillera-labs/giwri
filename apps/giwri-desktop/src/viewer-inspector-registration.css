@@ -23,8 +23,7 @@
     inset 0 0 0 4px var(--giwri-color-plate),
     inset 0 0 0 5px
       color-mix(in srgb, var(--giwri-color-authority) 46%, transparent),
-    inset 2px 0
-      color-mix(in srgb, var(--giwri-color-selected) 22%, transparent),
+    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 22%, transparent),
     0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
 }
 
@@ -36,11 +35,7 @@
  * authored node is selected or what facts are displayed.
  */
 .profile-host .ritual-field .local-inspector.expanded {
-  left: clamp(
-    18%,
-    calc(var(--node-x) + 5%),
-    calc(100% - 478px)
-  );
+  left: clamp(18%, calc(var(--node-x) + 5%), calc(100% - 478px));
   top: clamp(84px, calc(var(--node-y) - 218px), calc(100% - 210px));
   width: 250px;
   border-color: color-mix(
@@ -138,11 +133,7 @@
   width: 2px;
   height: 24px;
   border: 0;
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 82%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-selected) 82%, transparent);
   box-shadow: 0 0 8px
     color-mix(in srgb, var(--giwri-color-selected) 16%, transparent);
 }
@@ -186,8 +177,7 @@
     inset 0 0 0 4px var(--giwri-color-plate),
     inset 0 0 0 5px
       color-mix(in srgb, var(--giwri-color-authority) 32%, transparent),
-    inset 2px 0
-      color-mix(in srgb, var(--giwri-color-selected) 12%, transparent);
+    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 12%, transparent);
 }
 
 .profile-host[data-intensity="subdued"] .local-inspector.expanded {
