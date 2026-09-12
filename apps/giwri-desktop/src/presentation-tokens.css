@@ -37,8 +37,7 @@
 #app .profile-host[data-intensity] .orbit {
   opacity: var(--giwri-orbit-opacity);
   filter: drop-shadow(
-    0 0 12px
-      rgb(170 124 255 / var(--giwri-orbit-halo-alpha))
+    0 0 12px rgb(170 124 255 / var(--giwri-orbit-halo-alpha))
   );
 }
 
@@ -49,12 +48,9 @@
 
 #app .profile-host[data-intensity] .instrument,
 #app .intensity-shell[data-intensity] .instrument {
-  border-color: rgb(
-    213 184 107 / var(--giwri-instrument-border-alpha)
-  );
+  border-color: rgb(213 184 107 / var(--giwri-instrument-border-alpha));
   box-shadow:
-    inset 0 0 0 1px
-      rgb(232 226 207 / var(--giwri-instrument-inset-alpha)),
+    inset 0 0 0 1px rgb(232 226 207 / var(--giwri-instrument-inset-alpha)),
     0 14px 34px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha)),
     0 0 18px rgb(170 124 255 / var(--giwri-instrument-halo-alpha));
   clip-path: polygon(
