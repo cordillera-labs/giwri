@@ -2,6 +2,13 @@
   import { onMount } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
   import { selectHostBridge } from "./lib/host/bridge";
+  import {
+    fitRitualCamera,
+    panRitualCamera,
+    ritualCameraViewport,
+    ritualWorldToViewportPercent,
+    zoomRitualCamera,
+  } from "./lib/ritual-camera";
   import { layoutRitualDefinition } from "./lib/ritual-layout";
   import type {
     ProjectResolutionProbe,
@@ -12,10 +19,12 @@
     RitualDefinitionProbe,
     RitualDefinitionRelation,
   } from "./lib/host/bridge";
+  import type { RitualCameraState } from "./lib/ritual-camera";
   import type { RitualLayoutNode } from "./lib/ritual-layout";
 
   type Surface = "select" | "viewer";
   type ViewMode = "structure" | "schema";
+  type GraphDrag = { pointerId: number; x: number; y: number };
 
   let surface: Surface = $state("select");
   let projectResolution = $state<ProjectResolutionProbe | undefined>(undefined);
@@ -30,6 +39,8 @@
   let selectedNodeName: string | undefined = $state(undefined);
   let legendVisible = $state(false);
   let inspectorExpanded = $state(false);
+  let graphCamera: RitualCameraState = $state({ zoom: 1, centerX: 0.5, centerY: 0.5 });
+  let graphDrag: GraphDrag | undefined = $state(undefined);
 
   const projectResolved = $derived.by(
     () => projectResolution?.resolved === true,
@@ -48,9 +59,17 @@
   );
   const graphNodes = $derived(graphLayout.nodes);
   const rankColumns = $derived(graphLayout.rankColumns);
+  const cameraViewport = $derived(
+    ritualCameraViewport(graphLayout, graphCamera),
+  );
 
   const selected = $derived(
     graphNodes.find((node) => node.name === selectedNodeName) ?? graphNodes[0],
+  );
+  const selectedViewportPosition = $derived(
+    selected
+      ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
+      : undefined,
   );
 
   onMount(async () => {
@@ -84,6 +103,7 @@
     ritualDefinitionLoading = true;
     selectedNodeName = undefined;
     mode = "structure";
+    graphDrag = undefined;
 
     try {
       const definition = await selectHostBridge().ritualDefinitionProbe(
@@ -91,6 +111,8 @@
       );
       ritualDefinition = definition;
       if (definition.available) {
+        const nextLayout = layoutRitualDefinition(definition.nodes);
+        graphCamera = fitRitualCamera(nextLayout);
         selectedNodeName = definition.nodes[0]?.name;
       }
     } catch (cause) {
@@ -128,6 +150,71 @@
     if (node.is_template) return "TEMPLATE";
     if (node.is_entry) return "ENTRY";
     return "SUMMON";
+  }
+
+  function resetGraphCamera() {
+    graphCamera = fitRitualCamera(graphLayout);
+  }
+
+  function zoomGraphBy(factor: number) {
+    graphCamera = zoomRitualCamera(
+      graphLayout,
+      graphCamera,
+      graphCamera.zoom * factor,
+    );
+  }
+
+  function handleGraphWheel(event: WheelEvent) {
+    event.preventDefault();
+    const svg = event.currentTarget as SVGSVGElement;
+    const bounds = svg.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+    const anchor = {
+      x: (event.clientX - bounds.left) / bounds.width,
+      y: (event.clientY - bounds.top) / bounds.height,
+    };
+    const factor = Math.exp(-event.deltaY * 0.0012);
+    graphCamera = zoomRitualCamera(
+      graphLayout,
+      graphCamera,
+      graphCamera.zoom * factor,
+      anchor,
+    );
+  }
+
+  function handleGraphPointerDown(event: PointerEvent) {
+    if (event.button !== 0) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest(".node")) return;
+    const svg = event.currentTarget as SVGSVGElement;
+    svg.setPointerCapture(event.pointerId);
+    graphDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function handleGraphPointerMove(event: PointerEvent) {
+    if (!graphDrag || graphDrag.pointerId !== event.pointerId) return;
+    const svg = event.currentTarget as SVGSVGElement;
+    const bounds = svg.getBoundingClientRect();
+    const deltaX = event.clientX - graphDrag.x;
+    const deltaY = event.clientY - graphDrag.y;
+    graphCamera = panRitualCamera(
+      graphLayout,
+      graphCamera,
+      deltaX,
+      deltaY,
+      bounds.width,
+      bounds.height,
+    );
+    graphDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function endGraphDrag(event: PointerEvent) {
+    if (!graphDrag || graphDrag.pointerId !== event.pointerId) return;
+    const svg = event.currentTarget as SVGSVGElement;
+    if (svg.hasPointerCapture(event.pointerId)) {
+      svg.releasePointerCapture(event.pointerId);
+    }
+    graphDrag = undefined;
   }
 </script>
 
@@ -420,9 +507,15 @@
       {:else if ritualDefinition?.available}
         <svg
           class="graph"
-          viewBox={`0 0 ${graphLayout.width} ${graphLayout.height}`}
+          class:dragging={graphDrag !== undefined}
+          viewBox={`${cameraViewport.x} ${cameraViewport.y} ${cameraViewport.width} ${cameraViewport.height}`}
           role="img"
           aria-label={`Static authored structure for ${ritualDefinition.alias}`}
+          onwheel={handleGraphWheel}
+          onpointerdown={handleGraphPointerDown}
+          onpointermove={handleGraphPointerMove}
+          onpointerup={endGraphDrag}
+          onpointercancel={endGraphDrag}
         >
           <defs>
             <pattern
@@ -526,11 +619,11 @@
           {/each}
         </svg>
 
-        {#if selected}
+        {#if selected && selectedViewportPosition}
           <div
             class="local-inspector instrument"
             class:expanded={inspectorExpanded}
-            style={`--node-x: ${(selected.x / graphLayout.width) * 100}%; --node-y: ${(selected.y / graphLayout.height) * 100}%;`}
+            style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
           >
             <div class="instrument-heading">
               <span class="eyebrow"
@@ -560,6 +653,17 @@
         {/if}
       {/if}
     </section>
+
+    <aside class="camera-instrument instrument" aria-label="Ritual graph camera">
+      <span class="eyebrow">FIELD CAMERA</span>
+      <div>
+        <button type="button" onclick={() => zoomGraphBy(1 / 1.25)} aria-label="Zoom out">−</button>
+        <strong>{graphCamera.zoom.toFixed(2)}×</strong>
+        <button type="button" onclick={() => zoomGraphBy(1.25)} aria-label="Zoom in">+</button>
+        <button class="fit-camera" type="button" onclick={resetGraphCamera}>FIT</button>
+      </div>
+      <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
+    </aside>
 
     <button
       type="button"
@@ -1260,6 +1364,12 @@
     height: 100%;
     overflow: visible;
     color: var(--ink);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .graph.dragging {
+    cursor: grabbing;
   }
   .micro-grid {
     color: var(--gold);
@@ -1414,6 +1524,47 @@
   .definition-state.refusal .eyebrow {
     color: var(--refusal);
   }
+  .camera-instrument {
+    position: absolute;
+    z-index: 10;
+    right: 30px;
+    top: 112px;
+    width: 188px;
+    padding: 9px 10px;
+  }
+  .camera-instrument > div {
+    display: grid;
+    grid-template-columns: 28px 1fr 28px 42px;
+    align-items: center;
+    gap: 4px;
+    margin-top: 7px;
+  }
+  .camera-instrument button {
+    height: 26px;
+    border: 1px solid rgba(101, 217, 223, 0.25);
+    background: rgba(5, 11, 14, 0.72);
+    color: var(--cyan);
+    cursor: pointer;
+  }
+  .camera-instrument strong {
+    color: var(--green);
+    text-align: center;
+    font: 0.62rem ui-monospace, monospace;
+    font-weight: 500;
+  }
+  .camera-instrument .fit-camera {
+    color: var(--gold);
+    border-color: rgba(213, 184, 107, 0.34);
+    font-size: 0.49rem;
+    letter-spacing: 0.08em;
+  }
+  .camera-instrument small {
+    display: block;
+    margin-top: 6px;
+    color: #66706c;
+    font: 0.46rem ui-monospace, monospace;
+    letter-spacing: 0.08em;
+  }
   .legend-seal {
     position: absolute;
     z-index: 10;
@@ -1536,6 +1687,10 @@
     }
     .mode-anchor {
       min-width: 350px;
+    }
+    .camera-instrument {
+      top: 108px;
+      right: 24px;
     }
   }
 </style>
