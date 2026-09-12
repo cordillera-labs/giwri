@@ -10,6 +10,10 @@ case "${1:-}" in
         surface="first-run"
         shift
         ;;
+    --first-run-deranged)
+        surface="first-run-deranged"
+        shift
+        ;;
     --selection)
         surface="selection"
         shift
@@ -32,7 +36,7 @@ case "${1:-}" in
         ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--selection-warning|--viewer|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-deranged|--selection|--selection-warning|--viewer|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -292,7 +296,18 @@ if initial is None or not initial[0]:
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
-if surface in (
+if surface == "first-run-deranged":
+    window.set_input_focus(X.RevertToParent, X.CurrentTime)
+    dpy.sync()
+
+    # First-run selector focus order is Subdued, Ritual, Deranged, Continue.
+    # Select Deranged through the real UI and leave the selector mounted so the
+    # capture validates the GPU-backed appearance preview itself.
+    for _ in range(3):
+        press_key(dpy, "Tab")
+    press_key(dpy, "Return")
+    time.sleep(1.5)
+elif surface in (
     "selection",
     "selection-warning",
     "viewer",
