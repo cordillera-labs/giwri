@@ -68,11 +68,11 @@
         color += u_violet * ringB * (0.10 + orbit * 0.10);
         color += u_gold * ringA * 0.13;
         color += u_green * triangleLine * 0.10;
-        color += u_cyan * spokes * smoothstep(0.46, 0.12, radius) * 0.07;
+        color += u_cyan * spokes * (1.0 - smoothstep(0.12, 0.46, radius)) * 0.07;
         color += mix(u_violet, u_cyan, 0.45) * lattice * 0.012;
         color += mix(u_violet, u_green, 0.35) * grain;
 
-        float vignette = smoothstep(0.78, 0.16, radius);
+        float vignette = 1.0 - smoothstep(0.16, 0.78, radius);
         float alpha = clamp(length(color) * u_strength * 1.8, 0.0, 0.34) * vignette;
         out_color = vec4(color * u_strength, alpha);
       }
@@ -200,6 +200,12 @@
       }
     };
 
+    const handleResize = () => {
+      if (mode === "workstation" || (mode === "preview" && reducedMotion.matches)) {
+        draw(0);
+      }
+    };
+
     const observer = new MutationObserver(syncPresentation);
     observer.observe(document.documentElement, {
       subtree: true,
@@ -207,14 +213,14 @@
       attributes: true,
       attributeFilter: ["data-intensity"],
     });
-    window.addEventListener("resize", syncPresentation);
+    window.addEventListener("resize", handleResize);
     reducedMotion.addEventListener("change", syncPresentation);
     syncPresentation();
 
     return () => {
       stop();
       observer.disconnect();
-      window.removeEventListener("resize", syncPresentation);
+      window.removeEventListener("resize", handleResize);
       reducedMotion.removeEventListener("change", syncPresentation);
       gl.deleteProgram(program);
     };
