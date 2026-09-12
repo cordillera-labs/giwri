@@ -172,9 +172,15 @@
     color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
 }
 
+/*
+ * Expanded inspection sits materially higher than the compact plate so the
+ * cyan apparition can remain legible. Carry its mast through that extra air
+ * rather than leaving an unexplained gap: the mast is registration geometry,
+ * not an activity trace, and terminates just above the same selected contour.
+ */
 .profile-host .local-inspector.expanded::before {
   left: 124px;
-  height: 24px;
+  height: 72px;
   background: color-mix(
     in srgb,
     var(--giwri-color-inspection) 82%,
@@ -183,7 +189,7 @@
 }
 
 .profile-host .local-inspector.expanded::after {
-  top: calc(100% + 20px);
+  top: calc(100% + 68px);
   left: 121px;
   border-color: color-mix(
     in srgb,
