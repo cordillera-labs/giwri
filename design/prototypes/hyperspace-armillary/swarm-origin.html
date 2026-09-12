@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GIWRI Armillary — Swarm Colour Families</title>
+<style>
+:root{color-scheme:dark;--bg:#07060b;--panel:#100e16;--text:#eeeaf7;--muted:#9d95ae;--gold:#f0c86b;--border:#30283d}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}
+body{display:grid;grid-template-columns:minmax(0,1fr) 350px;min-height:100vh}
+canvas{width:100%;height:100vh;display:block;background:radial-gradient(circle at 50% 43%,rgba(88,55,134,.22),transparent 38%),radial-gradient(circle at 50% 50%,#11101a 0%,#08070c 55%,#030205 100%)}
+aside{padding:18px;border-left:1px solid var(--border);background:linear-gradient(180deg,#12101a,#0b0a10);overflow:auto}
+h1{margin:0 0 6px;font-size:18px}h2{margin:18px 0 8px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#c9c0d8}
+p{margin:0 0 14px;color:var(--muted)}.notice{border:1px solid #4a3b5d;border-left:3px solid var(--gold);padding:9px 10px;background:rgba(48,38,61,.28);font-size:12px;color:#d8d0e4}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}button{border:1px solid #40364e;background:#17131f;color:var(--text);border-radius:7px;padding:9px 10px;min-height:40px}
+button.active{border-color:var(--gold)}.metric{margin:13px 0}.head{display:grid;grid-template-columns:1fr auto;gap:8px}.sub,.small{font-size:11px;color:var(--muted)}input[type=range]{width:100%}
+.readouts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.r{border:1px solid #2e2937;padding:8px;background:rgba(18,16,25,.55)}.k{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.legend{display:grid;gap:6px;font-size:12px}.legend div{display:grid;grid-template-columns:72px 1fr;gap:7px}.legend b{color:#fff}
+@media(max-width:850px){body{grid-template-columns:1fr}canvas{height:60vh;min-height:420px}aside{border-left:0;border-top:1px solid var(--border)}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="4D armillary swarm-colour fixture"></canvas>
+<aside>
+<h1>Swarm Colour Families</h1>
+<p>Each machine gets a stable colour family plus a small shared origin offset; workers widen the spectrum inside that family. A very small shared phase bias remains secondary.</p>
+<div class="notice">Prototype fixture only. Machine/worker controls are not claims about telemetry GIWRI currently exposes.</div>
+
+<h2>Controlled comparisons</h2>
+<div class="grid">
+<button data-p="one">8 × 1 machine</button>
+<button data-p="two">4 × 2 machines</button>
+<button data-p="four">2 × 4 machines</button>
+<button data-p="heavy">distributed heavy</button>
+</div>
+
+<h2>Fixture inputs</h2>
+<div class="metric"><div class="head"><label for="workers">Active workers</label><output id="workersOut"></output></div><input id="workers" type="range" min="1" max="16" value="8" step="1"><div class="sub">Fiber count + spectrum breadth.</div></div>
+<div class="metric"><div class="head"><label for="machines">Execution machines</label><output id="machinesOut"></output></div><input id="machines" type="range" min="1" max="4" value="1" step="1"><div class="sub">Colour family + shared origin offset.</div></div>
+<div class="metric"><div class="head"><label for="origin">Machine origin separation</label><output id="originOut"></output></div><input id="origin" type="range" min="0" max="20" value="9" step="1"><div class="sub">Percent of armillary radius. Keeps machine populations overlapped but spatially legible.</div></div>
+<div class="metric"><div class="head"><label for="cpu">CPU</label><output id="cpuOut"></output></div><input id="cpu" type="range" min="0" max="100" value="32"><div class="sub">Rigid spatial rotation speed.</div></div>
+<div class="metric"><div class="head"><label for="memory">Memory</label><output id="memoryOut"></output></div><input id="memory" type="range" min="0" max="100" value="25"><div class="sub">4D projection distortion.</div></div>
+<div class="metric"><div class="head"><label for="network">Network</label><output id="networkOut"></output></div><input id="network" type="range" min="0" max="100" value="15"><div class="sub">Slow sharp packet-crests traveling along fibers.</div></div>
+<div class="metric"><div class="head"><label for="gpu">GPU</label><output id="gpuOut"></output></div><input id="gpu" type="range" min="0" max="100" value="0"><div class="sub">Coherent twisting / braiding.</div></div>
+
+<h2>Instrument state</h2>
+<div class="readouts">
+<div class="r"><div class="k">fibers</div><div id="fiberRead"></div></div>
+<div class="r"><div class="k">machines</div><div id="machineRead"></div></div>
+<div class="r"><div class="k">origin span</div><div id="originRead"></div></div>
+<div class="r"><div class="k">local spectrum</div><div id="spectrumRead"></div></div>
+</div>
+
+<h2>Encoding</h2>
+<div class="legend">
+<div><b>Workers</b><span>density + wider local colour range</span></div>
+<div><b>Machines</b><span>purple / green / gold / cyan families</span></div>
+<div><b>Grouping</b><span>shared origin offset per machine; tiny phase bias secondary</span></div>
+<div><b>Network</b><span>angular packet-crests</span></div>
+<div><b>GPU</b><span>twist across the same fibers</span></div>
+</div>
+
+<h2>View</h2>
+<div class="grid"><button id="pause">Pause</button><button id="reset">Reset view</button></div>
+<p class="small" style="margin-top:9px">Drag to rotate the ordinary 3D camera; wheel to zoom. Compare the three equal-total-worker presets first.</p>
+</aside>
+
+<script>
+(()=>{
+const c=document.getElementById('c'),ctx=c.getContext('2d');
+const ids=['workers','machines','origin','cpu','memory','network','gpu'];
+const ctl=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
+const out=Object.fromEntries(ids.map(id=>[id,document.getElementById(id+'Out')]));
+const target={workers:8,machines:1,origin:9,cpu:32,memory:25,network:15,gpu:0},smooth={...target};
+const presets={
+ one:{workers:8,machines:1,origin:9,cpu:32,memory:25,network:15,gpu:0},
+ two:{workers:8,machines:2,origin:9,cpu:32,memory:25,network:15,gpu:0},
+ four:{workers:8,machines:4,origin:9,cpu:32,memory:25,network:15,gpu:0},
+ heavy:{workers:16,machines:4,origin:12,cpu:92,memory:72,network:75,gpu:70}
+};
+let paused=false,yaw=.35,pitch=-.25,zoom=1,drag=false,lx=0,ly=0,last=performance.now(),networkWave=0;
+const ang={xy:0,xz:0,yz:0,xw:0,yw:0,zw:0};
+const hueAnchors=[274,154,43,190];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),mix=(a,b,t)=>a+(b-a)*t;
+const wrapPi=x=>Math.atan2(Math.sin(x),Math.cos(x));
+const triangle=x=>(2/Math.PI)*Math.asin(Math.sin(x));
+function sync(){out.workers.textContent=target.workers;out.machines.textContent=target.machines;out.origin.textContent=target.origin+'%';for(const id of ['cpu','memory','network','gpu'])out[id].textContent=target[id]+'%'}
+ids.forEach(id=>ctl[id].addEventListener('input',()=>{target[id]=+ctl[id].value;sync();document.querySelectorAll('[data-p]').forEach(b=>b.classList.remove('active'))}));
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{Object.assign(target,presets[b.dataset.p]);ids.forEach(id=>ctl[id].value=target[id]);sync();document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('active',x===b))}));
+document.getElementById('pause').onclick=e=>{paused=!paused;e.currentTarget.textContent=paused?'Resume':'Pause'};
+document.getElementById('reset').onclick=()=>{yaw=.35;pitch=-.25;zoom=1};
+c.onpointerdown=e=>{drag=true;lx=e.clientX;ly=e.clientY;c.setPointerCapture(e.pointerId)};
+c.onpointerup=c.onpointercancel=()=>drag=false;
+c.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-lx)*.006;pitch+=(e.clientY-ly)*.006;lx=e.clientX;ly=e.clientY};
+c.addEventListener('wheel',e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.4,2.8)},{passive:false});
+function resize(){const dpr=Math.min(devicePixelRatio||1,2),w=c.clientWidth,h=c.clientHeight;c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();sync();
+
+function rot2(p,a,b,t){const co=Math.cos(t),si=Math.sin(t),x=p[a],y=p[b];p[a]=x*co-y*si;p[b]=x*si+y*co}
+function rotate4(p){const q=p.slice();rot2(q,0,1,ang.xy);rot2(q,0,2,ang.xz);rot2(q,1,2,ang.yz);rot2(q,0,3,ang.xw);rot2(q,1,3,ang.yw);rot2(q,2,3,ang.zw);return q}
+function rotate3(p){let[x,y,z]=p;const cy=Math.cos(yaw),sy=Math.sin(yaw);[x,z]=[x*cy-z*sy,x*sy+z*cy];const cp=Math.cos(pitch),sp=Math.sin(pitch);[y,z]=[y*cp-z*sp,y*sp+z*cp];return[x,y,z]}
+function machineOffset(m,n){if(n<=1)return 0;const centered=m-(n-1)/2;return centered*(.07/Math.max(1,(n-1)/2))}
+function machineOrigin(m,n,radius){
+ if(n<=1)return[0,0,0];
+ const presets={
+  2:[[-1,0,0],[1,0,0]],
+  3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
+  4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
+ };
+ const v=presets[n][m],mag=radius/100;
+ return[v[0]*mag,v[1]*mag,(m%2?1:-1)*mag*.16];
+}
+function hopf(alpha,beta,t,network,gpu,f){
+ let wave=0;for(let k=0;k<3;k++){const center=networkWave+k*Math.PI*2/3+f*.42,d=wrapPi(t-center),env=Math.max(0,1-Math.abs(d)/.62);wave+=Math.pow(env,1.35)*triangle(d*6.5)}
+ const a=clamp(alpha+.24*network*wave,.06,Math.PI/2-.06);
+ const twisted=beta+gpu*4.2*(f-.5)+gpu*.95*Math.sin(t*2+f*Math.PI*2);
+ const ca=Math.cos(a),sa=Math.sin(a);return[ca*Math.cos(t),ca*Math.sin(t),sa*Math.cos(t+twisted),sa*Math.sin(t+twisted)]
+}
+function project4(p,d){const den=Math.max(.12,d-p[3]),k=1/den;return[p[0]*k,p[1]*k,p[2]*k]}
+function color(m,local,count,workersOnMachine,gpu,memory){
+ const anchor=hueAnchors[m%4],f=count<=1?.5:local/(count-1),span=mix(4,66,clamp((workersOnMachine-1)/7,0,1));
+ let hue=anchor+(f-.5)*span;hue=mix(hue,190,gpu*.1);return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}%)`
+}
+function frame(now){
+ requestAnimationFrame(frame);let dt=clamp((now-last)/1000,0,.05);last=now;if(paused)dt=0;
+ const rates={workers:1.2,machines:2,origin:2,cpu:2.8,memory:1.7,network:5,gpu:2.4};
+ ids.forEach(id=>{const k=1-Math.exp(-rates[id]*dt);smooth[id]=mix(smooth[id],target[id],k)});
+ const workers=smooth.workers,machines=clamp(Math.round(smooth.machines),1,4),origin=smooth.origin,cpu=smooth.cpu/100,memory=smooth.memory/100,network=smooth.network/100,gpu=smooth.gpu/100;
+ ang.xy+=dt*(.035+cpu*.66);ang.xz+=dt*cpu*.42;ang.yz+=dt*(cpu*.27+workers/16*.1);ang.xw+=dt*memory*.72;ang.yw+=dt*memory*.08;ang.zw+=dt*gpu*1.55;
+ networkWave+=dt*(.20+network*4.8)*network;
+ const fibers=Math.round(clamp(4+workers*1.4,5,30)),d=mix(3.15,1.42,Math.pow(memory,1.35));
+ const w=c.clientWidth,h=c.clientHeight,cx=w*.5,cy=h*.5,scale=Math.min(w,h)*.34*zoom,samples=140,curves=[];
+ const perM=Array.from({length:machines},(_,m)=>Math.floor((m+1)*fibers/machines)-Math.floor(m*fibers/machines));
+ const workersM=Array.from({length:machines},(_,m)=>Math.max(1,Math.round((m+1)*workers/machines)-Math.round(m*workers/machines)));
+ let gi=0;
+ for(let m=0;m<machines;m++){const phase=machineOffset(m,machines),originOffset=machineOrigin(m,machines,origin);for(let li=0;li<perM[m];li++,gi++){const f=(gi+.5)/fibers,alpha=.18+f*(Math.PI/2-.36),beta=gi*2.3999632297+phase,pts=[];let z=0;
+   for(let j=0;j<=samples;j++){const t=j/samples*Math.PI*2,p4=rotate4(hopf(alpha,beta,t,network,gpu,f)),base=project4(p4,d),p3=rotate3([base[0]+originOffset[0],base[1]+originOffset[1],base[2]+originOffset[2]]);pts.push([cx+p3[0]*scale,cy-p3[1]*scale,p3[2]]);z+=p3[2]}
+   curves.push({pts,z:z/pts.length,color:color(m,li,perM[m],workersM[m],gpu,memory)})}}
+ curves.sort((a,b)=>a.z-b.z);ctx.clearRect(0,0,w,h);
+ const load=clamp((cpu+memory+gpu+network*.65)/3.65,0,1),lw=mix(.75,1.75,load),glow=mix(1,17,load);
+ ctx.lineCap='round';ctx.lineJoin='round';
+ for(const curve of curves){for(let pass=0;pass<2;pass++){ctx.beginPath();curve.pts.forEach((p,j)=>j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.strokeStyle=curve.color;
+   if(!pass){ctx.globalAlpha=mix(.05,.18,load);ctx.lineWidth=lw*3.4;ctx.shadowBlur=glow;ctx.shadowColor=curve.color}else{ctx.globalAlpha=mix(.44,.9,load);ctx.lineWidth=lw;ctx.shadowBlur=0}ctx.stroke()}}
+ ctx.globalAlpha=1;ctx.shadowBlur=0;
+ document.getElementById('fiberRead').textContent=fibers;document.getElementById('machineRead').textContent=machines;
+ document.getElementById('originRead').textContent=machines===1?'0%':origin.toFixed(1)+'% radius';
+ const avgWorkers=workers/machines,span=mix(4,66,clamp((avgWorkers-1)/7,0,1));document.getElementById('spectrumRead').textContent=Math.round(span)+'° / family';
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
