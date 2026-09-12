@@ -265,11 +265,7 @@ pub fn ritual_definition_facts(alias: &str) -> RitualDefinitionProbe {
             .into_iter()
             .map(|item| item.name)
             .collect(),
-        gathers: payload
-            .gathers
-            .into_iter()
-            .map(|item| item.name)
-            .collect(),
+        gathers: payload.gathers.into_iter().map(|item| item.name).collect(),
         location: None,
         message: None,
     }
@@ -303,7 +299,9 @@ mod tests {
             message: Some("no enclosing project".to_owned()),
         })
         .expect("the probe is plain serializable data");
-        let object = value.as_object().expect("the probe serializes as an object");
+        let object = value
+            .as_object()
+            .expect("the probe serializes as an object");
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, ["location", "message", "resolved", "root"]);
@@ -322,12 +320,20 @@ mod tests {
             message: None,
         })
         .expect("the probe is plain serializable data");
-        let object = value.as_object().expect("the probe serializes as an object");
+        let object = value
+            .as_object()
+            .expect("the probe serializes as an object");
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(
             keys,
-            ["available", "location", "message", "project_name", "rituals"]
+            [
+                "available",
+                "location",
+                "message",
+                "project_name",
+                "rituals"
+            ]
         );
     }
 
@@ -351,7 +357,9 @@ mod tests {
             message: None,
         })
         .expect("the probe is plain serializable data");
-        let object = value.as_object().expect("the probe serializes as an object");
+        let object = value
+            .as_object()
+            .expect("the probe serializes as an object");
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(
