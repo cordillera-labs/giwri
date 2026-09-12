@@ -4,10 +4,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-# Screenshot comments are published with GitHub CLI's native attachment support.
-# The GITHUB_TOKEN needs only enough access to read repository contents and write
-# the PR conversation; screenshot bytes are uploaded to GitHub's attachment
-# store rather than committed to a generated publication branch.
+# Native GitHub media uploads deliberately reject GitHub App tokens, including
+# the Actions GITHUB_TOKEN. Inline screenshots therefore use an optional
+# SCREENSHOT_ATTACHMENT_TOKEN secret containing a fine-grained/classic PAT or
+# OAuth token with write access. Capture and the downloadable Actions artifact
+# remain useful when that user-token boundary is not configured.
 permissions:
   contents: read
   issues: write
@@ -20,9 +21,7 @@ concurrency:
 jobs:
   screenshot:
     name: native-tauri-screenshot
-    # Self-hosted runners must never execute untrusted fork code. This project
-    # develops through same-repository branches, which also preserves the write
-    # token needed for PR publication.
+    # Self-hosted runners must never execute untrusted fork code.
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, linux]
     steps:
@@ -45,9 +44,6 @@ jobs:
           rustup toolchain install stable --profile minimal
 
       - name: Python screenshot runtime
-        # python-xlib + Pillow are resolved into an ephemeral uv environment
-        # by the capture helper. Only uv itself is made available on PATH here;
-        # nothing is installed globally or persisted as runner state.
         run: |
           command -v uv >/dev/null 2>&1 || \
             curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
@@ -133,8 +129,10 @@ jobs:
           retention-days: 14
 
       - name: Publish screenshots as native PR attachments
+        id: native-attachments
+        if: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
@@ -146,7 +144,7 @@ jobs:
           <!-- giwri-native-tauri-screenshot -->
           ### Native Tauri screenshots
 
-          Captured from the real GIWRI Tauri/WebKitGTK window on the self-hosted Linux runner. The images below are uploaded as native GitHub attachments so they render inline even though GIWRI is private.
+          Captured from the real GIWRI Tauri/WebKitGTK window. These are native GitHub attachments, so they render inline for repository members even though GIWRI is private.
 
           | First run — Subdued | First run — Ritual | First run — Deranged |
           | --- | --- | --- |
@@ -160,7 +158,7 @@ jobs:
           | **Static Plan lens** | |
           | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) | |
 
-          The Subdued and Deranged frames select their real first-run postures through ordinary keyboard focus and leave the appearance preview mounted; they do not inject application state. The selection surfaces use canonical host project resolution and the tracked-Ritual catalog. Viewer graph structure comes from GIWRI's canonical load/inspect path; the expanded inspector and Static Plan lens are reached through ordinary keyboard controls rather than injected UI state.
+          The Subdued and Deranged frames select their real first-run postures through ordinary keyboard focus. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary keyboard controls.
           EOF
 
           printf '\n📎 [Download all eight PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
@@ -178,7 +176,46 @@ jobs:
             --attach artifacts/giwri-ritual-viewer-inspector.png \
             --attach artifacts/giwri-ritual-viewer-static-plan.png
 
-      - name: Keep only the newest screenshot comment
+      - name: Publish artifact-only screenshot comment when attachment credential is unavailable
+        if: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
+        uses: actions/github-script@v8
+        env:
+          SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
+        with:
+          script: |
+            const marker = '<!-- giwri-native-tauri-screenshot -->';
+            const body = `${marker}\n### Native Tauri screenshots captured\n\n` +
+              `All eight native frames were captured successfully. Inline media publication needs the ` +
+              `repository secret \`SCREENSHOT_ATTACHMENT_TOKEN\`: GitHub's attachment API accepts OAuth, classic PAT, or fine-grained PAT credentials with repository write access, but rejects the GitHub App token issued to Actions.\n\n` +
+              `📎 [Download all eight PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
+              `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
+              `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Keep only the newest native-attachment screenshot comment
+        if: ${{ steps.native-attachments.outcome == 'success' }}
         uses: actions/github-script@v8
         with:
           script: |
@@ -189,11 +226,9 @@ jobs:
               issue_number: context.issue.number,
               per_page: 100,
             });
-
             const screenshotComments = comments
               .filter((comment) => comment.body?.includes(marker))
               .sort((a, b) => b.id - a.id);
-
             for (const stale of screenshotComments.slice(1)) {
               await github.rest.issues.deleteComment({
                 owner: context.repo.owner,
