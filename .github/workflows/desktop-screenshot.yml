@@ -68,6 +68,9 @@ jobs:
       - name: Capture Project / Ritual selection surface
         run: bash ./scripts/desktop-screenshot.sh --selection artifacts/giwri-selection-surface.png
 
+      - name: Capture unresolved project selection instrument
+        run: bash ./scripts/desktop-screenshot.sh --selection-warning artifacts/giwri-selection-warning.png
+
       - name: Capture canonical Ritual Viewer surface
         run: bash ./scripts/desktop-screenshot.sh --viewer artifacts/giwri-ritual-viewer.png
 
@@ -79,6 +82,7 @@ jobs:
           path: |
             artifacts/giwri-first-run.png
             artifacts/giwri-selection-surface.png
+            artifacts/giwri-selection-warning.png
             artifacts/giwri-ritual-viewer.png
           if-no-files-found: error
           retention-days: 14
@@ -95,9 +99,10 @@ jobs:
               `Captured from the real GIWRI Tauri/WebKitGTK window on the self-hosted Linux runner.\n\n` +
               `- **First run:** the three-posture presentation selector in a fresh isolated WebKit profile.\n` +
               `- **Project / Ritual selection:** canonical host project resolution plus the tracked-Ritual catalog from an ephemeral project binding around the checked-in fixture.\n` +
+              `- **Unresolved project:** the same selection surface launched outside any initialized project, exercising the canonical host-resolution warning instrument without injected UI state.\n` +
               `- **Ritual Viewer:** the same real host bridge enters the selected tracked Ritual through ordinary keyboard controls. ` +
               `The binding is CI fixture metadata; graph structure comes from GIWRI's canonical load/inspect path.\n\n` +
-              `📎 [Download all three PNG artifacts](${artifactUrl})\n\n` +
+              `📎 [Download all four PNG artifacts](${artifactUrl})\n\n` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n` +
               `_The PNGs are workflow artifacts; GitHub's public API does not expose the web editor's drag-and-drop inline image-upload endpoint._`;
