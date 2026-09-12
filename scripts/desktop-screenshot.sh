@@ -1,7 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+surface="${GIWRI_SCREENSHOT_SURFACE:-first-run}"
+case "${1:-}" in
+    --first-run)
+        surface="first-run"
+        shift
+        ;;
+    --viewer)
+        surface="viewer"
+        shift
+        ;;
+    --*)
+        printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--viewer] [output.png]\n' >&2
+        exit 2
+        ;;
+esac
 
 out="${1:-artifacts/giwri-desktop.png}"
 target_dir="${GIWRI_SCREENSHOT_TARGET_DIR:-$HOME/.cache/giwri-desktop-screenshot-target}"
@@ -37,12 +55,41 @@ fi
 
 runtime_dir="$(mktemp -d)"
 chmod 700 "$runtime_dir"
-export XDG_RUNTIME_DIR="$runtime_dir"
+export XDG_RUNTIME_DIR="$runtime_dir/runtime"
+export XDG_DATA_HOME="$runtime_dir/data"
+export XDG_CONFIG_HOME="$runtime_dir/config"
+export XDG_CACHE_HOME="$runtime_dir/cache"
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+chmod 700 "$XDG_RUNTIME_DIR"
 export DISPLAY=:99
 export GDK_BACKEND=x11
 export LIBGL_ALWAYS_SOFTWARE=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1
 export NO_AT_BRIDGE=1
+
+launch_dir="$repo_root"
+fixture_dir=''
+if [[ "$surface" == "viewer" ]]; then
+    # Exercise the real host bridge against a real checked-in Ritual document,
+    # while making its project binding explicit in an ephemeral CI-only
+    # manifest. The Grimoire identity is syntactically valid authored fixture
+    # metadata; no history or execution facts are fabricated or displayed.
+    fixture_dir="$runtime_dir/viewer-project"
+    mkdir -p "$fixture_dir"
+    cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
+    cat >"$fixture_dir/giwri.toml" <<'EOF'
+giwri_schema = "0.4.0"
+
+[project]
+id = "0192b000-0000-7000-8000-00000000000b"
+name = "boundary-summons screenshot fixture"
+
+[ritual.viewer]
+path = "ritual.toml"
+grimoire = "grimoire:0192b000-0000-7000-8000-00000000000c"
+EOF
+    launch_dir="$fixture_dir"
+fi
 
 xvfb_log="$(mktemp)"
 app_log="$(mktemp)"
@@ -67,27 +114,36 @@ if ! kill -0 "$xvfb_pid" >/dev/null 2>&1; then
     exit 1
 fi
 
-"$binary" >"$app_log" 2>&1 &
+(
+    cd "$launch_dir"
+    exec "$binary"
+) >"$app_log" 2>&1 &
 app_pid=$!
 
 # Discover and capture the mapped X11 drawable itself. Capturing the Xvfb root
 # framebuffer is not sufficient evidence: on a headless GTK/WebKit session the
 # root can remain black even while a child window is mapped and painted.
+# In viewer mode the same X11 session also drives the ordinary keyboard path:
+# choose the recommended first-run profile, select the single explicitly
+# tracked CI Ritual, and enter the viewer. That keeps production application
+# code free of screenshot-only routes or state injection.
 uv run --quiet \
     --with 'python-xlib==0.33' \
     --with 'pillow==11.3.0' \
-    python - "$out" "$app_pid" "$app_log" <<'PY'
+    python - "$out" "$app_pid" "$app_log" "$surface" <<'PY'
 import os
 import sys
 import time
 from pathlib import Path
 
 from PIL import Image, ImageStat
-from Xlib import X, display
+from Xlib import X, XK, display
+from Xlib.ext import xtest
 
 out = Path(sys.argv[1])
 app_pid = int(sys.argv[2])
 app_log = Path(sys.argv[3])
+surface = sys.argv[4]
 
 
 def process_alive() -> bool:
@@ -147,6 +203,45 @@ def capture_window(window, width: int, height: int) -> Image.Image:
     raise RuntimeError(f"unsupported X11 pixel width: {bytes_per_pixel} bytes")
 
 
+def valid_frame(window, width: int, height: int):
+    image = capture_window(window, width, height)
+    stat = ImageStat.Stat(image)
+    stddev = max(stat.stddev)
+    mean = sum(stat.mean) / len(stat.mean)
+    colors = image.getcolors(maxcolors=4096)
+    unique = 4097 if colors is None else len(colors)
+    valid = stddev >= 2.0 and unique >= 16 and mean < 220.0
+    return valid, image, mean, stddev, unique, colors
+
+
+def wait_for_frame(window, width: int, height: int, attempts: int = 60):
+    last = None
+    for _ in range(attempts):
+        if not process_alive():
+            break
+        last = valid_frame(window, width, height)
+        if last[0]:
+            return last
+        time.sleep(0.5)
+    return last
+
+
+def press_key(dpy, name: str, *, shift: bool = False):
+    keysym = XK.string_to_keysym(name)
+    keycode = dpy.keysym_to_keycode(keysym)
+    if not keycode:
+        raise RuntimeError(f"X11 has no keycode for {name}")
+    shift_code = dpy.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
+    if shift:
+        xtest.fake_input(dpy, X.KeyPress, shift_code)
+    xtest.fake_input(dpy, X.KeyPress, keycode)
+    xtest.fake_input(dpy, X.KeyRelease, keycode)
+    if shift:
+        xtest.fake_input(dpy, X.KeyRelease, shift_code)
+    dpy.sync()
+    time.sleep(0.12)
+
+
 dpy = display.Display(os.environ["DISPLAY"])
 root = dpy.screen().root
 found = None
@@ -169,33 +264,11 @@ if found is None:
     raise SystemExit(1)
 
 window, width, height = found
-image = None
-stddev = 0.0
-mean = 255.0
-unique = 0
-colors = None
-
-# Mapping can precede WebKit's first painted frame. Poll the drawable itself
-# until it contains real visual variation instead of treating a mapped but
-# unpainted surface as a valid screenshot.
-for _ in range(60):
-    if not process_alive():
-        break
-    candidate = capture_window(window, width, height)
-    stat = ImageStat.Stat(candidate)
-    stddev = max(stat.stddev)
-    mean = sum(stat.mean) / len(stat.mean)
-    colors = candidate.getcolors(maxcolors=4096)
-    unique = 4097 if colors is None else len(colors)
-    # GIWRI's desktop surfaces are intentionally dark. The brightness bound is
-    # deliberately generous, but rejects WebKit's nearly-white connection
-    # error page, which otherwise has enough text to pass variance/color tests.
-    if stddev >= 2.0 and unique >= 16 and mean < 220.0:
-        image = candidate
-        break
-    time.sleep(0.5)
-
-if image is None:
+initial = wait_for_frame(window, width, height)
+if initial is None or not initial[0]:
+    mean = 255.0 if initial is None else initial[2]
+    stddev = 0.0 if initial is None else initial[3]
+    unique = 0 if initial is None else initial[4]
     print(
         f"Mapped GIWRI window never produced a valid application frame: "
         f"{width}x{height}, mean={mean:.2f}, stddev={stddev:.2f}, colors={unique}",
@@ -205,9 +278,40 @@ if image is None:
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
+if surface == "viewer":
+    window.set_input_focus(X.RevertToParent, X.CurrentTime)
+    dpy.sync()
+
+    # First-run selector: Subdued, Ritual, Deranged, Continue. Keep the default
+    # Ritual posture and activate Continue through ordinary keyboard focus.
+    for _ in range(4):
+        press_key(dpy, "Tab")
+    press_key(dpy, "Return")
+    time.sleep(1.5)
+
+    # Project/Ritual selection: the enabled PROJECTS navigation control is
+    # first, followed by the one tracked `viewer` Ritual in this CI manifest.
+    # Selecting it enables ENTER RITUAL VIEWER immediately before it in DOM
+    # order, so Shift+Tab reaches that action without relying on pixel coords.
+    press_key(dpy, "Tab")
+    press_key(dpy, "Tab")
+    press_key(dpy, "Return")
+    time.sleep(0.5)
+    press_key(dpy, "Tab", shift=True)
+    press_key(dpy, "Return")
+    time.sleep(2.0)
+
+final = wait_for_frame(window, width, height)
+if final is None or not final[0]:
+    print("GIWRI window did not produce a valid final screenshot frame.", file=sys.stderr)
+    if app_log.exists():
+        print(app_log.read_text(errors="replace"), file=sys.stderr)
+    raise SystemExit(1)
+
+_, image, mean, stddev, unique, colors = final
 image.save(out, format="PNG")
 print(
-    f"Captured mapped GIWRI window {image.width}x{image.height}; "
+    f"Captured {surface} GIWRI window {image.width}x{image.height}; "
     f"mean={mean:.2f}, pixel stddev={stddev:.2f}, "
     f"colors={'4096+' if colors is None else unique}"
 )
@@ -218,4 +322,4 @@ if [[ ! -s "$out" ]]; then
     exit 1
 fi
 
-printf 'Captured validated native Tauri window -> %s\n' "$out"
+printf 'Captured validated native Tauri %s surface -> %s\n' "$surface" "$out"
