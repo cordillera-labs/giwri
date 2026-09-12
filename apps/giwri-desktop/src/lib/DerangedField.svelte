@@ -2,9 +2,9 @@
   import { onMount } from "svelte";
   import { resolveGpuPresentationTokens } from "./presentation-tokens";
 
-  let { motion = false }: { motion?: boolean } = $props();
-  let canvas: HTMLCanvasElement;
+  type FieldMode = "off" | "preview" | "workstation";
 
+  let canvas: HTMLCanvasElement;
   const gpuTokens = resolveGpuPresentationTokens("deranged");
 
   onMount(() => {
@@ -84,7 +84,10 @@
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        console.warn("GIWRI Deranged field shader unavailable", gl.getShaderInfoLog(shader));
+        console.warn(
+          "GIWRI Deranged field shader unavailable",
+          gl.getShaderInfoLog(shader),
+        );
         gl.deleteShader(shader);
         return undefined;
       }
@@ -103,7 +106,10 @@
     gl.deleteShader(vertex);
     gl.deleteShader(fragment);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.warn("GIWRI Deranged field program unavailable", gl.getProgramInfoLog(program));
+      console.warn(
+        "GIWRI Deranged field program unavailable",
+        gl.getProgramInfoLog(program),
+      );
       gl.deleteProgram(program);
       return;
     }
@@ -119,8 +125,8 @@
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-      const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      const width = Math.max(1, Math.round(window.innerWidth * dpr));
+      const height = Math.max(1, Math.round(window.innerHeight * dpr));
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -152,6 +158,7 @@
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame: number | undefined;
     let origin: number | undefined;
+    let mode: FieldMode = "off";
 
     const stop = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -165,24 +172,50 @@
       frame = requestAnimationFrame(animate);
     };
 
-    const syncMotion = () => {
+    const readMode = (): FieldMode => {
+      if (document.querySelector('.intensity-shell[data-intensity="deranged"]')) {
+        return "preview";
+      }
+      if (document.querySelector('.profile-host[data-intensity="deranged"]')) {
+        return "workstation";
+      }
+      return "off";
+    };
+
+    const syncPresentation = () => {
+      const nextMode = readMode();
+      if (nextMode === mode && nextMode !== "preview") return;
+      mode = nextMode;
       stop();
-      if (motion && !reducedMotion.matches) {
+      canvas.hidden = mode === "off";
+      if (mode === "off") return;
+
+      // First-run is an explicit appearance preview, so non-semantic field
+      // motion is allowed there. Operational workstation surfaces remain
+      // static until canonical GIWRI state exists to justify motion.
+      if (mode === "preview" && !reducedMotion.matches) {
         frame = requestAnimationFrame(animate);
       } else {
         draw(0);
       }
     };
 
-    const resizeObserver = new ResizeObserver(() => draw(0));
-    resizeObserver.observe(canvas);
-    reducedMotion.addEventListener("change", syncMotion);
-    syncMotion();
+    const observer = new MutationObserver(syncPresentation);
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-intensity"],
+    });
+    window.addEventListener("resize", syncPresentation);
+    reducedMotion.addEventListener("change", syncPresentation);
+    syncPresentation();
 
     return () => {
       stop();
-      resizeObserver.disconnect();
-      reducedMotion.removeEventListener("change", syncMotion);
+      observer.disconnect();
+      window.removeEventListener("resize", syncPresentation);
+      reducedMotion.removeEventListener("change", syncPresentation);
       gl.deleteProgram(program);
     };
   });
@@ -193,17 +226,24 @@
   class="deranged-field"
   aria-hidden="true"
   data-presentation-only="true"
+  hidden
 ></canvas>
 
 <style>
   .deranged-field {
-    position: absolute;
+    position: fixed;
     inset: 0;
-    z-index: 0;
-    width: 100%;
-    height: 100%;
+    z-index: 2;
+    width: 100vw;
+    height: 100vh;
     pointer-events: none;
-    opacity: 0.8;
+    opacity: 0.62;
     mix-blend-mode: screen;
+    mask-image: radial-gradient(
+      ellipse at 50% 48%,
+      black 0%,
+      rgba(0, 0, 0, 0.82) 52%,
+      transparent 88%
+    );
   }
 </style>
