@@ -249,6 +249,12 @@
   );
   background: color-mix(in srgb, var(--giwri-color-field) 74%, transparent);
   color: var(--giwri-color-text-muted);
+  transition:
+    opacity 120ms ease-out,
+    border-color 120ms ease-out,
+    box-shadow 120ms ease-out,
+    background 120ms ease-out,
+    transform 120ms ease-out;
 }
 
 .selection-surface .ritual-catalog button:hover {
@@ -259,13 +265,35 @@
   );
 }
 
+/* A selected Ritual is a registered project binding, not an execution state.
+ * Gold remains the stable authored contour; green is the current selection.
+ * The surrounding catalog quiets just enough that the selected binding and
+ * the downstream Viewer action read as one continuous registration path. */
+.selection-surface .ritual-catalog:has(button.selected) button:not(.selected) {
+  opacity: 0.56;
+}
+
 .selection-surface .ritual-catalog button.selected {
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 64%,
-    transparent
+  position: relative;
+  transform: translateY(-1px);
+  border-color: var(--giwri-color-selected);
+  outline: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 52%, transparent);
+  outline-offset: -5px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-selected) 10%, var(--giwri-color-field)),
+    color-mix(in srgb, var(--giwri-color-authority) 4%, var(--giwri-color-field))
   );
-  box-shadow: inset 2px 0 var(--giwri-color-selected);
+  box-shadow:
+    inset 2px 0 var(--giwri-color-selected),
+    0 0 calc(var(--giwri-selection-halo-radius) * 0.55)
+      color-mix(
+        in srgb,
+        var(--giwri-color-selected)
+          calc(var(--giwri-selection-halo-alpha) * 62%),
+        transparent
+      );
 }
 
 .selection-surface .ritual-catalog button span {
@@ -282,6 +310,32 @@
 
 .selection-surface .ritual-catalog button.selected b {
   color: var(--giwri-color-selected);
+}
+
+/* Once a tracked binding is selected, the catalog grows a short conjured
+ * registration spine toward the enabled Viewer control. This is intentionally
+ * static: it means "selected for handoff", never "executing" or "healthy". */
+.selection-surface .resolution-stack:has(.ritual-catalog button.selected)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: calc(100% - 2px);
+  left: 50%;
+  width: 1px;
+  height: clamp(34px, 7vh, 68px);
+  background: linear-gradient(
+    to bottom,
+    var(--giwri-color-selected),
+    color-mix(in srgb, var(--giwri-color-authority) 56%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.35)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 46%),
+      transparent
+    );
+  pointer-events: none;
 }
 
 .selection-surface .empty-catalog {
@@ -381,6 +435,12 @@
     );
 }
 
+.selection-surface .enter-workstation:not(:disabled) {
+  outline: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 38%, transparent);
+  outline-offset: -6px;
+}
+
 .selection-surface .enter-workstation:disabled {
   border-color: color-mix(
     in srgb,
@@ -396,6 +456,19 @@
  * resolution layout itself remains identical across profiles. */
 .profile-host[data-intensity="subdued"] .selection-surface .ritual-availability,
 .profile-host[data-intensity="subdued"] .selection-surface .choice.project {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .ritual-catalog
+  button.selected {
+  box-shadow: inset 2px 0 var(--giwri-color-selected);
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
   box-shadow: none;
 }
 
