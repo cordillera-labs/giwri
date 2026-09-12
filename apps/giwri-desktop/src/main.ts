@@ -3,6 +3,7 @@ import Shell from "./Shell.svelte";
 import { installPresentationTokenRuntime } from "./lib/presentation-tokens";
 import "./viewer-registration.css";
 import "./first-run-art-direction.css";
+import "./selection-surface-art-direction.css";
 import "./presentation-tokens.css";
 
 const target = document.getElementById("app");
