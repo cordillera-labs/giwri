@@ -4,30 +4,36 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 out="${1:-artifacts/giwri-desktop.png}"
-manifest="apps/giwri-desktop/src-tauri/Cargo.toml"
 target_dir="${GIWRI_SCREENSHOT_TARGET_DIR:-$HOME/.cache/giwri-desktop-screenshot-target}"
 binary="$target_dir/release/giwri-desktop"
 
 missing=()
-for command in Xvfb uv; do
+for command in Xvfb uv pnpm; do
     command -v "$command" >/dev/null 2>&1 || missing+=("$command")
 done
 if ((${#missing[@]} > 0)); then
     printf 'desktop screenshot capture cannot run on this host. Missing: %s\n' "${missing[*]}" >&2
-    echo 'Xvfb is a runner prerequisite; uv is provisioned by the screenshot workflow.' >&2
+    echo 'Xvfb is a runner prerequisite; uv and pnpm are provisioned by the screenshot workflow.' >&2
     exit 1
 fi
 
 mkdir -p "$(dirname "$out")" "$target_dir"
 
-# The screenshot must exercise the production Tauri surface. A debug Tauri
-# binary navigates to build.devUrl (localhost:5173), which is correct for
-# `tauri dev` but would make a headless CI capture photograph a connection-
-# refused page after the standalone Vite build has already exited. The release
-# profile embeds/serves frontendDist instead. Keep this target outside the
-# checkout so self-hosted runners can reuse compiled dependencies across runs.
+# Build through Tauri's production command rather than invoking Cargo directly.
+# A raw Cargo release binary is not sufficient evidence that Tauri has prepared
+# and embedded frontendDist with its production build context; in CI that path
+# mapped a real native window but left WebKit on a nearly-white error surface.
+# `--no-bundle` skips only installer/package construction. The application
+# binary is still a release build and the Tauri CLI runs the configured
+# beforeBuildCommand/frontendDist pipeline. Keep Cargo output outside the
+# checkout so the self-hosted runner can reuse compiled dependencies.
 CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
-    cargo +stable build --release --manifest-path "$manifest" --bin giwri-desktop
+    pnpm --filter giwri-desktop tauri build --no-bundle
+
+if [[ ! -x "$binary" ]]; then
+    echo "Tauri production build did not produce the expected binary: $binary" >&2
+    exit 1
+fi
 
 runtime_dir="$(mktemp -d)"
 chmod 700 "$runtime_dir"
