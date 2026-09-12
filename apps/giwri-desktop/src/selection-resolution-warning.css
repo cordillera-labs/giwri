@@ -1,0 +1,109 @@
+/*
+ * Project-resolution attention treatment.
+ *
+ * App.svelte owns the canonical host facts. This stylesheet only changes how
+ * the already-unresolved project readout is presented: as a persistent hybrid
+ * diagnostic instrument rather than a dimmed setup row or interrupting modal.
+ * The host-provided location/message remains the actual diagnostic payload.
+ */
+
+.selection-surface .choice.project.locked {
+  position: relative;
+  opacity: 1;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 66%,
+    transparent
+  );
+  border-left-color: var(--giwri-color-authority);
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-authority) 5%, var(--giwri-color-plate)),
+    color-mix(in srgb, var(--giwri-color-plate) 62%, transparent) 78%,
+    transparent
+  );
+  box-shadow:
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-authority) 30%, transparent),
+    0 0 18px
+      color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
+}
+
+/* Stable physical registration rail with a small witness locus. The diamond is
+ * not a generic warning jewel: it marks the exact host-resolution instrument
+ * whose canonical diagnostic text is displayed in the same plate. */
+.selection-surface .choice.project.locked::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 84%, transparent);
+  background: var(--giwri-color-field);
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--giwri-color-authority) 12%, transparent);
+}
+
+.selection-surface .choice.project.locked::after {
+  content: "RESOLUTION ATTENTION";
+  position: absolute;
+  right: 14px;
+  top: -8px;
+  padding: 1px 6px 2px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 54%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+  background: var(--giwri-color-field);
+  color: var(--giwri-color-authority);
+  font: 0.46rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.14em;
+  pointer-events: none;
+}
+
+.selection-surface .choice.project.locked .choice-icon {
+  color: var(--giwri-color-authority);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 58%,
+    transparent
+  );
+}
+
+.selection-surface .choice.project.locked .choice-copy small {
+  color: var(--giwri-color-authority);
+}
+
+.selection-surface .choice.project.locked .choice-copy strong {
+  color: var(--giwri-color-text);
+}
+
+.selection-surface .choice.project.locked .project-detail {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 88%,
+    var(--giwri-color-authority) 12%
+  );
+}
+
+/* Downstream catalog remains visibly subordinate while project resolution is
+ * unavailable. Its existing LOCKED/READING text remains the authoritative
+ * state label; this is hierarchy only. */
+.selection-surface .choice.project.locked ~ .choice.ritual {
+  opacity: 0.42;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .choice.project.locked {
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-authority) 24%, transparent);
+}
