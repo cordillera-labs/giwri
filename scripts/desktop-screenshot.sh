@@ -66,14 +66,6 @@ mkdir -p "$(dirname "$out")" "$target_dir"
 # that exact binary with GIWRI_SCREENSHOT_SKIP_BUILD=1. Standalone invocations
 # still build by default, so this optimization cannot silently use a stale app.
 if [[ "${GIWRI_SCREENSHOT_SKIP_BUILD:-0}" != "1" ]]; then
-    # Build through Tauri's production command rather than invoking Cargo directly.
-    # A raw Cargo release binary is not sufficient evidence that Tauri has prepared
-    # and embedded frontendDist with its production build context; in CI that path
-    # mapped a real native window but left WebKit on a nearly-white error surface.
-    # `--no-bundle` skips only installer/package construction. The application
-    # binary is still a release build and the Tauri CLI runs the configured
-    # beforeBuildCommand/frontendDist pipeline. Keep Cargo output outside the
-    # checkout so the self-hosted runner can reuse compiled dependencies.
     CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
         pnpm --filter giwri-desktop tauri build --no-bundle
 fi
@@ -89,8 +81,8 @@ export XDG_RUNTIME_DIR="$runtime_dir/runtime"
 export XDG_DATA_HOME="$runtime_dir/data"
 export XDG_CONFIG_HOME="$runtime_dir/config"
 export XDG_CACHE_HOME="$runtime_dir/cache"
-mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
-chmod 700 "$XDG_RUNTIME_DIR"
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$runtime_dir/home"
+chmod 700 "$XDG_RUNTIME_DIR" "$runtime_dir/home"
 export DISPLAY=:99
 export GDK_BACKEND=x11
 export LIBGL_ALWAYS_SOFTWARE=1
@@ -146,26 +138,28 @@ fi
 
 (
     cd "$launch_dir"
-    exec "$binary"
+    # WebKit can retain localStorage beneath HOME independently of XDG paths.
+    # Give every requested surface an isolated home so each capture starts from
+    # the same first-run state instead of depending on earlier captures.
+    HOME="$runtime_dir/home" exec "$binary"
 ) >"$app_log" 2>&1 &
 app_pid=$!
 
 # Discover and capture the mapped X11 drawable itself. Capturing the Xvfb root
 # framebuffer is not sufficient evidence: on a headless GTK/WebKit session the
 # root can remain black even while a child window is mapped and painted.
-# Selection/viewer modes use the same X11 session and ordinary keyboard path.
-# Production application code receives no screenshot-only route or state.
+# Surface navigation uses ordinary pointer activation of the real controls;
+# production application code receives no screenshot-only route or state.
 uv run --quiet \
     --with 'python-xlib==0.33' \
     --with 'pillow==11.3.0' \
     python - "$out" "$app_pid" "$app_log" "$surface" <<'PY'
-import os
 import sys
 import time
 from pathlib import Path
 
 from PIL import Image, ImageStat
-from Xlib import X, XK, display
+from Xlib import X, display
 from Xlib.ext import xtest
 
 out = Path(sys.argv[1])
@@ -173,8 +167,6 @@ app_pid = int(sys.argv[2])
 app_log = Path(sys.argv[3])
 surface = sys.argv[4]
 
-# Connect to the Xvfb server started by the shell wrapper and locate the mapped
-# top-level window belonging to the Tauri process.
 d = display.Display()
 root = d.screen().root
 
@@ -221,62 +213,48 @@ if window is None:
     print(app_log.read_text(errors="replace"), file=sys.stderr)
     sys.exit(1)
 
-# Give WebKit a short deterministic paint interval before any navigation.
+# Native CI geometry is intentionally fixed at 1100x750 by tauri.conf.json.
+# These points sit well inside the corresponding real controls, avoiding the
+# focus-order coupling that previously made screenshots depend on prior runs.
+def click(x, y, settle=0.35):
+    window.warp_pointer(x, y)
+    d.sync()
+    xtest.fake_input(d, X.ButtonPress, 1)
+    xtest.fake_input(d, X.ButtonRelease, 1)
+    d.sync()
+    time.sleep(settle)
+
+
 time.sleep(1.2)
 
+# First-run card centers and continuation.
+SUBDUED = (350, 390)
+RITUAL = (550, 390)
+DERANGED = (750, 390)
+CONTINUE = (550, 585)
 
-def key(name):
-    keysym = XK.string_to_keysym(name)
-    keycode = d.keysym_to_keycode(keysym)
-    xtest.fake_input(d, X.KeyPress, keycode)
-    xtest.fake_input(d, X.KeyRelease, keycode)
-    d.sync()
-    time.sleep(0.12)
-
-
-# The first-run screen is the initial focus context. Navigation below uses only
-# ordinary keyboard input against the real window. It does not set application
-# state through a test API.
 if surface == "first-run-subdued":
-    key("Tab")
-    key("Return")
+    click(*SUBDUED, settle=0.55)
 elif surface == "first-run-deranged":
-    key("Tab")
-    key("Tab")
-    key("Tab")
-    key("Return")
+    click(*DERANGED, settle=0.75)
 elif surface in {"selection", "selection-warning", "viewer", "viewer-inspector", "viewer-static-plan"}:
-    # Accept the default Ritual posture, then proceed through the selection
-    # surface using its ordinary keyboard controls.
-    key("Tab")
-    key("Tab")
-    key("Return")
-    time.sleep(0.35)
+    click(*RITUAL, settle=0.2)
+    click(*CONTINUE, settle=1.1)
 
-    if surface != "selection-warning":
-        # Select the tracked Ritual and continue into the Viewer when requested.
-        key("Tab")
-        key("Tab")
-        key("Return")
-        time.sleep(0.35)
+    if surface in {"selection", "viewer", "viewer-inspector", "viewer-static-plan"}:
+        # Single tracked Ritual fixture lives in the central catalog.
+        click(550, 515, settle=0.65)
 
     if surface in {"viewer", "viewer-inspector", "viewer-static-plan"}:
-        key("Tab")
-        key("Tab")
-        key("Return")
-        time.sleep(0.8)
+        # Registered Viewer continuation, bottom-center of the selection field.
+        click(550, 690, settle=1.1)
 
     if surface == "viewer-inspector":
-        # Expand the selected-node inspector through its focused control.
-        key("Tab")
-        key("Return")
-        time.sleep(0.5)
+        # The selected authored node carries a compact graph-attached inspector.
+        click(270, 240, settle=0.55)
     elif surface == "viewer-static-plan":
-        # Reach and summon the Static Plan lens through keyboard focus.
-        for _ in range(3):
-            key("Tab")
-        key("Return")
-        time.sleep(0.5)
+        # Summon the Static Plan edge instrument.
+        click(360, 704, settle=0.55)
 
 geo = window.get_geometry()
 raw = window.get_image(0, 0, geo.width, geo.height, X.ZPixmap, 0xFFFFFFFF)
@@ -294,9 +272,6 @@ stddev = sum(stats.stddev) / 3
 colors = image.convert("RGB").getcolors(maxcolors=4096)
 color_count = "4096+" if colors is None else str(len(colors))
 
-# Validate that we captured rendered application content rather than an empty or
-# nearly-uniform native window. These are deliberately presentation-agnostic
-# checks; they do not encode expected workflow state or pixel snapshots.
 if mean > 245 or stddev < 3:
     print(
         f"Captured GIWRI window looks unrendered: mean={mean:.2f}, stddev={stddev:.2f}, colors={color_count}",
