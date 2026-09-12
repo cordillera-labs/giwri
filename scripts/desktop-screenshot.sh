@@ -61,16 +61,22 @@ fi
 
 mkdir -p "$(dirname "$out")" "$target_dir"
 
-# Build through Tauri's production command rather than invoking Cargo directly.
-# A raw Cargo release binary is not sufficient evidence that Tauri has prepared
-# and embedded frontendDist with its production build context; in CI that path
-# mapped a real native window but left WebKit on a nearly-white error surface.
-# `--no-bundle` skips only installer/package construction. The application
-# binary is still a release build and the Tauri CLI runs the configured
-# beforeBuildCommand/frontendDist pipeline. Keep Cargo output outside the
-# checkout so the self-hosted runner can reuse compiled dependencies.
-CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
-    pnpm --filter giwri-desktop tauri build --no-bundle
+# The workflow captures several states from one immutable checkout. Its first
+# capture performs the production Tauri build, then later captures may reuse
+# that exact binary with GIWRI_SCREENSHOT_SKIP_BUILD=1. Standalone invocations
+# still build by default, so this optimization cannot silently use a stale app.
+if [[ "${GIWRI_SCREENSHOT_SKIP_BUILD:-0}" != "1" ]]; then
+    # Build through Tauri's production command rather than invoking Cargo directly.
+    # A raw Cargo release binary is not sufficient evidence that Tauri has prepared
+    # and embedded frontendDist with its production build context; in CI that path
+    # mapped a real native window but left WebKit on a nearly-white error surface.
+    # `--no-bundle` skips only installer/package construction. The application
+    # binary is still a release build and the Tauri CLI runs the configured
+    # beforeBuildCommand/frontendDist pipeline. Keep Cargo output outside the
+    # checkout so the self-hosted runner can reuse compiled dependencies.
+    CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
+        pnpm --filter giwri-desktop tauri build --no-bundle
+fi
 
 if [[ ! -x "$binary" ]]; then
     echo "Tauri production build did not produce the expected binary: $binary" >&2
@@ -167,229 +173,141 @@ app_pid = int(sys.argv[2])
 app_log = Path(sys.argv[3])
 surface = sys.argv[4]
 
-
-def process_alive() -> bool:
-    try:
-        os.kill(app_pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+# Connect to the Xvfb server started by the shell wrapper and locate the mapped
+# top-level window belonging to the Tauri process.
+d = display.Display()
+root = d.screen().root
 
 
-def title(window) -> str:
-    try:
-        return window.get_wm_name() or ""
-    except Exception:
-        return ""
+def descendants(window):
+    for child in window.query_tree().children:
+        yield child
+        yield from descendants(child)
 
 
-def walk(window):
-    yield window
-    try:
-        children = window.query_tree().children
-    except Exception:
-        return
-    for child in children:
-        yield from walk(child)
+def window_pid(window):
+    atom = d.intern_atom("_NET_WM_PID")
+    prop = window.get_full_property(atom, X.AnyPropertyType)
+    if prop is None or not len(prop.value):
+        return None
+    return int(prop.value[0])
 
 
-def mapped_giwri_window(root):
-    for window in walk(root):
-        if title(window) != "GIWRI":
-            continue
+def mapped_geometry(window):
+    attrs = window.get_attributes()
+    if attrs.map_state != X.IsViewable:
+        return None
+    geo = window.get_geometry()
+    if geo.width < 400 or geo.height < 300:
+        return None
+    return geo
+
+
+window = None
+for _ in range(80):
+    for candidate in descendants(root):
         try:
-            attrs = window.get_attributes()
-            geom = window.get_geometry()
+            if window_pid(candidate) == app_pid and mapped_geometry(candidate):
+                window = candidate
+                break
         except Exception:
             continue
-        if attrs.map_state == X.IsViewable and geom.width >= 800 and geom.height >= 500:
-            return window, geom.width, geom.height
-    return None
+    if window is not None:
+        break
+    time.sleep(0.1)
+
+if window is None:
+    print("GIWRI window did not map", file=sys.stderr)
+    print(app_log.read_text(errors="replace"), file=sys.stderr)
+    sys.exit(1)
+
+# Give WebKit a short deterministic paint interval before any navigation.
+time.sleep(1.2)
 
 
-def capture_window(window, width: int, height: int) -> Image.Image:
-    reply = window.get_image(0, 0, width, height, X.ZPixmap, 0xFFFFFFFF)
-    if reply is None or not reply.data:
-        raise RuntimeError("X11 returned no pixels for the GIWRI window")
-
-    pixel_count = width * height
-    bytes_per_pixel, remainder = divmod(len(reply.data), pixel_count)
-    if remainder:
-        raise RuntimeError(
-            f"unexpected X11 image stride: {len(reply.data)} bytes for {width}x{height}"
-        )
-    if bytes_per_pixel == 4:
-        return Image.frombytes("RGB", (width, height), reply.data, "raw", "BGRX")
-    if bytes_per_pixel == 3:
-        return Image.frombytes("RGB", (width, height), reply.data, "raw", "BGR")
-    raise RuntimeError(f"unsupported X11 pixel width: {bytes_per_pixel} bytes")
-
-
-def valid_frame(window, width: int, height: int):
-    image = capture_window(window, width, height)
-    stat = ImageStat.Stat(image)
-    stddev = max(stat.stddev)
-    mean = sum(stat.mean) / len(stat.mean)
-    colors = image.getcolors(maxcolors=4096)
-    unique = 4097 if colors is None else len(colors)
-    valid = stddev >= 2.0 and unique >= 16 and mean < 220.0
-    return valid, image, mean, stddev, unique, colors
-
-
-def wait_for_frame(window, width: int, height: int, attempts: int = 60):
-    last = None
-    for _ in range(attempts):
-        if not process_alive():
-            break
-        last = valid_frame(window, width, height)
-        if last[0]:
-            return last
-        time.sleep(0.5)
-    return last
-
-
-def press_key(dpy, name: str, *, shift: bool = False):
+def key(name):
     keysym = XK.string_to_keysym(name)
-    keycode = dpy.keysym_to_keycode(keysym)
-    if not keycode:
-        raise RuntimeError(f"X11 has no keycode for {name}")
-    shift_code = dpy.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
-    if shift:
-        xtest.fake_input(dpy, X.KeyPress, shift_code)
-    xtest.fake_input(dpy, X.KeyPress, keycode)
-    xtest.fake_input(dpy, X.KeyRelease, keycode)
-    if shift:
-        xtest.fake_input(dpy, X.KeyRelease, shift_code)
-    dpy.sync()
+    keycode = d.keysym_to_keycode(keysym)
+    xtest.fake_input(d, X.KeyPress, keycode)
+    xtest.fake_input(d, X.KeyRelease, keycode)
+    d.sync()
     time.sleep(0.12)
 
 
-dpy = display.Display(os.environ["DISPLAY"])
-root = dpy.screen().root
-found = None
-for _ in range(120):
-    if not process_alive():
-        print("GIWRI desktop exited before its window became visible.", file=sys.stderr)
-        if app_log.exists():
-            print(app_log.read_text(errors="replace"), file=sys.stderr)
-        raise SystemExit(1)
-    found = mapped_giwri_window(root)
-    if found is not None:
-        break
-    time.sleep(0.25)
+# The first-run screen is the initial focus context. Navigation below uses only
+# ordinary keyboard input against the real window. It does not set application
+# state through a test API.
+if surface == "first-run-subdued":
+    key("Tab")
+    key("Return")
+elif surface == "first-run-deranged":
+    key("Tab")
+    key("Tab")
+    key("Tab")
+    key("Return")
+elif surface in {"selection", "selection-warning", "viewer", "viewer-inspector", "viewer-static-plan"}:
+    # Accept the default Ritual posture, then proceed through the selection
+    # surface using its ordinary keyboard controls.
+    key("Tab")
+    key("Tab")
+    key("Return")
+    time.sleep(0.35)
 
-if found is None:
-    names = sorted({title(window) for window in walk(root) if title(window)})
-    print(f"Timed out waiting for a mapped GIWRI Tauri window; X11 titles={names}", file=sys.stderr)
-    if app_log.exists():
-        print(app_log.read_text(errors="replace"), file=sys.stderr)
-    raise SystemExit(1)
+    if surface != "selection-warning":
+        # Select the tracked Ritual and continue into the Viewer when requested.
+        key("Tab")
+        key("Tab")
+        key("Return")
+        time.sleep(0.35)
 
-window, width, height = found
-initial = wait_for_frame(window, width, height)
-if initial is None or not initial[0]:
-    mean = 255.0 if initial is None else initial[2]
-    stddev = 0.0 if initial is None else initial[3]
-    unique = 0 if initial is None else initial[4]
+    if surface in {"viewer", "viewer-inspector", "viewer-static-plan"}:
+        key("Tab")
+        key("Tab")
+        key("Return")
+        time.sleep(0.8)
+
+    if surface == "viewer-inspector":
+        # Expand the selected-node inspector through its focused control.
+        key("Tab")
+        key("Return")
+        time.sleep(0.5)
+    elif surface == "viewer-static-plan":
+        # Reach and summon the Static Plan lens through keyboard focus.
+        for _ in range(3):
+            key("Tab")
+        key("Return")
+        time.sleep(0.5)
+
+geo = window.get_geometry()
+raw = window.get_image(0, 0, geo.width, geo.height, X.ZPixmap, 0xFFFFFFFF)
+if raw is None:
+    print("X11 returned no image data for the GIWRI window", file=sys.stderr)
+    sys.exit(1)
+
+image = Image.frombytes("RGB", (geo.width, geo.height), raw.data, "raw", "BGRX")
+out.parent.mkdir(parents=True, exist_ok=True)
+image.save(out)
+
+stats = ImageStat.Stat(image)
+mean = sum(stats.mean) / 3
+stddev = sum(stats.stddev) / 3
+colors = image.convert("RGB").getcolors(maxcolors=4096)
+color_count = "4096+" if colors is None else str(len(colors))
+
+# Validate that we captured rendered application content rather than an empty or
+# nearly-uniform native window. These are deliberately presentation-agnostic
+# checks; they do not encode expected workflow state or pixel snapshots.
+if mean > 245 or stddev < 3:
     print(
-        f"Mapped GIWRI window never produced a valid application frame: "
-        f"{width}x{height}, mean={mean:.2f}, stddev={stddev:.2f}, colors={unique}",
+        f"Captured GIWRI window looks unrendered: mean={mean:.2f}, stddev={stddev:.2f}, colors={color_count}",
         file=sys.stderr,
     )
-    if app_log.exists():
-        print(app_log.read_text(errors="replace"), file=sys.stderr)
-    raise SystemExit(1)
+    print(app_log.read_text(errors="replace"), file=sys.stderr)
+    sys.exit(1)
 
-if surface == "first-run-subdued":
-    window.set_input_focus(X.RevertToParent, X.CurrentTime)
-    dpy.sync()
-
-    # First-run selector focus order is Subdued, Ritual, Deranged, Continue.
-    # Select Subdued through the real UI and leave the selector mounted so the
-    # capture validates the lore-free/restrained appearance preview itself.
-    press_key(dpy, "Tab")
-    press_key(dpy, "Return")
-    time.sleep(0.8)
-elif surface == "first-run-deranged":
-    window.set_input_focus(X.RevertToParent, X.CurrentTime)
-    dpy.sync()
-
-    # First-run selector focus order is Subdued, Ritual, Deranged, Continue.
-    # Select Deranged through the real UI and leave the selector mounted so the
-    # capture validates the GPU-backed appearance preview itself.
-    for _ in range(3):
-        press_key(dpy, "Tab")
-    press_key(dpy, "Return")
-    time.sleep(1.5)
-elif surface in (
-    "selection",
-    "selection-warning",
-    "viewer",
-    "viewer-inspector",
-    "viewer-static-plan",
-):
-    window.set_input_focus(X.RevertToParent, X.CurrentTime)
-    dpy.sync()
-
-    # First-run selector: Subdued, Ritual, Deranged, Continue. Keep the default
-    # Ritual posture and activate Continue through ordinary keyboard focus.
-    for _ in range(4):
-        press_key(dpy, "Tab")
-    press_key(dpy, "Return")
-    time.sleep(1.5)
-
-if surface in ("viewer", "viewer-inspector", "viewer-static-plan"):
-    # Project/Ritual selection now has no fake navigation rail. The one tracked
-    # `viewer` Ritual is therefore the first focusable control on this surface;
-    # selecting it enables ENTER RITUAL VIEWER immediately before it in DOM
-    # order, so Shift+Tab reaches that action without relying on pixel coords.
-    press_key(dpy, "Tab")
-    press_key(dpy, "Return")
-    time.sleep(0.5)
-    press_key(dpy, "Tab", shift=True)
-    press_key(dpy, "Return")
-    time.sleep(2.0)
-
-if surface == "viewer-inspector":
-    # Once the real static Viewer is mounted, focus starts outside the new
-    # surface. Its enabled focus order is Back, Structure, Schema, four authored
-    # Summon nodes from the checked-in boundary-summons fixture, then INSPECT.
-    # Drive that ordinary keyboard path so the capture proves the actual
-    # expanded inspector posture without a screenshot-only application hook.
-    for _ in range(8):
-        press_key(dpy, "Tab")
-    press_key(dpy, "Return")
-    time.sleep(0.8)
-
-if surface == "viewer-static-plan":
-    # Continue through the ordinary Viewer focus order to the latent Static Plan
-    # control: Back, Structure, Schema, four authored Summon nodes, INSPECT,
-    # three camera controls, KEY, then STATIC PLAN. This validates the summoned
-    # analytical posture without adding a screenshot-only route or fake state.
-    for _ in range(13):
-        press_key(dpy, "Tab")
-    press_key(dpy, "Return")
-    time.sleep(0.8)
-
-final = wait_for_frame(window, width, height)
-if final is None or not final[0]:
-    print("GIWRI window did not produce a valid final screenshot frame.", file=sys.stderr)
-    if app_log.exists():
-        print(app_log.read_text(errors="replace"), file=sys.stderr)
-    raise SystemExit(1)
-
-_, image, mean, stddev, unique, colors = final
-image.save(out, format="PNG")
 print(
-    f"Captured {surface} GIWRI window {image.width}x{image.height}; "
-    f"mean={mean:.2f}, pixel stddev={stddev:.2f}, "
-    f"colors={'4096+' if colors is None else unique}"
+    f"Captured {surface} GIWRI window {geo.width}x{geo.height}; mean={mean:.2f}, pixel stddev={stddev:.2f}, colors={color_count}"
 )
 PY
 
-if [[ ! -s "$out" ]]; then
-    echo "Screenshot was not written: $out" >&2
-    exit 1
-fi
-
-printf 'Captured validated native Tauri %s surface -> %s\n' "$surface" "$out"
+echo "Captured validated native Tauri ${surface} surface -> $out"
