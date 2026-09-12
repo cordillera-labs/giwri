@@ -76,7 +76,7 @@ For every finding that is open or reopened at the start of a fold, the responder
 1. **Verify the finding's premise against the exact snapshot.** Reviewers are wrong too. A finding whose premise fails is answered with a `rejected` transition citing the contrary evidence, not with an edit.
 2. **Enumerate the options**, including at minimum: the reviewer's proposal; at least one materially different way of resolving the defect; and explicit `reject` or `defer` where either is defensible. One option is not a choice.
 3. **Recommend one option and state the reason it is the best fit**, grounded in the things this repository actually decides by: the GIWRI domain model (immutable causal fact graph, identity-preserving union, derived projections), the architecture the plan sits inside and the authoritative documents that govern it, the intended use of the surface being changed, and the engineering philosophy in `CLAUDE.md` and `docs/engineering-rules.md` (one canonical implementation, tests before replacement, measured rather than assumed, decentralized and parallel operation favoured). "It is the smallest edit" is a reason only when smallness is what the situation calls for.
-4. **Check the chosen option against the neighbouring plans and the other open findings** before applying it. A fold that resolves one finding by moving a definition can double-home it in a sibling plan or contradict a fold two findings later.
+4. **State the class of inputs the finding belongs to, and apply the option to every member of that class in this fold**, not to the cited instance alone. A finding that names one spelling of a construct (one AST shape that reads a value, one rendering of a character, one await point on a lifecycle) is evidence about the class. A fold that closes the instance leaves the reviewer to name the next member in the next round. Enumerate the class as a table in the plan with one test row per member. Then **check the chosen option against the neighbouring plans and the other open findings** before applying it. A fold that resolves one finding by moving a definition can double-home it in a sibling plan or contradict a fold two findings later.
 5. **Apply it, then record the transition** with the evidence the reviewer will need to confirm it.
 
 The requirement is empirical: in the series that produced this process, five of six blocking findings in one round were second-order defects introduced by the previous round's fixes. Fixes chosen as "the first thing that closes the finding" are how a review series grows instead of converging.
@@ -108,18 +108,22 @@ Convergence is a property of the review line, not of one round, and "the blockin
 | **Checklist item count per round** | Should stabilize. Monotonic growth is a plan that is being *designed* under review rather than *reviewed*, and is the signal to split it. |
 | **Premise failures** | Findings whose premise the fold disproved (`rejected` transitions). A rising count means the reviewer is not reading the snapshot; a count of zero for several rounds means it is. |
 | **Findings per decision** | Findings, across rounds, whose evidence anchors on one design decision. Three or more against one decision is the signal that the decision, not its implementation, is under review — see "What a reviewer must not do". |
+| **Same-class findings across rounds** | New findings whose evidence names another member of a class a prior finding already named. Two consecutive rounds is the signal that folds are closing instances, not the class. Second-order share does not catch it (the fold did not introduce the text), and findings per decision does not either (the decision is sound; its coverage is incomplete). |
 | **Unmeasured premises carried forward** | Findings or questions that keep reopening because they turn on something nobody has measured. Any non-zero count is the spike-branch trigger below. |
 
 From these signals the assessment recommends exactly one of:
 
 - **another round** — signals falling, second-order share low;
 - **question the decision** — a decision is accreting findings; the next round's brief names it and asks for the simpler rule or for deletion, not for another patch;
+- **close the class** — same-class findings for two rounds; the next fold enumerates the class as a table with one test row per member and closes all of it, and the next round reviews the enumeration for completeness rather than probing for the next member;
 - **split the plan** — item count growing; each slice then gets its own review line and the parent keeps only the design decisions the slices consume (slices of roughly thirty items have worked);
 - **spike first** — an unmeasured premise blocks the fold;
 - **freeze and execute** — converged, or the remaining findings are `minor` and the plan is small enough that execution is the cheaper reviewer;
 - **stop / Vigil** — budget exhausted, or a disagreement the loop cannot resolve.
 
 The recommendation is the responder's; the maintainer decides.
+
+The scope of a review line is fixed at its first round. A component that joins the reviewed plan after the first round starts its own review line with its own first round. The signals above read a line as one object, and a component added mid-line puts first-review findings into a round the table reads as non-convergence.
 
 **What the tooling derives, and what it does not.** The verifier's `--assess` mode prints, per round, the new-finding count, the blocking count, the premise-failure count (`rejected` transitions), and the open count after the round, as reporting only — a rising number is a signal to a person, never a verification failure. Second-order share needs an attribution the record does not carry (which fold introduced the cited text), and the checklist-count trend is a property of the plan at each snapshot rather than of the round; both are read by the reviewer by hand until a record revision adds the `introduced_by` candidate noted in the README.
 
