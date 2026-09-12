@@ -192,7 +192,9 @@
     </aside>
   </main>
 {:else}
-  <App />
+  <div class="profile-host" data-intensity={intensity}>
+    <App />
+  </div>
 {/if}
 
 <style>
@@ -210,9 +212,87 @@
     font: inherit;
   }
 
-  .boot-shell {
+  .boot-shell,
+  .profile-host {
     min-height: 100vh;
     background: #050709;
+  }
+
+  .profile-host[data-intensity="subdued"] :global(.workstation) {
+    --violet: #90859f;
+    --gold: #b8b29d;
+    --cyan: #8fc7ca;
+    background: #070a0c;
+  }
+  .profile-host[data-intensity="subdued"] :global(.ambient-grid) {
+    opacity: 0.07;
+  }
+  .profile-host[data-intensity="subdued"] :global(.orbit),
+  .profile-host[data-intensity="subdued"] :global(.axis-mark),
+  .profile-host[data-intensity="subdued"] :global(.selection-sigil) {
+    display: none;
+  }
+  .profile-host[data-intensity="subdued"] :global(.instrument) {
+    clip-path: none;
+    border-color: rgba(184, 178, 157, 0.24);
+    box-shadow: inset 0 0 0 1px rgba(232, 226, 207, 0.018);
+  }
+  .profile-host[data-intensity="subdued"] :global(.choice),
+  .profile-host[data-intensity="subdued"] :global(.enter-workstation) {
+    clip-path: none;
+    box-shadow: none;
+  }
+  .profile-host[data-intensity="subdued"] :global(.choice.project),
+  .profile-host[data-intensity="subdued"] :global(.choice.ritual) {
+    border-color: rgba(143, 199, 202, 0.34);
+  }
+  .profile-host[data-intensity="subdued"] :global(.node.selected .outer-contour),
+  .profile-host[data-intensity="subdued"] :global(.outer-contour) {
+    filter: none;
+  }
+
+  .profile-host[data-intensity="deranged"] :global(.workstation) {
+    background:
+      radial-gradient(
+        circle at 50% 44%,
+        rgba(122, 54, 164, 0.17),
+        transparent 34%
+      ),
+      radial-gradient(
+        circle at 52% 52%,
+        rgba(61, 146, 111, 0.095),
+        transparent 29%
+      ),
+      #040608;
+  }
+  .profile-host[data-intensity="deranged"] :global(.ambient-grid) {
+    opacity: 0.34;
+  }
+  .profile-host[data-intensity="deranged"] :global(.orbit) {
+    border-color: rgba(213, 184, 107, 0.23);
+    filter: drop-shadow(0 0 12px rgba(170, 124, 255, 0.1));
+  }
+  .profile-host[data-intensity="deranged"] :global(.orbit::before) {
+    border-color: rgba(170, 124, 255, 0.2);
+  }
+  .profile-host[data-intensity="deranged"] :global(.orbit::after) {
+    border-color: rgba(101, 217, 223, 0.15);
+  }
+  .profile-host[data-intensity="deranged"] :global(.instrument) {
+    border-color: rgba(213, 184, 107, 0.56);
+    box-shadow:
+      inset 0 0 0 1px rgba(232, 226, 207, 0.035),
+      0 16px 40px rgba(0, 0, 0, 0.34),
+      0 0 18px rgba(170, 124, 255, 0.035);
+  }
+  .profile-host[data-intensity="deranged"] :global(.outer-contour) {
+    filter: drop-shadow(0 0 6px rgba(180, 240, 74, 0.45));
+  }
+  .profile-host[data-intensity="deranged"] :global(.edges .value-edge) {
+    filter: drop-shadow(0 0 3px rgba(101, 217, 223, 0.32));
+  }
+  .profile-host[data-intensity="deranged"] :global(.edges .order-only) {
+    filter: drop-shadow(0 0 3px rgba(213, 184, 107, 0.25));
   }
 
   .intensity-shell {
