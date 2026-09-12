@@ -49,8 +49,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Xvfb is local and normally ready nearly immediately. Keep the delay bounded
-# and then let the Tauri process itself tell us if the display was unusable.
 sleep 0.5
 if ! kill -0 "$xvfb_pid" >/dev/null 2>&1; then
     echo 'Xvfb exited before the desktop application started.' >&2
@@ -61,30 +59,126 @@ fi
 "$binary" >"$app_log" 2>&1 &
 app_pid=$!
 
-# WebKit may map the native window before its first painted frame. The isolated
-# display contains only GIWRI, so capture the whole 1280x900 Xvfb framebuffer
-# after a bounded settle interval rather than depending on a window-manager
-# utility that is otherwise irrelevant to the runner.
-sleep 5
-if ! kill -0 "$app_pid" >/dev/null 2>&1; then
-    echo 'GIWRI desktop exited before screenshot capture.' >&2
-    cat "$app_log" >&2
-    exit 1
-fi
-
-uv run --quiet --with 'mss==10.1.0' python - "$out" <<'PY'
+# Discover the real mapped Tauri window through X11 rather than assuming that a
+# live process has painted something useful. python-xlib keeps this capture
+# self-contained without adding screenshot-only packages to the runner.
+uv run --quiet \
+    --with 'mss==10.1.0' \
+    --with 'python-xlib==0.33' \
+    --with 'pillow==11.3.0' \
+    python - "$out" "$app_pid" "$app_log" <<'PY'
 import os
+import signal
+import statistics
 import sys
+import time
 from pathlib import Path
 
 import mss
 import mss.tools
+from PIL import Image, ImageStat
+from Xlib import X, display
 
 out = Path(sys.argv[1])
+app_pid = int(sys.argv[2])
+app_log = Path(sys.argv[3])
+
+
+def process_alive() -> bool:
+    try:
+        os.kill(app_pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def title(window) -> str:
+    try:
+        return window.get_wm_name() or ""
+    except Exception:
+        return ""
+
+
+def walk(window):
+    yield window
+    try:
+        children = window.query_tree().children
+    except Exception:
+        return
+    for child in children:
+        yield from walk(child)
+
+
+def mapped_giwri_window(root):
+    for window in walk(root):
+        if title(window) != "GIWRI":
+            continue
+        try:
+            attrs = window.get_attributes()
+            geom = window.get_geometry()
+        except Exception:
+            continue
+        if attrs.map_state != X.IsViewable or geom.width < 100 or geom.height < 100:
+            continue
+        translated = window.translate_coords(root, 0, 0)
+        return {
+            "left": translated.x,
+            "top": translated.y,
+            "width": geom.width,
+            "height": geom.height,
+        }
+    return None
+
+
+dpy = display.Display(os.environ["DISPLAY"])
+root = dpy.screen().root
+region = None
+for _ in range(120):
+    if not process_alive():
+        print("GIWRI desktop exited before its window became visible.", file=sys.stderr)
+        if app_log.exists():
+            print(app_log.read_text(errors="replace"), file=sys.stderr)
+        raise SystemExit(1)
+    region = mapped_giwri_window(root)
+    if region is not None:
+        break
+    time.sleep(0.25)
+
+if region is None:
+    print("Timed out waiting for a mapped GIWRI Tauri window.", file=sys.stderr)
+    if app_log.exists():
+        print(app_log.read_text(errors="replace"), file=sys.stderr)
+    raise SystemExit(1)
+
+# Mapping can precede WebKit's first painted frame. Give the mapped window one
+# bounded settle interval, then capture only that native window rectangle.
+time.sleep(2)
 with mss.mss(display=os.environ["DISPLAY"]) as capture:
-    monitor = capture.monitors[0]
-    shot = capture.grab(monitor)
+    shot = capture.grab(region)
     mss.tools.to_png(shot.rgb, shot.size, output=str(out))
+
+image = Image.open(out).convert("RGB")
+stat = ImageStat.Stat(image)
+stddev = max(stat.stddev)
+colors = image.getcolors(maxcolors=4096)
+unique = 4097 if colors is None else len(colors)
+
+# A valid GIWRI surface is a dark interface, so average brightness is not a
+# useful witness. Pixel variation is: an all-black/unpainted framebuffer has
+# effectively zero variance and one color. Keep the threshold deliberately low
+# enough not to encode visual style as a CI semantic.
+if image.width < 800 or image.height < 500 or stddev < 2.0 or unique < 16:
+    print(
+        f"Captured image does not look like a painted GIWRI window: "
+        f"{image.width}x{image.height}, stddev={stddev:.2f}, colors={unique}",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+print(
+    f"Captured mapped GIWRI window {image.width}x{image.height}; "
+    f"pixel stddev={stddev:.2f}, colors={'4096+' if colors is None else unique}"
+)
 PY
 
 if [[ ! -s "$out" ]]; then
@@ -92,4 +186,4 @@ if [[ ! -s "$out" ]]; then
     exit 1
 fi
 
-printf 'Captured native Tauri Xvfb framebuffer -> %s\n' "$out"
+printf 'Captured validated native Tauri window -> %s\n' "$out"
