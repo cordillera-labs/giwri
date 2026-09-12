@@ -38,6 +38,7 @@
   let mode: ViewMode = $state("structure");
   let selectedNodeName: string | undefined = $state(undefined);
   let legendVisible = $state(false);
+  let schemaLensVisible = $state(false);
   let inspectorExpanded = $state(false);
   let graphCamera: RitualCameraState = $state({
     zoom: 1,
@@ -107,6 +108,7 @@
     ritualDefinitionLoading = true;
     selectedNodeName = undefined;
     mode = "structure";
+    schemaLensVisible = false;
     graphDrag = undefined;
 
     try {
@@ -725,15 +727,29 @@
       </aside>
     {/if}
 
-    <aside class="schema-lens instrument">
-      <span class="eyebrow">LENS / STATIC PLAN</span>
-      <strong
-        >{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong
-      >
-      <span
-        >{graphNodes.length} summons · {rankColumns.length} ranks · no execution state</span
-      >
-    </aside>
+    <button
+      type="button"
+      class="schema-lens-seal"
+      class:active={schemaLensVisible}
+      aria-expanded={schemaLensVisible}
+      aria-controls="static-plan-lens"
+      onclick={() => (schemaLensVisible = !schemaLensVisible)}
+    >
+      <span aria-hidden="true">◇</span>
+      <strong>STATIC PLAN</strong>
+      <small>{mode === "schema" ? "RANKS" : "STRUCTURE"}</small>
+    </button>
+    {#if schemaLensVisible}
+      <aside class="schema-lens instrument" id="static-plan-lens">
+        <span class="eyebrow">LENS / STATIC PLAN</span>
+        <strong
+          >{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong
+        >
+        <span
+          >{graphNodes.length} summons · {rankColumns.length} ranks · no execution state</span
+        >
+      </aside>
+    {/if}
     <aside class="attention-rail">
       <span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span
         >execution + empirical state intentionally absent</span
@@ -1653,6 +1669,59 @@
   .sample.green.box {
     height: 12px;
     border: 1px solid var(--green);
+  }
+  .schema-lens-seal {
+    position: absolute;
+    z-index: 11;
+    left: 286px;
+    bottom: 30px;
+    min-width: 118px;
+    min-height: 35px;
+    display: grid;
+    grid-template-columns: 18px 1fr;
+    grid-template-rows: 1fr 1fr;
+    align-items: center;
+    column-gap: 7px;
+    padding: 5px 10px 5px 8px;
+    border: 0;
+    border-top: 1px solid rgba(101, 217, 223, 0.3);
+    border-bottom: 1px solid rgba(213, 184, 107, 0.18);
+    background: rgba(5, 9, 10, 0.78);
+    color: var(--cyan);
+    cursor: pointer;
+    text-align: left;
+  }
+  .schema-lens-seal::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: -5px;
+    bottom: -5px;
+    border-left: 1px solid rgba(213, 184, 107, 0.46);
+  }
+  .schema-lens-seal > span {
+    grid-row: 1 / span 2;
+    color: var(--gold);
+    font-size: 0.72rem;
+  }
+  .schema-lens-seal strong {
+    align-self: end;
+    font-size: 0.5rem;
+    font-weight: 500;
+    letter-spacing: 0.11em;
+  }
+  .schema-lens-seal small {
+    align-self: start;
+    color: #68716e;
+    font:
+      0.43rem ui-monospace,
+      monospace;
+    letter-spacing: 0.08em;
+  }
+  .schema-lens-seal.active {
+    border-top-color: rgba(101, 217, 223, 0.62);
+    color: #b7f2f4;
+    box-shadow: inset 0 1px rgba(101, 217, 223, 0.08);
   }
   .schema-lens {
     position: absolute;
