@@ -35,7 +35,7 @@ jobs:
       - name: Install Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install pinned headless-browser benchmark dependencies
         run: |
@@ -43,7 +43,7 @@ jobs:
           rm -rf "$deps"
           mkdir -p "$deps"
           npm install --prefix "$deps" --no-save \
-            playwright@1.55.0 \
+            playwright@1.63.0 \
             ffmpeg-static@5.2.0
           "$deps/node_modules/.bin/playwright" install --with-deps chromium
           echo "BENCH_NODE_MODULES=$deps/node_modules" >> "$GITHUB_ENV"
