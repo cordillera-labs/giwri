@@ -27,6 +27,29 @@ and accessibility; SVG/Canvas/WebGPU/WebGL for graph, field, and effect
 surfaces — is fixed by `docs/gui-visual-design.md` §10 and is out of scope
 for this application shell.
 
+### Presentation tokens
+
+`src/lib/presentation-tokens.ts` is the renderer-independent presentation
+contract. It defines foundation, semantic, material, and effect tokens for
+the Subdued, Ritual, and Deranged presentation profiles. The browser token
+runtime resolves the profile selected by Svelte and publishes its DOM/SVG
+values as `--giwri-*` custom properties; `src/presentation-tokens.css` maps
+those properties into the current implementation.
+
+Future WebGPU/WebGL renderers must consume the same resolved profile through
+`resolveGpuPresentationTokens()` rather than duplicating colors, glow levels,
+noise, pulse, bloom, or distortion constants in shader-specific theme code.
+The GPU-facing effect values are presentation parameters only: they may
+control how a selected-node halo or traversed-edge pulse is rendered, but may
+not decide that a node is selected or that an edge was traversed. Semantic
+state remains owned by GIWRI/Svelte and is only projected through the token
+system.
+
+This separation deliberately makes reskinning compositional: a new profile
+changes the token set while DOM, SVG, and GPU renderers keep the same semantic
+bindings. Renderer-specific implementation details that are not design
+choices should not become tokens.
+
 ## Least-privilege Tauri posture
 
 `src-tauri/capabilities/default.json` grants no `core:default` aggregate
