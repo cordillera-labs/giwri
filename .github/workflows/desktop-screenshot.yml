@@ -111,6 +111,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Building the satellite Tauri workspace can refresh the root
+          # Cargo.lock as a side effect. All screenshots are safely copied out
+          # above, and this disposable checkout is about to become the generated
+          # publication branch, so restore tracked files before switching refs.
+          git reset --hard HEAD
+
           if git ls-remote --exit-code --heads origin "$SCREENSHOT_BRANCH" >/dev/null 2>&1; then
             git fetch origin "$SCREENSHOT_BRANCH:$SCREENSHOT_BRANCH"
             git switch "$SCREENSHOT_BRANCH"
