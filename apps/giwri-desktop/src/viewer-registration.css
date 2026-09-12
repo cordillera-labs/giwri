@@ -69,3 +69,230 @@
   border-color: rgba(101, 217, 223, 0.8);
   box-shadow: 0 0 7px rgba(101, 217, 223, 0.14);
 }
+
+/*
+ * Ritual Viewer art-direction reset.
+ *
+ * The graph is the conjured machine; these rules deliberately demote the
+ * permanent desktop shell into sparse orientation fragments. They do not add
+ * state or semantics. The same canonical static projection remains beneath
+ * every presentation profile.
+ */
+.profile-host .workstation:not(.selection-surface) .ambient-grid {
+  opacity: 0.08;
+  mask-image: radial-gradient(circle at 50% 48%, black 8%, transparent 72%);
+}
+
+.profile-host .workstation:not(.selection-surface) .orbit {
+  opacity: 0.24;
+}
+
+.profile-host .workstation:not(.selection-surface) .orbit-b {
+  opacity: 0.13;
+}
+
+.profile-host .ritual-field {
+  inset: 7vh 3.5vw 7.5vh;
+}
+
+/* Top anchors should read as interlocking registration fragments, not cards. */
+.profile-host .identity-anchor,
+.profile-host .mode-anchor {
+  clip-path: none;
+  box-shadow: none;
+  border: 0;
+  border-top: 1px solid rgba(213, 184, 107, 0.46);
+  background: linear-gradient(
+    90deg,
+    rgba(9, 13, 14, 0.96) 0%,
+    rgba(8, 11, 12, 0.82) 68%,
+    transparent 100%
+  );
+}
+
+.profile-host .identity-anchor {
+  top: 19px;
+  left: 28px;
+  width: min(430px, 40vw);
+  min-height: 72px;
+  padding: 11px 74px 12px 12px;
+  border-left: 1px solid rgba(180, 240, 74, 0.48);
+}
+
+.profile-host .identity-anchor::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 74%;
+  border-bottom: 1px solid rgba(213, 184, 107, 0.2);
+}
+
+.profile-host .identity-anchor strong {
+  font-family: Georgia, serif;
+  font-size: 1.02rem;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+}
+
+.profile-host .identity-anchor .back-seal {
+  border-color: rgba(180, 240, 74, 0.54);
+  background: rgba(8, 14, 12, 0.72);
+  box-shadow: inset 2px 0 rgba(180, 240, 74, 0.18);
+}
+
+.profile-host .mode-anchor {
+  top: 25px;
+  right: 28px;
+  min-width: 0;
+  width: 338px;
+  padding: 9px 0 10px 44px;
+  border-right: 1px solid rgba(101, 217, 223, 0.34);
+  background: linear-gradient(
+    270deg,
+    rgba(9, 13, 14, 0.94) 0%,
+    rgba(8, 11, 12, 0.7) 70%,
+    transparent 100%
+  );
+}
+
+.profile-host .mode-anchor::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 82%;
+  border-bottom: 1px solid rgba(101, 217, 223, 0.12);
+}
+
+.profile-host .mode-switch {
+  gap: 2px;
+}
+
+.profile-host .mode-switch button {
+  border-color: rgba(232, 226, 207, 0.1);
+  background: rgba(4, 7, 8, 0.46);
+}
+
+.profile-host .mode-switch button.active {
+  background: rgba(180, 240, 74, 0.035);
+  box-shadow:
+    inset 0 -1px var(--green),
+    0 4px 0 -3px rgba(180, 240, 74, 0.35);
+}
+
+/* Secondary instruments become edge fragments, leaving visual mass to graph. */
+.profile-host .camera-instrument,
+.profile-host .schema-lens {
+  clip-path: none;
+  box-shadow: none;
+  background: rgba(5, 8, 9, 0.72);
+  border: 0;
+}
+
+.profile-host .camera-instrument {
+  top: 111px;
+  right: 28px;
+  width: 166px;
+  padding: 8px 0 8px 12px;
+  border-top: 1px solid rgba(101, 217, 223, 0.26);
+  border-right: 1px solid rgba(213, 184, 107, 0.3);
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 25px 1fr 25px 37px;
+}
+
+.profile-host .camera-instrument button {
+  background: rgba(4, 8, 9, 0.52);
+  border-color: rgba(101, 217, 223, 0.18);
+}
+
+.profile-host .schema-lens {
+  left: 28px;
+  bottom: 29px;
+  width: 228px;
+  padding: 9px 12px 8px;
+  border-left: 1px solid rgba(213, 184, 107, 0.42);
+  border-top: 1px solid rgba(213, 184, 107, 0.18);
+}
+
+.profile-host .legend-seal {
+  border-color: rgba(170, 124, 255, 0.3);
+  background: rgba(7, 7, 11, 0.66);
+  box-shadow: inset 0 -1px rgba(170, 124, 255, 0.13);
+}
+
+/* The selected object and its conduit must outrank the workstation chrome. */
+.profile-host .graph .edges .value-edge {
+  stroke-width: 2.35;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 2px rgba(101, 217, 223, 0.24));
+}
+
+.profile-host .graph .edges .order-only {
+  stroke-width: 2.2;
+  opacity: 0.9;
+}
+
+.profile-host .graph .node-plate {
+  fill: #0b1011;
+  stroke: #697471;
+  stroke-width: 1.7;
+}
+
+.profile-host .graph .node.selected .node-plate {
+  stroke: rgba(213, 184, 107, 0.92);
+  stroke-width: 1.9;
+  filter: drop-shadow(0 0 4px rgba(180, 240, 74, 0.16));
+}
+
+.profile-host .graph .node.selected .node-label {
+  fill: #f2ead4;
+}
+
+.profile-host .graph .outer-contour {
+  stroke-width: 2;
+  filter: drop-shadow(0 0 3px rgba(180, 240, 74, 0.3));
+}
+
+.profile-host .graph .scaffold {
+  opacity: 0.7;
+}
+
+.profile-host .graph .scaffold.ring {
+  opacity: 0.52;
+}
+
+/* Contextual inspection remains a real plate because it is actively summoned. */
+.profile-host .local-inspector {
+  border-color: rgba(213, 184, 107, 0.44);
+  background: linear-gradient(
+    135deg,
+    rgba(12, 17, 16, 0.98),
+    rgba(5, 8, 9, 0.96)
+  );
+  box-shadow:
+    inset 2px 0 rgba(180, 240, 74, 0.2),
+    0 18px 38px rgba(0, 0, 0, 0.34);
+}
+
+.profile-host[data-intensity="deranged"] .workstation:not(.selection-surface) .orbit {
+  opacity: 0.32;
+}
+
+.profile-host[data-intensity="deranged"] .graph .node.selected .node-plate,
+.profile-host[data-intensity="deranged"] .graph .outer-contour {
+  filter: drop-shadow(0 0 6px rgba(180, 240, 74, 0.34));
+}
+
+.profile-host[data-intensity="subdued"] .workstation:not(.selection-surface) .orbit {
+  opacity: 0.06;
+}
+
+.profile-host[data-intensity="subdued"] .identity-anchor,
+.profile-host[data-intensity="subdued"] .mode-anchor,
+.profile-host[data-intensity="subdued"] .camera-instrument,
+.profile-host[data-intensity="subdued"] .schema-lens {
+  background: rgba(8, 10, 11, 0.82);
+}
