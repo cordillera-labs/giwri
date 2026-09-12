@@ -332,11 +332,7 @@
 .profile-host .schema-lens > span:last-child {
   display: block;
   margin-top: 5px;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 86%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 86%, transparent);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.53rem;
   letter-spacing: 0.06em;
