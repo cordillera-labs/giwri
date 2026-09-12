@@ -14,13 +14,17 @@ case "${1:-}" in
         surface="selection"
         shift
         ;;
+    --selection-warning)
+        surface="selection-warning"
+        shift
+        ;;
     --viewer)
         surface="viewer"
         shift
         ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--viewer] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--selection-warning|--viewer] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -280,7 +284,7 @@ if initial is None or not initial[0]:
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
-if surface in ("selection", "viewer"):
+if surface in ("selection", "selection-warning", "viewer"):
     window.set_input_focus(X.RevertToParent, X.CurrentTime)
     dpy.sync()
 
