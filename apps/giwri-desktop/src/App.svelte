@@ -683,10 +683,8 @@
           onclick={() => zoomGraphBy(1.25)}
           aria-label="Zoom in">+</button
         >
-        <button
-          class="fit-camera"
-          type="button"
-          onclick={resetGraphCamera}>FIT</button
+        <button class="fit-camera" type="button" onclick={resetGraphCamera}
+          >FIT</button
         >
       </div>
       <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
