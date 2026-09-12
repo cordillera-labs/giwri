@@ -5,7 +5,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 out="${1:-artifacts/giwri-desktop.png}"
 manifest="apps/giwri-desktop/src-tauri/Cargo.toml"
-binary="apps/giwri-desktop/src-tauri/target/debug/giwri-desktop"
+target_dir="${GIWRI_SCREENSHOT_TARGET_DIR:-$HOME/.cache/giwri-desktop-screenshot-target}"
+binary="$target_dir/debug/giwri-desktop"
 
 missing=()
 for command in Xvfb uv; do
@@ -17,12 +18,15 @@ if ((${#missing[@]} > 0)); then
     exit 1
 fi
 
-mkdir -p "$(dirname "$out")"
+mkdir -p "$(dirname "$out")" "$target_dir"
 
 # The ordinary desktop gate has already built the production web frontend.
 # Build the thin Tauri binary explicitly so this capture executes the native
-# host rather than substituting a browser preview.
-cargo +stable build --manifest-path "$manifest" --bin giwri-desktop
+# host rather than substituting a browser preview. Keep this target outside the
+# checkout: actions/checkout cleans the workspace on every run, while the
+# self-hosted runner can safely reuse compiled dependencies across screenshots.
+CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
+    cargo +stable build --manifest-path "$manifest" --bin giwri-desktop
 
 runtime_dir="$(mktemp -d)"
 chmod 700 "$runtime_dir"
@@ -59,23 +63,18 @@ fi
 "$binary" >"$app_log" 2>&1 &
 app_pid=$!
 
-# Discover the real mapped Tauri window through X11 rather than assuming that a
-# live process has painted something useful. python-xlib keeps this capture
-# self-contained without adding screenshot-only packages to the runner.
+# Discover and capture the mapped X11 drawable itself. Capturing the Xvfb root
+# framebuffer is not sufficient evidence: on a headless GTK/WebKit session the
+# root can remain black even while a child window is mapped and painted.
 uv run --quiet \
-    --with 'mss==10.1.0' \
     --with 'python-xlib==0.33' \
     --with 'pillow==11.3.0' \
     python - "$out" "$app_pid" "$app_log" <<'PY'
 import os
-import signal
-import statistics
 import sys
 import time
 from pathlib import Path
 
-import mss
-import mss.tools
 from PIL import Image, ImageStat
 from Xlib import X, display
 
@@ -118,63 +117,83 @@ def mapped_giwri_window(root):
             geom = window.get_geometry()
         except Exception:
             continue
-        if attrs.map_state != X.IsViewable or geom.width < 100 or geom.height < 100:
-            continue
-        translated = window.translate_coords(root, 0, 0)
-        return {
-            "left": translated.x,
-            "top": translated.y,
-            "width": geom.width,
-            "height": geom.height,
-        }
+        if attrs.map_state == X.IsViewable and geom.width >= 800 and geom.height >= 500:
+            return window, geom.width, geom.height
     return None
+
+
+def capture_window(window, width: int, height: int) -> Image.Image:
+    reply = window.get_image(0, 0, width, height, X.ZPixmap, 0xFFFFFFFF)
+    if reply is None or not reply.data:
+        raise RuntimeError("X11 returned no pixels for the GIWRI window")
+
+    pixel_count = width * height
+    bytes_per_pixel, remainder = divmod(len(reply.data), pixel_count)
+    if remainder:
+        raise RuntimeError(
+            f"unexpected X11 image stride: {len(reply.data)} bytes for {width}x{height}"
+        )
+    if bytes_per_pixel == 4:
+        return Image.frombytes("RGB", (width, height), reply.data, "raw", "BGRX")
+    if bytes_per_pixel == 3:
+        return Image.frombytes("RGB", (width, height), reply.data, "raw", "BGR")
+    raise RuntimeError(f"unsupported X11 pixel width: {bytes_per_pixel} bytes")
 
 
 dpy = display.Display(os.environ["DISPLAY"])
 root = dpy.screen().root
-region = None
+found = None
 for _ in range(120):
     if not process_alive():
         print("GIWRI desktop exited before its window became visible.", file=sys.stderr)
         if app_log.exists():
             print(app_log.read_text(errors="replace"), file=sys.stderr)
         raise SystemExit(1)
-    region = mapped_giwri_window(root)
-    if region is not None:
+    found = mapped_giwri_window(root)
+    if found is not None:
         break
     time.sleep(0.25)
 
-if region is None:
-    print("Timed out waiting for a mapped GIWRI Tauri window.", file=sys.stderr)
+if found is None:
+    names = sorted({title(window) for window in walk(root) if title(window)})
+    print(f"Timed out waiting for a mapped GIWRI Tauri window; X11 titles={names}", file=sys.stderr)
     if app_log.exists():
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
-# Mapping can precede WebKit's first painted frame. Give the mapped window one
-# bounded settle interval, then capture only that native window rectangle.
-time.sleep(2)
-with mss.mss(display=os.environ["DISPLAY"]) as capture:
-    shot = capture.grab(region)
-    mss.tools.to_png(shot.rgb, shot.size, output=str(out))
+window, width, height = found
+image = None
+stddev = 0.0
+unique = 0
+colors = None
 
-image = Image.open(out).convert("RGB")
-stat = ImageStat.Stat(image)
-stddev = max(stat.stddev)
-colors = image.getcolors(maxcolors=4096)
-unique = 4097 if colors is None else len(colors)
+# Mapping can precede WebKit's first painted frame. Poll the drawable itself
+# until it contains real visual variation instead of treating a mapped but
+# unpainted surface as a valid screenshot.
+for _ in range(60):
+    if not process_alive():
+        break
+    candidate = capture_window(window, width, height)
+    stat = ImageStat.Stat(candidate)
+    stddev = max(stat.stddev)
+    colors = candidate.getcolors(maxcolors=4096)
+    unique = 4097 if colors is None else len(colors)
+    if stddev >= 2.0 and unique >= 16:
+        image = candidate
+        break
+    time.sleep(0.5)
 
-# A valid GIWRI surface is a dark interface, so average brightness is not a
-# useful witness. Pixel variation is: an all-black/unpainted framebuffer has
-# effectively zero variance and one color. Keep the threshold deliberately low
-# enough not to encode visual style as a CI semantic.
-if image.width < 800 or image.height < 500 or stddev < 2.0 or unique < 16:
+if image is None:
     print(
-        f"Captured image does not look like a painted GIWRI window: "
-        f"{image.width}x{image.height}, stddev={stddev:.2f}, colors={unique}",
+        f"Mapped GIWRI window never produced a painted frame: "
+        f"{width}x{height}, stddev={stddev:.2f}, colors={unique}",
         file=sys.stderr,
     )
+    if app_log.exists():
+        print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
+image.save(out, format="PNG")
 print(
     f"Captured mapped GIWRI window {image.width}x{image.height}; "
     f"pixel stddev={stddev:.2f}, colors={'4096+' if colors is None else unique}"
