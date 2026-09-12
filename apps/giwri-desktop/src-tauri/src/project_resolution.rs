@@ -150,6 +150,10 @@ pub fn ritual_catalog_facts() -> RitualCatalogProbe {
 /// as `giwri inspect` and expose only the graph facts that command already
 /// derives canonically.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this read-only boundary adapter stays linear so every refusal maps visibly to one probe shape"
+)]
 pub fn ritual_definition_facts(alias: &str) -> RitualDefinitionProbe {
     let root = match giwri_cli::resolve_project(None) {
         Ok(root) => root,
@@ -282,6 +286,10 @@ pub(crate) fn ritual_catalog_probe() -> RitualCatalogProbe {
 }
 
 #[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri command arguments are deserialized as owned values at the IPC boundary"
+)]
 pub(crate) fn ritual_definition_probe(alias: String) -> RitualDefinitionProbe {
     ritual_definition_facts(&alias)
 }
