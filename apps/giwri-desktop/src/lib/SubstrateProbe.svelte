@@ -164,11 +164,7 @@
     padding: 0.75rem 0.8rem;
     border: 1px solid
       color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
-    background: color-mix(
-      in srgb,
-      var(--giwri-color-field) 72%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--giwri-color-field) 72%, transparent);
     clip-path: polygon(
       0 0,
       calc(100% - var(--giwri-chamfer-size)) 0,
