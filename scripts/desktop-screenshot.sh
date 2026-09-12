@@ -52,12 +52,12 @@ trap cleanup EXIT
 
 # Give Xvfb a bounded moment to become ready before starting GTK/WebKit.
 for _ in $(seq 1 50); do
-    if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
+    if xdotool getdisplaygeometry >/dev/null 2>&1; then
         break
     fi
     sleep 0.1
 done
-if ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
+if ! xdotool getdisplaygeometry >/dev/null 2>&1; then
     echo 'Xvfb did not become ready.' >&2
     cat "$xvfb_log" >&2
     exit 1
