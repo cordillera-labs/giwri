@@ -282,8 +282,16 @@
   outline-offset: -5px;
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--giwri-color-selected) 10%, var(--giwri-color-field)),
-    color-mix(in srgb, var(--giwri-color-authority) 4%, var(--giwri-color-field))
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) 10%,
+      var(--giwri-color-field)
+    ),
+    color-mix(
+      in srgb,
+      var(--giwri-color-authority) 4%,
+      var(--giwri-color-field)
+    )
   );
   box-shadow:
     inset 2px 0 var(--giwri-color-selected),
@@ -315,7 +323,8 @@
 /* Once a tracked binding is selected, the catalog grows a short conjured
  * registration spine toward the enabled Viewer control. This is intentionally
  * static: it means "selected for handoff", never "executing" or "healthy". */
-.selection-surface .resolution-stack:has(.ritual-catalog button.selected)::after {
+.selection-surface
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
   content: "";
   position: absolute;
   z-index: -1;
