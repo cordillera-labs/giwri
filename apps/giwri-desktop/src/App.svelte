@@ -39,7 +39,11 @@
   let selectedNodeName: string | undefined = $state(undefined);
   let legendVisible = $state(false);
   let inspectorExpanded = $state(false);
-  let graphCamera: RitualCameraState = $state({ zoom: 1, centerX: 0.5, centerY: 0.5 });
+  let graphCamera: RitualCameraState = $state({
+    zoom: 1,
+    centerX: 0.5,
+    centerY: 0.5,
+  });
   let graphDrag: GraphDrag | undefined = $state(undefined);
 
   const projectResolved = $derived.by(
@@ -188,7 +192,11 @@
     if (target instanceof Element && target.closest(".node")) return;
     const svg = event.currentTarget as SVGSVGElement;
     svg.setPointerCapture(event.pointerId);
-    graphDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    graphDrag = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
   }
 
   function handleGraphPointerMove(event: PointerEvent) {
@@ -205,7 +213,11 @@
       bounds.width,
       bounds.height,
     );
-    graphDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    graphDrag = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
   }
 
   function endGraphDrag(event: PointerEvent) {
@@ -654,13 +666,28 @@
       {/if}
     </section>
 
-    <aside class="camera-instrument instrument" aria-label="Ritual graph camera">
+    <aside
+      class="camera-instrument instrument"
+      aria-label="Ritual graph camera"
+    >
       <span class="eyebrow">FIELD CAMERA</span>
       <div>
-        <button type="button" onclick={() => zoomGraphBy(1 / 1.25)} aria-label="Zoom out">−</button>
+        <button
+          type="button"
+          onclick={() => zoomGraphBy(1 / 1.25)}
+          aria-label="Zoom out">−</button
+        >
         <strong>{graphCamera.zoom.toFixed(2)}×</strong>
-        <button type="button" onclick={() => zoomGraphBy(1.25)} aria-label="Zoom in">+</button>
-        <button class="fit-camera" type="button" onclick={resetGraphCamera}>FIT</button>
+        <button
+          type="button"
+          onclick={() => zoomGraphBy(1.25)}
+          aria-label="Zoom in">+</button
+        >
+        <button
+          class="fit-camera"
+          type="button"
+          onclick={resetGraphCamera}>FIT</button
+        >
       </div>
       <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
     </aside>
@@ -1549,7 +1576,9 @@
   .camera-instrument strong {
     color: var(--green);
     text-align: center;
-    font: 0.62rem ui-monospace, monospace;
+    font:
+      0.62rem ui-monospace,
+      monospace;
     font-weight: 500;
   }
   .camera-instrument .fit-camera {
@@ -1562,7 +1591,9 @@
     display: block;
     margin-top: 6px;
     color: #66706c;
-    font: 0.46rem ui-monospace, monospace;
+    font:
+      0.46rem ui-monospace,
+      monospace;
     letter-spacing: 0.08em;
   }
   .legend-seal {
