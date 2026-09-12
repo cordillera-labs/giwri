@@ -22,9 +22,13 @@ case "${1:-}" in
         surface="viewer"
         shift
         ;;
+    --viewer-inspector)
+        surface="viewer-inspector"
+        shift
+        ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--selection-warning|--viewer] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--selection-warning|--viewer|--viewer-inspector] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -77,7 +81,7 @@ export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
 fixture_dir=''
-if [[ "$surface" == "viewer" || "$surface" == "selection" ]]; then
+if [[ "$surface" == "viewer" || "$surface" == "viewer-inspector" || "$surface" == "selection" ]]; then
     # Exercise the real host bridge against a real checked-in Ritual document,
     # while making its project binding explicit in an ephemeral CI-only
     # manifest. The Grimoire identity is syntactically valid authored fixture
@@ -284,7 +288,7 @@ if initial is None or not initial[0]:
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
-if surface in ("selection", "selection-warning", "viewer"):
+if surface in ("selection", "selection-warning", "viewer", "viewer-inspector"):
     window.set_input_focus(X.RevertToParent, X.CurrentTime)
     dpy.sync()
 
@@ -295,7 +299,7 @@ if surface in ("selection", "selection-warning", "viewer"):
     press_key(dpy, "Return")
     time.sleep(1.5)
 
-if surface == "viewer":
+if surface in ("viewer", "viewer-inspector"):
     # Project/Ritual selection now has no fake navigation rail. The one tracked
     # `viewer` Ritual is therefore the first focusable control on this surface;
     # selecting it enables ENTER RITUAL VIEWER immediately before it in DOM
@@ -306,6 +310,17 @@ if surface == "viewer":
     press_key(dpy, "Tab", shift=True)
     press_key(dpy, "Return")
     time.sleep(2.0)
+
+if surface == "viewer-inspector":
+    # Once the real static Viewer is mounted, focus starts outside the new
+    # surface. Its enabled focus order is Back, Structure, Schema, four authored
+    # Summon nodes from the checked-in boundary-summons fixture, then INSPECT.
+    # Drive that ordinary keyboard path so the capture proves the actual
+    # expanded inspector posture without a screenshot-only application hook.
+    for _ in range(8):
+        press_key(dpy, "Tab")
+    press_key(dpy, "Return")
+    time.sleep(0.8)
 
 final = wait_for_frame(window, width, height)
 if final is None or not final[0]:
