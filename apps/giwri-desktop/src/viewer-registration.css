@@ -40,8 +40,8 @@
   left: 50%;
   top: 100%;
   height: min(7.5vh, 72px);
-  border-left: 1px solid rgba(180, 240, 74, 0.58);
-  box-shadow: 0 0 8px rgba(180, 240, 74, 0.08);
+  border-left: 1px solid color-mix(in srgb, var(--giwri-color-selected) 58%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--giwri-color-selected) 8%, transparent);
   pointer-events: none;
 }
 
@@ -52,22 +52,22 @@
   top: calc(100% + min(7.5vh, 72px) - 4px);
   width: 7px;
   height: 7px;
-  border: 1px solid rgba(180, 240, 74, 0.76);
-  background: #050709;
+  border: 1px solid color-mix(in srgb, var(--giwri-color-selected) 76%, transparent);
+  background: var(--giwri-color-field);
   transform: rotate(45deg);
-  box-shadow: 0 0 7px rgba(180, 240, 74, 0.12);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--giwri-color-selected) 12%, transparent);
   pointer-events: none;
 }
 
 .local-inspector.expanded::before {
   height: min(6vh, 58px);
-  border-left-color: rgba(101, 217, 223, 0.62);
+  border-left-color: color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent);
 }
 
 .local-inspector.expanded::after {
   top: calc(100% + min(6vh, 58px) - 4px);
-  border-color: rgba(101, 217, 223, 0.8);
-  box-shadow: 0 0 7px rgba(101, 217, 223, 0.14);
+  border-color: color-mix(in srgb, var(--giwri-color-inspection) 80%, transparent);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
 }
 
 /*
@@ -79,16 +79,16 @@
  * every presentation profile.
  */
 .profile-host .workstation:not(.selection-surface) .ambient-grid {
-  opacity: 0.08;
+  opacity: calc(var(--giwri-ambient-grid-opacity) * 0.4);
   mask-image: radial-gradient(circle at 50% 48%, black 8%, transparent 72%);
 }
 
 .profile-host .workstation:not(.selection-surface) .orbit {
-  opacity: 0.24;
+  opacity: var(--giwri-orbit-opacity);
 }
 
 .profile-host .workstation:not(.selection-surface) .orbit-b {
-  opacity: 0.13;
+  opacity: calc(var(--giwri-orbit-opacity) * 0.54);
 }
 
 .profile-host .ritual-field {
@@ -101,11 +101,11 @@
   clip-path: none;
   box-shadow: none;
   border: 0;
-  border-top: 1px solid rgba(213, 184, 107, 0.46);
+  border-top: 1px solid color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
   background: linear-gradient(
     90deg,
-    rgba(9, 13, 14, 0.96) 0%,
-    rgba(8, 11, 12, 0.82) 68%,
+    color-mix(in srgb, var(--giwri-color-plate) 96%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 82%, transparent) 68%,
     transparent 100%
   );
 }
@@ -116,7 +116,7 @@
   width: min(430px, 40vw);
   min-height: 72px;
   padding: 11px 74px 12px 12px;
-  border-left: 1px solid rgba(180, 240, 74, 0.48);
+  border-left: 1px solid color-mix(in srgb, var(--giwri-color-selected) 48%, transparent);
 }
 
 .profile-host .identity-anchor::after {
@@ -125,7 +125,7 @@
   left: 0;
   bottom: 0;
   width: 74%;
-  border-bottom: 1px solid rgba(213, 184, 107, 0.2);
+  border-bottom: 1px solid color-mix(in srgb, var(--giwri-color-authority) 20%, transparent);
 }
 
 .profile-host .identity-anchor strong {
@@ -136,9 +136,9 @@
 }
 
 .profile-host .identity-anchor .back-seal {
-  border-color: rgba(180, 240, 74, 0.54);
-  background: rgba(8, 14, 12, 0.72);
-  box-shadow: inset 2px 0 rgba(180, 240, 74, 0.18);
+  border-color: color-mix(in srgb, var(--giwri-color-selected) 54%, transparent);
+  background: color-mix(in srgb, var(--giwri-color-plate) 72%, transparent);
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
 }
 
 .profile-host .mode-anchor {
@@ -147,11 +147,11 @@
   min-width: 0;
   width: 338px;
   padding: 9px 0 10px 44px;
-  border-right: 1px solid rgba(101, 217, 223, 0.34);
+  border-right: 1px solid color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
   background: linear-gradient(
     270deg,
-    rgba(9, 13, 14, 0.94) 0%,
-    rgba(8, 11, 12, 0.7) 70%,
+    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 70%, transparent) 70%,
     transparent 100%
   );
 }
@@ -162,7 +162,7 @@
   right: 0;
   bottom: 0;
   width: 82%;
-  border-bottom: 1px solid rgba(101, 217, 223, 0.12);
+  border-bottom: 1px solid color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
 }
 
 .profile-host .mode-switch {
@@ -170,15 +170,15 @@
 }
 
 .profile-host .mode-switch button {
-  border-color: rgba(232, 226, 207, 0.1);
-  background: rgba(4, 7, 8, 0.46);
+  border-color: color-mix(in srgb, var(--giwri-color-text) 10%, transparent);
+  background: color-mix(in srgb, var(--giwri-color-field) 54%, transparent);
 }
 
 .profile-host .mode-switch button.active {
-  background: rgba(180, 240, 74, 0.035);
+  background: color-mix(in srgb, var(--giwri-color-selected) 3.5%, transparent);
   box-shadow:
-    inset 0 -1px var(--green),
-    0 4px 0 -3px rgba(180, 240, 74, 0.35);
+    inset 0 -1px var(--giwri-color-selected),
+    0 4px 0 -3px color-mix(in srgb, var(--giwri-color-selected) 35%, transparent);
 }
 
 /* Secondary instruments become edge fragments, leaving visual mass to graph. */
@@ -186,7 +186,7 @@
 .profile-host .schema-lens {
   clip-path: none;
   box-shadow: none;
-  background: rgba(5, 8, 9, 0.72);
+  background: color-mix(in srgb, var(--giwri-color-field) 72%, transparent);
   border: 0;
 }
 
@@ -195,8 +195,8 @@
   right: 28px;
   width: 166px;
   padding: 8px 0 8px 12px;
-  border-top: 1px solid rgba(101, 217, 223, 0.26);
-  border-right: 1px solid rgba(213, 184, 107, 0.3);
+  border-top: 1px solid color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--giwri-color-authority) 30%, transparent);
 }
 
 .profile-host .camera-instrument > div {
@@ -204,8 +204,8 @@
 }
 
 .profile-host .camera-instrument button {
-  background: rgba(4, 8, 9, 0.52);
-  border-color: rgba(101, 217, 223, 0.18);
+  background: color-mix(in srgb, var(--giwri-color-field) 52%, transparent);
+  border-color: color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
 }
 
 .profile-host .schema-lens {
@@ -213,21 +213,21 @@
   bottom: 29px;
   width: 228px;
   padding: 9px 12px 8px;
-  border-left: 1px solid rgba(213, 184, 107, 0.42);
-  border-top: 1px solid rgba(213, 184, 107, 0.18);
+  border-left: 1px solid color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
 }
 
 .profile-host .legend-seal {
-  border-color: rgba(170, 124, 255, 0.3);
-  background: rgba(7, 7, 11, 0.66);
-  box-shadow: inset 0 -1px rgba(170, 124, 255, 0.13);
+  border-color: color-mix(in srgb, var(--giwri-color-historical) 30%, transparent);
+  background: color-mix(in srgb, var(--giwri-color-field) 66%, transparent);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--giwri-color-historical) 13%, transparent);
 }
 
 /* The selected object and its conduit must outrank the workstation chrome. */
 .profile-host .graph .edges .value-edge {
   stroke-width: 2.35;
   opacity: 0.9;
-  filter: drop-shadow(0 0 2px rgba(101, 217, 223, 0.24));
+  filter: drop-shadow(0 0 2px rgb(101 217 223 / var(--giwri-value-edge-halo-alpha)));
 }
 
 .profile-host .graph .edges .order-only {
@@ -236,24 +236,24 @@
 }
 
 .profile-host .graph .node-plate {
-  fill: #0b1011;
-  stroke: #697471;
+  fill: var(--giwri-color-plate);
+  stroke: var(--giwri-color-structure);
   stroke-width: 1.7;
 }
 
 .profile-host .graph .node.selected .node-plate {
-  stroke: rgba(213, 184, 107, 0.92);
+  stroke: var(--giwri-color-authority);
   stroke-width: 1.9;
-  filter: drop-shadow(0 0 4px rgba(180, 240, 74, 0.16));
+  filter: drop-shadow(0 0 var(--giwri-selection-halo-radius) rgb(180 240 74 / var(--giwri-selection-halo-alpha)));
 }
 
 .profile-host .graph .node.selected .node-label {
-  fill: #f2ead4;
+  fill: var(--giwri-color-text);
 }
 
 .profile-host .graph .outer-contour {
   stroke-width: 2;
-  filter: drop-shadow(0 0 3px rgba(180, 240, 74, 0.3));
+  filter: drop-shadow(0 0 var(--giwri-selection-halo-radius) rgb(180 240 74 / var(--giwri-selection-halo-alpha)));
 }
 
 .profile-host .graph .scaffold {
@@ -266,37 +266,20 @@
 
 /* Contextual inspection remains a real plate because it is actively summoned. */
 .profile-host .local-inspector {
-  border-color: rgba(213, 184, 107, 0.44);
+  border-color: color-mix(in srgb, var(--giwri-color-authority) 44%, transparent);
   background: linear-gradient(
     135deg,
-    rgba(12, 17, 16, 0.98),
-    rgba(5, 8, 9, 0.96)
+    color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
   );
   box-shadow:
-    inset 2px 0 rgba(180, 240, 74, 0.2),
-    0 18px 38px rgba(0, 0, 0, 0.34);
-}
-
-.profile-host[data-intensity="deranged"]
-  .workstation:not(.selection-surface)
-  .orbit {
-  opacity: 0.32;
-}
-
-.profile-host[data-intensity="deranged"] .graph .node.selected .node-plate,
-.profile-host[data-intensity="deranged"] .graph .outer-contour {
-  filter: drop-shadow(0 0 6px rgba(180, 240, 74, 0.34));
-}
-
-.profile-host[data-intensity="subdued"]
-  .workstation:not(.selection-surface)
-  .orbit {
-  opacity: 0.06;
+    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 20%, transparent),
+    0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
 }
 
 .profile-host[data-intensity="subdued"] .identity-anchor,
 .profile-host[data-intensity="subdued"] .mode-anchor,
 .profile-host[data-intensity="subdued"] .camera-instrument,
 .profile-host[data-intensity="subdued"] .schema-lens {
-  background: rgba(8, 10, 11, 0.82);
+  background: color-mix(in srgb, var(--giwri-color-plate) 82%, transparent);
 }
