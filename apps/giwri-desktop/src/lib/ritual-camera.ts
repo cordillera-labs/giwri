@@ -17,7 +17,14 @@ export interface RitualCameraViewport {
   zoom: number;
 }
 
+/** Normalized viewport anchor where each axis is clamped to the inclusive range 0..1. */
 export interface RitualCameraAnchor {
+  x: number;
+  y: number;
+}
+
+/** CSS-friendly screen position expressed in percentage points rather than 0..1 fractions. */
+export interface RitualViewportPositionPercent {
   x: number;
   y: number;
 }
@@ -150,7 +157,7 @@ export function ritualWorldToViewportPercent(
   viewport: RitualCameraViewport,
   worldX: number,
   worldY: number,
-): RitualCameraAnchor {
+): RitualViewportPositionPercent {
   return {
     x: ((worldX - viewport.x) / viewport.width) * 100,
     y: ((worldY - viewport.y) / viewport.height) * 100,
