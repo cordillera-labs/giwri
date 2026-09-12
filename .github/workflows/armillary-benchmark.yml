@@ -22,7 +22,9 @@ concurrency:
 jobs:
   four-panel:
     name: four-panel render benchmark
-    runs-on: [self-hosted, linux]
+    # Chromium may require AVX on the self-hosted fleet. The avx label keeps
+    # this benchmark off Zebes and routes it to a compatible runner.
+    runs-on: [self-hosted, linux, avx]
     timeout-minutes: 20
     env:
       BENCH_FRAMES: '180'
