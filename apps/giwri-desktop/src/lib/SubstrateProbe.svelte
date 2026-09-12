@@ -6,11 +6,8 @@
   let probe: SubstrateProbe | undefined = $state(undefined);
   let project: ProjectResolutionProbe | undefined = $state(undefined);
   let error: string | undefined = $state(undefined);
-  let root: HTMLDivElement | undefined = $state(undefined);
 
   onMount(async () => {
-    root?.closest("details")?.setAttribute("open", "");
-
     try {
       const bridge = selectHostBridge();
       probe = await bridge.substrateProbe();
@@ -21,7 +18,7 @@
   });
 </script>
 
-<div class="host-instrument" bind:this={root}>
+<div class="host-instrument">
   <div class="resolution-header">
     <span class="eyebrow">CANONICAL HOST FACT</span>
     <strong
@@ -97,11 +94,10 @@
 
 <style>
   /*
-   * The startup composition previously carried a switchable visual fixture for
-   * project resolution alongside this canonical host fact. Hide that competing
-   * simulator while the project-selection control itself is being migrated to
-   * host-backed state. There must be only one apparent authority for project
-   * resolution on the screen.
+   * The central Project / Ritual surface now owns the visible canonical project
+   * resolution readout. Host linkage remains a secondary diagnostic that the
+   * operator can summon through the surrounding <details>; it must not open
+   * itself and become a second apparent authority.
    */
   :global(.resolution-stack > .resolution) {
     display: none;
@@ -112,14 +108,18 @@
   }
 
   :global(.resolution-stack > .host-link > summary) {
-    color: #65d9df;
+    color: var(--giwri-color-inspection);
     letter-spacing: 0.16em;
   }
 
   .host-instrument {
     display: grid;
     gap: 0.65rem;
-    color: #d8d6ca;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-text) 88%,
+      var(--giwri-color-text-muted) 12%
+    );
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
@@ -132,24 +132,28 @@
   }
 
   .eyebrow {
-    color: #65d9df;
+    color: var(--giwri-color-inspection);
     font-size: 0.54rem;
     letter-spacing: 0.18em;
   }
 
   .resolution-header > strong {
-    color: #9a9382;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-text-muted) 72%,
+      var(--giwri-color-authority) 28%
+    );
     font-size: 0.56rem;
     letter-spacing: 0.13em;
     font-weight: 600;
   }
 
   .resolution-header > strong.resolved {
-    color: #b4f04a;
+    color: var(--giwri-color-selected);
   }
 
   .resolution-header > strong.unresolved {
-    color: #d5b86b;
+    color: var(--giwri-color-authority);
   }
 
   .resolution-state {
@@ -158,18 +162,38 @@
     gap: 0.8rem;
     align-items: start;
     padding: 0.75rem 0.8rem;
-    border: 1px solid rgba(213, 184, 107, 0.28);
-    background: rgba(5, 8, 10, 0.72);
-    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    border: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--giwri-color-field) 72%,
+      transparent
+    );
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--giwri-chamfer-size)) 0,
+      100% var(--giwri-chamfer-size),
+      100% 100%,
+      0 100%
+    );
   }
 
   .resolution-state.ok {
-    border-color: rgba(180, 240, 74, 0.38);
-    box-shadow: inset 0 0 18px rgba(180, 240, 74, 0.025);
+    border-color: color-mix(
+      in srgb,
+      var(--giwri-color-selected) 38%,
+      transparent
+    );
+    box-shadow: inset 0 0 18px
+      color-mix(in srgb, var(--giwri-color-selected) 2.5%, transparent);
   }
 
   .resolution-state.refusal {
-    border-color: rgba(213, 184, 107, 0.42);
+    border-color: color-mix(
+      in srgb,
+      var(--giwri-color-severe) 42%,
+      transparent
+    );
   }
 
   .mark {
@@ -177,15 +201,20 @@
     height: 2rem;
     display: grid;
     place-items: center;
-    border: 1px solid rgba(101, 217, 223, 0.34);
-    color: #65d9df;
+    border: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+    color: var(--giwri-color-inspection);
     transform: rotate(45deg);
     font-size: 1rem;
   }
 
   .ok .mark {
-    color: #b4f04a;
-    border-color: rgba(180, 240, 74, 0.46);
+    color: var(--giwri-color-selected);
+    border-color: color-mix(
+      in srgb,
+      var(--giwri-color-selected) 46%,
+      transparent
+    );
   }
 
   .resolution-state > div {
@@ -195,7 +224,7 @@
   .resolution-state strong {
     display: block;
     margin-bottom: 0.28rem;
-    color: #e9e3d0;
+    color: var(--giwri-color-text);
     font-family: Georgia, serif;
     font-size: 0.82rem;
     font-weight: 400;
@@ -205,7 +234,11 @@
   .resolution-state p,
   .resolution-state small {
     margin: 0;
-    color: #8e9792;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-text-muted) 88%,
+      var(--giwri-color-text) 12%
+    );
     font-size: 0.58rem;
     line-height: 1.5;
   }
@@ -213,25 +246,38 @@
   .resolution-state small {
     display: block;
     margin-top: 0.35rem;
-    color: #68736e;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-text-muted) 86%,
+      var(--giwri-color-structure) 14%
+    );
   }
 
   .path {
-    color: #b7c2bd !important;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-text) 76%,
+      var(--giwri-color-inspection) 24%
+    ) !important;
     overflow-wrap: anywhere;
   }
 
   .substrate-strip {
     padding-top: 0.45rem;
-    border-top: 1px solid rgba(213, 184, 107, 0.13);
-    color: #6e7773;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 13%, transparent);
+    color: var(--giwri-color-text-muted);
     font-size: 0.48rem;
     letter-spacing: 0.08em;
     flex-wrap: wrap;
   }
 
   .substrate-strip b {
-    color: #9aa6a0;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-text) 58%,
+      var(--giwri-color-text-muted) 42%
+    );
     font-weight: 500;
   }
 </style>
