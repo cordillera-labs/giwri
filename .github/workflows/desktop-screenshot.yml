@@ -65,6 +65,9 @@ jobs:
       - name: Capture first-run native Tauri surface
         run: bash ./scripts/desktop-screenshot.sh --first-run artifacts/giwri-first-run.png
 
+      - name: Capture Subdued first-run presentation
+        run: bash ./scripts/desktop-screenshot.sh --first-run-subdued artifacts/giwri-first-run-subdued.png
+
       - name: Capture Deranged first-run presentation
         run: bash ./scripts/desktop-screenshot.sh --first-run-deranged artifacts/giwri-first-run-deranged.png
 
@@ -90,6 +93,7 @@ jobs:
           name: giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}
           path: |
             artifacts/giwri-first-run.png
+            artifacts/giwri-first-run-subdued.png
             artifacts/giwri-first-run-deranged.png
             artifacts/giwri-selection-surface.png
             artifacts/giwri-selection-warning.png
@@ -157,19 +161,20 @@ jobs:
             const body = `${marker}\n### Native Tauri screenshots\n\n` +
               `Captured from the real GIWRI Tauri/WebKitGTK window on the self-hosted Linux runner. ` +
               `The images below are refreshed in place for this PR.\n\n` +
-              `| First run — Ritual | First run — Deranged |\n` +
+              `| First run — Subdued | First run — Ritual | First run — Deranged |\n` +
+              `| --- | --- | --- |\n` +
+              `| ${linkedImage('giwri-first-run-subdued.png', 'First-run presentation selector in Subdued posture')} | ${linkedImage('giwri-first-run.png', 'First-run presentation selector in Ritual posture')} | ${linkedImage('giwri-first-run-deranged.png', 'First-run presentation selector in Deranged posture')} |\n\n` +
+              `| Project / Ritual selection | Unresolved project instrument |\n` +
               `| --- | --- |\n` +
-              `| ${linkedImage('giwri-first-run.png', 'First-run presentation selector in Ritual posture')} | ${linkedImage('giwri-first-run-deranged.png', 'First-run presentation selector in Deranged posture')} |\n` +
-              `| **Project / Ritual selection** | **Unresolved project instrument** |\n` +
               `| ${linkedImage('giwri-selection-surface.png', 'Project and Ritual selection')} | ${linkedImage('giwri-selection-warning.png', 'Unresolved project warning instrument')} |\n` +
               `| **Ritual Viewer** | **Expanded inspector** |\n` +
               `| ${linkedImage('giwri-ritual-viewer.png', 'Canonical Ritual Viewer')} | ${linkedImage('giwri-ritual-viewer-inspector.png', 'Expanded Ritual Viewer inspector')} |\n` +
               `| **Static Plan lens** | |\n` +
               `| ${linkedImage('giwri-ritual-viewer-static-plan.png', 'Summoned Static Plan lens')} | |\n\n` +
-              `The Deranged frame selects the real first-run posture through ordinary keyboard focus and leaves the appearance preview mounted; it does not inject application state. ` +
+              `The Subdued and Deranged frames select their real first-run postures through ordinary keyboard focus and leave the appearance preview mounted; they do not inject application state. ` +
               `The selection surfaces use canonical host project resolution and the tracked-Ritual catalog. ` +
               `Viewer graph structure comes from GIWRI's canonical load/inspect path; the expanded inspector and Static Plan lens are reached through ordinary keyboard controls rather than injected UI state.\n\n` +
-              `📎 [Download all seven PNG artifacts](${artifactUrl}) · ` +
+              `📎 [Download all eight PNG artifacts](${artifactUrl}) · ` +
               `[published image branch](${branchUrl})\n\n` +
               `Commit: \`${headSha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
