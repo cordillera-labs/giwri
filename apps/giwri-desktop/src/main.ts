@@ -1,13 +1,20 @@
 import { mount } from "svelte";
 import Shell from "./Shell.svelte";
+import { installPresentationTokenRuntime } from "./lib/presentation-tokens";
 import "./viewer-registration.css";
 import "./first-run-art-direction.css";
+import "./presentation-tokens.css";
 
 const target = document.getElementById("app");
 if (!target) {
   throw new Error("#app element not found");
 }
 
+const disconnectPresentationTokens = installPresentationTokenRuntime(document);
 const app = mount(Shell, { target });
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(disconnectPresentationTokens);
+}
 
 export default app;
