@@ -322,8 +322,7 @@
     color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
   );
   box-shadow:
-    inset 2px 0
-      color-mix(in srgb, var(--giwri-color-selected) 20%, transparent),
+    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 20%, transparent),
     0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
 }
 
