@@ -28,8 +28,21 @@
     0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
 }
 
+/*
+ * Expansion is an apparition from the same registered instrument, not a
+ * larger property card. Keep the durable 250px core intact and summon the
+ * existing static-scope readout as a secondary inspection plate. The extra
+ * clamp leaves room for that plate at the right edge without changing which
+ * authored node is selected or what facts are displayed.
+ */
 .profile-host .ritual-field .local-inspector.expanded {
+  left: clamp(
+    18%,
+    calc(var(--node-x) + 5%),
+    calc(100% - 478px)
+  );
   top: clamp(84px, calc(var(--node-y) - 218px), calc(100% - 210px));
+  width: 250px;
   border-color: color-mix(
     in srgb,
     var(--giwri-color-inspection) 70%,
@@ -42,6 +55,71 @@
     inset 2px 0
       color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent),
     0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout {
+  position: absolute;
+  top: 30px;
+  left: calc(100% + 12px);
+  width: 208px;
+  min-height: 92px;
+  margin: 0;
+  padding: 11px 12px 12px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 38%, transparent);
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 78%,
+    transparent
+  );
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--giwri-color-field) 94%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent)
+  );
+  box-shadow:
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent),
+    0 12px 28px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
+  animation: giwri-inspector-unfold 180ms ease-out both;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  right: 100%;
+  width: 13px;
+  height: 1px;
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    transparent
+  );
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  right: calc(100% + 9px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 88%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+}
+
+@keyframes giwri-inspector-unfold {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 /*
@@ -121,7 +199,21 @@
       color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
 }
 
+.profile-host[data-intensity="subdued"]
+  .local-inspector.expanded
+  .static-readout {
+  animation: none;
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 8%, transparent);
+}
+
 .profile-host[data-intensity="subdued"] .local-inspector::before,
 .profile-host[data-intensity="subdued"] .local-inspector::after {
   box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-host .ritual-field .local-inspector.expanded .static-readout {
+    animation: none;
+  }
 }
