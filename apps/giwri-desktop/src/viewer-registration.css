@@ -10,27 +10,34 @@
  * overlap the graph field but should not cover the selected node or consume a
  * causal/rank corridor like an ordinary dashboard panel. Keep the compact
  * inspector on the instrument plane above its selected Summon and register it
- * back downward with a thin mast and functional diamond. The x coordinate
- * still follows the selected node, while clamping keeps the plate on screen.
+ * back downward with a thin mast and functional diamond.
+ *
+ * Horizontal placement is centered on the selected node's projected X axis,
+ * then clamped by half the instrument width so left/right selections stay in
+ * the field. Because the mast also lives at 50% of the plate, the plate,
+ * registration lead, and selected-node axis agree everywhere except the
+ * deliberate edge clamp. Expanded inspection uses its wider half-width and
+ * keeps the same rule.
  *
  * These selectors intentionally outrank App.svelte's component-scoped default
  * placement. The component remains the owner of --node-x/--node-y and of
  * inspector expansion; this file is only the desktop registration treatment.
  */
 .ritual-field .local-inspector {
-  left: clamp(8%, calc(var(--node-x) - 9%), 70%);
+  left: clamp(125px, var(--node-x), calc(100% - 125px));
   top: clamp(10%, calc(var(--node-y) - 26%), 54%);
+  translate: -50% 0;
 }
 
 .ritual-field .local-inspector.expanded {
-  left: clamp(7%, calc(var(--node-x) - 13%), 63%);
+  left: clamp(170px, var(--node-x), calc(100% - 170px));
   top: clamp(8%, calc(var(--node-y) - 33%), 46%);
 }
 
 .local-inspector::before {
   content: "";
   position: absolute;
-  left: 42px;
+  left: 50%;
   top: 100%;
   height: min(7.5vh, 72px);
   border-left: 1px solid rgba(180, 240, 74, 0.58);
@@ -41,7 +48,7 @@
 .local-inspector::after {
   content: "";
   position: absolute;
-  left: 38.5px;
+  left: calc(50% - 3.5px);
   top: calc(100% + min(7.5vh, 72px) - 4px);
   width: 7px;
   height: 7px;
