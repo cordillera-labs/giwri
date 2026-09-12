@@ -1,0 +1,160 @@
+/*
+ * Selection -> Ritual Viewer handoff treatment.
+ *
+ * The selected tracked binding already exists as canonical UI selection before
+ * the Viewer is entered. App.svelte preserves that alias/path while the host
+ * reads the validated static definition. These rules make that existing
+ * identity remain visually registered through the surface invocation without
+ * inventing execution, traversal, health, or loading progress.
+ */
+
+.profile-host .workstation:not(.selection-surface) .identity-anchor {
+  animation: viewer-identity-register 180ms cubic-bezier(0.2, 0.72, 0.24, 1)
+    both;
+  transform-origin: left top;
+}
+
+.profile-host .workstation:not(.selection-surface) .identity-anchor strong {
+  text-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.32)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 32%),
+      transparent
+    );
+}
+
+.profile-host .workstation:not(.selection-surface) .identity-anchor .machine {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 62%,
+    var(--giwri-color-text-muted)
+  );
+}
+
+/* While the static definition is being read, the canonical alias/path in the
+ * identity anchor stays dominant and the loading surface reads as a subordinate
+ * projection instrument. The line is UI registration, not workflow flow. */
+.profile-host
+  .workstation:not(.selection-surface)
+  .ritual-field:has(.definition-state)
+  .definition-state {
+  clip-path: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 48%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 74%, transparent) 76%,
+    transparent
+  );
+  box-shadow: none;
+  animation: viewer-projection-register 220ms cubic-bezier(0.22, 0.7, 0.25, 1)
+    both;
+}
+
+.profile-host
+  .workstation:not(.selection-surface)
+  .ritual-field:has(.definition-state)
+  .definition-state::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  bottom: 100%;
+  width: 1px;
+  height: min(13vh, 96px);
+  background: linear-gradient(
+    to top,
+    var(--giwri-color-selected),
+    color-mix(in srgb, var(--giwri-color-authority) 48%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.25)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 28%),
+      transparent
+    );
+  pointer-events: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .workstation:not(.selection-surface)
+  .identity-anchor {
+  animation-duration: 1ms;
+}
+
+.profile-host[data-intensity="subdued"]
+  .workstation:not(.selection-surface)
+  .identity-anchor
+  strong {
+  text-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .workstation:not(.selection-surface)
+  .ritual-field:has(.definition-state)
+  .definition-state {
+  animation-duration: 1ms;
+}
+
+.profile-host[data-intensity="subdued"]
+  .workstation:not(.selection-surface)
+  .ritual-field:has(.definition-state)
+  .definition-state::before {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="deranged"]
+  .workstation:not(.selection-surface)
+  .identity-anchor {
+  animation-duration: 260ms;
+}
+
+.profile-host[data-intensity="deranged"]
+  .workstation:not(.selection-surface)
+  .ritual-field:has(.definition-state)
+  .definition-state::before {
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.55)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 54%),
+      transparent
+    );
+}
+
+@keyframes viewer-identity-register {
+  from {
+    opacity: 0.3;
+    transform: translate(-12px, 8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes viewer-projection-register {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-host .workstation:not(.selection-surface) .identity-anchor,
+  .profile-host
+    .workstation:not(.selection-surface)
+    .ritual-field:has(.definition-state)
+    .definition-state {
+    animation-duration: 1ms;
+  }
+}
