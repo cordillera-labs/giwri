@@ -8,12 +8,13 @@
   const gpuTokens = resolveGpuPresentationTokens("deranged");
 
   onMount(() => {
-    const gl = canvas.getContext("webgl2", {
+    const context = canvas.getContext("webgl2", {
       alpha: true,
       antialias: false,
       powerPreference: "high-performance",
     });
-    if (!gl) return;
+    if (!context) return;
+    const gl: WebGL2RenderingContext = context;
 
     const vertexSource = `#version 300 es
       precision highp float;
