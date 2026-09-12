@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import Shell from "./Shell.svelte";
+import "./viewer-registration.css";
 
 const target = document.getElementById("app");
 if (!target) {
