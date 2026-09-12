@@ -6,6 +6,7 @@ import "./viewer-registration.css";
 import "./first-run-art-direction.css";
 import "./selection-surface-art-direction.css";
 import "./selection-surface-registration.css";
+import "./selection-resolution-warning.css";
 
 const target = document.getElementById("app");
 if (!target) {
