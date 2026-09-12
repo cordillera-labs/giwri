@@ -4,7 +4,8 @@
  * The presentation chooser is one decision instrument, not a dashboard of
  * competing cards. Peripheral setup/readout surfaces therefore use lighter
  * edge construction and the central decision chamber owns the visual mass.
- * These rules affect presentation only.
+ * These rules affect presentation only; colors/effect strength come from the
+ * shared presentation-token contract.
  */
 .intensity-shell .selector {
   width: min(52vw, 800px);
@@ -19,7 +20,7 @@
 
 .intensity-shell .profile-frame {
   margin-top: 31px;
-  background: rgba(5, 8, 10, 0.42);
+  background: color-mix(in srgb, var(--giwri-color-field) 42%, transparent);
 }
 
 .intensity-shell .profile {
@@ -40,60 +41,60 @@
 .intensity-shell .brand {
   background: linear-gradient(
     90deg,
-    rgba(10, 14, 15, 0.94),
-    rgba(7, 10, 11, 0.72) 74%,
+    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 72%, transparent) 74%,
     transparent
   );
-  border-top: 1px solid rgba(213, 184, 107, 0.45);
-  border-left: 1px solid rgba(180, 240, 74, 0.32);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 45%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 32%, transparent);
 }
 
 .intensity-shell .step-rail {
   background: linear-gradient(
     90deg,
-    rgba(7, 11, 12, 0.88),
-    rgba(6, 9, 10, 0.58) 82%,
+    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent) 82%,
     transparent
   );
-  border-top: 1px solid rgba(101, 217, 223, 0.2);
-  border-left: 1px solid rgba(101, 217, 223, 0.32);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 32%, transparent);
 }
 
 .intensity-shell .advisory {
   width: 260px;
   background: linear-gradient(
     270deg,
-    rgba(9, 12, 12, 0.9),
-    rgba(7, 9, 10, 0.62) 82%,
+    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 62%, transparent) 82%,
     transparent
   );
-  border-top: 1px solid rgba(213, 184, 107, 0.34);
-  border-right: 1px solid rgba(213, 184, 107, 0.28);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
 }
 
 .intensity-shell .profile-readout {
   width: 260px;
   background: linear-gradient(
     270deg,
-    rgba(8, 10, 11, 0.82),
-    rgba(6, 8, 9, 0.5) 80%,
+    color-mix(in srgb, var(--giwri-color-plate) 82%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 50%, transparent) 80%,
     transparent
   );
-  border-top: 1px solid rgba(170, 124, 255, 0.23);
-  border-right: 1px solid rgba(170, 124, 255, 0.3);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 23%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 30%, transparent);
 }
 
 /* The ambient ellipses establish a field; they should not become the subject. */
 .intensity-shell .field {
-  opacity: 0.3;
-}
-
-.intensity-shell[data-intensity="deranged"] .field {
-  opacity: 0.5;
-}
-
-.intensity-shell[data-intensity="subdued"] .field {
-  opacity: 0.08;
+  opacity: var(--giwri-ambient-field-opacity);
 }
 
 @media (max-width: 1180px) {
