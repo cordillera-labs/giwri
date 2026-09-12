@@ -89,11 +89,7 @@
 }
 
 .selection-surface .fixture-disclaimer {
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 82%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 82%, transparent);
 }
 
 /* Project resolution is the upstream registration point. The separate Ritual
@@ -251,11 +247,7 @@
     var(--giwri-color-historical) 26%,
     transparent
   );
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-field) 74%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-field) 74%, transparent);
   color: var(--giwri-color-text-muted);
 }
 
@@ -298,11 +290,7 @@
     var(--giwri-color-authority) 42%,
     transparent
   );
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 3%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-authority) 3%, transparent);
 }
 
 .selection-surface .empty-catalog strong {
@@ -399,11 +387,7 @@
     var(--giwri-color-structure) 30%,
     transparent
   );
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-field) 86%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-field) 86%, transparent);
   color: var(--giwri-color-text-muted);
 }
 
