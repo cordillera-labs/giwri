@@ -21,12 +21,16 @@ const VERTICAL_PADDING = 96;
 const MIN_RANK_SPACING = 180;
 const MIN_PEER_SPACING = 96;
 
-export function layoutRitualDefinition(source: RitualDefinitionNode[]): RitualGraphLayout {
+export function layoutRitualDefinition(
+  source: RitualDefinitionNode[],
+): RitualGraphLayout {
   if (source.length === 0) {
     return { width: MIN_WIDTH, height: MIN_HEIGHT, nodes: [], rankColumns: [] };
   }
 
-  const ranks = [...new Set(source.map((node) => node.rank))].sort((a, b) => a - b);
+  const ranks = [...new Set(source.map((node) => node.rank))].sort(
+    (a, b) => a - b,
+  );
   const byRank = new Map<number, RitualDefinitionNode[]>();
   for (const rank of ranks) {
     byRank.set(
@@ -35,7 +39,9 @@ export function layoutRitualDefinition(source: RitualDefinitionNode[]): RitualGr
     );
   }
 
-  const maxPeers = Math.max(...[...byRank.values()].map((peers) => peers.length));
+  const maxPeers = Math.max(
+    ...[...byRank.values()].map((peers) => peers.length),
+  );
   const width = Math.max(
     MIN_WIDTH,
     HORIZONTAL_PADDING * 2 + Math.max(0, ranks.length - 1) * MIN_RANK_SPACING,
@@ -50,7 +56,8 @@ export function layoutRitualDefinition(source: RitualDefinitionNode[]): RitualGr
     x:
       ranks.length === 1
         ? width / 2
-        : HORIZONTAL_PADDING + index * ((width - HORIZONTAL_PADDING * 2) / (ranks.length - 1)),
+        : HORIZONTAL_PADDING +
+          index * ((width - HORIZONTAL_PADDING * 2) / (ranks.length - 1)),
   }));
 
   const nodes: RitualLayoutNode[] = [];

@@ -24,8 +24,15 @@
 <div class="host-instrument" bind:this={root}>
   <div class="resolution-header">
     <span class="eyebrow">CANONICAL HOST FACT</span>
-    <strong class:resolved={project?.resolved} class:unresolved={project && !project.resolved}>
-      {project?.resolved ? "PROJECT RESOLVED" : project ? "PROJECT UNRESOLVED" : "PROBING"}
+    <strong
+      class:resolved={project?.resolved}
+      class:unresolved={project && !project.resolved}
+    >
+      {project?.resolved
+        ? "PROJECT RESOLVED"
+        : project
+          ? "PROJECT UNRESOLVED"
+          : "PROBING"}
     </strong>
   </div>
 
@@ -39,20 +46,33 @@
     </div>
   {:else if project}
     <div class:ok={project.resolved} class="resolution-state">
-      <span class="mark">{project.resolved ? "◇" : project.transport === "tauri" ? "!" : "·"}</span>
+      <span class="mark"
+        >{project.resolved
+          ? "◇"
+          : project.transport === "tauri"
+            ? "!"
+            : "·"}</span
+      >
       <div>
         {#if project.resolved}
           <strong>Nearest initialized project root</strong>
           <p class="path">{project.root}</p>
-          <small>Resolved by the same canonical operation used by the CLI.</small>
+          <small
+            >Resolved by the same canonical operation used by the CLI.</small
+          >
         {:else if project.transport === "tauri"}
           <strong>No implicit project resolved</strong>
-          <p>{project.message ?? "The host did not resolve an initialized project from this working directory."}</p>
+          <p>
+            {project.message ??
+              "The host did not resolve an initialized project from this working directory."}
+          </p>
           {#if project.location}<small>location: {project.location}</small>{/if}
         {:else}
           <strong>Host resolution unavailable</strong>
           <p>Browser preview mode cannot make filesystem-resolution claims.</p>
-          <small>Run under Tauri for an authoritative project-resolution fact.</small>
+          <small
+            >Run under Tauri for an authoritative project-resolution fact.</small
+          >
         {/if}
       </div>
     </div>

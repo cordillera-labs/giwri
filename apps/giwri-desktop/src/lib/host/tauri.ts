@@ -21,7 +21,9 @@ export const tauriBridge: HostBridge = {
   },
 
   async projectResolutionProbe(): Promise<ProjectResolutionProbe> {
-    const probe = await invoke<HostProjectResolutionProbe>("project_resolution_probe");
+    const probe = await invoke<HostProjectResolutionProbe>(
+      "project_resolution_probe",
+    );
     return { ...probe, transport: "tauri" };
   },
 
@@ -31,7 +33,10 @@ export const tauriBridge: HostBridge = {
   },
 
   async ritualDefinitionProbe(alias: string): Promise<RitualDefinitionProbe> {
-    const probe = await invoke<HostRitualDefinitionProbe>("ritual_definition_probe", { alias });
+    const probe = await invoke<HostRitualDefinitionProbe>(
+      "ritual_definition_probe",
+      { alias },
+    );
     return { ...probe, transport: "tauri" };
   },
 };

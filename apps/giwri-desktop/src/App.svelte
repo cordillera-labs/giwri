@@ -31,14 +31,20 @@
   let legendVisible = $state(false);
   let inspectorExpanded = $state(false);
 
-  const projectResolved = $derived.by(() => projectResolution?.resolved === true);
+  const projectResolved = $derived.by(
+    () => projectResolution?.resolved === true,
+  );
   const selectedRitual = $derived.by(() =>
-    ritualCatalog?.rituals.find((ritual) => ritual.alias === selectedRitualAlias),
+    ritualCatalog?.rituals.find(
+      (ritual) => ritual.alias === selectedRitualAlias,
+    ),
   );
   const ritualReady = $derived(projectResolved && selectedRitual !== undefined);
 
   const graphLayout = $derived(
-    layoutRitualDefinition(ritualDefinition?.available ? ritualDefinition.nodes : []),
+    layoutRitualDefinition(
+      ritualDefinition?.available ? ritualDefinition.nodes : [],
+    ),
   );
   const graphNodes = $derived(graphLayout.nodes);
   const rankColumns = $derived(graphLayout.rankColumns);
@@ -80,13 +86,16 @@
     mode = "structure";
 
     try {
-      const definition = await selectHostBridge().ritualDefinitionProbe(selectedRitual.alias);
+      const definition = await selectHostBridge().ritualDefinitionProbe(
+        selectedRitual.alias,
+      );
       ritualDefinition = definition;
       if (definition.available) {
         selectedNodeName = definition.nodes[0]?.name;
       }
     } catch (cause) {
-      ritualDefinitionError = cause instanceof Error ? cause.message : String(cause);
+      ritualDefinitionError =
+        cause instanceof Error ? cause.message : String(cause);
     } finally {
       ritualDefinitionLoading = false;
     }
@@ -104,7 +113,9 @@
     return `M${from.x + 48} ${from.y}C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x - 48} ${to.y}`;
   }
 
-  function relationPath(relation: RitualDefinitionRelation): string | undefined {
+  function relationPath(
+    relation: RitualDefinitionRelation,
+  ): string | undefined {
     const from = pointFor(relation.producer);
     const to = pointFor(relation.consumer);
     if (!from || !to) return undefined;
@@ -142,10 +153,18 @@
 
     <nav class="navigation instrument" aria-label="Startup navigation">
       <span class="eyebrow">NAVIGATION</span>
-      <button class="nav-row active" type="button"><span>▣</span>PROJECTS<i>›</i></button>
-      <button class="nav-row" type="button" disabled><span>◇</span>RITUALS<i>›</i></button>
-      <button class="nav-row" type="button" disabled><span>◌</span>VIGILS<i>›</i></button>
-      <button class="nav-row" type="button" disabled><span>◷</span>HISTORY<i>›</i></button>
+      <button class="nav-row active" type="button"
+        ><span>▣</span>PROJECTS<i>›</i></button
+      >
+      <button class="nav-row" type="button" disabled
+        ><span>◇</span>RITUALS<i>›</i></button
+      >
+      <button class="nav-row" type="button" disabled
+        ><span>◌</span>VIGILS<i>›</i></button
+      >
+      <button class="nav-row" type="button" disabled
+        ><span>◷</span>HISTORY<i>›</i></button
+      >
       <div class="nav-note">SAME TOOLS.<br />DEEPER WORLDS.</div>
     </nav>
 
@@ -157,9 +176,12 @@
       <span class="eyebrow center">PROJECT / RITUAL RESOLUTION</span>
       <h1 id="selection-title">Open a project and a Ritual</h1>
       <p class="lede">
-        Resolve an initialized GIWRI project, then choose one of its tracked Rituals before entering the workstation.
+        Resolve an initialized GIWRI project, then choose one of its tracked
+        Rituals before entering the workstation.
       </p>
-      <span class="fixture-disclaimer">HOST PROJECT RESOLUTION · PROJECT-AUTHORED RITUAL BINDINGS</span>
+      <span class="fixture-disclaimer"
+        >HOST PROJECT RESOLUTION · PROJECT-AUTHORED RITUAL BINDINGS</span
+      >
 
       <div class="choice-row">
         <div
@@ -237,9 +259,18 @@
         </div>
       </div>
 
-      <button class="enter-workstation" type="button" disabled={!ritualReady} onclick={enterViewer}>
+      <button
+        class="enter-workstation"
+        type="button"
+        disabled={!ritualReady}
+        onclick={enterViewer}
+      >
         <span>ENTER RITUAL VIEWER</span>
-        <small>{ritualReady ? "HOST PROJECT + TRACKED RITUAL READY" : "RESOLVE PROJECT + SELECT TRACKED RITUAL"}</small>
+        <small
+          >{ritualReady
+            ? "HOST PROJECT + TRACKED RITUAL READY"
+            : "RESOLVE PROJECT + SELECT TRACKED RITUAL"}</small
+        >
       </button>
     </section>
 
@@ -261,7 +292,11 @@
         </div>
         <div class="readout-row">
           <span>PROJECT</span>
-          <b class:good={projectResolved}>{projectResolved ? (ritualCatalog?.project_name ?? "host resolved") : "required"}</b>
+          <b class:good={projectResolved}
+            >{projectResolved
+              ? (ritualCatalog?.project_name ?? "host resolved")
+              : "required"}</b
+          >
         </div>
         {#if ritualCatalogError}
           <p>{ritualCatalogError}</p>
@@ -282,12 +317,20 @@
         {:else if ritualCatalog?.available}
           <div class="empty-catalog">
             <strong>NO TRACKED RITUALS</strong>
-            <span>The resolved project authors no [ritual.&lt;alias&gt;] bindings.</span>
+            <span
+              >The resolved project authors no [ritual.&lt;alias&gt;] bindings.</span
+            >
           </div>
         {:else}
-          <p>{ritualCatalog?.message ?? "Tracked Ritual bindings become available after canonical project resolution."}</p>
+          <p>
+            {ritualCatalog?.message ??
+              "Tracked Ritual bindings become available after canonical project resolution."}
+          </p>
         {/if}
-        <p>Only bindings authored in the resolved project's giwri.toml appear here. The desktop does not scan for arbitrary Ritual files.</p>
+        <p>
+          Only bindings authored in the resolved project's giwri.toml appear
+          here. The desktop does not scan for arbitrary Ritual files.
+        </p>
       </section>
 
       <details class="host-link instrument">
@@ -304,30 +347,60 @@
     </aside>
   {:else}
     <header class="identity-anchor instrument">
-      <button class="back-seal" type="button" onclick={() => (surface = "select")}>‹</button>
+      <button
+        class="back-seal"
+        type="button"
+        onclick={() => (surface = "select")}>‹</button
+      >
       <div>
         <span class="eyebrow">PROJECT / RITUAL</span>
         <strong>{selectedRitual?.alias ?? "RITUAL"}</strong>
-        <span class="machine">{ritualDefinition?.path ?? selectedRitual?.path ?? "definition unavailable"}</span>
+        <span class="machine"
+          >{ritualDefinition?.path ??
+            selectedRitual?.path ??
+            "definition unavailable"}</span
+        >
       </div>
     </header>
 
     <section class="mode-anchor instrument" aria-label="Ritual view mode">
       <span class="eyebrow">PROJECTION</span>
       <div class="mode-switch">
-        <button class:active={mode === "structure"} type="button" onclick={() => (mode = "structure")}>STRUCTURE</button>
-        <button class:active={mode === "schema"} type="button" onclick={() => (mode = "schema")}>SCHEMA</button>
-        <button type="button" disabled title="Requires authoritative execution state">REALIZED</button>
-        <button type="button" disabled title="Requires authoritative empirical measurements">EMPIRICAL</button>
+        <button
+          class:active={mode === "structure"}
+          type="button"
+          onclick={() => (mode = "structure")}>STRUCTURE</button
+        >
+        <button
+          class:active={mode === "schema"}
+          type="button"
+          onclick={() => (mode = "schema")}>SCHEMA</button
+        >
+        <button
+          type="button"
+          disabled
+          title="Requires authoritative execution state">REALIZED</button
+        >
+        <button
+          type="button"
+          disabled
+          title="Requires authoritative empirical measurements"
+          >EMPIRICAL</button
+        >
       </div>
     </section>
 
-    <section class="ritual-field" aria-label="Canonical static Ritual structure">
+    <section
+      class="ritual-field"
+      aria-label="Canonical static Ritual structure"
+    >
       {#if ritualDefinitionLoading}
         <div class="definition-state instrument">
           <span class="eyebrow">STATIC DEFINITION</span>
           <strong>READING CANONICAL RITUAL STRUCTURE</strong>
-          <p>The viewer is waiting for the host's validated static projection.</p>
+          <p>
+            The viewer is waiting for the host's validated static projection.
+          </p>
         </div>
       {:else if ritualDefinitionError}
         <div class="definition-state instrument refusal">
@@ -339,7 +412,10 @@
         <div class="definition-state instrument refusal">
           <span class="eyebrow">STATIC DEFINITION UNAVAILABLE</span>
           <strong>{ritualDefinition.alias}</strong>
-          <p>{ritualDefinition.message ?? "The host did not provide a static Ritual projection."}</p>
+          <p>
+            {ritualDefinition.message ??
+              "The host did not provide a static Ritual projection."}
+          </p>
         </div>
       {:else if ritualDefinition?.available}
         <svg
@@ -349,22 +425,49 @@
           aria-label={`Static authored structure for ${ritualDefinition.alias}`}
         >
           <defs>
-            <pattern id="micro-grid" width="32" height="32" patternUnits="userSpaceOnUse">
-              <path d="M32 0H0V32" fill="none" stroke="currentColor" stroke-opacity=".075" />
+            <pattern
+              id="micro-grid"
+              width="32"
+              height="32"
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d="M32 0H0V32"
+                fill="none"
+                stroke="currentColor"
+                stroke-opacity=".075"
+              />
             </pattern>
           </defs>
-          <rect width={graphLayout.width} height={graphLayout.height} fill="url(#micro-grid)" class="micro-grid" />
+          <rect
+            width={graphLayout.width}
+            height={graphLayout.height}
+            fill="url(#micro-grid)"
+            class="micro-grid"
+          />
           <path
             class="scaffold"
             d={`M80 92H${graphLayout.width - 80}M80 ${graphLayout.height - 92}H${graphLayout.width - 80}M180 60V${graphLayout.height - 60}M${graphLayout.width / 2} 38V${graphLayout.height - 38}M${graphLayout.width - 180} 60V${graphLayout.height - 60}`}
           />
-          <circle class="scaffold ring" cx={graphLayout.width / 2} cy={graphLayout.height / 2} r={Math.min(graphLayout.width, graphLayout.height) * 0.38} />
-          <circle class="scaffold ring" cx={graphLayout.width / 2} cy={graphLayout.height / 2} r={Math.min(graphLayout.width, graphLayout.height) * 0.275} />
+          <circle
+            class="scaffold ring"
+            cx={graphLayout.width / 2}
+            cy={graphLayout.height / 2}
+            r={Math.min(graphLayout.width, graphLayout.height) * 0.38}
+          />
+          <circle
+            class="scaffold ring"
+            cx={graphLayout.width / 2}
+            cy={graphLayout.height / 2}
+            r={Math.min(graphLayout.width, graphLayout.height) * 0.275}
+          />
 
           {#if mode === "schema"}
             <g class="schema-geometry">
               {#each rankColumns as column (column.rank)}
-                <path d={`M${column.x - 76} 86H${column.x + 76}V${graphLayout.height - 86}H${column.x - 76}Z`} />
+                <path
+                  d={`M${column.x - 76} 86H${column.x + 76}V${graphLayout.height - 86}H${column.x - 76}Z`}
+                />
                 <text x={column.x - 60} y="108">RANK {column.rank}</text>
               {/each}
             </g>
@@ -373,7 +476,11 @@
           <g class="edges">
             {#each ritualDefinition.edges as edge (`${edge.producer}:${edge.consumer}:${edge.order_only}`)}
               {@const path = edgePath(edge)}
-              {#if path}<path class:order-only={edge.order_only} class:value-edge={!edge.order_only} d={path} />{/if}
+              {#if path}<path
+                  class:order-only={edge.order_only}
+                  class:value-edge={!edge.order_only}
+                  d={path}
+                />{/if}
             {/each}
             {#each ritualDefinition.relations as relation (`${relation.producer}:${relation.consumer}:${relation.kind}`)}
               {@const path = relationPath(relation)}
@@ -392,14 +499,29 @@
               aria-label={`Inspect ${node.name} authored Summon`}
               onclick={() => (selectedNodeName = node.name)}
               onkeydown={(event) => {
-                if (event.key === "Enter" || event.key === " ") selectedNodeName = node.name;
+                if (event.key === "Enter" || event.key === " ")
+                  selectedNodeName = node.name;
               }}
             >
-              {#if selectedNodeName === node.name}<rect class="outer-contour" x={node.x - 55} y={node.y - 40} width="110" height="80" />{/if}
-              <path class="node-plate" d={`M${node.x - 48} ${node.y - 31}H${node.x + 34}L${node.x + 48} ${node.y - 17}V${node.y + 31}H${node.x - 48}Z`} />
+              {#if selectedNodeName === node.name}<rect
+                  class="outer-contour"
+                  x={node.x - 55}
+                  y={node.y - 40}
+                  width="110"
+                  height="80"
+                />{/if}
+              <path
+                class="node-plate"
+                d={`M${node.x - 48} ${node.y - 31}H${node.x + 34}L${node.x + 48} ${node.y - 17}V${node.y + 31}H${node.x - 48}Z`}
+              />
               <text class="node-label" x={node.x} y={node.y}>{node.name}</text>
-              <text class="node-role" x={node.x} y={node.y + 17}>{nodeRole(node)} · RANK {node.rank}</text>
-              {#if node.is_entry}<path class="entry-mark" d={`M${node.x - 39} ${node.y - 24}h8v8h-8z`} />{/if}
+              <text class="node-role" x={node.x} y={node.y + 17}
+                >{nodeRole(node)} · RANK {node.rank}</text
+              >
+              {#if node.is_entry}<path
+                  class="entry-mark"
+                  d={`M${node.x - 39} ${node.y - 24}h8v8h-8z`}
+                />{/if}
             </g>
           {/each}
         </svg>
@@ -411,15 +533,27 @@
             style={`--node-x: ${(selected.x / graphLayout.width) * 100}%; --node-y: ${(selected.y / graphLayout.height) * 100}%;`}
           >
             <div class="instrument-heading">
-              <span class="eyebrow">STATIC DEFINITION / RANK {selected.rank}</span>
-              <button type="button" onclick={() => (inspectorExpanded = !inspectorExpanded)}>{inspectorExpanded ? "COLLAPSE" : "INSPECT"}</button>
+              <span class="eyebrow"
+                >STATIC DEFINITION / RANK {selected.rank}</span
+              >
+              <button
+                type="button"
+                onclick={() => (inspectorExpanded = !inspectorExpanded)}
+                >{inspectorExpanded ? "COLLAPSE" : "INSPECT"}</button
+              >
             </div>
             <strong>{selected.name}</strong>
-            <p>{nodeRole(selected)} · {selected.is_entry ? "entry" : "non-entry"} · {selected.is_template ? "template" : "ordinary plan node"}</p>
+            <p>
+              {nodeRole(selected)} · {selected.is_entry ? "entry" : "non-entry"} ·
+              {selected.is_template ? "template" : "ordinary plan node"}
+            </p>
             {#if inspectorExpanded}
               <div class="static-readout">
                 <span>AUTHORED STRUCTURE ONLY</span>
-                <small>No execution status, values, history, retry state, or empirical measurement is attached to this projection.</small>
+                <small
+                  >No execution status, values, history, retry state, or
+                  empirical measurement is attached to this projection.</small
+                >
               </div>
             {/if}
           </div>
@@ -427,38 +561,80 @@
       {/if}
     </section>
 
-    <button type="button" class="legend-seal" class:active={legendVisible} aria-expanded={legendVisible} onclick={() => (legendVisible = !legendVisible)}><span>◇</span>KEY</button>
+    <button
+      type="button"
+      class="legend-seal"
+      class:active={legendVisible}
+      aria-expanded={legendVisible}
+      onclick={() => (legendVisible = !legendVisible)}><span>◇</span>KEY</button
+    >
     {#if legendVisible}
       <aside class="legend instrument">
-        <div class="instrument-heading"><span class="eyebrow">RITUAL KEY / STATIC</span><button type="button" onclick={() => (legendVisible = false)}>DISMISS</button></div>
-        <div><i class="sample cyan"></i><span>derived value-carrying edge</span></div>
-        <div><i class="sample gold dashed"></i><span>derived order-only edge</span></div>
-        <div><i class="sample structural"></i><span>expansion wiring relation</span></div>
-        <div><i class="sample green box"></i><span>current UI selection</span></div>
-        <p>All graph structure comes from the host's validated static Ritual projection.</p>
+        <div class="instrument-heading">
+          <span class="eyebrow">RITUAL KEY / STATIC</span><button
+            type="button"
+            onclick={() => (legendVisible = false)}>DISMISS</button
+          >
+        </div>
+        <div>
+          <i class="sample cyan"></i><span>derived value-carrying edge</span>
+        </div>
+        <div>
+          <i class="sample gold dashed"></i><span>derived order-only edge</span>
+        </div>
+        <div>
+          <i class="sample structural"></i><span>expansion wiring relation</span
+          >
+        </div>
+        <div>
+          <i class="sample green box"></i><span>current UI selection</span>
+        </div>
+        <p>
+          All graph structure comes from the host's validated static Ritual
+          projection.
+        </p>
       </aside>
     {/if}
 
     <aside class="schema-lens instrument">
       <span class="eyebrow">LENS / STATIC PLAN</span>
-      <strong>{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong>
-      <span>{graphNodes.length} summons · {rankColumns.length} ranks · no execution state</span>
+      <strong
+        >{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong
+      >
+      <span
+        >{graphNodes.length} summons · {rankColumns.length} ranks · no execution state</span
+      >
     </aside>
-    <aside class="attention-rail"><span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span>execution + empirical state intentionally absent</span></aside>
+    <aside class="attention-rail">
+      <span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span
+        >execution + empirical state intentionally absent</span
+      >
+    </aside>
   {/if}
 </main>
 
 <style>
-  :global(*) { box-sizing: border-box; }
-  :global(html) { background: #050709; }
-  :global(body) { margin: 0; min-width: 980px; min-height: 100vh; background: #050709; }
-  :global(button) { font: inherit; }
+  :global(*) {
+    box-sizing: border-box;
+  }
+  :global(html) {
+    background: #050709;
+  }
+  :global(body) {
+    margin: 0;
+    min-width: 980px;
+    min-height: 100vh;
+    background: #050709;
+  }
+  :global(button) {
+    font: inherit;
+  }
 
   .workstation {
     --ink: #e9e3d0;
     --muted: #77807c;
     --field: #050709;
-    --plate: rgba(12, 15, 17, .96);
+    --plate: rgba(12, 15, 17, 0.96);
     --green: #b4f04a;
     --violet: #aa7cff;
     --gold: #d5b86b;
@@ -469,149 +645,897 @@
     overflow: hidden;
     color: var(--ink);
     background:
-      radial-gradient(circle at 50% 46%, rgba(91, 49, 122, .09), transparent 31%),
-      radial-gradient(circle at 54% 50%, rgba(53, 123, 102, .055), transparent 25%),
+      radial-gradient(
+        circle at 50% 46%,
+        rgba(91, 49, 122, 0.09),
+        transparent 31%
+      ),
+      radial-gradient(
+        circle at 54% 50%,
+        rgba(53, 123, 102, 0.055),
+        transparent 25%
+      ),
       var(--field);
     font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-    letter-spacing: .045em;
+    letter-spacing: 0.045em;
   }
-  .ambient-grid { position:absolute; inset:0; opacity:.22; pointer-events:none; background-image:linear-gradient(rgba(232,226,207,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(232,226,207,.035) 1px,transparent 1px); background-size:64px 64px; mask-image:radial-gradient(circle at center,black 15%,transparent 88%); }
-  .orbit { position:absolute; left:50%; top:50%; translate:-50% -50%; width:min(72vw,930px); aspect-ratio:1; border:1px solid rgba(213,184,107,.13); border-radius:50%; pointer-events:none; }
-  .orbit::before,.orbit::after { content:""; position:absolute; inset:13%; border:1px solid rgba(170,124,255,.12); border-radius:50%; transform:rotate(23deg) scaleY(.64); }
-  .orbit::after { inset:25%; border-color:rgba(101,217,223,.09); transform:rotate(-31deg) scaleY(.72); }
-  .orbit-b { width:min(48vw,630px); border-style:dashed; border-color:rgba(180,240,74,.075); }
-  .axis-mark { position:absolute; left:50%; translate:-50%; color:rgba(213,184,107,.55); font-size:1.2rem; }
-  .axis-top { top:6.5%; } .axis-bottom { bottom:4.5%; }
+  .ambient-grid {
+    position: absolute;
+    inset: 0;
+    opacity: 0.22;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(232, 226, 207, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(232, 226, 207, 0.035) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(circle at center, black 15%, transparent 88%);
+  }
+  .orbit {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    width: min(72vw, 930px);
+    aspect-ratio: 1;
+    border: 1px solid rgba(213, 184, 107, 0.13);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .orbit::before,
+  .orbit::after {
+    content: "";
+    position: absolute;
+    inset: 13%;
+    border: 1px solid rgba(170, 124, 255, 0.12);
+    border-radius: 50%;
+    transform: rotate(23deg) scaleY(0.64);
+  }
+  .orbit::after {
+    inset: 25%;
+    border-color: rgba(101, 217, 223, 0.09);
+    transform: rotate(-31deg) scaleY(0.72);
+  }
+  .orbit-b {
+    width: min(48vw, 630px);
+    border-style: dashed;
+    border-color: rgba(180, 240, 74, 0.075);
+  }
+  .axis-mark {
+    position: absolute;
+    left: 50%;
+    translate: -50%;
+    color: rgba(213, 184, 107, 0.55);
+    font-size: 1.2rem;
+  }
+  .axis-top {
+    top: 6.5%;
+  }
+  .axis-bottom {
+    bottom: 4.5%;
+  }
 
-  .instrument { background:linear-gradient(135deg,rgba(18,21,23,.97),rgba(7,9,10,.94)); border:1px solid rgba(213,184,107,.42); box-shadow:inset 0 0 0 1px rgba(232,226,207,.025),0 14px 34px rgba(0,0,0,.28); clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%); }
-  .eyebrow { color:var(--cyan); font-size:.61rem; letter-spacing:.21em; text-transform:uppercase; }
-  .machine { color:var(--muted); font: .59rem ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.06em; }
-  .instrument-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:8px; border-bottom:1px solid rgba(213,184,107,.18); }
-  .instrument-heading > strong { color:var(--gold); font-size:.58rem; letter-spacing:.12em; }
-  .instrument-heading > strong.ok { color:var(--green); }
-  .instrument-heading button { border:1px solid rgba(232,226,207,.18); background:transparent; color:#929895; padding:5px 8px; font-size:.59rem; letter-spacing:.12em; cursor:pointer; }
+  .instrument {
+    background: linear-gradient(
+      135deg,
+      rgba(18, 21, 23, 0.97),
+      rgba(7, 9, 10, 0.94)
+    );
+    border: 1px solid rgba(213, 184, 107, 0.42);
+    box-shadow:
+      inset 0 0 0 1px rgba(232, 226, 207, 0.025),
+      0 14px 34px rgba(0, 0, 0, 0.28);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  }
+  .eyebrow {
+    color: var(--cyan);
+    font-size: 0.61rem;
+    letter-spacing: 0.21em;
+    text-transform: uppercase;
+  }
+  .machine {
+    color: var(--muted);
+    font:
+      0.59rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    letter-spacing: 0.06em;
+  }
+  .instrument-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(213, 184, 107, 0.18);
+  }
+  .instrument-heading > strong {
+    color: var(--gold);
+    font-size: 0.58rem;
+    letter-spacing: 0.12em;
+  }
+  .instrument-heading > strong.ok {
+    color: var(--green);
+  }
+  .instrument-heading button {
+    border: 1px solid rgba(232, 226, 207, 0.18);
+    background: transparent;
+    color: #929895;
+    padding: 5px 8px;
+    font-size: 0.59rem;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+  }
 
-  .brand-anchor { position:absolute; z-index:5; top:24px; left:28px; width:310px; min-height:72px; padding:11px 15px; display:flex; align-items:center; gap:14px; }
-  .brand-anchor .sigil { width:45px; height:45px; display:grid; place-items:center; border:1px solid rgba(180,240,74,.35); color:var(--green); font-size:1.4rem; transform:rotate(45deg); }
-  .brand-anchor div { display:grid; gap:2px; }
-  .brand-anchor strong { font-family:Georgia,serif; font-weight:400; font-size:1.65rem; letter-spacing:.23em; }
+  .brand-anchor {
+    position: absolute;
+    z-index: 5;
+    top: 24px;
+    left: 28px;
+    width: 310px;
+    min-height: 72px;
+    padding: 11px 15px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .brand-anchor .sigil {
+    width: 45px;
+    height: 45px;
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(180, 240, 74, 0.35);
+    color: var(--green);
+    font-size: 1.4rem;
+    transform: rotate(45deg);
+  }
+  .brand-anchor div {
+    display: grid;
+    gap: 2px;
+  }
+  .brand-anchor strong {
+    font-family: Georgia, serif;
+    font-weight: 400;
+    font-size: 1.65rem;
+    letter-spacing: 0.23em;
+  }
 
-  .navigation { position:absolute; z-index:5; top:120px; left:28px; width:220px; padding:12px; }
-  .navigation > .eyebrow { display:block; margin:0 5px 10px; }
-  .nav-row { width:100%; border:1px solid rgba(101,217,223,.23); background:rgba(5,11,14,.72); color:#a6b1b0; display:grid; grid-template-columns:24px 1fr 18px; align-items:center; gap:8px; padding:10px 9px; margin-top:5px; text-align:left; font-size:.68rem; letter-spacing:.13em; cursor:pointer; }
-  .nav-row i { font-style:normal; text-align:right; }
-  .nav-row.active { color:#d9f5df; border-color:rgba(180,240,74,.55); box-shadow:inset 3px 0 var(--green); }
-  .nav-row:disabled { opacity:.36; cursor:not-allowed; }
-  .nav-note { margin-top:14px; padding:12px 6px 2px; border-top:1px solid rgba(213,184,107,.14); color:var(--cyan); font-size:.55rem; letter-spacing:.21em; line-height:1.7; }
+  .navigation {
+    position: absolute;
+    z-index: 5;
+    top: 120px;
+    left: 28px;
+    width: 220px;
+    padding: 12px;
+  }
+  .navigation > .eyebrow {
+    display: block;
+    margin: 0 5px 10px;
+  }
+  .nav-row {
+    width: 100%;
+    border: 1px solid rgba(101, 217, 223, 0.23);
+    background: rgba(5, 11, 14, 0.72);
+    color: #a6b1b0;
+    display: grid;
+    grid-template-columns: 24px 1fr 18px;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 9px;
+    margin-top: 5px;
+    text-align: left;
+    font-size: 0.68rem;
+    letter-spacing: 0.13em;
+    cursor: pointer;
+  }
+  .nav-row i {
+    font-style: normal;
+    text-align: right;
+  }
+  .nav-row.active {
+    color: #d9f5df;
+    border-color: rgba(180, 240, 74, 0.55);
+    box-shadow: inset 3px 0 var(--green);
+  }
+  .nav-row:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
+  .nav-note {
+    margin-top: 14px;
+    padding: 12px 6px 2px;
+    border-top: 1px solid rgba(213, 184, 107, 0.14);
+    color: var(--cyan);
+    font-size: 0.55rem;
+    letter-spacing: 0.21em;
+    line-height: 1.7;
+  }
 
-  .selection-field { position:absolute; z-index:3; left:50%; top:49%; translate:-50% -50%; width:min(62vw,850px); text-align:center; display:grid; justify-items:center; }
-  .selection-sigil { position:relative; width:92px; height:74px; margin-bottom:8px; display:grid; place-items:center; color:var(--gold); }
-  .selection-sigil::before { content:""; position:absolute; width:68px; height:68px; border:1px solid rgba(213,184,107,.33); transform:rotate(45deg); }
-  .selection-sigil .triangle { font-size:3rem; line-height:1; opacity:.8; }
-  .selection-sigil .core { position:absolute; color:var(--green); font-size:.7rem; }
-  .center { color:var(--gold); }
-  .selection-field h1 { margin:8px 0 5px; font-family:Georgia,serif; font-weight:400; font-size:clamp(2rem,3.4vw,3.7rem); letter-spacing:.015em; text-shadow:0 0 24px rgba(232,226,207,.08); }
-  .lede { max-width:640px; margin:0; color:#b8a7d7; font-family:Georgia,serif; font-size:.92rem; line-height:1.55; }
-  .fixture-disclaimer { margin-top:9px; color:#626c69; font: .54rem ui-monospace,monospace; letter-spacing:.14em; }
-  .choice-row { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:38px; }
-  .choice { min-height:122px; display:grid; grid-template-columns:72px 1fr 24px; align-items:center; gap:12px; padding:18px 20px; background:linear-gradient(140deg,rgba(9,19,17,.96),rgba(5,8,10,.94)); color:var(--ink); border:1px solid; text-align:left; clip-path:polygon(0 0,calc(100% - 20px) 0,100% 20px,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%); }
-  .choice.project { border-color:rgba(180,240,74,.62); box-shadow:0 0 20px rgba(180,240,74,.08),inset 0 0 0 2px rgba(180,240,74,.06); }
-  .choice.ritual { border-color:rgba(170,124,255,.66); box-shadow:0 0 20px rgba(170,124,255,.08),inset 0 0 0 2px rgba(170,124,255,.06); }
-  .choice.chosen { filter:brightness(1.13); }
-  .choice.locked { opacity:.62; }
-  .choice-icon { width:58px; height:58px; display:grid; place-items:center; font-size:2rem; border:1px solid currentColor; color:var(--green); transform:rotate(45deg); }
-  .ritual .choice-icon { color:var(--violet); }
-  .choice-copy { display:grid; gap:4px; min-width:0; }
-  .choice-copy small { color:var(--cyan); font-size:.53rem; letter-spacing:.16em; }
-  .choice-copy strong { font-family:Georgia,serif; font-weight:400; font-size:1.25rem; letter-spacing:.02em; }
-  .choice-copy span { color:#87908d; font-size:.57rem; letter-spacing:.12em; }
-  .choice-copy .project-detail { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.025em; }
-  .choice b { justify-self:end; font-weight:300; font-size:1.65rem; color:currentColor; }
-  .enter-workstation { margin-top:20px; min-width:330px; padding:10px 28px; display:grid; gap:3px; border:1px solid rgba(180,240,74,.5); background:rgba(8,19,14,.88); color:var(--green); cursor:pointer; clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%); }
-  .enter-workstation:disabled { opacity:.27; cursor:not-allowed; border-color:rgba(232,226,207,.2); color:#858b88; }
-  .enter-workstation span { font-size:.72rem; letter-spacing:.14em; }
-  .enter-workstation small { font-size:.48rem; letter-spacing:.16em; }
+  .selection-field {
+    position: absolute;
+    z-index: 3;
+    left: 50%;
+    top: 49%;
+    translate: -50% -50%;
+    width: min(62vw, 850px);
+    text-align: center;
+    display: grid;
+    justify-items: center;
+  }
+  .selection-sigil {
+    position: relative;
+    width: 92px;
+    height: 74px;
+    margin-bottom: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--gold);
+  }
+  .selection-sigil::before {
+    content: "";
+    position: absolute;
+    width: 68px;
+    height: 68px;
+    border: 1px solid rgba(213, 184, 107, 0.33);
+    transform: rotate(45deg);
+  }
+  .selection-sigil .triangle {
+    font-size: 3rem;
+    line-height: 1;
+    opacity: 0.8;
+  }
+  .selection-sigil .core {
+    position: absolute;
+    color: var(--green);
+    font-size: 0.7rem;
+  }
+  .center {
+    color: var(--gold);
+  }
+  .selection-field h1 {
+    margin: 8px 0 5px;
+    font-family: Georgia, serif;
+    font-weight: 400;
+    font-size: clamp(2rem, 3.4vw, 3.7rem);
+    letter-spacing: 0.015em;
+    text-shadow: 0 0 24px rgba(232, 226, 207, 0.08);
+  }
+  .lede {
+    max-width: 640px;
+    margin: 0;
+    color: #b8a7d7;
+    font-family: Georgia, serif;
+    font-size: 0.92rem;
+    line-height: 1.55;
+  }
+  .fixture-disclaimer {
+    margin-top: 9px;
+    color: #626c69;
+    font:
+      0.54rem ui-monospace,
+      monospace;
+    letter-spacing: 0.14em;
+  }
+  .choice-row {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-top: 38px;
+  }
+  .choice {
+    min-height: 122px;
+    display: grid;
+    grid-template-columns: 72px 1fr 24px;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 20px;
+    background: linear-gradient(
+      140deg,
+      rgba(9, 19, 17, 0.96),
+      rgba(5, 8, 10, 0.94)
+    );
+    color: var(--ink);
+    border: 1px solid;
+    text-align: left;
+    clip-path: polygon(
+      0 0,
+      calc(100% - 20px) 0,
+      100% 20px,
+      100% calc(100% - 12px),
+      calc(100% - 12px) 100%,
+      0 100%
+    );
+  }
+  .choice.project {
+    border-color: rgba(180, 240, 74, 0.62);
+    box-shadow:
+      0 0 20px rgba(180, 240, 74, 0.08),
+      inset 0 0 0 2px rgba(180, 240, 74, 0.06);
+  }
+  .choice.ritual {
+    border-color: rgba(170, 124, 255, 0.66);
+    box-shadow:
+      0 0 20px rgba(170, 124, 255, 0.08),
+      inset 0 0 0 2px rgba(170, 124, 255, 0.06);
+  }
+  .choice.chosen {
+    filter: brightness(1.13);
+  }
+  .choice.locked {
+    opacity: 0.62;
+  }
+  .choice-icon {
+    width: 58px;
+    height: 58px;
+    display: grid;
+    place-items: center;
+    font-size: 2rem;
+    border: 1px solid currentColor;
+    color: var(--green);
+    transform: rotate(45deg);
+  }
+  .ritual .choice-icon {
+    color: var(--violet);
+  }
+  .choice-copy {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .choice-copy small {
+    color: var(--cyan);
+    font-size: 0.53rem;
+    letter-spacing: 0.16em;
+  }
+  .choice-copy strong {
+    font-family: Georgia, serif;
+    font-weight: 400;
+    font-size: 1.25rem;
+    letter-spacing: 0.02em;
+  }
+  .choice-copy span {
+    color: #87908d;
+    font-size: 0.57rem;
+    letter-spacing: 0.12em;
+  }
+  .choice-copy .project-detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.025em;
+  }
+  .choice b {
+    justify-self: end;
+    font-weight: 300;
+    font-size: 1.65rem;
+    color: currentColor;
+  }
+  .enter-workstation {
+    margin-top: 20px;
+    min-width: 330px;
+    padding: 10px 28px;
+    display: grid;
+    gap: 3px;
+    border: 1px solid rgba(180, 240, 74, 0.5);
+    background: rgba(8, 19, 14, 0.88);
+    color: var(--green);
+    cursor: pointer;
+    clip-path: polygon(
+      10px 0,
+      calc(100% - 10px) 0,
+      100% 50%,
+      calc(100% - 10px) 100%,
+      10px 100%,
+      0 50%
+    );
+  }
+  .enter-workstation:disabled {
+    opacity: 0.27;
+    cursor: not-allowed;
+    border-color: rgba(232, 226, 207, 0.2);
+    color: #858b88;
+  }
+  .enter-workstation span {
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+  }
+  .enter-workstation small {
+    font-size: 0.48rem;
+    letter-spacing: 0.16em;
+  }
 
-  .resolution-stack { position:absolute; z-index:6; right:28px; top:120px; width:286px; display:grid; gap:12px; }
-  .ritual-availability { padding:12px; }
-  .ritual-availability p { margin:8px 0 0; color:#8d9692; font: .59rem/1.5 ui-monospace,monospace; letter-spacing:.025em; }
-  .readout-row { display:flex; justify-content:space-between; gap:12px; padding:8px 1px; border-bottom:1px solid rgba(232,226,207,.08); font-size:.59rem; }
-  .readout-row span { color:#8b9591; } .readout-row b { color:var(--gold); font-weight:400; } .readout-row b.good { color:var(--green); }
-  .ritual-catalog { display:grid; gap:5px; margin-top:8px; max-height:220px; overflow:auto; }
-  .ritual-catalog button { width:100%; display:grid; grid-template-columns:1fr 20px; gap:3px 8px; align-items:center; padding:8px 9px; border:1px solid rgba(170,124,255,.24); background:rgba(8,8,13,.72); color:#aeb5b1; text-align:left; cursor:pointer; }
-  .ritual-catalog button:hover { border-color:rgba(170,124,255,.56); }
-  .ritual-catalog button.selected { border-color:rgba(180,240,74,.58); box-shadow:inset 2px 0 var(--green); }
-  .ritual-catalog button span { font: .66rem Georgia,serif; color:#ddd7c8; }
-  .ritual-catalog button small { grid-column:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#727c78; font: .49rem ui-monospace,monospace; }
-  .ritual-catalog button b { grid-column:2; grid-row:1 / span 2; justify-self:end; color:var(--violet); font-weight:400; }
-  .ritual-catalog button.selected b { color:var(--green); }
-  .empty-catalog { display:grid; gap:5px; margin-top:8px; padding:10px; border-left:1px solid rgba(213,184,107,.42); background:rgba(213,184,107,.025); }
-  .empty-catalog strong { color:var(--gold); font-size:.6rem; letter-spacing:.12em; }
-  .empty-catalog span { color:#7e8783; font: .54rem/1.4 ui-monospace,monospace; }
-  .host-link { padding:8px 10px; font-size:.62rem; }
-  .host-link summary { color:var(--cyan); cursor:pointer; letter-spacing:.12em; }
-  .selection-footnote { position:absolute; z-index:4; left:28px; bottom:28px; width:300px; padding:12px 14px; }
-  .selection-footnote p { margin:6px 0 0; color:#7d8783; font: .56rem/1.35 ui-monospace,monospace; }
-  .selection-footnote strong { color:#b3bbb7; }
+  .resolution-stack {
+    position: absolute;
+    z-index: 6;
+    right: 28px;
+    top: 120px;
+    width: 286px;
+    display: grid;
+    gap: 12px;
+  }
+  .ritual-availability {
+    padding: 12px;
+  }
+  .ritual-availability p {
+    margin: 8px 0 0;
+    color: #8d9692;
+    font:
+      0.59rem/1.5 ui-monospace,
+      monospace;
+    letter-spacing: 0.025em;
+  }
+  .readout-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 1px;
+    border-bottom: 1px solid rgba(232, 226, 207, 0.08);
+    font-size: 0.59rem;
+  }
+  .readout-row span {
+    color: #8b9591;
+  }
+  .readout-row b {
+    color: var(--gold);
+    font-weight: 400;
+  }
+  .readout-row b.good {
+    color: var(--green);
+  }
+  .ritual-catalog {
+    display: grid;
+    gap: 5px;
+    margin-top: 8px;
+    max-height: 220px;
+    overflow: auto;
+  }
+  .ritual-catalog button {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 20px;
+    gap: 3px 8px;
+    align-items: center;
+    padding: 8px 9px;
+    border: 1px solid rgba(170, 124, 255, 0.24);
+    background: rgba(8, 8, 13, 0.72);
+    color: #aeb5b1;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ritual-catalog button:hover {
+    border-color: rgba(170, 124, 255, 0.56);
+  }
+  .ritual-catalog button.selected {
+    border-color: rgba(180, 240, 74, 0.58);
+    box-shadow: inset 2px 0 var(--green);
+  }
+  .ritual-catalog button span {
+    font:
+      0.66rem Georgia,
+      serif;
+    color: #ddd7c8;
+  }
+  .ritual-catalog button small {
+    grid-column: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #727c78;
+    font:
+      0.49rem ui-monospace,
+      monospace;
+  }
+  .ritual-catalog button b {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: end;
+    color: var(--violet);
+    font-weight: 400;
+  }
+  .ritual-catalog button.selected b {
+    color: var(--green);
+  }
+  .empty-catalog {
+    display: grid;
+    gap: 5px;
+    margin-top: 8px;
+    padding: 10px;
+    border-left: 1px solid rgba(213, 184, 107, 0.42);
+    background: rgba(213, 184, 107, 0.025);
+  }
+  .empty-catalog strong {
+    color: var(--gold);
+    font-size: 0.6rem;
+    letter-spacing: 0.12em;
+  }
+  .empty-catalog span {
+    color: #7e8783;
+    font:
+      0.54rem/1.4 ui-monospace,
+      monospace;
+  }
+  .host-link {
+    padding: 8px 10px;
+    font-size: 0.62rem;
+  }
+  .host-link summary {
+    color: var(--cyan);
+    cursor: pointer;
+    letter-spacing: 0.12em;
+  }
+  .selection-footnote {
+    position: absolute;
+    z-index: 4;
+    left: 28px;
+    bottom: 28px;
+    width: 300px;
+    padding: 12px 14px;
+  }
+  .selection-footnote p {
+    margin: 6px 0 0;
+    color: #7d8783;
+    font:
+      0.56rem/1.35 ui-monospace,
+      monospace;
+  }
+  .selection-footnote strong {
+    color: #b3bbb7;
+  }
 
-  .identity-anchor { position:absolute; z-index:10; top:24px; left:28px; width:min(365px,34vw); padding:10px 14px; display:flex; gap:11px; align-items:center; }
-  .identity-anchor > div { display:grid; gap:3px; min-width:0; }
-  .identity-anchor strong { font-size:.82rem; letter-spacing:.08em; }
-  .identity-anchor .machine { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .back-seal { width:30px; height:34px; border:1px solid rgba(180,240,74,.35); background:transparent; color:var(--green); cursor:pointer; }
-  .mode-anchor { position:absolute; z-index:10; top:24px; right:28px; padding:10px 12px; min-width:390px; }
-  .mode-switch { display:flex; gap:5px; margin-top:7px; }
-  .mode-switch button { flex:1; border:1px solid rgba(232,226,207,.18); background:transparent; color:#8c918e; padding:5px 9px; font-size:.56rem; text-transform:uppercase; letter-spacing:.1em; cursor:pointer; }
-  .mode-switch button.active { color:var(--green); border-color:rgba(180,240,74,.58); box-shadow:inset 0 -1px var(--green); }
-  .mode-switch button:disabled { opacity:.28; cursor:not-allowed; }
-  .ritual-field { position:absolute; inset:9vh 7vw 10vh; min-height:580px; }
-  .graph { width:100%; height:100%; overflow:visible; color:var(--ink); }
-  .micro-grid { color:var(--gold); }
-  .scaffold { fill:none; stroke:rgba(213,184,107,.1); stroke-width:1; stroke-dasharray:2 12; }
-  .scaffold.ring { stroke:rgba(170,124,255,.085); stroke-dasharray:1 16; }
-  .schema-geometry path { fill:rgba(213,184,107,.018); stroke:rgba(213,184,107,.3); stroke-width:1; stroke-dasharray:5 9; }
-  .schema-geometry text { fill:rgba(213,184,107,.6); font:11px ui-monospace,monospace; letter-spacing:2px; }
-  .edges path { fill:none; stroke-width:2; }
-  .edges .value-edge { stroke:var(--cyan); opacity:.72; }
-  .edges .order-only { stroke:var(--gold); stroke-dasharray:8 7; opacity:.78; }
-  .edges .structural-relation { stroke:rgba(233,227,208,.42); stroke-width:1.2; stroke-dasharray:2 8; }
-  .node { cursor:pointer; outline:none; }
-  .node-plate { fill:#0d1112; stroke:#56605d; stroke-width:1.5; }
-  .node.entry .node-plate { stroke:rgba(213,184,107,.72); }
-  .node.template .node-plate { stroke:rgba(170,124,255,.62); }
-  .node-label { fill:#d7d4c8; text-anchor:middle; font:12px ui-monospace,monospace; letter-spacing:1px; }
-  .node-role { fill:#737d79; text-anchor:middle; font:7px ui-monospace,monospace; letter-spacing:1.2px; }
-  .entry-mark { fill:var(--gold); opacity:.8; }
-  .outer-contour { fill:none; stroke:var(--green); stroke-width:1.5; }
-  .local-inspector { position:absolute; left:clamp(18%,calc(var(--node-x) + 5%),66%); top:clamp(16%,calc(var(--node-y) - 8%),64%); width:250px; padding:10px 12px; z-index:8; }
-  .local-inspector.expanded { width:340px; }
-  .local-inspector > strong { display:block; margin:9px 0 4px; font:1rem Georgia,serif; font-weight:400; }
-  .local-inspector p { margin:0; color:#89928e; font: .57rem/1.5 ui-monospace,monospace; }
-  .static-readout { margin-top:8px; padding:9px; border-left:1px solid rgba(101,217,223,.35); display:grid; gap:4px; color:var(--cyan); font-size:.55rem; }
-  .static-readout small { color:#747d79; line-height:1.4; }
-  .definition-state { position:absolute; left:50%; top:48%; translate:-50% -50%; width:min(520px,62vw); padding:18px 20px; display:grid; gap:8px; }
-  .definition-state strong { font:1rem Georgia,serif; font-weight:400; color:#d8d3c6; }
-  .definition-state p { margin:0; color:#84908b; font:.63rem/1.55 ui-monospace,monospace; }
-  .definition-state.refusal { border-color:rgba(255,95,104,.5); }
-  .definition-state.refusal .eyebrow { color:var(--refusal); }
-  .legend-seal { position:absolute; z-index:10; right:30px; bottom:30px; border:1px solid rgba(170,124,255,.42); background:#090c0e; color:var(--violet); padding:9px 12px; cursor:pointer; letter-spacing:.12em; }
-  .legend-seal span { margin-right:7px; }
-  .legend { position:absolute; z-index:12; right:30px; bottom:76px; width:280px; padding:12px; }
-  .legend > div:not(.instrument-heading) { display:grid; grid-template-columns:34px 1fr; gap:8px; align-items:center; margin-top:9px; color:#9ca4a1; font-size:.62rem; }
-  .legend p { color:#68716e; font: .53rem/1.45 ui-monospace,monospace; }
-  .sample { display:block; width:28px; border-top:2px solid; } .sample.cyan{color:var(--cyan)} .sample.gold{color:var(--gold)} .sample.dashed{border-top-style:dashed}.sample.structural{color:#a7aaa2;border-top-style:dotted}.sample.green.box{height:12px;border:1px solid var(--green)}
-  .schema-lens { position:absolute; left:29px; bottom:30px; width:255px; padding:10px 12px; display:grid; gap:4px; }
-  .schema-lens strong { color:#afb7b3; font-size:.65rem; } .schema-lens > span:last-child { color:#656e6a; font-size:.55rem; }
-  .attention-rail { position:absolute; left:50%; bottom:26px; translate:-50%; display:flex; align-items:center; gap:10px; color:#69726e; font-size:.52rem; letter-spacing:.12em; }
-  .attention-rail strong { color:#8e9692; font-weight:500; } .status-gem { width:7px; height:7px; border:1px solid var(--cyan); transform:rotate(45deg); }
+  .identity-anchor {
+    position: absolute;
+    z-index: 10;
+    top: 24px;
+    left: 28px;
+    width: min(365px, 34vw);
+    padding: 10px 14px;
+    display: flex;
+    gap: 11px;
+    align-items: center;
+  }
+  .identity-anchor > div {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+  }
+  .identity-anchor strong {
+    font-size: 0.82rem;
+    letter-spacing: 0.08em;
+  }
+  .identity-anchor .machine {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .back-seal {
+    width: 30px;
+    height: 34px;
+    border: 1px solid rgba(180, 240, 74, 0.35);
+    background: transparent;
+    color: var(--green);
+    cursor: pointer;
+  }
+  .mode-anchor {
+    position: absolute;
+    z-index: 10;
+    top: 24px;
+    right: 28px;
+    padding: 10px 12px;
+    min-width: 390px;
+  }
+  .mode-switch {
+    display: flex;
+    gap: 5px;
+    margin-top: 7px;
+  }
+  .mode-switch button {
+    flex: 1;
+    border: 1px solid rgba(232, 226, 207, 0.18);
+    background: transparent;
+    color: #8c918e;
+    padding: 5px 9px;
+    font-size: 0.56rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+  }
+  .mode-switch button.active {
+    color: var(--green);
+    border-color: rgba(180, 240, 74, 0.58);
+    box-shadow: inset 0 -1px var(--green);
+  }
+  .mode-switch button:disabled {
+    opacity: 0.28;
+    cursor: not-allowed;
+  }
+  .ritual-field {
+    position: absolute;
+    inset: 9vh 7vw 10vh;
+    min-height: 580px;
+  }
+  .graph {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    color: var(--ink);
+  }
+  .micro-grid {
+    color: var(--gold);
+  }
+  .scaffold {
+    fill: none;
+    stroke: rgba(213, 184, 107, 0.1);
+    stroke-width: 1;
+    stroke-dasharray: 2 12;
+  }
+  .scaffold.ring {
+    stroke: rgba(170, 124, 255, 0.085);
+    stroke-dasharray: 1 16;
+  }
+  .schema-geometry path {
+    fill: rgba(213, 184, 107, 0.018);
+    stroke: rgba(213, 184, 107, 0.3);
+    stroke-width: 1;
+    stroke-dasharray: 5 9;
+  }
+  .schema-geometry text {
+    fill: rgba(213, 184, 107, 0.6);
+    font:
+      11px ui-monospace,
+      monospace;
+    letter-spacing: 2px;
+  }
+  .edges path {
+    fill: none;
+    stroke-width: 2;
+  }
+  .edges .value-edge {
+    stroke: var(--cyan);
+    opacity: 0.72;
+  }
+  .edges .order-only {
+    stroke: var(--gold);
+    stroke-dasharray: 8 7;
+    opacity: 0.78;
+  }
+  .edges .structural-relation {
+    stroke: rgba(233, 227, 208, 0.42);
+    stroke-width: 1.2;
+    stroke-dasharray: 2 8;
+  }
+  .node {
+    cursor: pointer;
+    outline: none;
+  }
+  .node-plate {
+    fill: #0d1112;
+    stroke: #56605d;
+    stroke-width: 1.5;
+  }
+  .node.entry .node-plate {
+    stroke: rgba(213, 184, 107, 0.72);
+  }
+  .node.template .node-plate {
+    stroke: rgba(170, 124, 255, 0.62);
+  }
+  .node-label {
+    fill: #d7d4c8;
+    text-anchor: middle;
+    font:
+      12px ui-monospace,
+      monospace;
+    letter-spacing: 1px;
+  }
+  .node-role {
+    fill: #737d79;
+    text-anchor: middle;
+    font:
+      7px ui-monospace,
+      monospace;
+    letter-spacing: 1.2px;
+  }
+  .entry-mark {
+    fill: var(--gold);
+    opacity: 0.8;
+  }
+  .outer-contour {
+    fill: none;
+    stroke: var(--green);
+    stroke-width: 1.5;
+  }
+  .local-inspector {
+    position: absolute;
+    left: clamp(18%, calc(var(--node-x) + 5%), 66%);
+    top: clamp(16%, calc(var(--node-y) - 8%), 64%);
+    width: 250px;
+    padding: 10px 12px;
+    z-index: 8;
+  }
+  .local-inspector.expanded {
+    width: 340px;
+  }
+  .local-inspector > strong {
+    display: block;
+    margin: 9px 0 4px;
+    font:
+      1rem Georgia,
+      serif;
+    font-weight: 400;
+  }
+  .local-inspector p {
+    margin: 0;
+    color: #89928e;
+    font:
+      0.57rem/1.5 ui-monospace,
+      monospace;
+  }
+  .static-readout {
+    margin-top: 8px;
+    padding: 9px;
+    border-left: 1px solid rgba(101, 217, 223, 0.35);
+    display: grid;
+    gap: 4px;
+    color: var(--cyan);
+    font-size: 0.55rem;
+  }
+  .static-readout small {
+    color: #747d79;
+    line-height: 1.4;
+  }
+  .definition-state {
+    position: absolute;
+    left: 50%;
+    top: 48%;
+    translate: -50% -50%;
+    width: min(520px, 62vw);
+    padding: 18px 20px;
+    display: grid;
+    gap: 8px;
+  }
+  .definition-state strong {
+    font:
+      1rem Georgia,
+      serif;
+    font-weight: 400;
+    color: #d8d3c6;
+  }
+  .definition-state p {
+    margin: 0;
+    color: #84908b;
+    font:
+      0.63rem/1.55 ui-monospace,
+      monospace;
+  }
+  .definition-state.refusal {
+    border-color: rgba(255, 95, 104, 0.5);
+  }
+  .definition-state.refusal .eyebrow {
+    color: var(--refusal);
+  }
+  .legend-seal {
+    position: absolute;
+    z-index: 10;
+    right: 30px;
+    bottom: 30px;
+    border: 1px solid rgba(170, 124, 255, 0.42);
+    background: #090c0e;
+    color: var(--violet);
+    padding: 9px 12px;
+    cursor: pointer;
+    letter-spacing: 0.12em;
+  }
+  .legend-seal span {
+    margin-right: 7px;
+  }
+  .legend {
+    position: absolute;
+    z-index: 12;
+    right: 30px;
+    bottom: 76px;
+    width: 280px;
+    padding: 12px;
+  }
+  .legend > div:not(.instrument-heading) {
+    display: grid;
+    grid-template-columns: 34px 1fr;
+    gap: 8px;
+    align-items: center;
+    margin-top: 9px;
+    color: #9ca4a1;
+    font-size: 0.62rem;
+  }
+  .legend p {
+    color: #68716e;
+    font:
+      0.53rem/1.45 ui-monospace,
+      monospace;
+  }
+  .sample {
+    display: block;
+    width: 28px;
+    border-top: 2px solid;
+  }
+  .sample.cyan {
+    color: var(--cyan);
+  }
+  .sample.gold {
+    color: var(--gold);
+  }
+  .sample.dashed {
+    border-top-style: dashed;
+  }
+  .sample.structural {
+    color: #a7aaa2;
+    border-top-style: dotted;
+  }
+  .sample.green.box {
+    height: 12px;
+    border: 1px solid var(--green);
+  }
+  .schema-lens {
+    position: absolute;
+    left: 29px;
+    bottom: 30px;
+    width: 255px;
+    padding: 10px 12px;
+    display: grid;
+    gap: 4px;
+  }
+  .schema-lens strong {
+    color: #afb7b3;
+    font-size: 0.65rem;
+  }
+  .schema-lens > span:last-child {
+    color: #656e6a;
+    font-size: 0.55rem;
+  }
+  .attention-rail {
+    position: absolute;
+    left: 50%;
+    bottom: 26px;
+    translate: -50%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #69726e;
+    font-size: 0.52rem;
+    letter-spacing: 0.12em;
+  }
+  .attention-rail strong {
+    color: #8e9692;
+    font-weight: 500;
+  }
+  .status-gem {
+    width: 7px;
+    height: 7px;
+    border: 1px solid var(--cyan);
+    transform: rotate(45deg);
+  }
 
-  @media (max-width:1180px) {
-    .navigation { width:190px; }
-    .resolution-stack { width:250px; }
-    .selection-field { width:min(58vw,720px); }
-    .choice-row { grid-template-columns:1fr; width:min(520px,100%); }
-    .choice { min-height:98px; }
-    .selection-footnote { display:none; }
-    .mode-anchor { min-width:350px; }
+  @media (max-width: 1180px) {
+    .navigation {
+      width: 190px;
+    }
+    .resolution-stack {
+      width: 250px;
+    }
+    .selection-field {
+      width: min(58vw, 720px);
+    }
+    .choice-row {
+      grid-template-columns: 1fr;
+      width: min(520px, 100%);
+    }
+    .choice {
+      min-height: 98px;
+    }
+    .selection-footnote {
+      display: none;
+    }
+    .mode-anchor {
+      min-width: 350px;
+    }
   }
 </style>
