@@ -98,7 +98,7 @@
 
 <aside>
   <h1>4D Armillary — Ripple + Twist</h1>
-  <p>Second telemetry fixture: network activity becomes a traveling wave along the fibers, while GPU load twists the same fiber family. Both effects compose with worker density, CPU rotation, and memory projection.</p>
+  <p>Second telemetry fixture: network activity becomes a few sharp traveling packet-crests along the fibers, while GPU load twists the same fiber family. Both effects compose with worker density, CPU rotation, and memory projection.</p>
 
   <div class="notice">
     Prototype fixture only. These controls do not claim GIWRI currently exposes this telemetry.
@@ -109,6 +109,8 @@
     <button type="button" data-preset="idle">Idle</button>
     <button type="button" data-preset="compile">CPU burst</button>
     <button type="button" data-preset="memory">Memory pressure</button>
+    <button type="button" data-preset="network">Network packets</button>
+    <button type="button" data-preset="gpu">GPU twist</button>
     <button type="button" data-preset="saturated">Saturated</button>
   </div>
 
@@ -135,7 +137,7 @@
   <div class="metric">
     <div class="metric-head"><label for="network">Network activity</label><output id="networkOut"></output></div>
     <input id="network" type="range" min="0" max="100" value="5" step="1" />
-    <div class="sub">Traveling channel → visible waves propagating along the fibers.</div>
+    <div class="sub">Packet channel → a few sharp, angular crests propagating along the fibers.</div>
   </div>
 
   <div class="metric">
@@ -159,7 +161,7 @@
     <div><b>Workers</b><span>fiber count / structural density</span></div>
     <div><b>CPU</b><span>XY + XZ + YZ velocity</span></div>
     <div><b>Memory</b><span>XW velocity + projection extremity</span></div>
-    <div><b>Network</b><span>traveling ripple along each fiber</span></div>
+    <div><b>Network</b><span>sharp traveling packet-crests along each fiber</span></div>
     <div><b>GPU</b><span>coherent twist / braid of the fiber family</span></div>
   </div>
 
@@ -192,11 +194,15 @@
     idle:      {workers:1,  cpu:5,  memory:15, network:0,  gpu:0},
     compile:   {workers:12, cpu:92, memory:42, network:8,  gpu:0},
     memory:    {workers:7,  cpu:48, memory:94, network:10, gpu:0},
+    network:   {workers:10, cpu:12, memory:18, network:96, gpu:0},
+    gpu:       {workers:10, cpu:12, memory:18, network:0,  gpu:96},
     saturated: {workers:24, cpu:97, memory:89, network:78, gpu:84}
   };
 
   function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
   function mix(a,b,t){ return a+(b-a)*t; }
+  function wrapPi(x){ return Math.atan2(Math.sin(x), Math.cos(x)); }
+  function triangle(x){ return (2/Math.PI) * Math.asin(Math.sin(x)); }
   function syncOutputs() {
     outputs.workers.textContent = `${target.workers}`;
     for (const id of ['cpu','memory','network','gpu']) outputs[id].textContent = `${target[id]}%`;
@@ -281,10 +287,19 @@
     return [x,y,z];
   }
   function hopfPoint(alpha,beta,t,network,gpu,fiberPhase) {
-    // Network: a traveling alpha-wave propagates around each fiber.
-    // Varying alpha preserves the point on S^3 while making the wave spatially visible.
-    const rippleAmp = 0.13 * network;
-    const ripple = rippleAmp * Math.sin(t*7.0 - networkWave + fiberPhase*1.7);
+    // Network: three narrow packet-crests travel around each fiber. Each packet carries
+    // a triangular waveform, giving the disturbance angular shoulders instead of a
+    // smooth sinusoidal wobble. Varying alpha keeps every point on S^3.
+    let packetWave = 0;
+    const packetCount = 3;
+    const packetWidth = 0.62;
+    for (let k=0; k<packetCount; k++) {
+      const center = networkWave + (k/packetCount)*Math.PI*2 + fiberPhase*0.42;
+      const d = wrapPi(t - center);
+      const envelope = Math.max(0, 1 - Math.abs(d)/packetWidth);
+      packetWave += Math.pow(envelope, 1.35) * triangle(d*6.5);
+    }
+    const ripple = 0.24 * network * packetWave;
     const a = clamp(alpha + ripple, 0.06, Math.PI/2 - 0.06);
 
     // GPU: twist the relative complex phase. The whole family braids coherently,
@@ -320,6 +335,7 @@
     last = now;
     if (paused) dt = 0;
 
+    // Independent smoothing: structure slowest, network quickest.
     const rates = {workers:1.2,cpu:2.8,memory:1.7,network:5.0,gpu:2.4};
     for (const id of metricIds) {
       const k = 1-Math.exp(-rates[id]*dt);
@@ -332,6 +348,8 @@
     const network = smooth.network/100;
     const gpu = smooth.gpu/100;
 
+    // Stable semantics:
+    // CPU drives ordinary spatial planes; memory/network/GPU increasingly drive w-planes.
     const base = 0.035;
     const spatialSpeed = base + cpu*1.05;
     const hyperSpeed = memory*0.65 + network*0.5 + gpu*1.15;
@@ -343,11 +361,12 @@
     angles.yw += dt*(memory*0.08);
     angles.zw += dt*(gpu*1.55);
 
-    // Network is now a traveling signal along the fibers rather than another global rotation.
-    // At zero traffic the wave freezes; higher activity increases propagation speed and amplitude.
-    networkWave += dt*(0.45 + network*7.5)*network;
+    // Network is a packetized traveling signal rather than another global rotation.
+    // Utilization controls both packet amplitude and their propagation speed.
+    networkWave += dt*(0.35 + network*8.5)*network;
 
     const fiberCount = Math.round(clamp(4 + workers*1.15, 4, 42));
+    // High memory lowers d toward S^3, increasing projection distortion without hitting singularity.
     const perspectiveD = mix(3.15,1.42,Math.pow(memory,1.35));
 
     document.getElementById('fiberRead').textContent = `${fiberCount}`;
@@ -412,6 +431,7 @@
       }
     }
 
+    // Central registration locus: brighter under load, not a decorative independent jewel.
     ctx.globalAlpha=mix(0.28,0.8,load);
     ctx.fillStyle = gpu > 0.45 ? '#6ce7ff' : '#d9cdff';
     ctx.beginPath(); ctx.arc(cx,cy,mix(1.5,3.0,load),0,Math.PI*2); ctx.fill();
