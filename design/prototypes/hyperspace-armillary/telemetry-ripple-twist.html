@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>4D Hyperspace Armillary — Ripple + Twist Telemetry Prototype</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#08070c;
+    --panel:#111019;
+    --panel2:#17131f;
+    --text:#eeeaf7;
+    --muted:#9b94ad;
+    --purple:#a88cff;
+    --green:#6effbf;
+    --gold:#f0c86b;
+    --cyan:#6ce7ff;
+    --red:#ff7c92;
+    --border:#30283d;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,sans-serif; }
+  body { display:grid; grid-template-columns:minmax(0,1fr) 350px; min-height:100vh; }
+  canvas {
+    width:100%; height:100vh; display:block;
+    background:
+      radial-gradient(circle at 50% 43%, rgba(88,55,134,.22), transparent 38%),
+      radial-gradient(circle at 50% 50%, #11101a 0%, #09080d 54%, #040306 100%);
+  }
+  aside {
+    min-width:0;
+    border-left:1px solid var(--border);
+    background:linear-gradient(180deg,#12101a 0%,#0c0b11 100%);
+    padding:18px;
+    overflow:auto;
+  }
+  h1 { margin:0 0 6px; font-size:18px; }
+  h2 {
+    margin:18px 0 8px; font-size:11px; letter-spacing:.12em; text-transform:uppercase;
+    color:#c6bdd6; font-weight:700;
+  }
+  p { margin:0 0 14px; color:var(--muted); }
+  .notice {
+    border:1px solid #4a3b5d;
+    border-left:3px solid var(--gold);
+    padding:9px 10px;
+    color:#d8d0e4;
+    background:rgba(48,38,61,.28);
+    font-size:12px;
+  }
+  .preset-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+  button, select {
+    border:1px solid #40364e;
+    background:#17131f;
+    color:var(--text);
+    border-radius:7px;
+    padding:9px 10px;
+    min-height:40px;
+  }
+  button:hover { border-color:#6d5a86; }
+  button.active { border-color:var(--gold); box-shadow:inset 0 0 0 1px rgba(240,200,107,.2); }
+  .metric { margin:13px 0; }
+  .metric-head { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; }
+  .metric label { color:#ddd7e7; }
+  output { font-variant-numeric:tabular-nums; color:#fff; }
+  input[type=range] { width:100%; margin-top:5px; }
+  .sub { font-size:11px; color:var(--muted); margin-top:2px; }
+  .readouts {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
+  }
+  .readout {
+    border:1px solid #2e2937;
+    background:rgba(18,16,25,.55);
+    padding:8px;
+    min-width:0;
+  }
+  .readout .k {
+    font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--muted);
+  }
+  .readout .v { margin-top:3px; font-variant-numeric:tabular-nums; }
+  .legend {
+    display:grid; gap:6px; font-size:12px; color:#cfc8db;
+  }
+  .legend div { display:grid; grid-template-columns:66px 1fr; gap:7px; }
+  .legend b { color:#fff; font-weight:600; }
+  .small { font-size:11px; color:var(--muted); }
+  .controls { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  @media (max-width: 850px) {
+    body { grid-template-columns:1fr; }
+    canvas { height:60vh; min-height:420px; }
+    aside { border-left:0; border-top:1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Telemetry-driven four-dimensional armillary visualization"></canvas>
+
+<aside>
+  <h1>4D Armillary — Ripple + Twist</h1>
+  <p>Second telemetry fixture: network activity becomes a traveling wave along the fibers, while GPU load twists the same fiber family. Both effects compose with worker density, CPU rotation, and memory projection.</p>
+
+  <div class="notice">
+    Prototype fixture only. These controls do not claim GIWRI currently exposes this telemetry.
+  </div>
+
+  <h2>Load fixtures</h2>
+  <div class="preset-grid">
+    <button type="button" data-preset="idle">Idle</button>
+    <button type="button" data-preset="compile">CPU burst</button>
+    <button type="button" data-preset="memory">Memory pressure</button>
+    <button type="button" data-preset="saturated">Saturated</button>
+  </div>
+
+  <h2>Telemetry inputs</h2>
+
+  <div class="metric">
+    <div class="metric-head"><label for="workers">Active workers</label><output id="workersOut"></output></div>
+    <input id="workers" type="range" min="0" max="32" value="3" step="1" />
+    <div class="sub">Slow structural channel → visible Hopf fibers.</div>
+  </div>
+
+  <div class="metric">
+    <div class="metric-head"><label for="cpu">CPU utilization</label><output id="cpuOut"></output></div>
+    <input id="cpu" type="range" min="0" max="100" value="18" step="1" />
+    <div class="sub">Fast channel → overall angular velocity and spatial rotation.</div>
+  </div>
+
+  <div class="metric">
+    <div class="metric-head"><label for="memory">Memory pressure</label><output id="memoryOut"></output></div>
+    <input id="memory" type="range" min="0" max="100" value="22" step="1" />
+    <div class="sub">Medium channel → 4D perspective depth + XW rotation.</div>
+  </div>
+
+  <div class="metric">
+    <div class="metric-head"><label for="network">Network activity</label><output id="networkOut"></output></div>
+    <input id="network" type="range" min="0" max="100" value="5" step="1" />
+    <div class="sub">Traveling channel → visible waves propagating along the fibers.</div>
+  </div>
+
+  <div class="metric">
+    <div class="metric-head"><label for="gpu">GPU utilization</label><output id="gpuOut"></output></div>
+    <input id="gpu" type="range" min="0" max="100" value="0" step="1" />
+    <div class="sub">Structural-motion channel → coherent twisting / braiding of the fiber family.</div>
+  </div>
+
+  <h2>Instrument state</h2>
+  <div class="readouts">
+    <div class="readout"><div class="k">Fibers</div><div class="v" id="fiberRead"></div></div>
+    <div class="readout"><div class="k">Projection d</div><div class="v" id="perspRead"></div></div>
+    <div class="readout"><div class="k">Spatial speed</div><div class="v" id="spatialRead"></div></div>
+    <div class="readout"><div class="k">Hyperspace speed</div><div class="v" id="hyperRead"></div></div>
+    <div class="readout"><div class="k">Network ripple</div><div class="v" id="rippleRead"></div></div>
+    <div class="readout"><div class="k">GPU twist</div><div class="v" id="twistRead"></div></div>
+  </div>
+
+  <h2>Channel map</h2>
+  <div class="legend">
+    <div><b>Workers</b><span>fiber count / structural density</span></div>
+    <div><b>CPU</b><span>XY + XZ + YZ velocity</span></div>
+    <div><b>Memory</b><span>XW velocity + projection extremity</span></div>
+    <div><b>Network</b><span>traveling ripple along each fiber</span></div>
+    <div><b>GPU</b><span>coherent twist / braid of the fiber family</span></div>
+  </div>
+
+  <h2>View</h2>
+  <div class="controls">
+    <button id="pause" type="button">Pause</button>
+    <button id="resetView" type="button">Reset view</button>
+  </div>
+  <p class="small" style="margin-top:9px;">Drag the canvas for ordinary 3D camera yaw/pitch. Mouse wheel zooms. Telemetry is smoothed independently before it reaches the armillary.</p>
+</aside>
+
+<script>
+(() => {
+  const c = document.getElementById('c');
+  const ctx = c.getContext('2d');
+  const metricIds = ['workers','cpu','memory','network','gpu'];
+  const controls = Object.fromEntries(metricIds.map(id => [id, document.getElementById(id)]));
+  const outputs = Object.fromEntries(metricIds.map(id => [id, document.getElementById(id+'Out')]));
+
+  const target = { workers:3, cpu:18, memory:22, network:5, gpu:0 };
+  const smooth = { ...target };
+  let paused = false;
+  let yaw = 0.35, pitch = -0.25, zoom = 1;
+  let drag = false, lx = 0, ly = 0;
+  let last = performance.now();
+  const angles = { xy:0, xz:0, yz:0, xw:0, yw:0, zw:0 };
+  let networkWave = 0;
+
+  const presetValues = {
+    idle:      {workers:1,  cpu:5,  memory:15, network:0,  gpu:0},
+    compile:   {workers:12, cpu:92, memory:42, network:8,  gpu:0},
+    memory:    {workers:7,  cpu:48, memory:94, network:10, gpu:0},
+    saturated: {workers:24, cpu:97, memory:89, network:78, gpu:84}
+  };
+
+  function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+  function mix(a,b,t){ return a+(b-a)*t; }
+  function syncOutputs() {
+    outputs.workers.textContent = `${target.workers}`;
+    for (const id of ['cpu','memory','network','gpu']) outputs[id].textContent = `${target[id]}%`;
+  }
+
+  for (const id of metricIds) {
+    controls[id].addEventListener('input', () => {
+      target[id] = +controls[id].value;
+      syncOutputs();
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('active'));
+    });
+  }
+
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = presetValues[btn.dataset.preset];
+      for (const id of metricIds) {
+        target[id] = p[id];
+        controls[id].value = p[id];
+      }
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b === btn));
+      syncOutputs();
+    });
+  });
+
+  document.getElementById('pause').addEventListener('click', e => {
+    paused = !paused;
+    e.currentTarget.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('resetView').addEventListener('click', () => {
+    yaw = 0.35; pitch = -0.25; zoom = 1;
+  });
+
+  c.addEventListener('pointerdown', e => {
+    drag = true; lx = e.clientX; ly = e.clientY;
+    c.setPointerCapture(e.pointerId);
+  });
+  c.addEventListener('pointerup', () => drag = false);
+  c.addEventListener('pointercancel', () => drag = false);
+  c.addEventListener('pointermove', e => {
+    if (!drag) return;
+    yaw += (e.clientX-lx)*0.006;
+    pitch += (e.clientY-ly)*0.006;
+    lx = e.clientX; ly = e.clientY;
+  });
+  c.addEventListener('wheel', e => {
+    e.preventDefault();
+    zoom = clamp(zoom*Math.exp(-e.deltaY*0.001), 0.4, 2.8);
+  }, {passive:false});
+
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = c.clientWidth, h = c.clientHeight;
+    c.width = Math.round(w*dpr);
+    c.height = Math.round(h*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  addEventListener('resize', resize);
+  resize();
+  syncOutputs();
+
+  function rot2(p,a,b,ang) {
+    const ca=Math.cos(ang), sa=Math.sin(ang), x=p[a], y=p[b];
+    p[a]=x*ca-y*sa; p[b]=x*sa+y*ca;
+  }
+  function rotate4(p) {
+    const q=p.slice();
+    rot2(q,0,1,angles.xy);
+    rot2(q,0,2,angles.xz);
+    rot2(q,1,2,angles.yz);
+    rot2(q,0,3,angles.xw);
+    rot2(q,1,3,angles.yw);
+    rot2(q,2,3,angles.zw);
+    return q;
+  }
+  function rotate3(p) {
+    let [x,y,z]=p;
+    const cy=Math.cos(yaw), sy=Math.sin(yaw);
+    [x,z]=[x*cy-z*sy,x*sy+z*cy];
+    const cp=Math.cos(pitch), sp=Math.sin(pitch);
+    [y,z]=[y*cp-z*sp,y*sp+z*cp];
+    return [x,y,z];
+  }
+  function hopfPoint(alpha,beta,t,network,gpu,fiberPhase) {
+    // Network: a traveling alpha-wave propagates around each fiber.
+    // Varying alpha preserves the point on S^3 while making the wave spatially visible.
+    const rippleAmp = 0.13 * network;
+    const ripple = rippleAmp * Math.sin(t*7.0 - networkWave + fiberPhase*1.7);
+    const a = clamp(alpha + ripple, 0.06, Math.PI/2 - 0.06);
+
+    // GPU: twist the relative complex phase. The whole family braids coherently,
+    // so this reads differently from CPU's rigid rotation and memory's projection distortion.
+    const familyTwist = gpu * 4.2 * (fiberPhase - 0.5);
+    const localTwist = gpu * 0.95 * Math.sin(t*2.0 + fiberPhase*Math.PI*2);
+    const twistedBeta = beta + familyTwist + localTwist;
+
+    const ca=Math.cos(a), sa=Math.sin(a);
+    return [
+      ca*Math.cos(t), ca*Math.sin(t),
+      sa*Math.cos(t+twistedBeta), sa*Math.sin(t+twistedBeta)
+    ];
+  }
+  function project4(p,d) {
+    const denom = Math.max(0.12, d-p[3]);
+    const k = 1/denom;
+    return [p[0]*k,p[1]*k,p[2]*k,k];
+  }
+  function ringColor(i,n,gpu,memory) {
+    const f=i/Math.max(1,n-1);
+    const baseHue=mix(268,150,f);
+    const cyanPull=gpu*0.18;
+    const hue=mix(baseHue,190,cyanPull);
+    const sat=82+gpu*10;
+    const light=63+memory*7;
+    return `hsl(${hue} ${sat}% ${light}%)`;
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    let dt = clamp((now-last)/1000,0,0.05);
+    last = now;
+    if (paused) dt = 0;
+
+    const rates = {workers:1.2,cpu:2.8,memory:1.7,network:5.0,gpu:2.4};
+    for (const id of metricIds) {
+      const k = 1-Math.exp(-rates[id]*dt);
+      smooth[id] = mix(smooth[id], target[id], k);
+    }
+
+    const workers = smooth.workers;
+    const cpu = smooth.cpu/100;
+    const memory = smooth.memory/100;
+    const network = smooth.network/100;
+    const gpu = smooth.gpu/100;
+
+    const base = 0.035;
+    const spatialSpeed = base + cpu*1.05;
+    const hyperSpeed = memory*0.65 + network*0.5 + gpu*1.15;
+
+    angles.xy += dt*(base + cpu*0.66);
+    angles.xz += dt*(cpu*0.42);
+    angles.yz += dt*(cpu*0.27 + workers/32*0.10);
+    angles.xw += dt*(memory*0.72);
+    angles.yw += dt*(memory*0.08);
+    angles.zw += dt*(gpu*1.55);
+
+    // Network is now a traveling signal along the fibers rather than another global rotation.
+    // At zero traffic the wave freezes; higher activity increases propagation speed and amplitude.
+    networkWave += dt*(0.45 + network*7.5)*network;
+
+    const fiberCount = Math.round(clamp(4 + workers*1.15, 4, 42));
+    const perspectiveD = mix(3.15,1.42,Math.pow(memory,1.35));
+
+    document.getElementById('fiberRead').textContent = `${fiberCount}`;
+    document.getElementById('perspRead').textContent = perspectiveD.toFixed(2);
+    document.getElementById('spatialRead').textContent = spatialSpeed.toFixed(2);
+    document.getElementById('hyperRead').textContent = hyperSpeed.toFixed(2);
+    document.getElementById('rippleRead').textContent = `${(network*100).toFixed(0)}%`;
+    document.getElementById('twistRead').textContent = `${(gpu*100).toFixed(0)}%`;
+
+    const w=c.clientWidth,h=c.clientHeight;
+    ctx.clearRect(0,0,w,h);
+    const cx=w*0.5,cy=h*0.5;
+    const scale=Math.min(w,h)*0.34*zoom;
+    const samples=140;
+    const curves=[];
+
+    for(let i=0;i<fiberCount;i++){
+      const f=(i+0.5)/fiberCount;
+      const alpha=0.18+f*(Math.PI/2-0.36);
+      const beta=i*2.399963229728653;
+      const pts=[];
+      let zsum=0;
+      for(let j=0;j<=samples;j++){
+        const t=(j/samples)*Math.PI*2;
+        const p4=rotate4(hopfPoint(alpha,beta,t,network,gpu,f));
+        const p3=project4(p4,perspectiveD);
+        const r=rotate3(p3);
+        pts.push([cx+r[0]*scale,cy-r[1]*scale,r[2]]);
+        zsum+=r[2];
+      }
+      curves.push({
+        pts,
+        z:zsum/pts.length,
+        color:ringColor(i,fiberCount,gpu,memory)
+      });
+    }
+    curves.sort((a,b)=>a.z-b.z);
+
+    const load = clamp((cpu + memory + gpu + network*0.65)/3.65,0,1);
+    const lineWidth = mix(0.75,1.75,load);
+    const glow = mix(1,17,load);
+
+    ctx.lineCap='round';
+    ctx.lineJoin='round';
+    for(const curve of curves){
+      for(let pass=0;pass<2;pass++){
+        ctx.beginPath();
+        curve.pts.forEach((p,j)=>j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+        if(pass===0){
+          ctx.strokeStyle=curve.color;
+          ctx.globalAlpha=mix(0.05,0.18,load);
+          ctx.lineWidth=lineWidth*3.4;
+          ctx.shadowBlur=glow;
+          ctx.shadowColor=curve.color;
+        } else {
+          ctx.strokeStyle=curve.color;
+          ctx.globalAlpha=mix(0.44,0.90,load);
+          ctx.lineWidth=lineWidth;
+          ctx.shadowBlur=0;
+        }
+        ctx.stroke();
+      }
+    }
+
+    ctx.globalAlpha=mix(0.28,0.8,load);
+    ctx.fillStyle = gpu > 0.45 ? '#6ce7ff' : '#d9cdff';
+    ctx.beginPath(); ctx.arc(cx,cy,mix(1.5,3.0,load),0,Math.PI*2); ctx.fill();
+    ctx.globalAlpha=1; ctx.shadowBlur=0;
+  }
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
