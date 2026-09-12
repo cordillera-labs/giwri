@@ -1,0 +1,103 @@
+name: Desktop screenshot
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# PR comments are issue comments in GitHub's REST API. Keep the token narrower
+# than the main CI workflow: this workflow only needs to read the checkout and
+# update its one sticky screenshot comment.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: desktop-screenshot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  screenshot:
+    name: native-tauri-screenshot
+    # Self-hosted runners must never execute untrusted fork code. This project
+    # develops through same-repository branches, which also preserves the write
+    # token needed for the PR comment.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Node for the desktop application
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: pnpm for the desktop application
+        uses: pnpm/action-setup@v4
+
+      - name: Install Rust toolchain
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+
+      - name: Install the pinned node workspace
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Require desktop host libraries
+        run: bash ./scripts/desktop-check.sh --preflight-only
+
+      - name: Build production desktop frontend
+        run: pnpm --filter giwri-desktop build
+
+      - name: Capture native Tauri window
+        run: bash ./scripts/desktop-screenshot.sh artifacts/giwri-desktop.png
+
+      - name: Upload Tauri screenshot
+        id: screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: giwri-tauri-screenshot-pr-${{ github.event.pull_request.number }}
+          path: artifacts/giwri-desktop.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish screenshot comment
+        uses: actions/github-script@v8
+        env:
+          SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
+        with:
+          script: |
+            const marker = '<!-- giwri-native-tauri-screenshot -->';
+            const artifactUrl = process.env.SCREENSHOT_ARTIFACT_URL;
+            const body = `${marker}\n### Native Tauri screenshot\n\n` +
+              `Captured from the real GIWRI Tauri/WebKitGTK window on the self-hosted Linux runner.\n\n` +
+              `📎 [Download the PNG artifact](${artifactUrl})\n\n` +
+              `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
+              `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n` +
+              `_GitHub Actions can attach the PNG as a workflow artifact and update this PR comment, but GitHub's public API does not expose the drag-and-drop inline image-upload endpoint used by the web editor._`;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
