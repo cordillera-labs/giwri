@@ -5,6 +5,7 @@ import "./presentation-tokens.css";
 import "./viewer-registration.css";
 import "./first-run-art-direction.css";
 import "./selection-surface-art-direction.css";
+import "./selection-surface-registration.css";
 
 const target = document.getElementById("app");
 if (!target) {
