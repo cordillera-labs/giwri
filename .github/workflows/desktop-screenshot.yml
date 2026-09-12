@@ -77,6 +77,9 @@ jobs:
       - name: Capture expanded Ritual Viewer inspector
         run: bash ./scripts/desktop-screenshot.sh --viewer-inspector artifacts/giwri-ritual-viewer-inspector.png
 
+      - name: Capture summoned Static Plan lens
+        run: bash ./scripts/desktop-screenshot.sh --viewer-static-plan artifacts/giwri-ritual-viewer-static-plan.png
+
       - name: Upload Tauri screenshots
         id: screenshot
         uses: actions/upload-artifact@v4
@@ -88,6 +91,7 @@ jobs:
             artifacts/giwri-selection-warning.png
             artifacts/giwri-ritual-viewer.png
             artifacts/giwri-ritual-viewer-inspector.png
+            artifacts/giwri-ritual-viewer-static-plan.png
           if-no-files-found: error
           retention-days: 14
 
@@ -106,8 +110,9 @@ jobs:
               `- **Unresolved project:** the same selection surface launched outside any initialized project, exercising the canonical host-resolution warning instrument without injected UI state.\n` +
               `- **Ritual Viewer:** the same real host bridge enters the selected tracked Ritual through ordinary keyboard controls. ` +
               `The binding is CI fixture metadata; graph structure comes from GIWRI's canonical load/inspect path.\n` +
-              `- **Expanded inspector:** the same Viewer capture continues through ordinary keyboard focus to the selected node's INSPECT action, exercising the real expanded static-definition instrument without injected application state.\n\n` +
-              `📎 [Download all five PNG artifacts](${artifactUrl})\n\n` +
+              `- **Expanded inspector:** the same Viewer capture continues through ordinary keyboard focus to the selected node's INSPECT action, exercising the real expanded static-definition instrument without injected application state.\n` +
+              `- **Static Plan lens:** the same Viewer capture continues through ordinary keyboard focus to the latent STATIC PLAN control, exercising the real summoned analysis instrument without injected application state.\n\n` +
+              `📎 [Download all six PNG artifacts](${artifactUrl})\n\n` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n` +
               `_The PNGs are workflow artifacts; GitHub's public API does not expose the web editor's drag-and-drop inline image-upload endpoint._`;
