@@ -34,11 +34,18 @@
  * WebKitGTK clips positioned descendants that escape the instrument's original
  * border box even when overflow is visible, so expanded mode uses a transparent
  * 470px registration envelope containing both plates and a literal 12px gap.
+ *
+ * Expanded placement uses the envelope's left edge rather than inheriting the
+ * compact inspector's -50% translation. The first 250px remains centered on
+ * the selected node whenever there is room, then clamps as one complete
+ * instrument at the field edge. This keeps both the durable core and its cyan
+ * apparition visible while preserving the lead's registration to the node.
  */
 .profile-host .ritual-field .local-inspector.expanded {
-  left: clamp(18%, calc(var(--node-x) + 5%), calc(100% - 478px));
+  left: clamp(18px, calc(var(--node-x) - 125px), calc(100% - 488px));
   top: clamp(84px, calc(var(--node-y) - 218px), calc(100% - 210px));
   width: 470px;
+  translate: 0 0;
   border: 0;
   background:
     linear-gradient(
