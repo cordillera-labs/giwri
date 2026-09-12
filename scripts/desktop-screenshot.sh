@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 out="${1:-artifacts/giwri-desktop.png}"
 manifest="apps/giwri-desktop/src-tauri/Cargo.toml"
 target_dir="${GIWRI_SCREENSHOT_TARGET_DIR:-$HOME/.cache/giwri-desktop-screenshot-target}"
-binary="$target_dir/debug/giwri-desktop"
+binary="$target_dir/release/giwri-desktop"
 
 missing=()
 for command in Xvfb uv; do
@@ -20,13 +20,14 @@ fi
 
 mkdir -p "$(dirname "$out")" "$target_dir"
 
-# The ordinary desktop gate has already built the production web frontend.
-# Build the thin Tauri binary explicitly so this capture executes the native
-# host rather than substituting a browser preview. Keep this target outside the
-# checkout: actions/checkout cleans the workspace on every run, while the
-# self-hosted runner can safely reuse compiled dependencies across screenshots.
+# The screenshot must exercise the production Tauri surface. A debug Tauri
+# binary navigates to build.devUrl (localhost:5173), which is correct for
+# `tauri dev` but would make a headless CI capture photograph a connection-
+# refused page after the standalone Vite build has already exited. The release
+# profile embeds/serves frontendDist instead. Keep this target outside the
+# checkout so self-hosted runners can reuse compiled dependencies across runs.
 CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
-    cargo +stable build --manifest-path "$manifest" --bin giwri-desktop
+    cargo +stable build --release --manifest-path "$manifest" --bin giwri-desktop
 
 runtime_dir="$(mktemp -d)"
 chmod 700 "$runtime_dir"
