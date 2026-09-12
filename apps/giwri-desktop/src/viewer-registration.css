@@ -277,7 +277,9 @@
     0 18px 38px rgba(0, 0, 0, 0.34);
 }
 
-.profile-host[data-intensity="deranged"] .workstation:not(.selection-surface) .orbit {
+.profile-host[data-intensity="deranged"]
+  .workstation:not(.selection-surface)
+  .orbit {
   opacity: 0.32;
 }
 
@@ -286,7 +288,9 @@
   filter: drop-shadow(0 0 6px rgba(180, 240, 74, 0.34));
 }
 
-.profile-host[data-intensity="subdued"] .workstation:not(.selection-surface) .orbit {
+.profile-host[data-intensity="subdued"]
+  .workstation:not(.selection-surface)
+  .orbit {
   opacity: 0.06;
 }
 
