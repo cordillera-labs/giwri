@@ -45,7 +45,7 @@ jobs:
           rustup toolchain install stable --profile minimal
 
       - name: Python screenshot runtime
-        # mss/python-xlib/Pillow are resolved into an ephemeral uv environment
+        # python-xlib + Pillow are resolved into an ephemeral uv environment
         # by the capture helper. Only uv itself is made available on PATH here;
         # nothing is installed globally or persisted as runner state.
         run: |
