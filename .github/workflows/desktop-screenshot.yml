@@ -9,7 +9,7 @@ on:
 # issue-comment collection even when Actions reports `issues: write`; keep the
 # narrow PR write permission too so the publisher has a review-body fallback.
 permissions:
-  contents: read
+  contents: write
   issues: write
   pull-requests: write
 
@@ -95,27 +95,71 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Publish screenshots for inline PR rendering
+        id: publish
+        env:
+          SCREENSHOT_BRANCH: ci-screenshots-pr-${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          publish_dir="$(mktemp -d)"
+          cp artifacts/*.png "$publish_dir/"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin "$SCREENSHOT_BRANCH" >/dev/null 2>&1; then
+            git fetch origin "$SCREENSHOT_BRANCH:$SCREENSHOT_BRANCH"
+            git switch "$SCREENSHOT_BRANCH"
+          else
+            git switch --orphan "$SCREENSHOT_BRANCH"
+          fi
+
+          git rm -rf --ignore-unmatch .
+          cp "$publish_dir"/*.png .
+          git add -- *.png
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Update PR ${{ github.event.pull_request.number }} desktop screenshots"
+          fi
+
+          # This branch is generated output owned exclusively by this PR's
+          # serialized screenshot job, so replacing its tip is intentional.
+          git push --force origin "HEAD:$SCREENSHOT_BRANCH"
+          echo "branch=$SCREENSHOT_BRANCH" >> "$GITHUB_OUTPUT"
+
       - name: Publish screenshot comment
         uses: actions/github-script@v8
         env:
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
+          SCREENSHOT_BRANCH: ${{ steps.publish.outputs.branch }}
         with:
           script: |
             const marker = '<!-- giwri-native-tauri-screenshot -->';
             const artifactUrl = process.env.SCREENSHOT_ARTIFACT_URL;
+            const screenshotBranch = process.env.SCREENSHOT_BRANCH;
+            const headSha = context.payload.pull_request.head.sha;
+            const branchUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/tree/${screenshotBranch}`;
+            const imageUrl = (file) =>
+              `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/blob/${screenshotBranch}/${file}?raw=1&rev=${headSha}`;
+            const linkedImage = (file, alt) =>
+              `[![${alt}](${imageUrl(file)})](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/blob/${screenshotBranch}/${file})`;
+
             const body = `${marker}\n### Native Tauri screenshots\n\n` +
-              `Captured from the real GIWRI Tauri/WebKitGTK window on the self-hosted Linux runner.\n\n` +
-              `- **First run:** the three-posture presentation selector in a fresh isolated WebKit profile.\n` +
-              `- **Project / Ritual selection:** canonical host project resolution plus the tracked-Ritual catalog from an ephemeral project binding around the checked-in fixture.\n` +
-              `- **Unresolved project:** the same selection surface launched outside any initialized project, exercising the canonical host-resolution warning instrument without injected UI state.\n` +
-              `- **Ritual Viewer:** the same real host bridge enters the selected tracked Ritual through ordinary keyboard controls. ` +
-              `The binding is CI fixture metadata; graph structure comes from GIWRI's canonical load/inspect path.\n` +
-              `- **Expanded inspector:** the same Viewer capture continues through ordinary keyboard focus to the selected node's INSPECT action, exercising the real expanded static-definition instrument without injected application state.\n` +
-              `- **Static Plan lens:** the same Viewer capture continues through ordinary keyboard focus to the latent STATIC PLAN control, exercising the real summoned analysis instrument without injected application state.\n\n` +
-              `📎 [Download all six PNG artifacts](${artifactUrl})\n\n` +
-              `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
-              `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n` +
-              `_The PNGs are workflow artifacts; GitHub's public API does not expose the web editor's drag-and-drop inline image-upload endpoint._`;
+              `Captured from the real GIWRI Tauri/WebKitGTK window on the self-hosted Linux runner. ` +
+              `The images below are refreshed in place for this PR.\n\n` +
+              `| First run | Project / Ritual selection |\n` +
+              `| --- | --- |\n` +
+              `| ${linkedImage('giwri-first-run.png', 'First-run presentation selector')} | ${linkedImage('giwri-selection-surface.png', 'Project and Ritual selection')} |\n` +
+              `| **Unresolved project instrument** | **Ritual Viewer** |\n` +
+              `| ${linkedImage('giwri-selection-warning.png', 'Unresolved project warning instrument')} | ${linkedImage('giwri-ritual-viewer.png', 'Canonical Ritual Viewer')} |\n` +
+              `| **Expanded inspector** | **Static Plan lens** |\n` +
+              `| ${linkedImage('giwri-ritual-viewer-inspector.png', 'Expanded Ritual Viewer inspector')} | ${linkedImage('giwri-ritual-viewer-static-plan.png', 'Summoned Static Plan lens')} |\n\n` +
+              `The selection surfaces use canonical host project resolution and the tracked-Ritual catalog. ` +
+              `Viewer graph structure comes from GIWRI's canonical load/inspect path; the expanded inspector and Static Plan lens are reached through ordinary keyboard controls rather than injected UI state.\n\n` +
+              `📎 [Download all six PNG artifacts](${artifactUrl}) · ` +
+              `[published image branch](${branchUrl})\n\n` +
+              `Commit: \`${headSha.slice(0, 12)}\` · ` +
+              `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
 
             try {
               const comments = await github.paginate(github.rest.issues.listComments, {
