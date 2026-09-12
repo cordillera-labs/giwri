@@ -1,0 +1,49 @@
+/*
+ * Screen-space registration geometry for the compact Ritual inspector.
+ *
+ * App.svelte owns the selected node and projects its world position through
+ * the shared Ritual camera into --node-x/--node-y. The inspector is normally
+ * placed 5% of the Ritual field to the right and 8% of the field upward from
+ * that projected point. These two pseudo-elements complete that relationship
+ * visually without introducing another state authority or implying execution
+ * semantics: the rail and diamond are interaction/presentation marks only.
+ *
+ * The values use viewport units because the Ritual field itself is inset by
+ * 7vw horizontally and spans about 81vh vertically. 5% of its width is about
+ * 4.3vw and 8% of its height is about 6.5vh. The inspector's existing clamps
+ * remain authoritative near the edges; there the rail intentionally reads as
+ * a short registration lead rather than pretending to be graph dataflow.
+ */
+.local-inspector::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 6.5vh;
+  width: min(4.3vw, 62px);
+  border-top: 1px solid rgba(180, 240, 74, 0.58);
+  box-shadow: 0 0 8px rgba(180, 240, 74, 0.08);
+  pointer-events: none;
+}
+
+.local-inspector::after {
+  content: "";
+  position: absolute;
+  right: calc(100% + min(4.3vw, 62px) - 4px);
+  top: calc(6.5vh - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid rgba(180, 240, 74, 0.76);
+  background: #050709;
+  transform: rotate(45deg);
+  box-shadow: 0 0 7px rgba(180, 240, 74, 0.12);
+  pointer-events: none;
+}
+
+.local-inspector.expanded::before {
+  border-top-color: rgba(101, 217, 223, 0.62);
+}
+
+.local-inspector.expanded::after {
+  border-color: rgba(101, 217, 223, 0.8);
+  box-shadow: 0 0 7px rgba(101, 217, 223, 0.14);
+}
