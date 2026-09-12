@@ -60,7 +60,7 @@ jobs:
           set -euo pipefail
 
           if command -v gh >/dev/null 2>&1; then
-            installed="$(gh version --json version --jq .version 2>/dev/null || true)"
+            installed="$(gh version | head -n1 | awk '{print $3}' | sed 's/^v//')"
             if [ -n "$installed" ] && [ "$(printf '%s\n%s\n' "$GH_VERSION" "$installed" | sort -V | tail -n1)" = "$installed" ]; then
               gh version
               exit 0
