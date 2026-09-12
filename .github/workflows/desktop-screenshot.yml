@@ -4,12 +4,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-# PR comments are issue comments in GitHub's REST API. Keep the token narrower
-# than the main CI workflow: this workflow only needs to read the checkout and
-# update its one sticky screenshot comment.
+# The preferred publication surface is one sticky issue-style PR comment.
+# Some organization token policies expose PR review writes while refusing the
+# issue-comment collection even when Actions reports `issues: write`; keep the
+# narrow PR write permission too so the publisher has a review-body fallback.
 permissions:
   contents: read
   issues: write
+  pull-requests: write
 
 concurrency:
   group: desktop-screenshot-${{ github.event.pull_request.number }}
@@ -20,7 +22,7 @@ jobs:
     name: native-tauri-screenshot
     # Self-hosted runners must never execute untrusted fork code. This project
     # develops through same-repository branches, which also preserves the write
-    # token needed for the PR comment.
+    # token needed for PR publication.
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, linux]
     steps:
@@ -43,9 +45,9 @@ jobs:
           rustup toolchain install stable --profile minimal
 
       - name: Python screenshot runtime
-        # mss is resolved into an ephemeral uv environment by the capture
-        # helper. Only uv itself is made available on the runner PATH here;
-        # no Python package is installed globally or persisted as runner state.
+        # mss/python-xlib/Pillow are resolved into an ephemeral uv environment
+        # by the capture helper. Only uv itself is made available on PATH here;
+        # nothing is installed globally or persisted as runner state.
         run: |
           command -v uv >/dev/null 2>&1 || \
             curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
@@ -85,28 +87,40 @@ jobs:
               `📎 [Download the PNG artifact](${artifactUrl})\n\n` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n` +
-              `_GitHub Actions can attach the PNG as a workflow artifact and update this PR comment, but GitHub's public API does not expose the drag-and-drop inline image-upload endpoint used by the web editor._`;
+              `_The PNG is the workflow artifact; GitHub's public API does not expose the web editor's drag-and-drop inline image-upload endpoint._`;
 
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              per_page: 100,
-            });
-            const existing = comments.find((comment) => comment.body?.includes(marker));
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, {
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.issue.number,
+                per_page: 100,
+              });
+              const existing = comments.find((comment) => comment.body?.includes(marker));
+
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  body,
+                });
+              }
+            } catch (error) {
+              if (error.status !== 403) throw error;
+              core.warning('Issue-comment API refused the workflow token; publishing as a PR review comment instead.');
+              await github.rest.pulls.createReview({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.issue.number,
+                event: 'COMMENT',
                 body,
               });
             }
