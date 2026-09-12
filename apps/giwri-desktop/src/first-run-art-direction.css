@@ -1,0 +1,122 @@
+/*
+ * First-run art-direction corrections.
+ *
+ * The presentation chooser is one decision instrument, not a dashboard of
+ * competing cards. Peripheral setup/readout surfaces therefore use lighter
+ * edge construction and the central decision chamber owns the visual mass.
+ * These rules affect presentation only.
+ */
+.intensity-shell .selector {
+  width: min(52vw, 800px);
+  top: 48.5%;
+}
+
+.intensity-shell .selector h1 {
+  max-width: 720px;
+  font-size: clamp(2rem, 3.1vw, 3.25rem);
+  line-height: 1.04;
+}
+
+.intensity-shell .profile-frame {
+  margin-top: 31px;
+  background: rgba(5, 8, 10, 0.42);
+}
+
+.intensity-shell .profile {
+  min-height: 312px;
+  padding: 26px 16px 22px;
+}
+
+/* Stable orientation fragments are lighter than the active decision surface. */
+.intensity-shell .brand,
+.intensity-shell .step-rail,
+.intensity-shell .advisory,
+.intensity-shell .profile-readout {
+  clip-path: none;
+  box-shadow: none;
+  border: 0;
+}
+
+.intensity-shell .brand {
+  background: linear-gradient(
+    90deg,
+    rgba(10, 14, 15, 0.94),
+    rgba(7, 10, 11, 0.72) 74%,
+    transparent
+  );
+  border-top: 1px solid rgba(213, 184, 107, 0.45);
+  border-left: 1px solid rgba(180, 240, 74, 0.32);
+}
+
+.intensity-shell .step-rail {
+  background: linear-gradient(
+    90deg,
+    rgba(7, 11, 12, 0.88),
+    rgba(6, 9, 10, 0.58) 82%,
+    transparent
+  );
+  border-top: 1px solid rgba(101, 217, 223, 0.2);
+  border-left: 1px solid rgba(101, 217, 223, 0.32);
+}
+
+.intensity-shell .advisory {
+  width: 260px;
+  background: linear-gradient(
+    270deg,
+    rgba(9, 12, 12, 0.9),
+    rgba(7, 9, 10, 0.62) 82%,
+    transparent
+  );
+  border-top: 1px solid rgba(213, 184, 107, 0.34);
+  border-right: 1px solid rgba(213, 184, 107, 0.28);
+}
+
+.intensity-shell .profile-readout {
+  width: 260px;
+  background: linear-gradient(
+    270deg,
+    rgba(8, 10, 11, 0.82),
+    rgba(6, 8, 9, 0.5) 80%,
+    transparent
+  );
+  border-top: 1px solid rgba(170, 124, 255, 0.23);
+  border-right: 1px solid rgba(170, 124, 255, 0.3);
+}
+
+/* The ambient ellipses establish a field; they should not become the subject. */
+.intensity-shell .field {
+  opacity: 0.3;
+}
+
+.intensity-shell[data-intensity="deranged"] .field {
+  opacity: 0.5;
+}
+
+.intensity-shell[data-intensity="subdued"] .field {
+  opacity: 0.08;
+}
+
+@media (max-width: 1180px) {
+  .intensity-shell .selector {
+    width: 52vw;
+  }
+
+  .intensity-shell .selector h1 {
+    font-size: clamp(1.9rem, 3vw, 2.35rem);
+  }
+
+  .intensity-shell .profile {
+    min-height: 290px;
+    padding-inline: 12px;
+  }
+
+  .intensity-shell .preview {
+    width: 110px;
+    height: 110px;
+  }
+
+  .intensity-shell .advisory,
+  .intensity-shell .profile-readout {
+    width: 220px;
+  }
+}
