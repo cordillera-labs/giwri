@@ -93,7 +93,18 @@
   color: var(--giwri-color-text);
 }
 
+/* This is evidence, not a breadcrumb. The ordinary project/ritual rows elide
+ * long paths, but an unresolved host diagnostic must stay inspectable without
+ * a hover title or horizontal scroll. Let the canonical message wrap and let
+ * the instrument grow around it rather than clipping the refusal fact. */
 .selection-surface .choice.project.locked .project-detail {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  max-width: 100%;
+  padding-right: 8px;
   color: color-mix(
     in srgb,
     var(--giwri-color-text-muted) 88%,
