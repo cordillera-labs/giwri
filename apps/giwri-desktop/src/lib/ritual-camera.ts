@@ -136,10 +136,10 @@ export function panRitualCamera(
   const proposed = {
     zoom: viewport.zoom,
     centerX:
-      viewport.x + viewport.width / 2 -
-      (screenDeltaX / width) * viewport.width,
+      viewport.x + viewport.width / 2 - (screenDeltaX / width) * viewport.width,
     centerY:
-      viewport.y + viewport.height / 2 -
+      viewport.y +
+      viewport.height / 2 -
       (screenDeltaY / height) * viewport.height,
   };
   const nextViewport = ritualCameraViewport(bounds, proposed);
