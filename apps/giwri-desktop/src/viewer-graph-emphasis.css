@@ -1,0 +1,57 @@
+/*
+ * Ritual Viewer graph-plane emphasis.
+ *
+ * The desktop iteration brief makes the graph the primary conjured machine and
+ * keeps persistent anchors on the peripheral instrument plane. This stylesheet
+ * only adjusts presentation weight: node geometry, labels, and current UI
+ * selection remain projections of the same host-backed static Ritual facts.
+ * No execution, health, traversal, value, or empirical state is introduced.
+ */
+.profile-host .graph .node {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(1.06);
+}
+
+.profile-host .graph .node.selected {
+  transform: scale(1.11);
+}
+
+.profile-host .graph .node-label {
+  font-size: 12.8px;
+  letter-spacing: 1.08px;
+}
+
+.profile-host .graph .node-role {
+  font-size: 7.5px;
+  letter-spacing: 1.25px;
+}
+
+.profile-host .graph .node-plate {
+  stroke-width: 1.8;
+}
+
+.profile-host .graph .node.selected .node-plate {
+  stroke-width: 2.05;
+}
+
+.profile-host .graph .outer-contour {
+  stroke-width: 2.15;
+}
+
+/*
+ * Conduits should remain continuous through the slightly stronger node field;
+ * their semantics and paths are unchanged, only their graph-plane authority.
+ */
+.profile-host .graph .edges .value-edge {
+  stroke-width: 2.55;
+}
+
+.profile-host .graph .edges .order-only {
+  stroke-width: 2.4;
+}
+
+.profile-host .graph .edges .structural-relation {
+  stroke-width: 1.35;
+  opacity: 0.8;
+}
