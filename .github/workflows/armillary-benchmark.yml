@@ -1,0 +1,95 @@
+name: Armillary stress benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'design/prototypes/hyperspace-armillary/**'
+      - 'scripts/armillary-benchmark.cjs'
+      - '.github/workflows/armillary-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Benchmark work is deliberately disposable on pull requests: a newer push to
+# the same PR supersedes the old render and should release the self-hosted
+# runner immediately. Manual dispatches are kept separate and are not
+# cancelled by PR activity.
+concurrency:
+  group: armillary-benchmark-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('dispatch-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  four-panel:
+    name: four-panel render benchmark
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 20
+    env:
+      BENCH_FRAMES: '180'
+      BENCH_DT: '0.016666666666666666'
+      BENCH_WIDTH: '1920'
+      BENCH_HEIGHT: '1080'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pinned headless-browser benchmark dependencies
+        run: |
+          deps="$RUNNER_TEMP/armillary-bench-deps"
+          rm -rf "$deps"
+          mkdir -p "$deps"
+          npm install --prefix "$deps" --no-save \
+            playwright@1.55.0 \
+            ffmpeg-static@5.2.0
+          "$deps/node_modules/.bin/playwright" install --with-deps chromium
+          echo "BENCH_NODE_MODULES=$deps/node_modules" >> "$GITHUB_ENV"
+
+      - name: Serve prototype
+        run: |
+          python3 -m http.server 4173 --bind 127.0.0.1 >"$RUNNER_TEMP/armillary-http.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/armillary-http.pid"
+          for _ in $(seq 1 30); do
+            if curl --fail --silent \
+              http://127.0.0.1:4173/design/prototypes/hyperspace-armillary/example-states.html \
+              >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/armillary-http.log"
+          exit 1
+
+      - name: Render deterministic frames and benchmark capture pipeline
+        run: |
+          rm -rf artifacts/armillary-benchmark
+          node scripts/armillary-benchmark.cjs \
+            --url http://127.0.0.1:4173/design/prototypes/hyperspace-armillary/example-states.html \
+            --frames "$BENCH_FRAMES" \
+            --dt "$BENCH_DT" \
+            --width "$BENCH_WIDTH" \
+            --height "$BENCH_HEIGHT" \
+            --output artifacts/armillary-benchmark
+          cat artifacts/armillary-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop prototype server
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/armillary-http.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/armillary-http.pid")" 2>/dev/null || true
+          fi
+
+      - name: Upload benchmark report and video
+        if: ${{ always() && hashFiles('artifacts/armillary-benchmark/**') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: armillary-stress-${{ github.event.pull_request.number || github.run_id }}
+          path: |
+            artifacts/armillary-benchmark/benchmark.json
+            artifacts/armillary-benchmark/summary.md
+            artifacts/armillary-benchmark/armillary-benchmark.mp4
+          retention-days: 14
+          if-no-files-found: error
