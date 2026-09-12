@@ -26,9 +26,13 @@ case "${1:-}" in
         surface="viewer-inspector"
         shift
         ;;
+    --viewer-static-plan)
+        surface="viewer-static-plan"
+        shift
+        ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--selection-warning|--viewer|--viewer-inspector] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--selection|--selection-warning|--viewer|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -81,7 +85,7 @@ export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
 fixture_dir=''
-if [[ "$surface" == "viewer" || "$surface" == "viewer-inspector" || "$surface" == "selection" ]]; then
+if [[ "$surface" == "viewer" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" ]]; then
     # Exercise the real host bridge against a real checked-in Ritual document,
     # while making its project binding explicit in an ephemeral CI-only
     # manifest. The Grimoire identity is syntactically valid authored fixture
@@ -288,7 +292,13 @@ if initial is None or not initial[0]:
         print(app_log.read_text(errors="replace"), file=sys.stderr)
     raise SystemExit(1)
 
-if surface in ("selection", "selection-warning", "viewer", "viewer-inspector"):
+if surface in (
+    "selection",
+    "selection-warning",
+    "viewer",
+    "viewer-inspector",
+    "viewer-static-plan",
+):
     window.set_input_focus(X.RevertToParent, X.CurrentTime)
     dpy.sync()
 
@@ -299,7 +309,7 @@ if surface in ("selection", "selection-warning", "viewer", "viewer-inspector"):
     press_key(dpy, "Return")
     time.sleep(1.5)
 
-if surface in ("viewer", "viewer-inspector"):
+if surface in ("viewer", "viewer-inspector", "viewer-static-plan"):
     # Project/Ritual selection now has no fake navigation rail. The one tracked
     # `viewer` Ritual is therefore the first focusable control on this surface;
     # selecting it enables ENTER RITUAL VIEWER immediately before it in DOM
@@ -318,6 +328,16 @@ if surface == "viewer-inspector":
     # Drive that ordinary keyboard path so the capture proves the actual
     # expanded inspector posture without a screenshot-only application hook.
     for _ in range(8):
+        press_key(dpy, "Tab")
+    press_key(dpy, "Return")
+    time.sleep(0.8)
+
+if surface == "viewer-static-plan":
+    # Continue through the ordinary Viewer focus order to the latent Static Plan
+    # control: Back, Structure, Schema, four authored Summon nodes, INSPECT,
+    # three camera controls, KEY, then STATIC PLAN. This validates the summoned
+    # analytical posture without adding a screenshot-only route or fake state.
+    for _ in range(13):
         press_key(dpy, "Tab")
     press_key(dpy, "Return")
     time.sleep(0.8)
