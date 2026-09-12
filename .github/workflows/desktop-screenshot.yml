@@ -21,9 +21,12 @@ concurrency:
 jobs:
   screenshot:
     name: native-tauri-screenshot
-    # Self-hosted runners must never execute untrusted fork code.
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, linux]
+    env:
+      # Secrets cannot be referenced directly from a step-level `if`; expose
+      # only presence/value to this same-repository job and gate on env below.
+      SCREENSHOT_ATTACHMENT_TOKEN: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN }}
     steps:
       - uses: actions/checkout@v7
 
@@ -50,11 +53,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install GitHub CLI with attachment support
+        if: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
         env:
           GH_VERSION: '2.99.0'
         run: |
           set -euo pipefail
-
           if command -v gh >/dev/null 2>&1; then
             installed="$(gh version | head -n1 | awk '{print $3}' | sed 's/^v//')"
             if [ -n "$installed" ] && [ "$(printf '%s\n%s\n' "$GH_VERSION" "$installed" | sort -V | tail -n1)" = "$installed" ]; then
@@ -62,13 +65,11 @@ jobs:
               exit 0
             fi
           fi
-
           case "$(uname -m)" in
             x86_64) gh_arch=amd64 ;;
             aarch64|arm64) gh_arch=arm64 ;;
             *) echo "Unsupported GitHub CLI architecture: $(uname -m)" >&2; exit 1 ;;
           esac
-
           install_root="$(mktemp -d)"
           archive="gh_${GH_VERSION}_linux_${gh_arch}.tar.gz"
           curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${archive}" -o "$install_root/$archive"
@@ -88,7 +89,11 @@ jobs:
         run: pnpm --filter giwri-desktop build
 
       - name: Capture first-run native Tauri surface
-        run: bash ./scripts/desktop-screenshot.sh --first-run artifacts/giwri-first-run.png
+        run: |
+          bash ./scripts/desktop-screenshot.sh --first-run artifacts/giwri-first-run.png
+          # Every following capture is from this exact checkout and can reuse the
+          # production binary. Standalone script calls still build by default.
+          echo 'GIWRI_SCREENSHOT_SKIP_BUILD=1' >> "$GITHUB_ENV"
 
       - name: Capture Subdued first-run presentation
         run: bash ./scripts/desktop-screenshot.sh --first-run-subdued artifacts/giwri-first-run-subdued.png
@@ -130,16 +135,15 @@ jobs:
 
       - name: Publish screenshots as native PR attachments
         id: native-attachments
-        if: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
+        if: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
         env:
-          GH_TOKEN: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN }}
+          GH_TOKEN: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
         run: |
           set -euo pipefail
           body="$(mktemp)"
-
           cat > "$body" <<'EOF'
           <!-- giwri-native-tauri-screenshot -->
           ### Native Tauri screenshots
@@ -160,10 +164,8 @@ jobs:
 
           The Subdued and Deranged frames select their real first-run postures through ordinary keyboard focus. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary keyboard controls.
           EOF
-
           printf '\n📎 [Download all eight PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
             "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
-
           gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
             --body-file "$body" \
@@ -177,7 +179,7 @@ jobs:
             --attach artifacts/giwri-ritual-viewer-static-plan.png
 
       - name: Publish artifact-only screenshot comment when attachment credential is unavailable
-        if: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
+        if: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
         uses: actions/github-script@v8
         env:
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
@@ -190,7 +192,6 @@ jobs:
               `📎 [Download all eight PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
-
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
