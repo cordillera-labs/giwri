@@ -6,6 +6,7 @@ import "./presentation-tokens.css";
 import "./viewer-registration.css";
 import "./viewer-graph-emphasis.css";
 import "./viewer-inspector-registration.css";
+import "./viewer-periphery-focus.css";
 import "./viewer-handoff.css";
 import "./first-run-art-direction.css";
 import "./selection-surface-art-direction.css";
