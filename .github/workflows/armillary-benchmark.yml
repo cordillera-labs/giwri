@@ -27,7 +27,7 @@ jobs:
     runs-on: [self-hosted, linux, avx]
     timeout-minutes: 20
     env:
-      BENCH_FRAMES: '180'
+      BENCH_FRAMES: '360'
       BENCH_DT: '0.016666666666666666'
       BENCH_WIDTH: '1920'
       BENCH_HEIGHT: '1080'
