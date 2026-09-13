@@ -12,6 +12,7 @@ import "./first-run-art-direction.css";
 import "./selection-surface-art-direction.css";
 import "./selection-surface-registration.css";
 import "./selection-resolution-warning.css";
+import "./selection-resolution-handoff.css";
 
 const target = document.getElementById("app");
 if (!target) {
