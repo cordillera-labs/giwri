@@ -81,9 +81,18 @@
   );
 }
 
-/* The existing selected-Ritual spine already points toward this control. Give
- * the enabled terminus a small receiving notch so the path lands on an
- * instrument boundary instead of visually stopping in empty space. */
+/* Native 1100x750 capture showed the pre-existing selected-Ritual spine ending
+ * in empty space well above the Viewer control. Extend that same static
+ * registration relation until it meets the receiving notch below; the mark is
+ * still a selection/handoff cue, not animated flow or execution progress. */
+.selection-surface:has(.choice.project.chosen)
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
+  height: clamp(82px, 13vh, 112px);
+}
+
+/* The existing selected-Ritual spine points toward this control. Give the
+ * enabled terminus a small receiving notch so the path lands on an instrument
+ * boundary instead of visually stopping in empty space. */
 .selection-surface .enter-workstation:not(:disabled)::before {
   content: "";
   position: absolute;
