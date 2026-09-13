@@ -5,16 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GIWRI Armillary — Resource Telemetry Example States</title>
 <style>
-:root{
-  color-scheme:dark;
-  --bg:#07060b;
-  --panel:#0d0b12;
-  --panel2:#121019;
-  --text:#eeeaf7;
-  --muted:#9d95ae;
-  --gold:#f0c86b;
-  --border:#30283d;
-}
+:root{color-scheme:dark;--bg:#07060b;--panel:#0d0b12;--panel2:#121019;--text:#eeeaf7;--muted:#9d95ae;--gold:#f0c86b;--border:#30283d}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
 body{padding:24px}
@@ -38,14 +29,8 @@ h2{font-size:15px;margin:0 0 4px}
 .machine{display:grid;grid-template-columns:68px 1fr;gap:8px;font:11px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;color:#bcb4c8}
 .machine b{font-weight:600;color:#e9e4ef}
 footer{max-width:1180px;margin:18px auto 0;color:#756e80;font-size:11px}
-@media(max-width:850px){
-  body{padding:14px}
-  .grid{grid-template-columns:1fr}
-  .visual{min-height:250px}
-}
-@media(prefers-reduced-motion:reduce){
-  .tag::after{content:" · static"}
-}
+@media(max-width:850px){body{padding:14px}.grid{grid-template-columns:1fr}.visual{min-height:250px}}
+@media(prefers-reduced-motion:reduce){.tag::after{content:" · static"}}
 </style>
 </head>
 <body>
@@ -130,10 +115,12 @@ footer{max-width:1180px;margin:18px auto 0;color:#756e80;font-size:11px}
 const hueAnchors=[274,154,43,190];
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mix=(a,b,t)=>a+(b-a)*t;
-const wrapPi=x=>Math.atan2(Math.sin(x),Math.cos(x));
-const triangle=x=>(2/Math.PI)*Math.asin(Math.sin(x));
 const samples=52;
-const tau=Math.PI*2;
+const pi=Math.PI;
+const halfPi=pi*.5;
+const tau=pi*2;
+const twoOverPi=2/pi;
+const thirdTau=tau/3;
 const sampleTable=Array.from({length:samples+1},(_,j)=>{
   const t=j/samples*tau;
   return {t,ct:Math.cos(t),st:Math.sin(t)};
@@ -143,35 +130,32 @@ const machineOriginPresets={
   3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
   4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
 };
+const wrapPiFast=x=>{
+  let y=(x+pi)%tau;
+  if(y<0)y+=tau;
+  return y-pi;
+};
+const triangleFast=x=>{
+  let y=(x+pi)%tau;
+  if(y<0)y+=tau;
+  y-=pi;
+  const ay=Math.abs(y);
+  const q=ay<=halfPi?ay:pi-ay;
+  return twoOverPi*(y<0?-q:q);
+};
 const params=new URLSearchParams(location.search);
 const benchmark=params.get('benchmark')==='1';
 const benchmarkFrames=Math.max(1,Math.min(10000,Number(params.get('frames'))||600));
 const benchmarkDt=Math.max(.001,Math.min(.25,Number(params.get('dt'))||1/60));
 const reduced=!benchmark && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const benchmarkState={
-  enabled:benchmark,
-  requestedFrames:benchmarkFrames,
-  dt:benchmarkDt,
-  renderedFrames:0,
-  startedAt:0,
-  finishedAt:0,
-  totalRenderMs:0,
-  frameTimes:[]
-};
+const benchmarkState={enabled:benchmark,requestedFrames:benchmarkFrames,dt:benchmarkDt,renderedFrames:0,startedAt:0,finishedAt:0,totalRenderMs:0,frameTimes:[]};
 window.__GIWRI_ARMILLARY_BENCHMARK__=benchmarkState;
 
 const scenes={
   idle:{machines:[{workers:3,cpu:.18,memory:.32,network:.06,gpu:0}],yaw:.28,pitch:-.23,zoom:1.03},
   cpu:{machines:[{workers:12,cpu:.97,memory:.54,network:.08,gpu:0}],yaw:.40,pitch:-.28,zoom:.96},
   gpu:{machines:[{workers:6,cpu:.42,memory:.68,network:.08,gpu:.94}],yaw:.34,pitch:-.30,zoom:.96},
-  distributed:{
-    machines:[
-      {workers:6,cpu:.91,memory:.61,network:.18,gpu:0},
-      {workers:4,cpu:.48,memory:.76,network:.82,gpu:0},
-      {workers:2,cpu:.31,memory:.52,network:.24,gpu:.88}
-    ],
-    yaw:.36,pitch:-.26,zoom:.92
-  }
+  distributed:{machines:[{workers:6,cpu:.91,memory:.61,network:.18,gpu:0},{workers:4,cpu:.48,memory:.76,network:.82,gpu:0},{workers:2,cpu:.31,memory:.52,network:.24,gpu:.88}],yaw:.36,pitch:-.26,zoom:.92}
 };
 
 function machinePhase(m,n){
@@ -192,25 +176,13 @@ function color(machineIndex,local,count,workers,gpu,memory){
   hue=mix(hue,190,gpu*.10);
   return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}%)`;
 }
-function rotationTrig(ang){
-  return[
-    Math.cos(ang.xy),Math.sin(ang.xy),
-    Math.cos(ang.xz),Math.sin(ang.xz),
-    Math.cos(ang.yz),Math.sin(ang.yz),
-    Math.cos(ang.xw),Math.sin(ang.xw),
-    Math.cos(ang.yw),Math.sin(ang.yw),
-    Math.cos(ang.zw),Math.sin(ang.zw)
-  ];
-}
-function rotate4Fast(x,y,z,w,r){
-  let a,b;
-  a=x;b=y;x=a*r[0]-b*r[1];y=a*r[1]+b*r[0];
-  a=x;b=z;x=a*r[2]-b*r[3];z=a*r[3]+b*r[2];
-  a=y;b=z;y=a*r[4]-b*r[5];z=a*r[5]+b*r[4];
-  a=x;b=w;x=a*r[6]-b*r[7];w=a*r[7]+b*r[6];
-  a=y;b=w;y=a*r[8]-b*r[9];w=a*r[9]+b*r[8];
-  a=z;b=w;z=a*r[10]-b*r[11];w=a*r[11]+b*r[10];
-  return[x,y,z,w];
+function fillRotationTrig(ang,r){
+  r[0]=Math.cos(ang.xy);r[1]=Math.sin(ang.xy);
+  r[2]=Math.cos(ang.xz);r[3]=Math.sin(ang.xz);
+  r[4]=Math.cos(ang.yz);r[5]=Math.sin(ang.yz);
+  r[6]=Math.cos(ang.xw);r[7]=Math.sin(ang.xw);
+  r[8]=Math.cos(ang.yw);r[9]=Math.sin(ang.yw);
+  r[10]=Math.cos(ang.zw);r[11]=Math.sin(ang.zw);
 }
 
 class ArmillaryScene{
@@ -220,6 +192,7 @@ class ArmillaryScene{
     this.ctx=this.canvas.getContext('2d');
     this.state=scenes[key];
     this.ang={xy:0,xz:0,yz:0,xw:0,yw:0,zw:0};
+    this.rotation=new Float64Array(12);
     this.wave=0;
     this.last=performance.now();
 
@@ -242,14 +215,29 @@ class ArmillaryScene{
       const origin=machineOrigin(mi,machines.length);
       for(let li=0;li<count;li++){
         const f=count<=1?.5:li/(count-1);
+        const alpha=.18+f*(halfPi-.36);
+        const beta=li*2.3999632297+phase;
+        const gpuTwistBase=m.gpu*4.2*(f-.5);
+        const gpuWavePhase=f*tau;
+        const zwCos=new Float32Array(samples+1);
+        const zwSin=new Float32Array(samples+1);
+        const waveBase=new Float32Array(samples+1);
+        for(let j=0;j<=samples;j++){
+          const s=sampleTable[j];
+          const twisted=beta+gpuTwistBase+m.gpu*.95*Math.sin(s.t*2+gpuWavePhase);
+          const zw=s.t+twisted;
+          zwCos[j]=Math.cos(zw);
+          zwSin[j]=Math.sin(zw);
+          waveBase[j]=s.t-f*.42;
+        }
         this.drawable.push({
-          machine:m,
           origin,
           f,
-          alpha:.18+f*(Math.PI/2-.36),
-          beta:li*2.3999632297+phase,
-          gpuTwistBase:m.gpu*4.2*(f-.5),
-          gpuWavePhase:f*tau,
+          alpha,
+          networkScale:.24*m.network,
+          zwCos,
+          zwSin,
+          waveBase,
           z:0,
           pts:new Float32Array((samples+1)*3),
           stroke:color(mi,li,count,m.workers,m.gpu,m.memory),
@@ -289,35 +277,40 @@ class ArmillaryScene{
     const cx=w*.5,cy=h*.51;
     const scale=Math.min(w,h)*.56*this.state.zoom;
     const d=2.55-.55*avgMemory;
-    const r=rotationTrig(this.ang);
+    const r=this.rotation;
+    fillRotationTrig(this.ang,r);
     const cyaw=this.cyaw,syaw=this.syaw,cpitch=this.cpitch,spitch=this.spitch;
     const networkWave=this.wave;
 
     for(const curve of this.drawable){
-      const m=curve.machine,pts=curve.pts;
+      const pts=curve.pts;
       let zsum=0;
       for(let j=0;j<=samples;j++){
         const s=sampleTable[j];
+        const base=curve.waveBase[j]-networkWave;
         let wave=0;
         for(let k=0;k<3;k++){
-          const center=networkWave+k*tau/3+curve.f*.42;
-          const delta=wrapPi(s.t-center),env=Math.max(0,1-Math.abs(delta)/.62);
-          wave+=Math.pow(env,1.35)*triangle(delta*6.5);
+          const delta=wrapPiFast(base-k*thirdTau);
+          const env=Math.max(0,1-Math.abs(delta)/.62);
+          wave+=Math.pow(env,1.35)*triangleFast(delta*6.5);
         }
-        const a=clamp(curve.alpha+.24*m.network*wave,.06,Math.PI/2-.06);
-        const twisted=curve.beta+curve.gpuTwistBase+m.gpu*.95*Math.sin(s.t*2+curve.gpuWavePhase);
+        const a=clamp(curve.alpha+curve.networkScale*wave,.06,halfPi-.06);
         const ca=Math.cos(a),sa=Math.sin(a);
-        const p=rotate4Fast(
-          ca*s.ct,
-          ca*s.st,
-          sa*Math.cos(s.t+twisted),
-          sa*Math.sin(s.t+twisted),
-          r
-        );
-        const inv=1/Math.max(.12,d-p[3]);
-        let x=p[0]*inv+curve.origin[0];
-        let y=p[1]*inv+curve.origin[1];
-        let z=p[2]*inv+curve.origin[2];
+        let x=ca*s.ct;
+        let y=ca*s.st;
+        let z=sa*curve.zwCos[j];
+        let q=sa*curve.zwSin[j];
+        let u,v;
+        u=x;v=y;x=u*r[0]-v*r[1];y=u*r[1]+v*r[0];
+        u=x;v=z;x=u*r[2]-v*r[3];z=u*r[3]+v*r[2];
+        u=y;v=z;y=u*r[4]-v*r[5];z=u*r[5]+v*r[4];
+        u=x;v=q;x=u*r[6]-v*r[7];q=u*r[7]+v*r[6];
+        u=y;v=q;y=u*r[8]-v*r[9];q=u*r[9]+v*r[8];
+        u=z;v=q;z=u*r[10]-v*r[11];q=u*r[11]+v*r[10];
+        const inv=1/Math.max(.12,d-q);
+        x=x*inv+curve.origin[0];
+        y=y*inv+curve.origin[1];
+        z=z*inv+curve.origin[2];
         const rx=x*cyaw-z*syaw;
         z=x*syaw+z*cyaw;
         x=rx;
@@ -350,7 +343,7 @@ class ArmillaryScene{
     ctx.strokeStyle='#f0c86b';
     ctx.lineWidth=.65;
     ctx.beginPath();
-    ctx.arc(cx,cy,Math.min(w,h)*.31,0,Math.PI*2);
+    ctx.arc(cx,cy,Math.min(w,h)*.31,0,tau);
     ctx.stroke();
     ctx.globalAlpha=1;
   }
@@ -389,10 +382,7 @@ function frame(now){
     return;
   }
   renderers.forEach(r=>r.draw(now));
-  if(reduced){
-    if(!didStatic){didStatic=true;return}
-    return;
-  }
+  if(reduced){if(!didStatic){didStatic=true;return}return}
   requestAnimationFrame(frame);
 }
 window.giwriArmillaryBenchmarkStep=()=>{
