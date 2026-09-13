@@ -162,3 +162,115 @@
 .profile-host[data-intensity="subdued"] .camera-instrument {
   background: color-mix(in srgb, var(--giwri-color-plate) 62%, transparent);
 }
+
+/*
+ * Projection + Field Camera form one upper-right workstation register.
+ *
+ * Both surfaces expose only explicit UI controls already owned by App.svelte:
+ * projection mode and graph-camera state. The cyan witness/rail below is static
+ * construction geometry that visually registers those related controls; it is
+ * not dataflow, activity, readiness, or execution state.
+ *
+ * Keep the mode register broad enough for legible disabled future projections,
+ * then hang the smaller camera mechanism from its inspection edge. The physical
+ * right rail provides stable registration while the cyan diamond reads as the
+ * functional handoff locus into the camera controls.
+ */
+.profile-host .mode-anchor {
+  width: 310px;
+  padding-left: 38px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+}
+
+.profile-host .mode-anchor::before {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: calc(100% - 1px);
+  width: 1px;
+  height: 22px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent)
+  );
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument {
+  top: 87px;
+  right: 24px;
+  width: 176px;
+  padding: 8px 0 7px 16px;
+  overflow: visible;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 10%, transparent);
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 78%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 42%, transparent) 76%,
+    transparent 100%
+  );
+}
+
+.profile-host .camera-instrument::before {
+  content: "";
+  position: absolute;
+  right: 9px;
+  top: -9px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: -18px;
+  height: 10px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 24px 1fr 24px 36px;
+}
+
+.profile-host .camera-instrument strong {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 78%,
+    var(--giwri-color-text)
+  );
+}
+
+.profile-host[data-intensity="subdued"] .mode-anchor::before,
+.profile-host[data-intensity="subdued"] .camera-instrument::after {
+  opacity: 0.52;
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument::before {
+  box-shadow: none;
+}
