@@ -48,38 +48,36 @@ url.searchParams.set("driver", "manual");
 url.searchParams.set("frames", String(frames));
 url.searchParams.set("dt", String(dt));
 
-const desktopSession = {
-  display: process.env.DISPLAY || null,
-  waylandDisplay: process.env.WAYLAND_DISPLAY || null,
-  xdgRuntimeDir: process.env.XDG_RUNTIME_DIR || null,
-  xauthority: process.env.XAUTHORITY || null
-};
-const hasDesktopDisplay = Boolean(desktopSession.display);
-
 const hostGraphics = {
-  desktopSession,
   dri: probe("ls -l /dev/dri 2>&1 || true"),
+  renderNodeAccess: probe("for n in /dev/dri/renderD*; do [ -e \"$n\" ] || continue; printf '%s: ' \"$n\"; [ -r \"$n\" ] && [ -w \"$n\" ] && echo rw || ls -l \"$n\"; done 2>&1 || true"),
+  groups: probe("id 2>&1 || true"),
   pci: probe("command -v lspci >/dev/null 2>&1 && lspci -nnk | grep -A3 -Ei 'vga|3d|display' || true"),
   vulkan: probe("command -v vulkaninfo >/dev/null 2>&1 && vulkaninfo --summary 2>&1 || true"),
+  egl: probe("command -v eglinfo >/dev/null 2>&1 && eglinfo 2>&1 | head -n 160 || true"),
   opengl: probe("command -v glxinfo >/dev/null 2>&1 && glxinfo -B 2>&1 || true")
 };
 
 function chromiumArgs() {
   if (rendererMode === "hardware") {
-    const args = [
+    // Stay completely independent of X11/Wayland login sessions. ANGLE talks
+    // to the kernel/Mesa Vulkan stack through the DRM render node and Chromium
+    // uses a surfaceless headless platform. Software rasterization remains
+    // disabled so this lane cannot silently turn into SwiftShader.
+    return [
       "--enable-gpu",
       "--ignore-gpu-blocklist",
       "--disable-software-rasterizer",
-      "--use-angle=gl",
-      "--use-gl=angle"
+      "--ozone-platform=headless",
+      "--use-gl=angle",
+      "--use-angle=vulkan",
+      "--enable-features=Vulkan",
+      "--disable-vulkan-surface"
     ];
-    if (hasDesktopDisplay) {
-      args.push("--ozone-platform=x11");
-    }
-    return args;
   }
   return [
     "--enable-gpu",
+    "--ozone-platform=headless",
     "--use-gl=angle",
     "--use-angle=swiftshader"
   ];
@@ -91,13 +89,8 @@ function rendererClass(renderer) {
 }
 
 (async () => {
-  // Hardware mode deliberately uses the runner's real desktop session when
-  // one was discovered. New Chromium headless can choose a headless graphics
-  // backend that never touches the desktop GPU even on a machine with a live
-  // X session, so a headed X11 launch is the stronger hardware probe.
-  const launchHeadless = rendererMode === "software" || !hasDesktopDisplay;
   const browser = await chromium.launch({
-    headless: launchHeadless,
+    headless: true,
     channel: "chromium",
     args: chromiumArgs()
   });
@@ -146,12 +139,12 @@ function rendererClass(renderer) {
   const actualRenderer = rendererClass(runtime.webglRenderer);
   if (rendererMode === "hardware" && actualRenderer !== "hardware") {
     const result = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       benchmark: "giwri-hyperspace-armillary-four-panel",
       requestedRenderer: rendererMode,
       actualRenderer,
       status: "hardware-unavailable",
-      browserMode: launchHeadless ? "headless" : "headed-desktop",
+      browserMode: "headless-surfaceless-vulkan",
       url: url.toString(),
       framesRequested: frames,
       dt,
@@ -165,13 +158,12 @@ function rendererClass(renderer) {
       "# GIWRI armillary stress benchmark",
       "",
       "- Requested renderer: hardware (software fallback disabled)",
-      `- Browser mode: ${launchHeadless ? "headless" : "headed desktop session"}`,
-      `- DISPLAY: ${desktopSession.display || "unavailable"}`,
+      "- Browser mode: headless surfaceless Vulkan/DRM",
       `- Status: hardware unavailable`,
       `- Chromium: ${browserVersion}`,
       `- WebGL renderer: ${runtime.webglRenderer || "unavailable"}`,
       "- No frames were timed because Chromium did not expose a hardware WebGL renderer.",
-      "- See benchmark.json for desktop-session, /dev/dri, PCI, Vulkan, and OpenGL host probes.",
+      "- See benchmark.json for DRM render-node access, PCI, Vulkan, EGL, and OpenGL host probes.",
       ""
     ].join("\n");
     fs.writeFileSync(path.join(outputDir, "summary.md"), summary);
@@ -237,12 +229,12 @@ function rendererClass(renderer) {
   const encodeSeconds = nsToSeconds(encodeEnd - encodeStart);
 
   const result = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     benchmark: "giwri-hyperspace-armillary-four-panel",
     requestedRenderer: rendererMode,
     actualRenderer,
     status: "completed",
-    browserMode: launchHeadless ? "headless" : "headed-desktop",
+    browserMode: rendererMode === "hardware" ? "headless-surfaceless-vulkan" : "headless-swiftshader",
     url: url.toString(),
     frames,
     dt,
@@ -281,7 +273,7 @@ function rendererClass(renderer) {
     "",
     `- Requested renderer: ${rendererMode}`,
     `- Actual renderer class: ${actualRenderer}`,
-    `- Browser mode: ${launchHeadless ? "headless" : "headed desktop session"}`,
+    `- Browser mode: ${result.browserMode}`,
     `- Frames: ${frames}`,
     `- Deterministic dt: ${dt}s (${fps} nominal fps)`,
     `- Viewport: ${viewportWidth}×${viewportHeight}`,
