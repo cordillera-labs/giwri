@@ -19,20 +19,20 @@
 
 /*
  * Keep authored Summon names registered inside their fixed construction
- * plates. The group-scale already supplies the nearfield emphasis; increasing
- * the label independently made longer canonical names (for example,
- * reobserve-source) escape the plate and compete with adjacent conduits.
- * These values land close to the prototype's compact mono label scale after
- * the node transform is applied, while preserving the stronger plate itself.
+ * plates. Native capture is the authority here: at 10.4px the longest checked
+ * fixture name, reobserve-source, still escaped the plate after group scaling.
+ * The plate retains its stronger nearfield scale; the mono label contracts just
+ * enough to remain object-bound, matching the prototype's compact annotation
+ * hierarchy rather than turning node names into free-floating graph text.
  */
 .profile-host .graph .node-label {
-  font-size: 10.4px;
-  letter-spacing: 0.45px;
+  font-size: 9.5px;
+  letter-spacing: 0.2px;
 }
 
 .profile-host .graph .node-role {
-  font-size: 7.5px;
-  letter-spacing: 1.05px;
+  font-size: 7.4px;
+  letter-spacing: 1px;
 }
 
 .profile-host .graph .node-plate {
