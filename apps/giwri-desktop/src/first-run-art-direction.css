@@ -142,6 +142,77 @@
     color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
 }
 
+/*
+ * Deranged should advertise a different rendering posture before selection,
+ * not merely the same Ritual seal with a brighter center. The denser radial
+ * registration is an explicit appearance preview: it carries no workflow
+ * meaning and is not reused as operational state ornament.
+ */
+.intensity-shell .profile:last-child .preview-ring {
+  inset: 5px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 62%,
+    transparent
+  );
+  transform: rotate(9deg) scaleY(0.92);
+}
+
+.intensity-shell .profile:last-child .preview-ring::before {
+  inset: 13px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 50%,
+    transparent
+  );
+  transform: rotate(41deg) scaleY(0.5);
+}
+
+.intensity-shell .profile:last-child .preview-ring::after {
+  inset: 25px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 52%,
+    transparent
+  );
+  transform: rotate(-48deg) scaleY(0.78);
+}
+
+.intensity-shell .profile:last-child .preview-axis {
+  width: 106px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 54%,
+    transparent
+  );
+  transform: rotate(72deg);
+}
+
+.intensity-shell .profile:last-child .preview-axis::before,
+.intensity-shell .profile:last-child .preview-axis::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 106px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  transform-origin: center;
+}
+
+.intensity-shell .profile:last-child .preview-axis::before {
+  transform: rotate(58deg);
+}
+
+.intensity-shell .profile:last-child .preview-axis::after {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+  transform: rotate(-57deg);
+}
+
 @media (max-width: 1180px) {
   .intensity-shell .selector {
     width: 52vw;
