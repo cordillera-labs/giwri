@@ -203,6 +203,69 @@
   opacity: 0.42;
 }
 
+/* When project resolution is unresolved, the existing RESOLUTION LAW reference
+ * becomes the second half of the diagnostic instrument. It does not diagnose
+ * a different failure or introduce another state: it simply keeps the two
+ * canonical resolution rules visibly registered with the host refusal that
+ * made those rules relevant. */
+.selection-surface:has(.choice.project.locked) .selection-footnote {
+  position: relative;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 48%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-authority) 5%, var(--giwri-color-plate)),
+    color-mix(in srgb, var(--giwri-color-plate) 54%, transparent) 72%,
+    transparent
+  );
+}
+
+/* A short fixed datum turns the law inscription into an attached reference
+ * plate rather than another floating panel. Cyan is inspection/registration;
+ * gold remains the authored rule contour. Neither line indicates traversal. */
+.selection-surface:has(.choice.project.locked) .selection-footnote::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  top: 15px;
+  width: 24px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 12px;
+  width: 5px;
+  height: 5px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 62%, transparent);
+  background: var(--giwri-color-field);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote .eyebrow {
+  color: var(--giwri-color-authority);
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote p {
+  padding-left: 8px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+}
+
 .profile-host[data-intensity="subdued"]
   .selection-surface
   .choice.project.locked {
@@ -211,4 +274,13 @@
       color-mix(in srgb, var(--giwri-color-authority) 24%, transparent),
     inset 0 0 0 1px
       color-mix(in srgb, var(--giwri-color-authority) 7%, transparent);
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.locked)
+  .selection-footnote::before,
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.locked)
+  .selection-footnote::after {
+  opacity: 0.55;
 }
