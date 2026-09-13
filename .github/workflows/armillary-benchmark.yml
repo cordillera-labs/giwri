@@ -21,7 +21,15 @@ concurrency:
 
 jobs:
   four-panel:
-    name: four-panel render benchmark
+    name: four-panel render benchmark (${{ matrix.renderer }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the software renderer as a real fallback benchmark. The
+        # hardware lane disables software rasterization, so an old or
+        # unavailable runner GPU is reported as unavailable instead of being
+        # silently measured through SwiftShader.
+        renderer: [hardware, software]
     # Chromium may require AVX on the self-hosted fleet. The avx label keeps
     # this benchmark off Zebes and routes it to a compatible runner.
     runs-on: [self-hosted, linux, avx]
@@ -31,6 +39,7 @@ jobs:
       BENCH_DT: '0.016666666666666666'
       BENCH_WIDTH: '1920'
       BENCH_HEIGHT: '1080'
+      BENCH_RENDERER: ${{ matrix.renderer }}
     steps:
       - uses: actions/checkout@v7
 
@@ -71,15 +80,17 @@ jobs:
 
       - name: Render deterministic frames and benchmark capture pipeline
         run: |
-          rm -rf artifacts/armillary-benchmark
+          output="artifacts/armillary-benchmark-${BENCH_RENDERER}"
+          rm -rf "$output"
           node scripts/armillary-benchmark.cjs \
             --url http://127.0.0.1:4173/design/prototypes/hyperspace-armillary/example-states.html \
+            --renderer "$BENCH_RENDERER" \
             --frames "$BENCH_FRAMES" \
             --dt "$BENCH_DT" \
             --width "$BENCH_WIDTH" \
             --height "$BENCH_HEIGHT" \
-            --output artifacts/armillary-benchmark
-          cat artifacts/armillary-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+            --output "$output"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stop prototype server
         if: ${{ always() }}
@@ -89,13 +100,13 @@ jobs:
           fi
 
       - name: Upload benchmark report and video
-        if: ${{ always() && hashFiles('artifacts/armillary-benchmark/**') != '' }}
+        if: ${{ always() && hashFiles(format('artifacts/armillary-benchmark-{0}/**', matrix.renderer)) != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: armillary-stress-${{ github.event.pull_request.number || github.run_id }}
+          name: armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}
           path: |
-            artifacts/armillary-benchmark/benchmark.json
-            artifacts/armillary-benchmark/summary.md
-            artifacts/armillary-benchmark/armillary-benchmark.mp4
+            artifacts/armillary-benchmark-${{ matrix.renderer }}/benchmark.json
+            artifacts/armillary-benchmark-${{ matrix.renderer }}/summary.md
+            artifacts/armillary-benchmark-${{ matrix.renderer }}/*.mp4
           retention-days: 14
           if-no-files-found: error
