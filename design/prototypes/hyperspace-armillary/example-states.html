@@ -116,24 +116,32 @@ const hueAnchors=[274,154,43,190];
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mix=(a,b,t)=>a+(b-a)*t;
 const samples=52;
+const sampleCount=samples+1;
 const pi=Math.PI;
 const halfPi=pi*.5;
 const tau=pi*2;
 const twoOverPi=2/pi;
 const thirdTau=tau/3;
-const sampleTable=Array.from({length:samples+1},(_,j)=>{
+const halfThirdTau=thirdTau*.5;
+const invWaveRadius=1/.62;
+const sampleT=new Float64Array(sampleCount);
+const sampleCos=new Float64Array(sampleCount);
+const sampleSin=new Float64Array(sampleCount);
+for(let j=0;j<sampleCount;j++){
   const t=j/samples*tau;
-  return {t,ct:Math.cos(t),st:Math.sin(t)};
-});
+  sampleT[j]=t;
+  sampleCos[j]=Math.cos(t);
+  sampleSin[j]=Math.sin(t);
+}
 const machineOriginPresets={
   2:[[-1,0,0],[1,0,0]],
   3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
   4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
 };
-const wrapPiFast=x=>{
-  let y=(x+pi)%tau;
-  if(y<0)y+=tau;
-  return y-pi;
+const foldCrest=x=>{
+  let y=(x+halfThirdTau)%thirdTau;
+  if(y<0)y+=thirdTau;
+  return y-halfThirdTau;
 };
 const triangleFast=x=>{
   let y=(x+pi)%tau;
@@ -184,6 +192,14 @@ function fillRotationTrig(ang,r){
   r[8]=Math.cos(ang.yw);r[9]=Math.sin(ang.yw);
   r[10]=Math.cos(ang.zw);r[11]=Math.sin(ang.zw);
 }
+function insertionSortDepth(items){
+  for(let i=1;i<items.length;i++){
+    const item=items[i];
+    let j=i-1;
+    while(j>=0&&items[j].z>item.z){items[j+1]=items[j];j--}
+    items[j+1]=item;
+  }
+}
 
 class ArmillaryScene{
   constructor(card,key){
@@ -203,6 +219,17 @@ class ArmillaryScene{
     this.avgMemory=machines.reduce((s,m)=>s+m.memory*m.workers,0)/Math.max(1,totalWorkers);
     this.avgGpu=machines.reduce((s,m)=>s+m.gpu*m.workers,0)/Math.max(1,totalWorkers);
     this.maxNetwork=Math.max(...machines.map(m=>m.network));
+    const cpu2=this.avgCpu*this.avgCpu;
+    this.speedXY=.035+this.avgCpu*.42+cpu2*1.35;
+    this.speedXZ=this.avgCpu*.24+cpu2*.95;
+    this.speedYZ=this.avgCpu*.15+cpu2*.68+this.totalWorkers/16*.1;
+    this.speedXW=this.avgMemory*.72;
+    this.speedYW=this.avgMemory*.08;
+    this.speedZW=this.avgGpu*1.55;
+    this.waveSpeed=(.20+this.maxNetwork*4.8)*this.maxNetwork;
+    this.hasZwRotation=this.speedZW!==0;
+    this.projectionD=2.55-.55*this.avgMemory;
+    this.scaleFactor=.56*this.state.zoom;
     this.cyaw=Math.cos(this.state.yaw);
     this.syaw=Math.sin(this.state.yaw);
     this.cpitch=Math.cos(this.state.pitch);
@@ -219,27 +246,26 @@ class ArmillaryScene{
         const beta=li*2.3999632297+phase;
         const gpuTwistBase=m.gpu*4.2*(f-.5);
         const gpuWavePhase=f*tau;
-        const zwCos=new Float32Array(samples+1);
-        const zwSin=new Float32Array(samples+1);
-        const waveBase=new Float32Array(samples+1);
-        for(let j=0;j<=samples;j++){
-          const s=sampleTable[j];
-          const twisted=beta+gpuTwistBase+m.gpu*.95*Math.sin(s.t*2+gpuWavePhase);
-          const zw=s.t+twisted;
+        const zwCos=new Float32Array(sampleCount);
+        const zwSin=new Float32Array(sampleCount);
+        const waveBase=new Float32Array(sampleCount);
+        for(let j=0;j<sampleCount;j++){
+          const t=sampleT[j];
+          const twisted=beta+gpuTwistBase+m.gpu*.95*Math.sin(t*2+gpuWavePhase);
+          const zw=t+twisted;
           zwCos[j]=Math.cos(zw);
           zwSin[j]=Math.sin(zw);
-          waveBase[j]=s.t-f*.42;
+          waveBase[j]=t-f*.42;
         }
         this.drawable.push({
-          origin,
-          f,
+          ox:origin[0],oy:origin[1],oz:origin[2],
           alpha,
           networkScale:.24*m.network,
           zwCos,
           zwSin,
           waveBase,
           z:0,
-          pts:new Float32Array((samples+1)*3),
+          pts:new Float32Array(sampleCount*2),
           stroke:color(mi,li,count,m.workers,m.gpu,m.memory),
           alphaStyle:.38+.34*clamp(m.cpu*.55+m.network*.20+m.gpu*.25,0,1),
           width:.72+Math.min(1.05,m.gpu*.65+m.cpu*.25)
@@ -261,78 +287,82 @@ class ArmillaryScene{
   draw(now,forcedDt=null){
     let dt=forcedDt===null?clamp((now-this.last)/1000,0,.05):forcedDt;this.last=now;
     if(reduced)dt=0;
-    const avgCpu=this.avgCpu,avgMemory=this.avgMemory,avgGpu=this.avgGpu;
-    const cpu2=avgCpu*avgCpu;
 
-    this.ang.xy+=dt*(.035+avgCpu*.42+cpu2*1.35);
-    this.ang.xz+=dt*(avgCpu*.24+cpu2*.95);
-    this.ang.yz+=dt*(avgCpu*.15+cpu2*.68+this.totalWorkers/16*.1);
-    this.ang.xw+=dt*avgMemory*.72;
-    this.ang.yw+=dt*avgMemory*.08;
-    this.ang.zw+=dt*avgGpu*1.55;
-    this.wave+=dt*(.20+this.maxNetwork*4.8)*this.maxNetwork;
+    this.ang.xy+=dt*this.speedXY;
+    this.ang.xz+=dt*this.speedXZ;
+    this.ang.yz+=dt*this.speedYZ;
+    this.ang.xw+=dt*this.speedXW;
+    this.ang.yw+=dt*this.speedYW;
+    this.ang.zw+=dt*this.speedZW;
+    this.wave+=dt*this.waveSpeed;
 
     const ctx=this.ctx,w=this.w,h=this.h;
     ctx.clearRect(0,0,w,h);
     const cx=w*.5,cy=h*.51;
-    const scale=Math.min(w,h)*.56*this.state.zoom;
-    const d=2.55-.55*avgMemory;
+    const minDim=Math.min(w,h);
+    const scale=minDim*this.scaleFactor;
+    const d=this.projectionD;
     const r=this.rotation;
     fillRotationTrig(this.ang,r);
     const cyaw=this.cyaw,syaw=this.syaw,cpitch=this.cpitch,spitch=this.spitch;
     const networkWave=this.wave;
+    const hasZwRotation=this.hasZwRotation;
+    const items=this.drawable;
 
-    for(const curve of this.drawable){
-      const pts=curve.pts;
+    for(let ci=0;ci<items.length;ci++){
+      const curve=items[ci],pts=curve.pts;
+      const alpha=curve.alpha,networkScale=curve.networkScale;
+      const zwCos=curve.zwCos,zwSin=curve.zwSin,waveBase=curve.waveBase;
+      const ox=curve.ox,oy=curve.oy,oz=curve.oz;
       let zsum=0;
-      for(let j=0;j<=samples;j++){
-        const s=sampleTable[j];
-        const base=curve.waveBase[j]-networkWave;
+      for(let j=0;j<sampleCount;j++){
+        const delta=foldCrest(waveBase[j]-networkWave);
+        const ad=Math.abs(delta);
         let wave=0;
-        for(let k=0;k<3;k++){
-          const delta=wrapPiFast(base-k*thirdTau);
-          const env=Math.max(0,1-Math.abs(delta)/.62);
-          wave+=Math.pow(env,1.35)*triangleFast(delta*6.5);
+        if(ad<.62){
+          const env=1-ad*invWaveRadius;
+          wave=Math.pow(env,1.35)*triangleFast(delta*6.5);
         }
-        const a=clamp(curve.alpha+curve.networkScale*wave,.06,halfPi-.06);
+        let a=alpha+networkScale*wave;
+        if(a<.06)a=.06;else if(a>halfPi-.06)a=halfPi-.06;
         const ca=Math.cos(a),sa=Math.sin(a);
-        let x=ca*s.ct;
-        let y=ca*s.st;
-        let z=sa*curve.zwCos[j];
-        let q=sa*curve.zwSin[j];
+        let x=ca*sampleCos[j];
+        let y=ca*sampleSin[j];
+        let z=sa*zwCos[j];
+        let q=sa*zwSin[j];
         let u,v;
         u=x;v=y;x=u*r[0]-v*r[1];y=u*r[1]+v*r[0];
         u=x;v=z;x=u*r[2]-v*r[3];z=u*r[3]+v*r[2];
         u=y;v=z;y=u*r[4]-v*r[5];z=u*r[5]+v*r[4];
         u=x;v=q;x=u*r[6]-v*r[7];q=u*r[7]+v*r[6];
         u=y;v=q;y=u*r[8]-v*r[9];q=u*r[9]+v*r[8];
-        u=z;v=q;z=u*r[10]-v*r[11];q=u*r[11]+v*r[10];
-        const inv=1/Math.max(.12,d-q);
-        x=x*inv+curve.origin[0];
-        y=y*inv+curve.origin[1];
-        z=z*inv+curve.origin[2];
+        if(hasZwRotation){u=z;v=q;z=u*r[10]-v*r[11];q=u*r[11]+v*r[10]}
+        const denom=d-q;
+        const inv=1/(denom>.12?denom:.12);
+        x=x*inv+ox;
+        y=y*inv+oy;
+        z=z*inv+oz;
         const rx=x*cyaw-z*syaw;
         z=x*syaw+z*cyaw;
         x=rx;
         const ry=y*cpitch-z*spitch;
         z=y*spitch+z*cpitch;
         y=ry;
-        const off=j*3;
+        const off=j*2;
         pts[off]=cx+x*scale;
         pts[off+1]=cy-y*scale;
-        pts[off+2]=z;
         zsum+=z;
       }
-      curve.z=zsum/(samples+1);
+      curve.z=zsum/sampleCount;
     }
 
-    this.drawable.sort((a,b)=>a.z-b.z);
+    insertionSortDepth(items);
     ctx.lineJoin='round';ctx.lineCap='round';
-    for(const curve of this.drawable){
-      const pts=curve.pts;
+    for(let ci=0;ci<items.length;ci++){
+      const curve=items[ci],pts=curve.pts;
       ctx.beginPath();
       ctx.moveTo(pts[0],pts[1]);
-      for(let off=3;off<pts.length;off+=3)ctx.lineTo(pts[off],pts[off+1]);
+      for(let off=2;off<pts.length;off+=2)ctx.lineTo(pts[off],pts[off+1]);
       ctx.strokeStyle=curve.stroke;
       ctx.globalAlpha=curve.alphaStyle;
       ctx.lineWidth=curve.width;
@@ -343,7 +373,7 @@ class ArmillaryScene{
     ctx.strokeStyle='#f0c86b';
     ctx.lineWidth=.65;
     ctx.beginPath();
-    ctx.arc(cx,cy,Math.min(w,h)*.31,0,tau);
+    ctx.arc(cx,cy,minDim*.31,0,tau);
     ctx.stroke();
     ctx.globalAlpha=1;
   }
