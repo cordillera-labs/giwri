@@ -1,0 +1,112 @@
+/*
+ * Resolved Project -> tracked Ritual -> Viewer registration path.
+ *
+ * This layer visualizes state that already exists in App.svelte: canonical
+ * project resolution, an explicitly selected tracked Ritual binding, and the
+ * enabled continuation into the static Ritual Viewer. It adds no execution,
+ * readiness beyond those existing booleans, progress, health, or analysis.
+ * Cyan remains neutral inspection/data registration; gold is stable authored
+ * structure; green marks the current operator selection.
+ */
+
+.selection-surface:has(.choice.project.chosen) .choice.project {
+  position: relative;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
+  );
+}
+
+/* The resolved project exposes a short registration lead rather than a status
+ * animation. The line is deliberately static: it denotes an available binding
+ * relationship, never work in progress. */
+.selection-surface:has(.choice.project.chosen) .choice.project::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: clamp(24px, 4.5vh, 40px);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-selected) 72%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.24)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 34%),
+      transparent
+    );
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen) .resolution-stack {
+  position: fixed;
+}
+
+/* A matching inlet on the catalog chamber makes the project dependency read as
+ * one registered assembly even when the responsive gap between the two regions
+ * changes. The two short leads are preferable to a viewport-spanning wire that
+ * would imply a stronger runtime/dataflow semantic than the UI actually owns. */
+.selection-surface:has(.choice.project.chosen) .resolution-stack::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 1px;
+  height: clamp(24px, 4.5vh, 40px);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--giwri-color-authority) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen)
+  .ritual-availability:has(.ritual-catalog button.selected) {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 38%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 36%,
+    transparent
+  );
+}
+
+/* The existing selected-Ritual spine already points toward this control. Give
+ * the enabled terminus a small receiving notch so the path lands on an
+ * instrument boundary instead of visually stopping in empty space. */
+.selection-surface .enter-workstation:not(:disabled)::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 13px;
+  height: 7px;
+  translate: -50% 0;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 68%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .choice.project::after,
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .resolution-stack::before {
+  box-shadow: none;
+}
