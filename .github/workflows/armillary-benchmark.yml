@@ -44,66 +44,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Discover desktop graphics session
-        shell: bash
-        run: |
-          set -u
-
-          uid="$(id -u)"
-          runtime="/run/user/$uid"
-          display="${DISPLAY:-}"
-          wayland_display="${WAYLAND_DISPLAY:-}"
-          xauthority="${XAUTHORITY:-}"
-
-          # Self-hosted runners commonly run as a service outside the login
-          # session even when the same account owns an active desktop. Recover
-          # only the graphics-session variables needed by Chromium from a GUI
-          # process owned by this runner user.
-          while IFS= read -r pid; do
-            [ -r "/proc/$pid/environ" ] || continue
-            proc_env="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null || true)"
-            [ -n "$display" ] || display="$(printf '%s\n' "$proc_env" | sed -n 's/^DISPLAY=//p' | head -n1)"
-            [ -n "$wayland_display" ] || wayland_display="$(printf '%s\n' "$proc_env" | sed -n 's/^WAYLAND_DISPLAY=//p' | head -n1)"
-            [ -n "$xauthority" ] || xauthority="$(printf '%s\n' "$proc_env" | sed -n 's/^XAUTHORITY=//p' | head -n1)"
-            if [ -n "$display" ] || [ -n "$wayland_display" ]; then
-              break
-            fi
-          done < <(pgrep -u "$(id -u)" -f 'Xorg|Xwayland|gnome-shell|plasmashell|kwin_wayland|kwin_x11' 2>/dev/null || true)
-
-          if [ -z "$display" ] && [ -d /tmp/.X11-unix ]; then
-            socket="$(find /tmp/.X11-unix -maxdepth 1 -type s -name 'X*' -printf '%f\n' 2>/dev/null | sort -V | head -n1)"
-            [ -z "$socket" ] || display=":${socket#X}"
-          fi
-
-          if [ -z "$xauthority" ]; then
-            for candidate in \
-              "$HOME/.Xauthority" \
-              "$runtime/gdm/Xauthority" \
-              "$runtime"/.mutter-Xwaylandauth.*; do
-              if [ -r "$candidate" ]; then
-                xauthority="$candidate"
-                break
-              fi
-            done
-          fi
-
-          if [ -d "$runtime" ]; then
-            echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
-          fi
-          [ -z "$display" ] || echo "DISPLAY=$display" >> "$GITHUB_ENV"
-          [ -z "$wayland_display" ] || echo "WAYLAND_DISPLAY=$wayland_display" >> "$GITHUB_ENV"
-          [ -z "$xauthority" ] || echo "XAUTHORITY=$xauthority" >> "$GITHUB_ENV"
-
-          echo "runner user: $(id -un) ($uid)"
-          echo "DISPLAY: ${display:-<none>}"
-          echo "WAYLAND_DISPLAY: ${wayland_display:-<none>}"
-          echo "XDG_RUNTIME_DIR: $([ -d "$runtime" ] && printf '%s' "$runtime" || printf '<none>')"
-          echo "XAUTHORITY: ${xauthority:-<none>}"
-          echo "X11 sockets:"
-          ls -la /tmp/.X11-unix 2>/dev/null || true
-          echo "login sessions:"
-          loginctl list-sessions --no-pager 2>/dev/null || true
-
       - name: Install Node
         uses: actions/setup-node@v4
         with:
@@ -123,6 +63,22 @@ jobs:
           # tell us whether the runner is missing a concrete shared library.
           "$deps/node_modules/.bin/playwright" install chromium
           echo "BENCH_NODE_MODULES=$deps/node_modules" >> "$GITHUB_ENV"
+
+      - name: Probe headless graphics access
+        run: |
+          echo "runner: $RUNNER_NAME"
+          echo "user: $(id)"
+          echo "/dev/dri:"
+          ls -la /dev/dri 2>/dev/null || true
+          echo "render nodes:"
+          for n in /dev/dri/renderD*; do
+            [ -e "$n" ] || continue
+            ls -l "$n"
+            [ -r "$n" ] && [ -w "$n" ] && echo "$n: rw" || true
+          done
+          if command -v vulkaninfo >/dev/null 2>&1; then
+            vulkaninfo --summary || true
+          fi
 
       - name: Serve prototype
         run: |
