@@ -10,48 +10,50 @@
 .profile-host .graph .node {
   transform-box: fill-box;
   transform-origin: center;
-  transform: scale(1.06);
+  transform: scale(1.12);
 }
 
 .profile-host .graph .node.selected {
-  transform: scale(1.11);
+  transform: scale(1.18);
 }
 
 .profile-host .graph .node-label {
-  font-size: 12.8px;
-  letter-spacing: 1.08px;
+  font-size: 13.6px;
+  letter-spacing: 1.04px;
 }
 
 .profile-host .graph .node-role {
-  font-size: 7.5px;
-  letter-spacing: 1.25px;
+  font-size: 8.1px;
+  letter-spacing: 1.2px;
 }
 
 .profile-host .graph .node-plate {
-  stroke-width: 1.8;
+  stroke-width: 1.9;
 }
 
 .profile-host .graph .node.selected .node-plate {
-  stroke-width: 2.05;
-}
-
-.profile-host .graph .outer-contour {
   stroke-width: 2.15;
 }
 
+.profile-host .graph .outer-contour {
+  stroke-width: 2.25;
+}
+
 /*
- * Conduits should remain continuous through the slightly stronger node field;
- * their semantics and paths are unchanged, only their graph-plane authority.
+ * Conduits should remain continuous through the stronger nearfield; their
+ * semantics and paths are unchanged. Slightly heavier strokes keep authored
+ * topology visually coupled to the larger node plates without turning the
+ * graph into an execution/activity display.
  */
 .profile-host .graph .edges .value-edge {
-  stroke-width: 2.55;
+  stroke-width: 2.7;
 }
 
 .profile-host .graph .edges .order-only {
-  stroke-width: 2.4;
+  stroke-width: 2.55;
 }
 
 .profile-host .graph .edges .structural-relation {
-  stroke-width: 1.35;
+  stroke-width: 1.4;
   opacity: 0.8;
 }
