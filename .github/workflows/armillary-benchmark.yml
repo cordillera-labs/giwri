@@ -102,16 +102,19 @@ jobs:
           for card in /sys/class/drm/card[0-9]*; do
             [ -e "$card" ] || continue
             device="$card/device"
+            # Connector entries such as card0-DP-1 also match card[0-9]*.
+            # Only report actual DRM card devices with PCI/vendor metadata.
+            [ -f "$device/vendor" ] || continue
             echo "$(basename "$card"):"
             for field in vendor device subsystem_vendor subsystem_device revision; do
-              if [ -r "$device/$field" ]; then
+              if [ -f "$device/$field" ] && [ -r "$device/$field" ]; then
                 echo "  $field: $(cat "$device/$field")"
               fi
             done
             if [ -L "$device/driver" ]; then
               echo "  driver: $(basename "$(readlink -f "$device/driver")")"
             fi
-            if [ -r "$device/uevent" ]; then
+            if [ -f "$device/uevent" ] && [ -r "$device/uevent" ]; then
               sed -n 's/^DRIVER=/  kernel_driver: /p; s/^PCI_ID=/  pci_id: /p; s/^PCI_SUBSYS_ID=/  pci_subsys_id: /p' "$device/uevent"
             fi
           done
