@@ -1,0 +1,149 @@
+/*
+ * Ritual Viewer summoned-lens materiality pass.
+ *
+ * The lower analytical controls already expose explicit Viewer UI state and
+ * host-backed static-definition facts. These rules make their expanded lenses
+ * appear to resolve from the corresponding lower register rather than reading
+ * as detached dashboard cards. The connectors are presentation-only geometry:
+ * they do not encode execution, traversal, readiness, health, or empirical
+ * state.
+ */
+.profile-host .schema-lens,
+.profile-host .legend {
+  overflow: visible;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 94%, transparent)
+  );
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--giwri-color-text) 2%, transparent),
+    0 16px 30px rgba(0, 0, 0, 0.2);
+}
+
+/*
+ * STATIC PLAN is a cyan inspection lens hanging from a gold authored-structure
+ * register. Its witness point is fixed construction, not a status indicator.
+ */
+.profile-host .schema-lens {
+  left: 24px;
+  bottom: 72px;
+  width: 250px;
+  padding: 10px 12px 11px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
+  );
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 44%,
+    transparent
+  );
+}
+
+.profile-host .schema-lens::before {
+  content: "";
+  position: absolute;
+  right: -13px;
+  bottom: 13px;
+  width: 12px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .schema-lens::after {
+  content: "";
+  position: absolute;
+  right: -17px;
+  bottom: 10px;
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 68%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host .schema-lens .eyebrow {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 82%,
+    var(--giwri-color-text)
+  );
+}
+
+/*
+ * KEY is notation/history-adjacent rather than live state, so violet carries
+ * the summon relation while gold remains the structural edge of the plate.
+ */
+.profile-host .legend {
+  right: 24px;
+  bottom: 72px;
+  width: 280px;
+  padding: 12px 13px 13px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 42%,
+    transparent
+  );
+}
+
+.profile-host .legend::before {
+  content: "";
+  position: absolute;
+  right: 17px;
+  bottom: -14px;
+  height: 13px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 38%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .legend::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  bottom: -18px;
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 66%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host .legend .instrument-heading {
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 16%,
+    transparent
+  );
+}
+
+.profile-host .legend .eyebrow {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 74%,
+    var(--giwri-color-text)
+  );
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens,
+.profile-host[data-intensity="subdued"] .legend {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens::after,
+.profile-host[data-intensity="subdued"] .legend::after {
+  box-shadow: none;
+}

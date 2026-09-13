@@ -8,6 +8,7 @@ import "./viewer-graph-emphasis.css";
 import "./viewer-inspector-registration.css";
 import "./viewer-inspector-materiality.css";
 import "./viewer-periphery-focus.css";
+import "./viewer-lens-materiality.css";
 import "./viewer-handoff.css";
 import "./first-run-art-direction.css";
 import "./selection-surface-art-direction.css";
