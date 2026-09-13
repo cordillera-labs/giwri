@@ -32,8 +32,9 @@
  * larger property card. Keep the durable 250px core intact and summon the
  * existing static-scope readout as a secondary inspection plate. Native
  * WebKitGTK clips positioned descendants that escape the instrument's original
- * border box even when overflow is visible, so expanded mode uses a transparent
- * 470px registration envelope containing both plates and a literal 12px gap.
+ * border box even when overflow is visible, so expanded mode owns a transparent
+ * registration corridor inside the same envelope instead of depending on
+ * overflow for its graph attachment.
  *
  * Expanded placement uses the envelope's left edge rather than inheriting the
  * compact inspector's -50% translation. The first 250px remains centered on
@@ -42,9 +43,11 @@
  * apparition visible while preserving the lead's registration to the node.
  */
 .profile-host .ritual-field .local-inspector.expanded {
+  --expanded-registration-corridor: 72px;
   left: clamp(18px, calc(var(--node-x) - 125px), calc(100% - 488px));
   top: clamp(84px, calc(var(--node-y) - 218px), calc(100% - 210px));
   width: 470px;
+  padding-bottom: calc(10px + var(--expanded-registration-corridor));
   translate: 0 0;
   border: 0;
   background:
@@ -57,23 +60,23 @@
         color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
         color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
       )
-      0 100% / 250px 1px no-repeat,
+      0 calc(100% - var(--expanded-registration-corridor)) / 250px 1px no-repeat,
     linear-gradient(
         color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
         color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
       )
-      0 0 / 1px 100% no-repeat,
+      0 0 / 1px calc(100% - var(--expanded-registration-corridor)) no-repeat,
     linear-gradient(
         color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
         color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
       )
-      249px 0 / 1px 100% no-repeat,
+      249px 0 / 1px calc(100% - var(--expanded-registration-corridor)) no-repeat,
     linear-gradient(
         135deg,
         color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
         color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
       )
-      0 0 / 250px 100% no-repeat;
+      0 0 / 250px calc(100% - var(--expanded-registration-corridor)) no-repeat;
   box-shadow: none;
 }
 
@@ -138,12 +141,9 @@
 }
 
 /*
- * The base registration stylesheet already centers this lead on the same
- * clamped X axis as the inspector and selected node. Removing the plate clip
- * lets the lead actually leave the instrument. Use a filled hairline rather
- * than a border so native WebKitGTK keeps the registration visible at the
- * captured scale; the witness diamond terminates immediately above the
- * selected contour.
+ * The compact instrument sits close enough to its selected node that a short
+ * overflow lead remains legible in native WebKitGTK. Use a filled hairline
+ * rather than a border so the registration survives captured scale.
  */
 .profile-host .local-inspector::before {
   display: block;
@@ -174,13 +174,15 @@
 
 /*
  * Expanded inspection sits materially higher than the compact plate so the
- * cyan apparition can remain legible. Carry its mast through that extra air
- * rather than leaving an unexplained gap: the mast is registration geometry,
- * not an activity trace, and terminates just above the same selected contour.
+ * cyan apparition can remain legible. WebKitGTK may clip descendants outside
+ * that larger envelope, so the expanded mast and witness live wholly inside
+ * its reserved registration corridor. This is UI registration geometry, not
+ * an execution/activity trace.
  */
 .profile-host .local-inspector.expanded::before {
+  top: calc(100% - var(--expanded-registration-corridor));
   left: 124px;
-  height: 72px;
+  height: calc(var(--expanded-registration-corridor) - 8px);
   background: color-mix(
     in srgb,
     var(--giwri-color-inspection) 82%,
@@ -189,7 +191,7 @@
 }
 
 .profile-host .local-inspector.expanded::after {
-  top: calc(100% + 68px);
+  top: calc(100% - 12px);
   left: 121px;
   border-color: color-mix(
     in srgb,
