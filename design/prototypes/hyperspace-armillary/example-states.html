@@ -132,6 +132,17 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mix=(a,b,t)=>a+(b-a)*t;
 const wrapPi=x=>Math.atan2(Math.sin(x),Math.cos(x));
 const triangle=x=>(2/Math.PI)*Math.asin(Math.sin(x));
+const samples=52;
+const tau=Math.PI*2;
+const sampleTable=Array.from({length:samples+1},(_,j)=>{
+  const t=j/samples*tau;
+  return {t,ct:Math.cos(t),st:Math.sin(t)};
+});
+const machineOriginPresets={
+  2:[[-1,0,0],[1,0,0]],
+  3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
+  4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
+};
 const params=new URLSearchParams(location.search);
 const benchmark=params.get('benchmark')==='1';
 const benchmarkFrames=Math.max(1,Math.min(10000,Number(params.get('frames'))||600));
@@ -150,18 +161,9 @@ const benchmarkState={
 window.__GIWRI_ARMILLARY_BENCHMARK__=benchmarkState;
 
 const scenes={
-  idle:{
-    machines:[{workers:3,cpu:.18,memory:.32,network:.06,gpu:0}],
-    yaw:.28,pitch:-.23,zoom:1.03
-  },
-  cpu:{
-    machines:[{workers:12,cpu:.97,memory:.54,network:.08,gpu:0}],
-    yaw:.40,pitch:-.28,zoom:.96
-  },
-  gpu:{
-    machines:[{workers:6,cpu:.42,memory:.68,network:.08,gpu:.94}],
-    yaw:.34,pitch:-.30,zoom:.96
-  },
+  idle:{machines:[{workers:3,cpu:.18,memory:.32,network:.06,gpu:0}],yaw:.28,pitch:-.23,zoom:1.03},
+  cpu:{machines:[{workers:12,cpu:.97,memory:.54,network:.08,gpu:0}],yaw:.40,pitch:-.28,zoom:.96},
+  gpu:{machines:[{workers:6,cpu:.42,memory:.68,network:.08,gpu:.94}],yaw:.34,pitch:-.30,zoom:.96},
   distributed:{
     machines:[
       {workers:6,cpu:.91,memory:.61,network:.18,gpu:0},
@@ -172,19 +174,14 @@ const scenes={
   }
 };
 
-function rot2(p,a,b,t){const co=Math.cos(t),si=Math.sin(t),x=p[a],y=p[b];p[a]=x*co-y*si;p[b]=x*si+y*co}
-function rotate4(p,ang){const q=p.slice();rot2(q,0,1,ang.xy);rot2(q,0,2,ang.xz);rot2(q,1,2,ang.yz);rot2(q,0,3,ang.xw);rot2(q,1,3,ang.yw);rot2(q,2,3,ang.zw);return q}
-function rotate3(p,yaw,pitch){let[x,y,z]=p;const cy=Math.cos(yaw),sy=Math.sin(yaw);[x,z]=[x*cy-z*sy,x*sy+z*cy];const cp=Math.cos(pitch),sp=Math.sin(pitch);[y,z]=[y*cp-z*sp,y*sp+z*cp];return[x,y,z]}
-function project4(p,d){const den=Math.max(.12,d-p[3]),k=1/den;return[p[0]*k,p[1]*k,p[2]*k]}
-function machinePhase(m,n){if(n<=1)return 0;const centered=m-(n-1)/2;return centered*(.07/Math.max(1,(n-1)/2))}
+function machinePhase(m,n){
+  if(n<=1)return 0;
+  const centered=m-(n-1)/2;
+  return centered*(.07/Math.max(1,(n-1)/2));
+}
 function machineOrigin(m,n){
   if(n<=1)return[0,0,0];
-  const presets={
-    2:[[-1,0,0],[1,0,0]],
-    3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
-    4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
-  };
-  const v=presets[n][m],mag=.15;
+  const v=machineOriginPresets[n][m],mag=.15;
   return[v[0]*mag,v[1]*mag,(m%2?1:-1)*mag*.16];
 }
 function color(machineIndex,local,count,workers,gpu,memory){
@@ -195,17 +192,25 @@ function color(machineIndex,local,count,workers,gpu,memory){
   hue=mix(hue,190,gpu*.10);
   return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}%)`;
 }
-function hopf(alpha,beta,t,network,gpu,f,networkWave){
-  let wave=0;
-  for(let k=0;k<3;k++){
-    const center=networkWave+k*Math.PI*2/3+f*.42;
-    const d=wrapPi(t-center),env=Math.max(0,1-Math.abs(d)/.62);
-    wave+=Math.pow(env,1.35)*triangle(d*6.5);
-  }
-  const a=clamp(alpha+.24*network*wave,.06,Math.PI/2-.06);
-  const twisted=beta+gpu*4.2*(f-.5)+gpu*.95*Math.sin(t*2+f*Math.PI*2);
-  const ca=Math.cos(a),sa=Math.sin(a);
-  return[ca*Math.cos(t),ca*Math.sin(t),sa*Math.cos(t+twisted),sa*Math.sin(t+twisted)];
+function rotationTrig(ang){
+  return[
+    Math.cos(ang.xy),Math.sin(ang.xy),
+    Math.cos(ang.xz),Math.sin(ang.xz),
+    Math.cos(ang.yz),Math.sin(ang.yz),
+    Math.cos(ang.xw),Math.sin(ang.xw),
+    Math.cos(ang.yw),Math.sin(ang.yw),
+    Math.cos(ang.zw),Math.sin(ang.zw)
+  ];
+}
+function rotate4Fast(x,y,z,w,r){
+  let a,b;
+  a=x;b=y;x=a*r[0]-b*r[1];y=a*r[1]+b*r[0];
+  a=x;b=z;x=a*r[2]-b*r[3];z=a*r[3]+b*r[2];
+  a=y;b=z;y=a*r[4]-b*r[5];z=a*r[5]+b*r[4];
+  a=x;b=w;x=a*r[6]-b*r[7];w=a*r[7]+b*r[6];
+  a=y;b=w;y=a*r[8]-b*r[9];w=a*r[9]+b*r[8];
+  a=z;b=w;z=a*r[10]-b*r[11];w=a*r[11]+b*r[10];
+  return[x,y,z,w];
 }
 
 class ArmillaryScene{
@@ -217,6 +222,43 @@ class ArmillaryScene{
     this.ang={xy:0,xz:0,yz:0,xw:0,yw:0,zw:0};
     this.wave=0;
     this.last=performance.now();
+
+    const machines=this.state.machines;
+    const totalWorkers=machines.reduce((s,m)=>s+m.workers,0);
+    this.totalWorkers=totalWorkers;
+    this.avgCpu=machines.reduce((s,m)=>s+m.cpu*m.workers,0)/Math.max(1,totalWorkers);
+    this.avgMemory=machines.reduce((s,m)=>s+m.memory*m.workers,0)/Math.max(1,totalWorkers);
+    this.avgGpu=machines.reduce((s,m)=>s+m.gpu*m.workers,0)/Math.max(1,totalWorkers);
+    this.maxNetwork=Math.max(...machines.map(m=>m.network));
+    this.cyaw=Math.cos(this.state.yaw);
+    this.syaw=Math.sin(this.state.yaw);
+    this.cpitch=Math.cos(this.state.pitch);
+    this.spitch=Math.sin(this.state.pitch);
+    this.drawable=[];
+
+    machines.forEach((m,mi)=>{
+      const count=Math.round(clamp(3+m.workers*1.18,4,18));
+      const phase=machinePhase(mi,machines.length);
+      const origin=machineOrigin(mi,machines.length);
+      for(let li=0;li<count;li++){
+        const f=count<=1?.5:li/(count-1);
+        this.drawable.push({
+          machine:m,
+          origin,
+          f,
+          alpha:.18+f*(Math.PI/2-.36),
+          beta:li*2.3999632297+phase,
+          gpuTwistBase:m.gpu*4.2*(f-.5),
+          gpuWavePhase:f*tau,
+          z:0,
+          pts:new Float32Array((samples+1)*3),
+          stroke:color(mi,li,count,m.workers,m.gpu,m.memory),
+          alphaStyle:.38+.34*clamp(m.cpu*.55+m.network*.20+m.gpu*.25,0,1),
+          width:.72+Math.min(1.05,m.gpu*.65+m.cpu*.25)
+        });
+      }
+    });
+
     this.resize();
     new ResizeObserver(()=>this.resize()).observe(this.canvas.parentElement);
   }
@@ -231,67 +273,75 @@ class ArmillaryScene{
   draw(now,forcedDt=null){
     let dt=forcedDt===null?clamp((now-this.last)/1000,0,.05):forcedDt;this.last=now;
     if(reduced)dt=0;
-    const machines=this.state.machines;
-    const totalWorkers=machines.reduce((s,m)=>s+m.workers,0);
-    const avgCpu=machines.reduce((s,m)=>s+m.cpu*m.workers,0)/Math.max(1,totalWorkers);
-    const avgMemory=machines.reduce((s,m)=>s+m.memory*m.workers,0)/Math.max(1,totalWorkers);
-    const avgGpu=machines.reduce((s,m)=>s+m.gpu*m.workers,0)/Math.max(1,totalWorkers);
+    const avgCpu=this.avgCpu,avgMemory=this.avgMemory,avgGpu=this.avgGpu;
     const cpu2=avgCpu*avgCpu;
 
     this.ang.xy+=dt*(.035+avgCpu*.42+cpu2*1.35);
     this.ang.xz+=dt*(avgCpu*.24+cpu2*.95);
-    this.ang.yz+=dt*(avgCpu*.15+cpu2*.68+totalWorkers/16*.1);
+    this.ang.yz+=dt*(avgCpu*.15+cpu2*.68+this.totalWorkers/16*.1);
     this.ang.xw+=dt*avgMemory*.72;
     this.ang.yw+=dt*avgMemory*.08;
     this.ang.zw+=dt*avgGpu*1.55;
-    const maxNetwork=Math.max(...machines.map(m=>m.network));
-    this.wave+=dt*(.20+maxNetwork*4.8)*maxNetwork;
+    this.wave+=dt*(.20+this.maxNetwork*4.8)*this.maxNetwork;
 
     const ctx=this.ctx,w=this.w,h=this.h;
     ctx.clearRect(0,0,w,h);
-
     const cx=w*.5,cy=h*.51;
     const scale=Math.min(w,h)*.56*this.state.zoom;
-    const d=2.55-mix(0,.55,avgMemory);
-    const fibersByMachine=machines.map(m=>Math.round(clamp(3+m.workers*1.18,4,18)));
-    let drawable=[];
+    const d=2.55-.55*avgMemory;
+    const r=rotationTrig(this.ang);
+    const cyaw=this.cyaw,syaw=this.syaw,cpitch=this.cpitch,spitch=this.spitch;
+    const networkWave=this.wave;
 
-    machines.forEach((m,mi)=>{
-      const count=fibersByMachine[mi];
-      const phase=machinePhase(mi,machines.length);
-      const origin=machineOrigin(mi,machines.length);
-      for(let li=0;li<count;li++){
-        const f=count<=1?.5:li/(count-1);
-        const alpha=.18+f*(Math.PI/2-.36);
-        const beta=li*2.3999632297+phase;
-        const samples=52;
-        const pts=[];
-        let zsum=0;
-        for(let j=0;j<=samples;j++){
-          const t=j/samples*Math.PI*2;
-          const p4=rotate4(hopf(alpha,beta,t,m.network,m.gpu,f,this.wave),this.ang);
-          const base=project4(p4,d);
-          const p3=rotate3([base[0]+origin[0],base[1]+origin[1],base[2]+origin[2]],this.state.yaw,this.state.pitch);
-          pts.push([cx+p3[0]*scale,cy-p3[1]*scale,p3[2]]);
-          zsum+=p3[2];
+    for(const curve of this.drawable){
+      const m=curve.machine,pts=curve.pts;
+      let zsum=0;
+      for(let j=0;j<=samples;j++){
+        const s=sampleTable[j];
+        let wave=0;
+        for(let k=0;k<3;k++){
+          const center=networkWave+k*tau/3+curve.f*.42;
+          const delta=wrapPi(s.t-center),env=Math.max(0,1-Math.abs(delta)/.62);
+          wave+=Math.pow(env,1.35)*triangle(delta*6.5);
         }
-        drawable.push({
-          z:zsum/pts.length,
-          pts,
-          stroke:color(mi,li,count,m.workers,m.gpu,m.memory),
-          alpha:.38+.34*clamp(m.cpu*.55+m.network*.20+m.gpu*.25,0,1),
-          width:.72+Math.min(1.05,m.gpu*.65+m.cpu*.25)
-        });
+        const a=clamp(curve.alpha+.24*m.network*wave,.06,Math.PI/2-.06);
+        const twisted=curve.beta+curve.gpuTwistBase+m.gpu*.95*Math.sin(s.t*2+curve.gpuWavePhase);
+        const ca=Math.cos(a),sa=Math.sin(a);
+        const p=rotate4Fast(
+          ca*s.ct,
+          ca*s.st,
+          sa*Math.cos(s.t+twisted),
+          sa*Math.sin(s.t+twisted),
+          r
+        );
+        const inv=1/Math.max(.12,d-p[3]);
+        let x=p[0]*inv+curve.origin[0];
+        let y=p[1]*inv+curve.origin[1];
+        let z=p[2]*inv+curve.origin[2];
+        const rx=x*cyaw-z*syaw;
+        z=x*syaw+z*cyaw;
+        x=rx;
+        const ry=y*cpitch-z*spitch;
+        z=y*spitch+z*cpitch;
+        y=ry;
+        const off=j*3;
+        pts[off]=cx+x*scale;
+        pts[off+1]=cy-y*scale;
+        pts[off+2]=z;
+        zsum+=z;
       }
-    });
+      curve.z=zsum/(samples+1);
+    }
 
-    drawable.sort((a,b)=>a.z-b.z);
+    this.drawable.sort((a,b)=>a.z-b.z);
     ctx.lineJoin='round';ctx.lineCap='round';
-    for(const curve of drawable){
+    for(const curve of this.drawable){
+      const pts=curve.pts;
       ctx.beginPath();
-      curve.pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+      ctx.moveTo(pts[0],pts[1]);
+      for(let off=3;off<pts.length;off+=3)ctx.lineTo(pts[off],pts[off+1]);
       ctx.strokeStyle=curve.stroke;
-      ctx.globalAlpha=curve.alpha;
+      ctx.globalAlpha=curve.alphaStyle;
       ctx.lineWidth=curve.width;
       ctx.stroke();
     }
