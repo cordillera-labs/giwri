@@ -189,13 +189,13 @@ function machineOrigin(m,n){
   const v=machineOriginPresets[n][m],mag=.15;
   return[v[0]*mag,v[1]*mag,(m%2?1:-1)*mag*.16];
 }
-function color(machineIndex,local,count,workers,gpu,memory){
+function color(machineIndex,local,count,workers,gpu,memory,alpha){
   const anchor=hueAnchors[machineIndex%hueAnchors.length];
   const f=count<=1?.5:local/(count-1);
   const span=mix(4,66,clamp((workers-1)/7,0,1));
   let hue=anchor+(f-.5)*span;
   hue=mix(hue,190,gpu*.10);
-  return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}%)`;
+  return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}% / ${alpha})`;
 }
 function fillRotationTrig(ang,r){
   r[0]=Math.cos(ang.xy);r[1]=Math.sin(ang.xy);
@@ -253,6 +253,8 @@ class ArmillaryScene{
       const count=Math.round(clamp(3+m.workers*1.18,4,18));
       const phase=machinePhase(mi,machines.length);
       const origin=machineOrigin(mi,machines.length);
+      const alphaStyle=.38+.34*clamp(m.cpu*.55+m.network*.20+m.gpu*.25,0,1);
+      const width=.72+Math.min(1.05,m.gpu*.65+m.cpu*.25);
       for(let li=0;li<count;li++){
         const f=count<=1?.5:li/(count-1);
         const alpha=.18+f*(halfPi-.36);
@@ -285,9 +287,8 @@ class ArmillaryScene{
           waveSin,
           z:0,
           pts:new Float32Array(sampleCount*2),
-          stroke:color(mi,li,count,m.workers,m.gpu,m.memory),
-          alphaStyle:.38+.34*clamp(m.cpu*.55+m.network*.20+m.gpu*.25,0,1),
-          width:.72+Math.min(1.05,m.gpu*.65+m.cpu*.25)
+          stroke:color(mi,li,count,m.workers,m.gpu,m.memory,alphaStyle),
+          width
         });
       }
     });
@@ -302,6 +303,13 @@ class ArmillaryScene{
     this.canvas.width=Math.round(this.w*dpr);
     this.canvas.height=Math.round(this.h*dpr);
     this.ctx.setTransform(dpr,0,0,dpr,0,0);
+    this.ctx.lineJoin='round';
+    this.ctx.lineCap='round';
+    this.cx=this.w*.5;
+    this.cy=this.h*.51;
+    this.minDim=Math.min(this.w,this.h);
+    this.scale=this.minDim*this.scaleFactor;
+    this.ringRadius=this.minDim*.31;
   }
   draw(now,forcedDt=null){
     let dt=forcedDt===null?clamp((now-this.last)/1000,0,.05):forcedDt;this.last=now;
@@ -317,12 +325,12 @@ class ArmillaryScene{
 
     const ctx=this.ctx,w=this.w,h=this.h;
     ctx.clearRect(0,0,w,h);
-    const cx=w*.5,cy=h*.51;
-    const minDim=Math.min(w,h);
-    const scale=minDim*this.scaleFactor;
+    const cx=this.cx,cy=this.cy,scale=this.scale;
     const d=this.projectionD;
     const r=this.rotation;
     fillRotationTrig(this.ang,r);
+    const r0=r[0],r1=r[1],r2=r[2],r3=r[3],r4=r[4],r5=r[5];
+    const r6=r[6],r7=r[7],r8=r[8],r9=r[9],r10=r[10],r11=r[11];
     const cyaw=this.cyaw,syaw=this.syaw,cpitch=this.cpitch,spitch=this.spitch;
     let networkWave=this.wave%thirdTau;
     if(networkWave<0)networkWave+=thirdTau;
@@ -348,12 +356,12 @@ class ArmillaryScene{
         let z=sa*zwCos[j];
         let q=sa*zwSin[j];
         let u,v;
-        u=x;v=y;x=u*r[0]-v*r[1];y=u*r[1]+v*r[0];
-        u=x;v=z;x=u*r[2]-v*r[3];z=u*r[3]+v*r[2];
-        u=y;v=z;y=u*r[4]-v*r[5];z=u*r[5]+v*r[4];
-        u=x;v=q;x=u*r[6]-v*r[7];q=u*r[7]+v*r[6];
-        u=y;v=q;y=u*r[8]-v*r[9];q=u*r[9]+v*r[8];
-        if(hasZwRotation){u=z;v=q;z=u*r[10]-v*r[11];q=u*r[11]+v*r[10]}
+        u=x;v=y;x=u*r0-v*r1;y=u*r1+v*r0;
+        u=x;v=z;x=u*r2-v*r3;z=u*r3+v*r2;
+        u=y;v=z;y=u*r4-v*r5;z=u*r5+v*r4;
+        u=x;v=q;x=u*r6-v*r7;q=u*r7+v*r6;
+        u=y;v=q;y=u*r8-v*r9;q=u*r9+v*r8;
+        if(hasZwRotation){u=z;v=q;z=u*r10-v*r11;q=u*r11+v*r10}
         const denom=d-q;
         const inv=1/(denom>.12?denom:.12);
         x=x*inv+ox;
@@ -374,25 +382,22 @@ class ArmillaryScene{
     }
 
     insertionSortDepth(items);
-    ctx.lineJoin='round';ctx.lineCap='round';
+    let lineWidth=-1;
     for(let ci=0;ci<items.length;ci++){
       const curve=items[ci],pts=curve.pts;
       ctx.beginPath();
       ctx.moveTo(pts[0],pts[1]);
       for(let off=2;off<pts.length;off+=2)ctx.lineTo(pts[off],pts[off+1]);
       ctx.strokeStyle=curve.stroke;
-      ctx.globalAlpha=curve.alphaStyle;
-      ctx.lineWidth=curve.width;
+      if(curve.width!==lineWidth){lineWidth=curve.width;ctx.lineWidth=lineWidth}
       ctx.stroke();
     }
 
-    ctx.globalAlpha=.13;
-    ctx.strokeStyle='#f0c86b';
+    ctx.strokeStyle='rgba(240,200,107,.13)';
     ctx.lineWidth=.65;
     ctx.beginPath();
-    ctx.arc(cx,cy,minDim*.31,0,tau);
+    ctx.arc(cx,cy,this.ringRadius,0,tau);
     ctx.stroke();
-    ctx.globalAlpha=1;
   }
 }
 
