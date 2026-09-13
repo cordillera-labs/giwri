@@ -47,7 +47,11 @@ jobs:
           npm install --prefix "$deps" --no-save \
             playwright@1.63.0 \
             ffmpeg-static@5.2.0
-          "$deps/node_modules/.bin/playwright" install --with-deps chromium
+          # Do not use --with-deps on self-hosted runners: Playwright's
+          # distro fallback tries to invoke sudo/apt, which CI does not have.
+          # Install only the pinned Chromium payload and let the launch step
+          # tell us whether the runner is missing a concrete shared library.
+          "$deps/node_modules/.bin/playwright" install chromium
           echo "BENCH_NODE_MODULES=$deps/node_modules" >> "$GITHUB_ENV"
 
       - name: Serve prototype
