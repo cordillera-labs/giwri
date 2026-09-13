@@ -124,6 +124,8 @@ const twoOverPi=2/pi;
 const thirdTau=tau/3;
 const halfThirdTau=thirdTau*.5;
 const invWaveRadius=1/.62;
+const waveLutSize=2048;
+const waveLutScale=waveLutSize/thirdTau;
 const sampleT=new Float64Array(sampleCount);
 const sampleCos=new Float64Array(sampleCount);
 const sampleSin=new Float64Array(sampleCount);
@@ -138,11 +140,6 @@ const machineOriginPresets={
   3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
   4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
 };
-const foldCrest=x=>{
-  let y=(x+halfThirdTau)%thirdTau;
-  if(y<0)y+=thirdTau;
-  return y-halfThirdTau;
-};
 const triangleFast=x=>{
   let y=(x+pi)%tau;
   if(y<0)y+=tau;
@@ -151,6 +148,22 @@ const triangleFast=x=>{
   const q=ay<=halfPi?ay:pi-ay;
   return twoOverPi*(y<0?-q:q);
 };
+function fillWaveTrigLut(alpha,networkScale,cosLut,sinLut){
+  for(let i=0;i<=waveLutSize;i++){
+    const phase=i/waveLutSize*thirdTau;
+    const delta=phase>halfThirdTau?phase-thirdTau:phase;
+    const ad=Math.abs(delta);
+    let wave=0;
+    if(ad<.62){
+      const env=1-ad*invWaveRadius;
+      wave=Math.pow(env,1.35)*triangleFast(delta*6.5);
+    }
+    let a=alpha+networkScale*wave;
+    if(a<.06)a=.06;else if(a>halfPi-.06)a=halfPi-.06;
+    cosLut[i]=Math.cos(a);
+    sinLut[i]=Math.sin(a);
+  }
+}
 const params=new URLSearchParams(location.search);
 const benchmark=params.get('benchmark')==='1';
 const benchmarkFrames=Math.max(1,Math.min(10000,Number(params.get('frames'))||600));
@@ -248,22 +261,28 @@ class ArmillaryScene{
         const gpuWavePhase=f*tau;
         const zwCos=new Float32Array(sampleCount);
         const zwSin=new Float32Array(sampleCount);
-        const waveBase=new Float32Array(sampleCount);
+        const wavePhase=new Float32Array(sampleCount);
+        const waveCos=new Float32Array(waveLutSize+1);
+        const waveSin=new Float32Array(waveLutSize+1);
+        const networkScale=.24*m.network;
+        fillWaveTrigLut(alpha,networkScale,waveCos,waveSin);
         for(let j=0;j<sampleCount;j++){
           const t=sampleT[j];
           const twisted=beta+gpuTwistBase+m.gpu*.95*Math.sin(t*2+gpuWavePhase);
           const zw=t+twisted;
           zwCos[j]=Math.cos(zw);
           zwSin[j]=Math.sin(zw);
-          waveBase[j]=t-f*.42;
+          let wp=(t-f*.42)%thirdTau;
+          if(wp<0)wp+=thirdTau;
+          wavePhase[j]=wp;
         }
         this.drawable.push({
           ox:origin[0],oy:origin[1],oz:origin[2],
-          alpha,
-          networkScale:.24*m.network,
           zwCos,
           zwSin,
-          waveBase,
+          wavePhase,
+          waveCos,
+          waveSin,
           z:0,
           pts:new Float32Array(sampleCount*2),
           stroke:color(mi,li,count,m.workers,m.gpu,m.memory),
@@ -305,27 +324,25 @@ class ArmillaryScene{
     const r=this.rotation;
     fillRotationTrig(this.ang,r);
     const cyaw=this.cyaw,syaw=this.syaw,cpitch=this.cpitch,spitch=this.spitch;
-    const networkWave=this.wave;
+    let networkWave=this.wave%thirdTau;
+    if(networkWave<0)networkWave+=thirdTau;
     const hasZwRotation=this.hasZwRotation;
     const items=this.drawable;
 
     for(let ci=0;ci<items.length;ci++){
       const curve=items[ci],pts=curve.pts;
-      const alpha=curve.alpha,networkScale=curve.networkScale;
-      const zwCos=curve.zwCos,zwSin=curve.zwSin,waveBase=curve.waveBase;
+      const zwCos=curve.zwCos,zwSin=curve.zwSin,wavePhase=curve.wavePhase;
+      const waveCos=curve.waveCos,waveSin=curve.waveSin;
       const ox=curve.ox,oy=curve.oy,oz=curve.oz;
       let zsum=0;
       for(let j=0;j<sampleCount;j++){
-        const delta=foldCrest(waveBase[j]-networkWave);
-        const ad=Math.abs(delta);
-        let wave=0;
-        if(ad<.62){
-          const env=1-ad*invWaveRadius;
-          wave=Math.pow(env,1.35)*triangleFast(delta*6.5);
-        }
-        let a=alpha+networkScale*wave;
-        if(a<.06)a=.06;else if(a>halfPi-.06)a=halfPi-.06;
-        const ca=Math.cos(a),sa=Math.sin(a);
+        let phase=wavePhase[j]-networkWave;
+        if(phase<0)phase+=thirdTau;
+        const lutPos=phase*waveLutScale;
+        const lutIndex=lutPos|0;
+        const frac=lutPos-lutIndex;
+        const ca=waveCos[lutIndex]+(waveCos[lutIndex+1]-waveCos[lutIndex])*frac;
+        const sa=waveSin[lutIndex]+(waveSin[lutIndex+1]-waveSin[lutIndex])*frac;
         let x=ca*sampleCos[j];
         let y=ca*sampleSin[j];
         let z=sa*zwCos[j];
