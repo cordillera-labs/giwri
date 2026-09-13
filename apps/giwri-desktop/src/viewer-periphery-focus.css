@@ -1,0 +1,132 @@
+/*
+ * Ritual Viewer peripheral-density pass.
+ *
+ * The graph is the machine. Permanent orientation and camera instruments should
+ * remain available without competing with the canonical static graph for visual
+ * mass. These overrides only alter presentation geometry and contrast; they do
+ * not add, remove, or reinterpret workflow state.
+ */
+.profile-host .ritual-field {
+  inset: 5.8vh 2.8vw 6.4vh;
+}
+
+/* Keep project / Ritual identity legible, but make it an edge registration. */
+.profile-host .identity-anchor {
+  top: 16px;
+  left: 24px;
+  width: min(350px, 34vw);
+  min-height: 58px;
+  padding: 8px 54px 8px 10px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.profile-host .identity-anchor::after {
+  width: 62%;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 14%,
+    transparent
+  );
+}
+
+.profile-host .identity-anchor strong {
+  font-size: 0.91rem;
+  letter-spacing: 0.1em;
+}
+
+.profile-host .identity-anchor .back-seal {
+  scale: 0.86;
+  transform-origin: center;
+}
+
+/* Projection is a mode register, not a second title plate. */
+.profile-host .mode-anchor {
+  top: 19px;
+  right: 24px;
+  width: 294px;
+  padding: 7px 0 8px 34px;
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 52%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.profile-host .mode-anchor::after {
+  width: 70%;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 9%,
+    transparent
+  );
+}
+
+.profile-host .mode-switch button {
+  padding-block: 5px;
+  font-size: 0.5rem;
+}
+
+/* Camera remains directly usable while receding to true edge instrumentation. */
+.profile-host .camera-instrument {
+  top: 92px;
+  right: 24px;
+  width: 150px;
+  padding: 6px 0 6px 10px;
+  background: color-mix(in srgb, var(--giwri-color-field) 54%, transparent);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 18%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 23px 1fr 23px 33px;
+  gap: 3px;
+}
+
+.profile-host .camera-instrument button {
+  min-height: 24px;
+  padding-inline: 4px;
+}
+
+.profile-host .camera-instrument .eyebrow {
+  opacity: 0.82;
+}
+
+/* The legend remains discoverable but should register as peripheral notation. */
+.profile-host .legend-seal {
+  right: 24px;
+  bottom: 24px;
+  opacity: 0.58;
+  scale: 0.84;
+  transform-origin: right bottom;
+  background: color-mix(in srgb, var(--giwri-color-field) 48%, transparent);
+  box-shadow: none;
+}
+
+.profile-host .legend-seal:hover,
+.profile-host .legend-seal:focus-within {
+  opacity: 0.9;
+}
+
+/* Subdued keeps the same hierarchy without regaining opaque shell mass. */
+.profile-host[data-intensity="subdued"] .identity-anchor,
+.profile-host[data-intensity="subdued"] .mode-anchor {
+  background: color-mix(in srgb, var(--giwri-color-plate) 72%, transparent);
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  background: color-mix(in srgb, var(--giwri-color-plate) 62%, transparent);
+}
