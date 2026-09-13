@@ -274,3 +274,111 @@
 .profile-host[data-intensity="subdued"] .camera-instrument::before {
   box-shadow: none;
 }
+
+/*
+ * KEY + STATIC PLAN + authored-structure notice form one lower analytical
+ * register. All three already expose explicit Viewer UI or host-backed static
+ * facts; the rail only makes their relationship legible as workstation
+ * instrumentation. It is deliberately motionless and carries no runtime,
+ * progress, health, traversal, or empirical meaning.
+ */
+.profile-host .schema-lens-seal {
+  left: 286px;
+  bottom: 24px;
+  min-width: 122px;
+  overflow: visible;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 36%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 68%, transparent);
+}
+
+.profile-host .schema-lens-seal::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 100%;
+  top: calc(50% - 0.5px);
+  width: calc(100vw - 502px);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 12%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .attention-rail {
+  bottom: 25px;
+  z-index: 11;
+  min-height: 34px;
+  padding: 0 13px;
+  gap: 8px;
+  background: color-mix(in srgb, var(--giwri-color-field) 90%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 10%, transparent);
+}
+
+.profile-host .attention-rail .status-gem {
+  flex: 0 0 auto;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 68%,
+    transparent
+  );
+  background: var(--giwri-color-field);
+}
+
+.profile-host .legend-seal {
+  right: 24px;
+  bottom: 24px;
+  min-height: 35px;
+  padding: 8px 12px;
+  opacity: 0.66;
+  scale: 1;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 34%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 82%, transparent);
+}
+
+.profile-host .legend-seal::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: calc(50% - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 62%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.profile-host .legend-seal:hover,
+.profile-host .legend-seal:focus-visible,
+.profile-host .legend-seal.active {
+  opacity: 0.94;
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens-seal::after {
+  opacity: 0.55;
+}
+
+.profile-host[data-intensity="subdued"] .legend-seal::before {
+  box-shadow: none;
+}
