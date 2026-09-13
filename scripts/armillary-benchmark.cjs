@@ -10,6 +10,12 @@ function arg(name, fallback) {
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback;
 }
 
+function probe(command) {
+  const result = spawnSync("/bin/sh", ["-lc", command], { encoding: "utf8" });
+  const text = `${result.stdout || ""}${result.stderr || ""}`.trim();
+  return text || null;
+}
+
 const moduleRoot = process.env.BENCH_NODE_MODULES;
 if (!moduleRoot) {
   throw new Error("BENCH_NODE_MODULES must point at the temporary benchmark node_modules directory");
@@ -24,7 +30,12 @@ const dt = Number(arg("--dt", String(1 / 60)));
 const outputDir = path.resolve(arg("--output", "artifacts/armillary-benchmark"));
 const viewportWidth = Math.max(320, Number(arg("--width", "1920")));
 const viewportHeight = Math.max(240, Number(arg("--height", "1080")));
+const rendererMode = arg("--renderer", "software");
 const fps = Math.max(1, Math.round(1 / dt));
+
+if (!["hardware", "software"].includes(rendererMode)) {
+  throw new Error(`--renderer must be hardware or software, got ${rendererMode}`);
+}
 
 fs.mkdirSync(outputDir, { recursive: true });
 const frameDir = path.join(outputDir, "frames");
@@ -37,19 +48,40 @@ url.searchParams.set("driver", "manual");
 url.searchParams.set("frames", String(frames));
 url.searchParams.set("dt", String(dt));
 
+const hostGraphics = {
+  dri: probe("ls -l /dev/dri 2>&1 || true"),
+  pci: probe("command -v lspci >/dev/null 2>&1 && lspci -nnk | grep -A3 -Ei 'vga|3d|display' || true"),
+  vulkan: probe("command -v vulkaninfo >/dev/null 2>&1 && vulkaninfo --summary 2>&1 || true"),
+  opengl: probe("command -v glxinfo >/dev/null 2>&1 && glxinfo -B 2>&1 || true")
+};
+
+function chromiumArgs() {
+  if (rendererMode === "hardware") {
+    return [
+      "--enable-gpu",
+      "--ignore-gpu-blocklist",
+      "--disable-software-rasterizer",
+      "--use-angle=gl",
+      "--use-gl=angle"
+    ];
+  }
+  return [
+    "--enable-gpu",
+    "--use-gl=angle",
+    "--use-angle=swiftshader"
+  ];
+}
+
+function rendererClass(renderer) {
+  if (!renderer) return "unavailable";
+  return /swiftshader|llvmpipe|software/i.test(renderer) ? "software" : "hardware";
+}
+
 (async () => {
-  // Use Chromium's current headless implementation and explicitly request the
-  // host graphics stack. The renderer probe below records whether this really
-  // reached hardware or fell back to SwiftShader on the runner.
   const browser = await chromium.launch({
     headless: true,
     channel: "chromium",
-    args: [
-      "--enable-gpu",
-      "--ignore-gpu-blocklist",
-      "--use-angle=gl",
-      "--use-gl=angle"
-    ]
+    args: chromiumArgs()
   });
   const context = await browser.newContext({
     viewport: { width: viewportWidth, height: viewportHeight },
@@ -93,6 +125,42 @@ url.searchParams.set("dt", String(dt));
     };
   });
 
+  const actualRenderer = rendererClass(runtime.webglRenderer);
+  if (rendererMode === "hardware" && actualRenderer !== "hardware") {
+    const result = {
+      schemaVersion: 2,
+      benchmark: "giwri-hyperspace-armillary-four-panel",
+      requestedRenderer: rendererMode,
+      actualRenderer,
+      status: "hardware-unavailable",
+      url: url.toString(),
+      framesRequested: frames,
+      dt,
+      nominalFps: fps,
+      viewport: { width: viewportWidth, height: viewportHeight },
+      renderer: { browser: "Chromium", browserVersion, ...runtime },
+      hostGraphics
+    };
+    fs.writeFileSync(path.join(outputDir, "benchmark.json"), JSON.stringify(result, null, 2) + "\n");
+    const summary = [
+      "# GIWRI armillary stress benchmark",
+      "",
+      "- Requested renderer: hardware (software fallback disabled)",
+      `- Status: hardware unavailable`,
+      `- Chromium: ${browserVersion}`,
+      `- WebGL renderer: ${runtime.webglRenderer || "unavailable"}`,
+      "- No frames were timed because Chromium did not expose a hardware WebGL renderer.",
+      "- See benchmark.json for /dev/dri, PCI, Vulkan, and OpenGL host probes.",
+      ""
+    ].join("\n");
+    fs.writeFileSync(path.join(outputDir, "summary.md"), summary);
+    console.log(summary);
+    fs.rmSync(frameDir, { recursive: true, force: true });
+    await context.close();
+    await browser.close();
+    return;
+  }
+
   const captureStart = process.hrtime.bigint();
   for (let i = 0; i < frames; i++) {
     await page.evaluate(() => window.giwriArmillaryBenchmarkStep());
@@ -118,7 +186,7 @@ url.searchParams.set("dt", String(dt));
     : 0;
   const effectiveDrawFps = meanFrameMs > 0 ? 1000 / meanFrameMs : 0;
 
-  const videoPath = path.join(outputDir, "armillary-benchmark.mp4");
+  const videoPath = path.join(outputDir, `armillary-benchmark-${rendererMode}.mp4`);
   const encodeStart = process.hrtime.bigint();
   const ffmpeg = spawnSync(
     ffmpegPath,
@@ -148,8 +216,11 @@ url.searchParams.set("dt", String(dt));
   const encodeSeconds = nsToSeconds(encodeEnd - encodeStart);
 
   const result = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     benchmark: "giwri-hyperspace-armillary-four-panel",
+    requestedRenderer: rendererMode,
+    actualRenderer,
+    status: "completed",
     url: url.toString(),
     frames,
     dt,
@@ -160,6 +231,7 @@ url.searchParams.set("dt", String(dt));
       browserVersion,
       ...runtime
     },
+    hostGraphics,
     page: {
       totalRenderMs: pageMetrics.totalRenderMs,
       meanFrameMs,
@@ -185,6 +257,8 @@ url.searchParams.set("dt", String(dt));
   const summary = [
     "# GIWRI armillary stress benchmark",
     "",
+    `- Requested renderer: ${rendererMode}`,
+    `- Actual renderer class: ${actualRenderer}`,
     `- Frames: ${frames}`,
     `- Deterministic dt: ${dt}s (${fps} nominal fps)`,
     `- Viewport: ${viewportWidth}×${viewportHeight}`,
