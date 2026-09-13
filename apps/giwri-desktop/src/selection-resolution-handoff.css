@@ -37,12 +37,14 @@
 }
 
 /* A fixed registration rail names the dependency rather than implying that the
- * catalog itself is doing work. Cyan is neutral inspection/data linkage here;
- * gold remains the authored/authority framing already present on the chamber. */
+ * catalog itself is doing work. Keep the label inside the receiving chamber so
+ * it reads as an inlet inscription instead of being occluded in the seam.
+ * Cyan is neutral inspection/data linkage here; gold remains the
+ * authored/authority framing already present on the chamber. */
 .selection-surface:has(.choice.project.locked) .ritual-availability::before {
   content: "PROJECT RESOLUTION INPUT";
   position: absolute;
-  top: -8px;
+  top: 2px;
   left: 18px;
   padding: 1px 7px 2px;
   border-left: 1px solid
