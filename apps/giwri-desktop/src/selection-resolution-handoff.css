@@ -8,6 +8,7 @@
  */
 
 .selection-surface:has(.choice.project.locked) .ritual-availability {
+  padding-top: 20px;
   padding-left: 22px;
   border-top-color: color-mix(
     in srgb,
