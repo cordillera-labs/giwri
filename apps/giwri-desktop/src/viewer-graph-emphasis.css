@@ -17,14 +17,22 @@
   transform: scale(1.18);
 }
 
+/*
+ * Keep authored Summon names registered inside their fixed construction
+ * plates. The group-scale already supplies the nearfield emphasis; increasing
+ * the label independently made longer canonical names (for example,
+ * reobserve-source) escape the plate and compete with adjacent conduits.
+ * These values land close to the prototype's compact mono label scale after
+ * the node transform is applied, while preserving the stronger plate itself.
+ */
 .profile-host .graph .node-label {
-  font-size: 13.6px;
-  letter-spacing: 1.04px;
+  font-size: 10.4px;
+  letter-spacing: 0.45px;
 }
 
 .profile-host .graph .node-role {
-  font-size: 8.1px;
-  letter-spacing: 1.2px;
+  font-size: 7.5px;
+  letter-spacing: 1.05px;
 }
 
 .profile-host .graph .node-plate {
