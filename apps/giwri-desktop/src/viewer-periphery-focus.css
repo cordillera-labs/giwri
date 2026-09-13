@@ -44,6 +44,115 @@
   transform-origin: center;
 }
 
+/*
+ * Identity + return control form one upper-left orientation anchor.
+ *
+ * The back control already has one real meaning: return to Project / Ritual
+ * selection. Register it as the physical detent of the identity plate rather
+ * than leaving it as a generic button floating inside a header card. The gold
+ * rail is durable construction; the cyan witness is a static interaction locus.
+ * Neither carries project-resolution, execution, readiness, or history state.
+ */
+.profile-host .identity-anchor {
+  overflow: visible;
+  padding-left: 58px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 42%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+.profile-host .identity-anchor::before {
+  content: "";
+  position: absolute;
+  left: 35px;
+  top: 10px;
+  bottom: 10px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .identity-anchor > div::before {
+  content: "";
+  position: absolute;
+  left: 35px;
+  top: calc(50% - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 72%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.profile-host .identity-anchor .back-seal {
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  width: 38px;
+  min-height: 38px;
+  margin: 0;
+  translate: 0 -50%;
+  scale: 1;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 92%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 78%,
+    var(--giwri-color-text)
+  );
+  box-shadow: inset -3px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 9%, transparent);
+}
+
+.profile-host .identity-anchor .back-seal::before,
+.profile-host .identity-anchor .back-seal::after {
+  content: "";
+  position: absolute;
+  right: -9px;
+  width: 9px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 36%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .identity-anchor .back-seal::before {
+  top: 8px;
+}
+
+.profile-host .identity-anchor .back-seal::after {
+  bottom: 8px;
+}
+
+.profile-host .identity-anchor .back-seal:hover,
+.profile-host .identity-anchor .back-seal:focus-visible {
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    transparent
+  );
+  color: var(--giwri-color-inspection);
+}
+
+.profile-host[data-intensity="subdued"] .identity-anchor > div::before {
+  box-shadow: none;
+  opacity: 0.72;
+}
+
 /* Projection is a mode register, not a second title plate. */
 .profile-host .mode-anchor {
   top: 19px;
