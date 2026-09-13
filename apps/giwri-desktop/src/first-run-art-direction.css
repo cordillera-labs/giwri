@@ -177,6 +177,51 @@
 }
 
 /*
+ * Ritual is a deliberately intermediate posture, not the default geometry left
+ * between two authored extremes. Its preview uses one stable ceremonial orbit,
+ * one restrained secondary contour, and a single inspection axis. The marks
+ * preview visual grammar only; they do not stand for workflow state.
+ */
+.intensity-shell .profile:nth-child(2) .preview-ring {
+  inset: 12px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 58%,
+    transparent
+  );
+  transform: rotate(8deg) scaleY(0.82);
+}
+
+.intensity-shell .profile:nth-child(2) .preview-ring::before {
+  inset: 18px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 42%,
+    transparent
+  );
+  transform: rotate(-24deg) scaleY(0.78);
+}
+
+.intensity-shell .profile:nth-child(2) .preview-ring::after {
+  display: none;
+}
+
+.intensity-shell .profile:nth-child(2) .preview-axis {
+  width: 82px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+  transform: rotate(36deg);
+}
+
+.intensity-shell .profile:nth-child(2) .preview-axis::before,
+.intensity-shell .profile:nth-child(2) .preview-axis::after {
+  display: none;
+}
+
+/*
  * Deranged should advertise a different rendering posture before selection,
  * not merely the same Ritual seal with a brighter center. The denser radial
  * registration is an explicit appearance preview: it carries no workflow
