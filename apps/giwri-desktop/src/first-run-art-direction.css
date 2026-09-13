@@ -335,3 +335,28 @@
     animation: none;
   }
 }
+
+@media (max-width: 1180px) {
+  .intensity-shell .selector {
+    width: 58vw;
+  }
+
+  .intensity-shell .selector h1 {
+    font-size: clamp(1.9rem, 3vw, 2.35rem);
+  }
+
+  .intensity-shell .profile {
+    min-height: 290px;
+    padding-inline: 12px;
+  }
+
+  .intensity-shell .preview {
+    width: 110px;
+    height: 110px;
+  }
+
+  .intensity-shell .advisory,
+  .intensity-shell .profile-readout {
+    width: 220px;
+  }
+}
