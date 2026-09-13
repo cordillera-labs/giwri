@@ -38,7 +38,19 @@ url.searchParams.set("frames", String(frames));
 url.searchParams.set("dt", String(dt));
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  // Use Chromium's current headless implementation and explicitly request the
+  // host graphics stack. The renderer probe below records whether this really
+  // reached hardware or fell back to SwiftShader on the runner.
+  const browser = await chromium.launch({
+    headless: true,
+    channel: "chromium",
+    args: [
+      "--enable-gpu",
+      "--ignore-gpu-blocklist",
+      "--use-angle=gl",
+      "--use-gl=angle"
+    ]
+  });
   const context = await browser.newContext({
     viewport: { width: viewportWidth, height: viewportHeight },
     deviceScaleFactor: 1
