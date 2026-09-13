@@ -284,3 +284,17 @@
   .selection-footnote::after {
   opacity: 0.55;
 }
+
+/* App.svelte normally removes the peripheral law plate below 1180px. The
+ * unresolved-project surface is the exception: at the native screenshot and
+ * common laptop width, the rule reference is part of the diagnostic itself and
+ * must remain available without opening a modal or another surface. */
+@media (max-width: 1180px) {
+  .selection-surface:has(.choice.project.locked) .selection-footnote {
+    display: block;
+    position: absolute;
+    left: 28px;
+    bottom: 28px;
+    width: 300px;
+  }
+}
