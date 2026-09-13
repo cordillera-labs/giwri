@@ -39,6 +39,43 @@
   display: none;
 }
 
+/*
+ * With the fictional setup rail gone, retain only a quiet construction datum
+ * below the identity plate. This is static registration geometry rather than
+ * progress, navigation, or workflow state: it gives the left flank structure
+ * without replacing the removed rail with another semantic-looking widget.
+ */
+.intensity-shell .brand::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  top: calc(100% + 12px);
+  width: 42px;
+  height: min(34vh, 260px);
+  pointer-events: none;
+  opacity: 0.34;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 46%, transparent) 0 1px,
+      transparent 1px
+    ),
+    repeating-linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent) 0 1px,
+      transparent 1px 17px
+    );
+  mask-image: linear-gradient(to bottom, black 0 82%, transparent 100%);
+}
+
+.intensity-shell[data-intensity="subdued"] .brand::after {
+  opacity: 0.2;
+}
+
+.intensity-shell[data-intensity="deranged"] .brand::after {
+  opacity: 0.46;
+}
+
 /* Stable orientation fragments are lighter than the active decision surface. */
 .intensity-shell .brand,
 .intensity-shell .advisory,
