@@ -67,17 +67,69 @@ jobs:
       - name: Probe headless graphics access
         run: |
           echo "runner: $RUNNER_NAME"
+          echo "machine: $(hostname)"
+          echo "kernel: $(uname -srmo)"
           echo "user: $(id)"
+          echo
+
           echo "/dev/dri:"
           ls -la /dev/dri 2>/dev/null || true
           echo "render nodes:"
           for n in /dev/dri/renderD*; do
             [ -e "$n" ] || continue
             ls -l "$n"
-            [ -r "$n" ] && [ -w "$n" ] && echo "$n: rw" || true
+            if [ -r "$n" ] && [ -w "$n" ]; then
+              echo "$n: rw"
+            else
+              echo "$n: inaccessible to runner"
+            fi
           done
+          echo
+
+          echo "PCI display devices:"
+          if command -v lspci >/dev/null 2>&1; then
+            lspci -nnk | awk '
+              /^[0-9a-fA-F:.]+ (VGA compatible controller|3D controller|Display controller)/ { show=1 }
+              show { print }
+              show && NF==0 { show=0 }
+            ' || true
+          else
+            echo "lspci unavailable"
+          fi
+          echo
+
+          echo "DRM sysfs devices:"
+          for card in /sys/class/drm/card[0-9]*; do
+            [ -e "$card" ] || continue
+            device="$card/device"
+            echo "$(basename "$card"):"
+            for field in vendor device subsystem_vendor subsystem_device revision; do
+              if [ -r "$device/$field" ]; then
+                echo "  $field: $(cat "$device/$field")"
+              fi
+            done
+            if [ -L "$device/driver" ]; then
+              echo "  driver: $(basename "$(readlink -f "$device/driver")")"
+            fi
+            if [ -r "$device/uevent" ]; then
+              sed -n 's/^DRIVER=/  kernel_driver: /p; s/^PCI_ID=/  pci_id: /p; s/^PCI_SUBSYS_ID=/  pci_subsys_id: /p' "$device/uevent"
+            fi
+          done
+          echo
+
+          echo "loaded graphics modules:"
+          if command -v lsmod >/dev/null 2>&1; then
+            lsmod | grep -E '^(amdgpu|radeon|i915|xe|nouveau|nvidia)\b' || true
+          else
+            echo "lsmod unavailable"
+          fi
+          echo
+
+          echo "Vulkan summary:"
           if command -v vulkaninfo >/dev/null 2>&1; then
             vulkaninfo --summary || true
+          else
+            echo "vulkaninfo unavailable"
           fi
 
       - name: Serve prototype
