@@ -8,7 +8,7 @@
  * shared presentation-token contract.
  */
 .intensity-shell .selector {
-  width: min(52vw, 800px);
+  width: min(60vw, 900px);
   top: 48.5%;
 }
 
@@ -28,9 +28,19 @@
   padding: 26px 16px 22px;
 }
 
+/*
+ * There is only one implemented first-run decision: presentation intensity.
+ * The inherited five-step setup rail implied completed and future onboarding
+ * state that GIWRI does not actually own. Remove that fictional progress
+ * instrument entirely; project and Ritual resolution remain on their real,
+ * host-backed surface after the presentation choice is persisted.
+ */
+.intensity-shell .step-rail {
+  display: none;
+}
+
 /* Stable orientation fragments are lighter than the active decision surface. */
 .intensity-shell .brand,
-.intensity-shell .step-rail,
 .intensity-shell .advisory,
 .intensity-shell .profile-readout {
   clip-path: none;
@@ -49,19 +59,6 @@
     color-mix(in srgb, var(--giwri-color-authority) 45%, transparent);
   border-left: 1px solid
     color-mix(in srgb, var(--giwri-color-selected) 32%, transparent);
-}
-
-.intensity-shell .step-rail {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent),
-    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent) 82%,
-    transparent
-  );
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 32%, transparent);
 }
 
 .intensity-shell .advisory {
@@ -215,7 +212,7 @@
 
 @media (max-width: 1180px) {
   .intensity-shell .selector {
-    width: 52vw;
+    width: 58vw;
   }
 
   .intensity-shell .selector h1 {
