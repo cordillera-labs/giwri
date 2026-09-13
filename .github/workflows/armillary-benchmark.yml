@@ -30,9 +30,10 @@ jobs:
         # unavailable runner GPU is reported as unavailable instead of being
         # silently measured through SwiftShader.
         renderer: [hardware, software]
-    # Chromium may require AVX on the self-hosted fleet. The avx label keeps
-    # this benchmark off Zebes and routes it to a compatible runner.
-    runs-on: [self-hosted, linux, avx]
+    # Do not require AVX here. This benchmark can probe any Linux runner and
+    # report browser/GPU incompatibility as evidence rather than excluding
+    # older machines such as Zebes before they are tested.
+    runs-on: [self-hosted, linux]
     timeout-minutes: 20
     env:
       BENCH_FRAMES: '360'
