@@ -121,6 +121,38 @@
   opacity: 0.9;
 }
 
+/*
+ * The plotted construction field is orientation substrate, not authored Ritual
+ * structure. Keep it visible enough to preserve spatial registration while
+ * preventing the large orbital rings and micro-grid from becoming a second
+ * graph behind the real one. Schema geometry is excluded: when explicitly
+ * invoked, its rank projection is an authored-structure viewing mode.
+ */
+.profile-host .graph .micro-grid {
+  opacity: 0.56;
+}
+
+.profile-host .graph .scaffold {
+  opacity: 0.5;
+}
+
+.profile-host .graph .scaffold.ring {
+  opacity: 0.38;
+}
+
+/*
+ * Static authored Summons should read as solid constructed plates laid over the
+ * quieter field. This is material hierarchy only; node role and state remain
+ * exactly the host-backed definition already rendered by the graph.
+ */
+.profile-host .graph .node-plate {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-plate) 96%,
+    var(--giwri-color-field)
+  );
+}
+
 /* Subdued keeps the same hierarchy without regaining opaque shell mass. */
 .profile-host[data-intensity="subdued"] .identity-anchor,
 .profile-host[data-intensity="subdued"] .mode-anchor {
