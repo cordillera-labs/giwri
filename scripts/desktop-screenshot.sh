@@ -87,6 +87,11 @@ export DISPLAY=:99
 export GDK_BACKEND=x11
 export LIBGL_ALWAYS_SOFTWARE=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1
+# WebKitGTK's default DMA-BUF renderer can still try to open a DRM card even
+# when Mesa software rendering and accelerated compositing are disabled. Native
+# screenshot CI deliberately runs through Xvfb, so force WebKit's shared-memory
+# path as well; this keeps capture independent of self-hosted runner GPU ACLs.
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
