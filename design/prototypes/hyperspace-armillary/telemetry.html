@@ -3,405 +3,87 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>4D Hyperspace Armillary — Telemetry-Mapped Prototype</title>
+<title>4D Hyperspace Armillary — Interactive Telemetry Stress Test</title>
 <style>
-  :root {
-    color-scheme: dark;
-    --bg:#08070c;
-    --panel:#111019;
-    --panel2:#17131f;
-    --text:#eeeaf7;
-    --muted:#9b94ad;
-    --purple:#a88cff;
-    --green:#6effbf;
-    --gold:#f0c86b;
-    --cyan:#6ce7ff;
-    --red:#ff7c92;
-    --border:#30283d;
-  }
-  * { box-sizing:border-box; }
-  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,sans-serif; }
-  body { display:grid; grid-template-columns:minmax(0,1fr) 350px; min-height:100vh; }
-  canvas {
-    width:100%; height:100vh; display:block;
-    background:
-      radial-gradient(circle at 50% 43%, rgba(88,55,134,.22), transparent 38%),
-      radial-gradient(circle at 50% 50%, #11101a 0%, #09080d 54%, #040306 100%);
-  }
-  aside {
-    min-width:0;
-    border-left:1px solid var(--border);
-    background:linear-gradient(180deg,#12101a 0%,#0c0b11 100%);
-    padding:18px;
-    overflow:auto;
-  }
-  h1 { margin:0 0 6px; font-size:18px; }
-  h2 {
-    margin:18px 0 8px; font-size:11px; letter-spacing:.12em; text-transform:uppercase;
-    color:#c6bdd6; font-weight:700;
-  }
-  p { margin:0 0 14px; color:var(--muted); }
-  .notice {
-    border:1px solid #4a3b5d;
-    border-left:3px solid var(--gold);
-    padding:9px 10px;
-    color:#d8d0e4;
-    background:rgba(48,38,61,.28);
-    font-size:12px;
-  }
-  .preset-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
-  button, select {
-    border:1px solid #40364e;
-    background:#17131f;
-    color:var(--text);
-    border-radius:7px;
-    padding:9px 10px;
-    min-height:40px;
-  }
-  button:hover { border-color:#6d5a86; }
-  button.active { border-color:var(--gold); box-shadow:inset 0 0 0 1px rgba(240,200,107,.2); }
-  .metric { margin:13px 0; }
-  .metric-head { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; }
-  .metric label { color:#ddd7e7; }
-  output { font-variant-numeric:tabular-nums; color:#fff; }
-  input[type=range] { width:100%; margin-top:5px; }
-  .sub { font-size:11px; color:var(--muted); margin-top:2px; }
-  .readouts {
-    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
-  }
-  .readout {
-    border:1px solid #2e2937;
-    background:rgba(18,16,25,.55);
-    padding:8px;
-    min-width:0;
-  }
-  .readout .k {
-    font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--muted);
-  }
-  .readout .v { margin-top:3px; font-variant-numeric:tabular-nums; }
-  .legend {
-    display:grid; gap:6px; font-size:12px; color:#cfc8db;
-  }
-  .legend div { display:grid; grid-template-columns:66px 1fr; gap:7px; }
-  .legend b { color:#fff; font-weight:600; }
-  .small { font-size:11px; color:var(--muted); }
-  .controls { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
-  @media (max-width: 850px) {
-    body { grid-template-columns:1fr; }
-    canvas { height:60vh; min-height:420px; }
-    aside { border-left:0; border-top:1px solid var(--border); }
-  }
+:root{color-scheme:dark;--bg:#08070c;--panel:#111019;--text:#eeeaf7;--muted:#9b94ad;--gold:#f0c86b;--border:#30283d}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}
+body{display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:100vh}
+canvas{width:100%;height:100vh;display:block;background:radial-gradient(circle at 50% 43%,rgba(88,55,134,.22),transparent 38%),radial-gradient(circle at 50% 50%,#11101a 0%,#09080d 54%,#040306 100%);touch-action:none}
+aside{min-width:0;border-left:1px solid var(--border);background:linear-gradient(180deg,#12101a 0%,#0c0b11 100%);padding:18px;overflow:auto}
+h1{margin:0 0 6px;font-size:18px}h2{margin:18px 0 8px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#c6bdd6}p{margin:0 0 14px;color:var(--muted)}
+.notice{border:1px solid #4a3b5d;border-left:3px solid var(--gold);padding:9px 10px;color:#d8d0e4;background:rgba(48,38,61,.28);font-size:12px}
+.preset-grid,.controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}button{border:1px solid #40364e;background:#17131f;color:var(--text);border-radius:7px;padding:9px 10px;min-height:40px}button:hover{border-color:#6d5a86}button.active{border-color:var(--gold);box-shadow:inset 0 0 0 1px rgba(240,200,107,.2)}
+.metric{margin:13px 0}.metric-head{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}.metric label{color:#ddd7e7}output{font-variant-numeric:tabular-nums;color:#fff}input[type=range]{width:100%;margin-top:5px}.sub{font-size:11px;color:var(--muted);margin-top:2px}
+.readouts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.readout{border:1px solid #2e2937;background:rgba(18,16,25,.55);padding:8px;min-width:0}.readout .k{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}.readout .v{margin-top:3px;font-variant-numeric:tabular-nums}.legend{display:grid;gap:6px;font-size:12px;color:#cfc8db}.legend div{display:grid;grid-template-columns:66px 1fr;gap:7px}.legend b{color:#fff;font-weight:600}.small{font-size:11px;color:var(--muted)}
+@media(max-width:850px){body{grid-template-columns:1fr}canvas{height:60vh;min-height:420px}aside{border-left:0;border-top:1px solid var(--border)}}
 </style>
 </head>
 <body>
 <canvas id="c" aria-label="Telemetry-driven four-dimensional armillary visualization"></canvas>
-
 <aside>
-  <h1>4D Armillary — Telemetry Instrument</h1>
-  <p>Fake telemetry fixture driving geometric and animation channels. The goal is to test whether different machine-load profiles become visually distinguishable.</p>
-
-  <div class="notice">
-    Prototype fixture only. These controls do not claim GIWRI currently exposes this telemetry.
-  </div>
-
-  <h2>Load fixtures</h2>
-  <div class="preset-grid">
-    <button type="button" data-preset="idle">Idle</button>
-    <button type="button" data-preset="compile">CPU burst</button>
-    <button type="button" data-preset="memory">Memory pressure</button>
-    <button type="button" data-preset="saturated">Saturated</button>
-  </div>
-
-  <h2>Telemetry inputs</h2>
-
-  <div class="metric">
-    <div class="metric-head"><label for="workers">Active workers</label><output id="workersOut"></output></div>
-    <input id="workers" type="range" min="0" max="32" value="3" step="1" />
-    <div class="sub">Slow structural channel → visible Hopf fibers.</div>
-  </div>
-
-  <div class="metric">
-    <div class="metric-head"><label for="cpu">CPU utilization</label><output id="cpuOut"></output></div>
-    <input id="cpu" type="range" min="0" max="100" value="18" step="1" />
-    <div class="sub">Fast channel → overall angular velocity and spatial rotation.</div>
-  </div>
-
-  <div class="metric">
-    <div class="metric-head"><label for="memory">Memory pressure</label><output id="memoryOut"></output></div>
-    <input id="memory" type="range" min="0" max="100" value="22" step="1" />
-    <div class="sub">Medium channel → 4D perspective depth + XW rotation.</div>
-  </div>
-
-  <div class="metric">
-    <div class="metric-head"><label for="network">Network activity</label><output id="networkOut"></output></div>
-    <input id="network" type="range" min="0" max="100" value="5" step="1" />
-    <div class="sub">Impulse-like channel → phase kicks / YW perturbation.</div>
-  </div>
-
-  <div class="metric">
-    <div class="metric-head"><label for="gpu">GPU utilization</label><output id="gpuOut"></output></div>
-    <input id="gpu" type="range" min="0" max="100" value="0" step="1" />
-    <div class="sub">“More 4D” channel → ZW rotation and cyan bias.</div>
-  </div>
-
-  <h2>Instrument state</h2>
-  <div class="readouts">
-    <div class="readout"><div class="k">Fibers</div><div class="v" id="fiberRead"></div></div>
-    <div class="readout"><div class="k">Projection d</div><div class="v" id="perspRead"></div></div>
-    <div class="readout"><div class="k">Spatial speed</div><div class="v" id="spatialRead"></div></div>
-    <div class="readout"><div class="k">Hyperspace speed</div><div class="v" id="hyperRead"></div></div>
-  </div>
-
-  <h2>Channel map</h2>
-  <div class="legend">
-    <div><b>Workers</b><span>fiber count / structural density</span></div>
-    <div><b>CPU</b><span>XY + XZ + YZ velocity</span></div>
-    <div><b>Memory</b><span>XW velocity + projection extremity</span></div>
-    <div><b>Network</b><span>YW bursts and temporary phase disturbance</span></div>
-    <div><b>GPU</b><span>ZW velocity + cyan contribution</span></div>
-  </div>
-
-  <h2>View</h2>
-  <div class="controls">
-    <button id="pause" type="button">Pause</button>
-    <button id="resetView" type="button">Reset view</button>
-  </div>
-  <p class="small" style="margin-top:9px;">Drag the canvas for ordinary 3D camera yaw/pitch. Mouse wheel zooms. Telemetry is smoothed independently before it reaches the armillary.</p>
+<h1>4D Armillary — Interactive Stress Test</h1>
+<p>This is the current optimized Canvas renderer with live telemetry controls and deliberately expanded worker density so you can push the fallback path until it breaks.</p>
+<div class="notice">Prototype fixture only. The telemetry is synthetic. The renderer uses the same 52-sample curves, network deformation LUTs, frame-coherent depth sorting, scalar transforms, and Canvas-state reductions as the latest benchmarked four-panel prototype.</div>
+<h2>Load fixtures</h2>
+<div class="preset-grid">
+<button type="button" data-preset="idle">Idle</button><button type="button" data-preset="compile">CPU burst</button><button type="button" data-preset="gpu">GPU heavy</button><button type="button" data-preset="stress">256-worker stress</button>
+</div>
+<h2>Telemetry inputs</h2>
+<div class="metric"><div class="metric-head"><label for="workers">Active workers</label><output id="workersOut"></output></div><input id="workers" type="range" min="0" max="256" value="3" step="1" /><div class="sub">Structural density. This page intentionally allows far more fibers than the normal UI.</div></div>
+<div class="metric"><div class="metric-head"><label for="cpu">CPU utilization</label><output id="cpuOut"></output></div><input id="cpu" type="range" min="0" max="100" value="18" step="1" /><div class="sub">Spatial 4D rotation velocity and line weight.</div></div>
+<div class="metric"><div class="metric-head"><label for="memory">Memory pressure</label><output id="memoryOut"></output></div><input id="memory" type="range" min="0" max="100" value="32" step="1" /><div class="sub">Projection depth and XW/YW rotation.</div></div>
+<div class="metric"><div class="metric-head"><label for="network">Network activity</label><output id="networkOut"></output></div><input id="network" type="range" min="0" max="100" value="6" step="1" /><div class="sub">Traveling deformation crests using the precomputed periodic LUT path.</div></div>
+<div class="metric"><div class="metric-head"><label for="gpu">GPU utilization</label><output id="gpuOut"></output></div><input id="gpu" type="range" min="0" max="100" value="0" step="1" /><div class="sub">Coherent fiber twist plus ZW rotation.</div></div>
+<h2>Performance</h2>
+<div class="readouts">
+<div class="readout"><div class="k">Fibers</div><div class="v" id="fiberRead">—</div></div><div class="readout"><div class="k">Segments</div><div class="v" id="segmentRead">—</div></div>
+<div class="readout"><div class="k">Draw mean</div><div class="v" id="meanRead">—</div></div><div class="readout"><div class="k">Draw p95</div><div class="v" id="p95Read">—</div></div>
+<div class="readout"><div class="k">RAF fps</div><div class="v" id="fpsRead">—</div></div><div class="readout"><div class="k">Projection d</div><div class="v" id="perspRead">—</div></div>
+</div>
+<h2>Channel map</h2>
+<div class="legend"><div><b>Workers</b><span>fiber count / structural density</span></div><div><b>CPU</b><span>XY + XZ + YZ velocity</span></div><div><b>Memory</b><span>XW + YW velocity / perspective</span></div><div><b>Network</b><span>traveling periodic deformation</span></div><div><b>GPU</b><span>fiber twist + ZW velocity</span></div></div>
+<h2>View</h2><div class="controls"><button id="pause" type="button">Pause</button><button id="resetView" type="button">Reset view</button></div>
+<p class="small" style="margin-top:9px">Drag to orbit. Wheel to zoom. Performance readouts are rolling 180-frame draw-time statistics; FPS is based on requestAnimationFrame cadence. Structural rebuilds are debounced while dragging the workers/network/GPU sliders so LUT construction does not masquerade as steady-state render cost.</p>
 </aside>
-
 <script>
-(() => {
-  const c = document.getElementById('c');
-  const ctx = c.getContext('2d');
-  const metricIds = ['workers','cpu','memory','network','gpu'];
-  const controls = Object.fromEntries(metricIds.map(id => [id, document.getElementById(id)]));
-  const outputs = Object.fromEntries(metricIds.map(id => [id, document.getElementById(id+'Out')]));
-
-  const target = { workers:3, cpu:18, memory:22, network:5, gpu:0 };
-  const smooth = { ...target };
-  let paused = false;
-  let yaw = 0.35, pitch = -0.25, zoom = 1;
-  let drag = false, lx = 0, ly = 0;
-  let last = performance.now();
-  const angles = { xy:0, xz:0, yz:0, xw:0, yw:0, zw:0 };
-  let networkPhase = 0;
-
-  const presetValues = {
-    idle:      {workers:1,  cpu:5,  memory:15, network:0,  gpu:0},
-    compile:   {workers:12, cpu:92, memory:42, network:8,  gpu:0},
-    memory:    {workers:7,  cpu:48, memory:94, network:10, gpu:0},
-    saturated: {workers:24, cpu:97, memory:89, network:78, gpu:84}
-  };
-
-  function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
-  function mix(a,b,t){ return a+(b-a)*t; }
-  function syncOutputs() {
-    outputs.workers.textContent = `${target.workers}`;
-    for (const id of ['cpu','memory','network','gpu']) outputs[id].textContent = `${target[id]}%`;
-  }
-
-  for (const id of metricIds) {
-    controls[id].addEventListener('input', () => {
-      target[id] = +controls[id].value;
-      syncOutputs();
-      document.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('active'));
-    });
-  }
-
-  document.querySelectorAll('[data-preset]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const p = presetValues[btn.dataset.preset];
-      for (const id of metricIds) {
-        target[id] = p[id];
-        controls[id].value = p[id];
-      }
-      document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b === btn));
-      syncOutputs();
-    });
-  });
-
-  document.getElementById('pause').addEventListener('click', e => {
-    paused = !paused;
-    e.currentTarget.textContent = paused ? 'Resume' : 'Pause';
-  });
-  document.getElementById('resetView').addEventListener('click', () => {
-    yaw = 0.35; pitch = -0.25; zoom = 1;
-  });
-
-  c.addEventListener('pointerdown', e => {
-    drag = true; lx = e.clientX; ly = e.clientY;
-    c.setPointerCapture(e.pointerId);
-  });
-  c.addEventListener('pointerup', () => drag = false);
-  c.addEventListener('pointercancel', () => drag = false);
-  c.addEventListener('pointermove', e => {
-    if (!drag) return;
-    yaw += (e.clientX-lx)*0.006;
-    pitch += (e.clientY-ly)*0.006;
-    lx = e.clientX; ly = e.clientY;
-  });
-  c.addEventListener('wheel', e => {
-    e.preventDefault();
-    zoom = clamp(zoom*Math.exp(-e.deltaY*0.001), 0.4, 2.8);
-  }, {passive:false});
-
-  function resize() {
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    const w = c.clientWidth, h = c.clientHeight;
-    c.width = Math.round(w*dpr);
-    c.height = Math.round(h*dpr);
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-  }
-  addEventListener('resize', resize);
-  resize();
-  syncOutputs();
-
-  function rot2(p,a,b,ang) {
-    const ca=Math.cos(ang), sa=Math.sin(ang), x=p[a], y=p[b];
-    p[a]=x*ca-y*sa; p[b]=x*sa+y*ca;
-  }
-  function rotate4(p) {
-    const q=p.slice();
-    rot2(q,0,1,angles.xy);
-    rot2(q,0,2,angles.xz);
-    rot2(q,1,2,angles.yz);
-    rot2(q,0,3,angles.xw);
-    rot2(q,1,3,angles.yw + networkPhase);
-    rot2(q,2,3,angles.zw);
-    return q;
-  }
-  function rotate3(p) {
-    let [x,y,z]=p;
-    const cy=Math.cos(yaw), sy=Math.sin(yaw);
-    [x,z]=[x*cy-z*sy,x*sy+z*cy];
-    const cp=Math.cos(pitch), sp=Math.sin(pitch);
-    [y,z]=[y*cp-z*sp,y*sp+z*cp];
-    return [x,y,z];
-  }
-  function hopfPoint(alpha,beta,t) {
-    const ca=Math.cos(alpha), sa=Math.sin(alpha);
-    return [
-      ca*Math.cos(t), ca*Math.sin(t),
-      sa*Math.cos(t+beta), sa*Math.sin(t+beta)
-    ];
-  }
-  function project4(p,d) {
-    const denom = Math.max(0.12, d-p[3]);
-    const k = 1/denom;
-    return [p[0]*k,p[1]*k,p[2]*k,k];
-  }
-  function ringColor(i,n,gpu,memory) {
-    const f=i/Math.max(1,n-1);
-    const baseHue=mix(268,150,f);
-    const cyanPull=gpu*0.34;
-    const hue=mix(baseHue,190,cyanPull);
-    const sat=82+gpu*10;
-    const light=63+memory*7;
-    return `hsl(${hue} ${sat}% ${light}%)`;
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    let dt = clamp((now-last)/1000,0,0.05);
-    last = now;
-    if (paused) dt = 0;
-
-    const rates = {workers:1.2,cpu:2.8,memory:1.7,network:5.0,gpu:2.4};
-    for (const id of metricIds) {
-      const k = 1-Math.exp(-rates[id]*dt);
-      smooth[id] = mix(smooth[id], target[id], k);
-    }
-
-    const workers = smooth.workers;
-    const cpu = smooth.cpu/100;
-    const memory = smooth.memory/100;
-    const network = smooth.network/100;
-    const gpu = smooth.gpu/100;
-
-    const base = 0.035;
-    const spatialSpeed = base + cpu*1.05;
-    const hyperSpeed = memory*0.65 + network*0.5 + gpu*1.15;
-
-    angles.xy += dt*(base + cpu*0.66);
-    angles.xz += dt*(cpu*0.42);
-    angles.yz += dt*(cpu*0.27 + workers/32*0.10);
-    angles.xw += dt*(memory*0.72);
-    angles.yw += dt*(network*0.34 + memory*0.08);
-    angles.zw += dt*(gpu*1.30);
-
-    networkPhase += dt*(network*network)*2.7;
-    networkPhase *= Math.exp(-0.55*dt);
-
-    const fiberCount = Math.round(clamp(4 + workers*1.15, 4, 42));
-    const perspectiveD = mix(3.15,1.42,Math.pow(memory,1.35));
-
-    document.getElementById('fiberRead').textContent = `${fiberCount}`;
-    document.getElementById('perspRead').textContent = perspectiveD.toFixed(2);
-    document.getElementById('spatialRead').textContent = spatialSpeed.toFixed(2);
-    document.getElementById('hyperRead').textContent = hyperSpeed.toFixed(2);
-
-    const w=c.clientWidth,h=c.clientHeight;
-    ctx.clearRect(0,0,w,h);
-    const cx=w*0.5,cy=h*0.5;
-    const scale=Math.min(w,h)*0.34*zoom;
-    const samples=140;
-    const curves=[];
-
-    for(let i=0;i<fiberCount;i++){
-      const f=(i+0.5)/fiberCount;
-      const alpha=0.18+f*(Math.PI/2-0.36);
-      const beta=i*2.399963229728653;
-      const pts=[];
-      let zsum=0;
-      for(let j=0;j<=samples;j++){
-        const t=(j/samples)*Math.PI*2;
-        const p4=rotate4(hopfPoint(alpha,beta,t));
-        const p3=project4(p4,perspectiveD);
-        const r=rotate3(p3);
-        pts.push([cx+r[0]*scale,cy-r[1]*scale,r[2]]);
-        zsum+=r[2];
-      }
-      curves.push({
-        pts,
-        z:zsum/pts.length,
-        color:ringColor(i,fiberCount,gpu,memory)
-      });
-    }
-    curves.sort((a,b)=>a.z-b.z);
-
-    const load = clamp((cpu + memory + gpu + network*0.65)/3.65,0,1);
-    const lineWidth = mix(0.75,1.75,load);
-    const glow = mix(1,17,load);
-
-    ctx.lineCap='round';
-    ctx.lineJoin='round';
-    for(const curve of curves){
-      for(let pass=0;pass<2;pass++){
-        ctx.beginPath();
-        curve.pts.forEach((p,j)=>j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
-        if(pass===0){
-          ctx.strokeStyle=curve.color;
-          ctx.globalAlpha=mix(0.05,0.18,load);
-          ctx.lineWidth=lineWidth*3.4;
-          ctx.shadowBlur=glow;
-          ctx.shadowColor=curve.color;
-        } else {
-          ctx.strokeStyle=curve.color;
-          ctx.globalAlpha=mix(0.44,0.90,load);
-          ctx.lineWidth=lineWidth;
-          ctx.shadowBlur=0;
-        }
-        ctx.stroke();
-      }
-    }
-
-    ctx.globalAlpha=mix(0.28,0.8,load);
-    ctx.fillStyle = gpu > 0.45 ? '#6ce7ff' : '#d9cdff';
-    ctx.beginPath(); ctx.arc(cx,cy,mix(1.5,3.0,load),0,Math.PI*2); ctx.fill();
-    ctx.globalAlpha=1; ctx.shadowBlur=0;
-  }
-
-  requestAnimationFrame(frame);
+(()=>{
+const c=document.getElementById('c'),ctx=c.getContext('2d');
+const ids=['workers','cpu','memory','network','gpu'];
+const controls=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
+const outputs=Object.fromEntries(ids.map(id=>[id,document.getElementById(id+'Out')]));
+const target={workers:3,cpu:18,memory:32,network:6,gpu:0};
+const smooth={...target};
+const presets={idle:{workers:1,cpu:5,memory:15,network:0,gpu:0},compile:{workers:24,cpu:97,memory:54,network:8,gpu:0},gpu:{workers:32,cpu:42,memory:68,network:8,gpu:94},stress:{workers:256,cpu:97,memory:89,network:78,gpu:84}};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),mix=(a,b,t)=>a+(b-a)*t;
+const samples=52,sampleCount=samples+1,pi=Math.PI,halfPi=pi*.5,tau=pi*2,twoOverPi=2/pi,thirdTau=tau/3,halfThirdTau=thirdTau*.5,invWaveRadius=1/.62;
+const waveLutSize=2048,waveLutScale=waveLutSize/thirdTau;
+const sampleT=new Float64Array(sampleCount),sampleCos=new Float64Array(sampleCount),sampleSin=new Float64Array(sampleCount);
+for(let j=0;j<sampleCount;j++){const t=j/samples*tau;sampleT[j]=t;sampleCos[j]=Math.cos(t);sampleSin[j]=Math.sin(t)}
+const triangleFast=x=>{let y=(x+pi)%tau;if(y<0)y+=tau;y-=pi;const ay=Math.abs(y),q=ay<=halfPi?ay:pi-ay;return twoOverPi*(y<0?-q:q)};
+function fillWaveTrigLut(alpha,networkScale,cosLut,sinLut){for(let i=0;i<=waveLutSize;i++){const phase=i/waveLutSize*thirdTau,delta=phase>halfThirdTau?phase-thirdTau:phase,ad=Math.abs(delta);let wave=0;if(ad<.62){const env=1-ad*invWaveRadius;wave=Math.pow(env,1.35)*triangleFast(delta*6.5)}let a=alpha+networkScale*wave;if(a<.06)a=.06;else if(a>halfPi-.06)a=halfPi-.06;cosLut[i]=Math.cos(a);sinLut[i]=Math.sin(a)}}
+function color(local,count,workers,gpu,memory,alpha){const f=count<=1?.5:local/(count-1),span=mix(4,66,clamp((workers-1)/7,0,1));let hue=274+(f-.5)*span;hue=mix(hue,190,gpu*.10);return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}% / ${alpha})`}
+function insertionSortDepth(items){for(let i=1;i<items.length;i++){const item=items[i];let j=i-1;while(j>=0&&items[j].z>item.z){items[j+1]=items[j];j--}items[j+1]=item}}
+function syncOutputs(){outputs.workers.textContent=target.workers;for(const id of ['cpu','memory','network','gpu'])outputs[id].textContent=`${target[id]}%`}
+let drawable=[],geometryTimer=0,lastStructural={workers:-1,network:-1,gpu:-1},paused=false,yaw=.35,pitch=-.25,zoom=1,drag=false,lx=0,ly=0,last=performance.now(),wave=0;
+const ang={xy:0,xz:0,yz:0,xw:0,yw:0,zw:0},rotation=new Float64Array(12),frameTimes=[],rafTimes=[];
+let w=1,h=1,cx=.5,cy=.5,minDim=1,scale=1,ringRadius=1,lastStats=0;
+function updateStyles(){const count=drawable.length,cpu=target.cpu/100,memory=target.memory/100,network=target.network/100,gpu=target.gpu/100,alpha=.38+.34*clamp(cpu*.55+network*.20+gpu*.25,0,1),width=.72+Math.min(1.05,gpu*.65+cpu*.25);for(let i=0;i<count;i++){drawable[i].stroke=color(i,count,target.workers,gpu,memory,alpha);drawable[i].width=width}}
+function rebuildGeometry(){geometryTimer=0;const workers=target.workers,network=target.network/100,gpu=target.gpu/100;const count=Math.round(clamp(3+workers*1.18,4,320)),next=new Array(count),networkScale=.24*network;for(let li=0;li<count;li++){const f=count<=1?.5:li/(count-1),alpha=.18+f*(halfPi-.36),beta=li*2.3999632297,gpuTwistBase=gpu*4.2*(f-.5),gpuWavePhase=f*tau;const zwCos=new Float32Array(sampleCount),zwSin=new Float32Array(sampleCount),wavePhase=new Float32Array(sampleCount),waveCos=new Float32Array(waveLutSize+1),waveSin=new Float32Array(waveLutSize+1);fillWaveTrigLut(alpha,networkScale,waveCos,waveSin);for(let j=0;j<sampleCount;j++){const t=sampleT[j],twisted=beta+gpuTwistBase+gpu*.95*Math.sin(t*2+gpuWavePhase),zw=t+twisted;zwCos[j]=Math.cos(zw);zwSin[j]=Math.sin(zw);let wp=(t-f*.42)%thirdTau;if(wp<0)wp+=thirdTau;wavePhase[j]=wp}next[li]={zwCos,zwSin,wavePhase,waveCos,waveSin,z:0,pts:new Float32Array(sampleCount*2),stroke:'',width:1}}
+drawable=next;lastStructural={workers:target.workers,network:target.network,gpu:target.gpu};updateStyles();document.getElementById('fiberRead').textContent=drawable.length;document.getElementById('segmentRead').textContent=(drawable.length*samples).toLocaleString()}
+function scheduleGeometry(){clearTimeout(geometryTimer);geometryTimer=setTimeout(rebuildGeometry,60)}
+for(const id of ids){controls[id].addEventListener('input',()=>{target[id]=+controls[id].value;syncOutputs();document.querySelectorAll('[data-preset]').forEach(b=>b.classList.remove('active'));if(id==='workers'||id==='network'||id==='gpu')scheduleGeometry();else updateStyles()})}
+document.querySelectorAll('[data-preset]').forEach(btn=>btn.addEventListener('click',()=>{const p=presets[btn.dataset.preset];for(const id of ids){target[id]=p[id];controls[id].value=p[id]}syncOutputs();document.querySelectorAll('[data-preset]').forEach(b=>b.classList.toggle('active',b===btn));rebuildGeometry()}));
+document.getElementById('pause').addEventListener('click',e=>{paused=!paused;e.currentTarget.textContent=paused?'Resume':'Pause'});document.getElementById('resetView').addEventListener('click',()=>{yaw=.35;pitch=-.25;zoom=1;resize()});
+c.addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY;c.setPointerCapture(e.pointerId)});c.addEventListener('pointerup',()=>drag=false);c.addEventListener('pointercancel',()=>drag=false);c.addEventListener('pointermove',e=>{if(!drag)return;yaw+=(e.clientX-lx)*.006;pitch+=(e.clientY-ly)*.006;lx=e.clientX;ly=e.clientY});c.addEventListener('wheel',e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.4,2.8);resize()},{passive:false});
+function resize(){const dpr=Math.min(devicePixelRatio||1,1.5);w=Math.max(1,c.clientWidth);h=Math.max(1,c.clientHeight);c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.lineJoin='round';ctx.lineCap='round';cx=w*.5;cy=h*.51;minDim=Math.min(w,h);scale=minDim*.56*zoom;ringRadius=minDim*.31}
+addEventListener('resize',resize);resize();syncOutputs();rebuildGeometry();
+function fillRotationTrig(){rotation[0]=Math.cos(ang.xy);rotation[1]=Math.sin(ang.xy);rotation[2]=Math.cos(ang.xz);rotation[3]=Math.sin(ang.xz);rotation[4]=Math.cos(ang.yz);rotation[5]=Math.sin(ang.yz);rotation[6]=Math.cos(ang.xw);rotation[7]=Math.sin(ang.xw);rotation[8]=Math.cos(ang.yw);rotation[9]=Math.sin(ang.yw);rotation[10]=Math.cos(ang.zw);rotation[11]=Math.sin(ang.zw)}
+function draw(now){let dt=clamp((now-last)/1000,0,.05);last=now;if(paused)dt=0;const rates={workers:1.2,cpu:2.8,memory:1.7,network:5,gpu:2.4};for(const id of ids){const k=1-Math.exp(-rates[id]*dt);smooth[id]=mix(smooth[id],target[id],k)}const workers=smooth.workers,cpu=smooth.cpu/100,memory=smooth.memory/100,network=smooth.network/100,gpu=smooth.gpu/100,cpu2=cpu*cpu;const speedXY=.035+cpu*.42+cpu2*1.35,speedXZ=cpu*.24+cpu2*.95,speedYZ=cpu*.15+cpu2*.68+workers/16*.1,speedXW=memory*.72,speedYW=memory*.08,speedZW=gpu*1.55,waveSpeed=(.20+network*4.8)*network,d=2.55-.55*memory;ang.xy+=dt*speedXY;ang.xz+=dt*speedXZ;ang.yz+=dt*speedYZ;ang.xw+=dt*speedXW;ang.yw+=dt*speedYW;ang.zw+=dt*speedZW;wave+=dt*waveSpeed;ctx.clearRect(0,0,w,h);fillRotationTrig();const r=rotation,r0=r[0],r1=r[1],r2=r[2],r3=r[3],r4=r[4],r5=r[5],r6=r[6],r7=r[7],r8=r[8],r9=r[9],r10=r[10],r11=r[11],cyaw=Math.cos(yaw),syaw=Math.sin(yaw),cpitch=Math.cos(pitch),spitch=Math.sin(pitch),hasZwRotation=speedZW!==0;let networkWave=wave%thirdTau;if(networkWave<0)networkWave+=thirdTau;const items=drawable;
+for(let ci=0;ci<items.length;ci++){const curve=items[ci],pts=curve.pts,zwCos=curve.zwCos,zwSin=curve.zwSin,wavePhase=curve.wavePhase,waveCos=curve.waveCos,waveSin=curve.waveSin;let zsum=0;for(let j=0;j<sampleCount;j++){let phase=wavePhase[j]-networkWave;if(phase<0)phase+=thirdTau;const lutPos=phase*waveLutScale,lutIndex=lutPos|0,frac=lutPos-lutIndex,ca=waveCos[lutIndex]+(waveCos[lutIndex+1]-waveCos[lutIndex])*frac,sa=waveSin[lutIndex]+(waveSin[lutIndex+1]-waveSin[lutIndex])*frac;let x=ca*sampleCos[j],y=ca*sampleSin[j],z=sa*zwCos[j],q=sa*zwSin[j],u,v;u=x;v=y;x=u*r0-v*r1;y=u*r1+v*r0;u=x;v=z;x=u*r2-v*r3;z=u*r3+v*r2;u=y;v=z;y=u*r4-v*r5;z=u*r5+v*r4;u=x;v=q;x=u*r6-v*r7;q=u*r7+v*r6;u=y;v=q;y=u*r8-v*r9;q=u*r9+v*r8;if(hasZwRotation){u=z;v=q;z=u*r10-v*r11;q=u*r11+v*r10}const denom=d-q,inv=1/(denom>.12?denom:.12);x*=inv;y*=inv;z*=inv;const rx=x*cyaw-z*syaw;z=x*syaw+z*cyaw;x=rx;const ry=y*cpitch-z*spitch;z=y*spitch+z*cpitch;y=ry;const off=j*2;pts[off]=cx+x*scale;pts[off+1]=cy-y*scale;zsum+=z}curve.z=zsum/sampleCount}
+insertionSortDepth(items);let lineWidth=-1;for(let ci=0;ci<items.length;ci++){const curve=items[ci],pts=curve.pts;ctx.beginPath();ctx.moveTo(pts[0],pts[1]);for(let off=2;off<pts.length;off+=2)ctx.lineTo(pts[off],pts[off+1]);ctx.strokeStyle=curve.stroke;if(curve.width!==lineWidth){lineWidth=curve.width;ctx.lineWidth=lineWidth}ctx.stroke()}ctx.strokeStyle='rgba(240,200,107,.13)';ctx.lineWidth=.65;ctx.beginPath();ctx.arc(cx,cy,ringRadius,0,tau);ctx.stroke();document.getElementById('perspRead').textContent=d.toFixed(2)}
+function updateStats(now){if(now-lastStats<250)return;lastStats=now;const sorted=frameTimes.slice().sort((a,b)=>a-b),mean=frameTimes.length?frameTimes.reduce((a,b)=>a+b,0)/frameTimes.length:0,p95=sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*.95))]:0;document.getElementById('meanRead').textContent=`${mean.toFixed(2)} ms`;document.getElementById('p95Read').textContent=`${p95.toFixed(2)} ms`;let fps=0;if(rafTimes.length>1){const span=rafTimes[rafTimes.length-1]-rafTimes[0];fps=span>0?(rafTimes.length-1)*1000/span:0}document.getElementById('fpsRead').textContent=fps?fps.toFixed(0):'—'}
+function frame(now){requestAnimationFrame(frame);const start=performance.now();draw(now);const elapsed=performance.now()-start;frameTimes.push(elapsed);if(frameTimes.length>180)frameTimes.shift();rafTimes.push(now);if(rafTimes.length>120)rafTimes.shift();updateStats(now)}
+requestAnimationFrame(frame);
 })();
 </script>
 </body>
