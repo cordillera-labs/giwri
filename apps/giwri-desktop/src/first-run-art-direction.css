@@ -222,6 +222,27 @@
 }
 
 /*
+ * Ritual's selected appearance preview gets one deliberately slow piece of
+ * conjured motion. This is permitted because first-run is an explicit
+ * presentation preview, not an operational surface; the motion carries no
+ * workflow meaning and stops entirely under reduced-motion preference.
+ * Subdued therefore stays still, Ritual demonstrates restrained motion, and
+ * Deranged remains the only profile with the full animated WebGL field.
+ */
+.intensity-shell .profile:nth-child(2).selected .preview-ring {
+  animation: ritual-preview-orbit 18s linear infinite;
+}
+
+@keyframes ritual-preview-orbit {
+  from {
+    transform: rotate(8deg) scaleY(0.82);
+  }
+  to {
+    transform: rotate(368deg) scaleY(0.82);
+  }
+}
+
+/*
  * Deranged should advertise a different rendering posture before selection,
  * not merely the same Ritual seal with a brighter center. The denser radial
  * registration is an explicit appearance preview: it carries no workflow
@@ -290,6 +311,12 @@
     transparent
   );
   transform: rotate(-57deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intensity-shell .profile:nth-child(2).selected .preview-ring {
+    animation: none;
+  }
 }
 
 @media (max-width: 1180px) {
