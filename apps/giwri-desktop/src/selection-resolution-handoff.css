@@ -88,7 +88,9 @@
   );
 }
 
-.selection-surface:has(.choice.project.locked) .ritual-availability .readout-row {
+.selection-surface:has(.choice.project.locked)
+  .ritual-availability
+  .readout-row {
   position: relative;
   padding-left: 6px;
 }
