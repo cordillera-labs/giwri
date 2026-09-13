@@ -41,6 +41,16 @@
   const selected = $derived(
     profiles.find((profile) => profile.id === intensity) ?? profiles[1]!,
   );
+  const vocabularyPosture = $derived(
+    intensity === "subdued" ? "GROUNDED TECHNICAL" : "LORE-FLAVORED",
+  );
+  const motionPosture = $derived(
+    intensity === "deranged"
+      ? "FULL FIELD"
+      : intensity === "ritual"
+        ? "RESTRAINED"
+        : "MINIMAL",
+  );
 
   function isUiIntensity(value: string | null): value is UiIntensity {
     return value === "subdued" || value === "ritual" || value === "deranged";
@@ -86,33 +96,42 @@
       <div class="brand-sigil" aria-hidden="true">△</div>
       <div>
         <strong>GIWRI</strong>
-        <span>DREAMED ORDER NODE / FIRST-RUN PRESENTATION SETUP</span>
+        <span>
+          {intensity === "subdued"
+            ? "DESKTOP WORKSTATION / FIRST-RUN PRESENTATION SETUP"
+            : "DREAMED ORDER NODE / FIRST-RUN PRESENTATION SETUP"}
+        </span>
       </div>
     </header>
 
-    <aside class="step-rail instrument" aria-label="Initial setup progress">
-      <span class="eyebrow">INITIAL SETUP</span>
-      <ol>
-        <li class="done">
-          <b>1</b><span>Welcome<small>cycle begins</small></span>
-        </li>
-        <li class="active">
-          <b>2</b><span>Style<small>choose expression</small></span>
-        </li>
-        <li>
-          <b>3</b><span>Project Root<small>where worlds live</small></span>
-        </li>
-        <li>
-          <b>4</b><span>Ritual Paths<small>tools and models</small></span>
-        </li>
-        <li><b>5</b><span>Finish<small>begin working</small></span></li>
-      </ol>
-      <p>SAME TOOLS.<br />DIFFERENT WORLDS.</p>
+    <aside class="profile-datum instrument" aria-label="Presentation boundary">
+      <span class="eyebrow">PRESENTATION BOUNDARY</span>
+      <div class="datum-row">
+        <span>PROFILE</span><b>{selected.label.toUpperCase()}</b>
+      </div>
+      <div class="datum-row">
+        <span>VOCABULARY</span><b>{vocabularyPosture}</b>
+      </div>
+      <div class="datum-row">
+        <span>MOTION</span><b>{motionPosture}</b>
+      </div>
+      <div class="datum-row">
+        <span>WORKFLOW STATE</span><b>UNCHANGED</b>
+      </div>
+      <p>
+        {intensity === "subdued"
+          ? "SAME SYSTEM. DIFFERENT PRESENTATION."
+          : "SAME TOOLS. DIFFERENT EXPRESSION."}
+      </p>
     </aside>
 
     <section class="selector" aria-labelledby="intensity-title">
       <span class="eyebrow center">PRESENTATION PROFILE</span>
-      <h1 id="intensity-title">Choose your interface expression</h1>
+      <h1 id="intensity-title">
+        {intensity === "subdued"
+          ? "Choose your presentation profile"
+          : "Choose your interface expression"}
+      </h1>
       <p class="lede">
         The same GIWRI system can be rendered with different visual intensity.
         This choice changes presentation only.
@@ -164,20 +183,14 @@
       </div>
       <p>
         This profile affects vocabulary, ornament, motion, and rendering
-        intensity only. It does not alter Ritual semantics, available tools,
-        execution authority, or recorded history.
+        intensity only. It does not alter {intensity === "subdued"
+          ? "workflow"
+          : "Ritual"} semantics, available tools, execution authority, or
+        recorded history.
       </p>
       <div class="rule"><span>SEMANTICS</span><b>UNCHANGED</b></div>
       <div class="rule"><span>CAPABILITIES</span><b>UNCHANGED</b></div>
-      <div class="rule">
-        <span>GPU EFFECTS</span><b
-          >{intensity === "deranged"
-            ? "TARGETED"
-            : intensity === "ritual"
-              ? "RESTRAINED"
-              : "MINIMAL"}</b
-        >
-      </div>
+      <div class="rule"><span>GPU EFFECTS</span><b>{motionPosture}</b></div>
       <small
         >GPU presentation is a rendering preference, not evidence that a
         graphics backend is available.</small
@@ -185,10 +198,16 @@
     </aside>
 
     <aside class="profile-readout instrument">
-      <span class="eyebrow">CURRENT MASK</span>
+      <span class="eyebrow"
+        >{intensity === "subdued" ? "CURRENT PROFILE" : "CURRENT MASK"}</span
+      >
       <strong>{selected.label}</strong>
       <p>{selected.posture}</p>
-      <span class="maxim">SAME MIND. DIFFERENT MASK.</span>
+      <span class="maxim">
+        {intensity === "subdued"
+          ? "SAME SYSTEM. DIFFERENT PRESENTATION."
+          : "SAME MIND. DIFFERENT MASK."}
+      </span>
     </aside>
   </main>
 {:else}
@@ -456,85 +475,48 @@
     letter-spacing: 0.07em;
   }
 
-  .step-rail {
+  .profile-datum {
     position: absolute;
     z-index: 6;
     left: 28px;
     top: 120px;
     width: 230px;
-    padding: 14px 14px 16px;
+    padding: 14px;
   }
-  .step-rail ol {
-    list-style: none;
-    margin: 15px 0 0;
-    padding: 0;
-    position: relative;
+  .profile-datum > .eyebrow {
+    display: block;
+    margin-bottom: 10px;
   }
-  .step-rail ol::before {
-    content: "";
-    position: absolute;
-    left: 17px;
-    top: 18px;
-    bottom: 18px;
-    border-left: 1px solid rgba(101, 217, 223, 0.28);
-  }
-  .step-rail li {
-    position: relative;
+  .datum-row {
     display: grid;
-    grid-template-columns: 36px 1fr;
-    align-items: center;
-    gap: 11px;
-    min-height: 62px;
-    color: #868f8c;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    padding: 8px 1px;
+    border-top: 1px solid rgba(232, 226, 207, 0.08);
+    font-size: 0.52rem;
   }
-  .step-rail li b {
-    z-index: 1;
-    width: 34px;
-    height: 34px;
-    display: grid;
-    place-items: center;
-    border: 1px solid rgba(101, 217, 223, 0.4);
-    background: #070a0c;
-    border-radius: 50%;
+  .datum-row span {
+    color: #747e7a;
+    letter-spacing: 0.11em;
+  }
+  .datum-row b {
+    color: var(--cyan);
     font-weight: 400;
-    font-size: 0.72rem;
+    font-size: 0.48rem;
+    letter-spacing: 0.08em;
+    text-align: right;
   }
-  .step-rail li span {
-    display: grid;
-    gap: 3px;
-    font-family: Georgia, serif;
-    font-size: 0.92rem;
-  }
-  .step-rail li small {
-    color: #65706d;
-    font:
-      0.48rem ui-monospace,
-      monospace;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-  }
-  .step-rail li.active {
-    color: #d8e0d9;
-  }
-  .step-rail li.active b {
+  .datum-row:last-of-type b {
     color: var(--green);
-    border-color: var(--green);
-    box-shadow: 0 0 14px rgba(180, 240, 74, 0.25);
   }
-  .step-rail li.active small {
-    color: var(--cyan);
-  }
-  .step-rail li.done b {
-    color: var(--cyan);
-  }
-  .step-rail > p {
-    margin: 10px 2px 0;
-    padding-top: 12px;
+  .profile-datum > p {
+    margin: 10px 1px 0;
+    padding-top: 10px;
     border-top: 1px solid rgba(213, 184, 107, 0.15);
     color: var(--cyan);
-    font-size: 0.52rem;
-    letter-spacing: 0.19em;
-    line-height: 1.65;
+    font-size: 0.5rem;
+    letter-spacing: 0.14em;
+    line-height: 1.55;
   }
 
   .selector {
@@ -844,7 +826,7 @@
   }
 
   @media (max-width: 1180px) {
-    .step-rail {
+    .profile-datum {
       width: 195px;
     }
     .advisory,
