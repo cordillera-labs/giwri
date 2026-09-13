@@ -22,23 +22,31 @@
 # repository root later is in scope the day it appears, with nobody having to
 # remember to name it here.
 #
-# `agent-plans/` is deliberately outside this set: plans quote the tools and
-# terminology they discuss, including the banned VCS verb, and a plan cannot
-# change any code check's inputs.
+# `agent-plans/` and `design/prototypes/` are deliberately outside this set:
+# plans quote the tools and terminology they discuss, while interactive design
+# prototypes are disposable visual references rather than prose subject to the
+# repository's documentation rules.
 giwri_docs_pathspecs=(':(glob)*.md' 'docs/*.md')
 
-# The same set as a predicate over one repository-relative path, plus
-# `agent-plans/*.md`. The extra class is the one real difference between the
-# two consumers and it is stated here rather than discovered later: a plan is
-# prose for the purpose of *what CI needs to run* (nothing in a plan can
-# change a build), while it is out of scope for the purpose of *what the prose
-# rules read*, for the reason given above.
+# The same prose set as a predicate over one repository-relative path, plus
+# two classes that are safe for the CI fast path even though they are not prose:
+# `agent-plans/*.md` and `design/prototypes/**`.
 #
-# Matching is extension-scoped at every depth: `docs/x.md` and
-# `docs/sub/x.md` alike.
+# A plan cannot change a build. Likewise, files under design/prototypes/ are
+# intentionally isolated interactive design studies and are not inputs to the
+# GIWRI core, desktop application, packaging, or tests. Prototype-only changes
+# therefore should not spend self-hosted runner time rebuilding and testing the
+# core. They still pass through the lightweight repository-rules job; this is
+# deliberately a classifier decision rather than an Actions `paths-ignore`,
+# because a skipped required workflow can leave its required check pending.
+#
+# Matching remains extension-scoped for prose at every depth: `docs/x.md` and
+# `docs/sub/x.md` alike. Prototype files are path-scoped instead, regardless of
+# extension, because HTML/CSS/JS assets are the substance of those studies.
 giwri_is_docs_path() {
   local path="$1"
   case "$path" in
+    design/prototypes/*) return 0 ;;
     */*)
       case "$path" in
         docs/*.md | agent-plans/*.md) return 0 ;;
