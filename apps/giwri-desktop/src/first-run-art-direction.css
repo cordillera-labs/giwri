@@ -97,6 +97,51 @@
   opacity: var(--giwri-ambient-field-opacity);
 }
 
+/*
+ * Subdued is deliberately not "Ritual with less glow". Its selected shell
+ * removes the non-semantic orbital field, neutralizes the lore-colored lede,
+ * and gives the Subdued preview a rectilinear registration mark rather than an
+ * occult orbit. The other two previews remain visible as the available richer
+ * presentation choices.
+ */
+.intensity-shell[data-intensity="subdued"] .field {
+  opacity: 0;
+}
+
+.intensity-shell[data-intensity="subdued"] .selector .lede {
+  color: color-mix(in srgb, var(--giwri-color-ink) 66%, var(--giwri-color-muted));
+}
+
+.intensity-shell .profile:first-child .preview-ring {
+  inset: 20px;
+  border-radius: 0;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 58%,
+    transparent
+  );
+}
+
+.intensity-shell .profile:first-child .preview-axis {
+  width: 66px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 52%,
+    transparent
+  );
+  transform: none;
+}
+
+.intensity-shell .profile:first-child .preview-axis::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -33px;
+  height: 66px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+}
+
 @media (max-width: 1180px) {
   .intensity-shell .selector {
     width: 52vw;
