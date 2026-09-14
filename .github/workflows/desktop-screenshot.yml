@@ -104,11 +104,17 @@ jobs:
       - name: Capture Project / Ritual selection surface
         run: bash ./scripts/desktop-screenshot.sh --selection artifacts/giwri-selection-surface.png
 
+      - name: Capture Subdued operational selection surface
+        run: bash ./scripts/desktop-screenshot.sh --selection-subdued artifacts/giwri-selection-subdued.png
+
       - name: Capture unresolved project selection instrument
         run: bash ./scripts/desktop-screenshot.sh --selection-warning artifacts/giwri-selection-warning.png
 
       - name: Capture canonical Ritual Viewer surface
         run: bash ./scripts/desktop-screenshot.sh --viewer artifacts/giwri-ritual-viewer.png
+
+      - name: Capture Subdued operational Viewer surface
+        run: bash ./scripts/desktop-screenshot.sh --viewer-subdued artifacts/giwri-ritual-viewer-subdued.png
 
       - name: Capture expanded Ritual Viewer inspector
         run: bash ./scripts/desktop-screenshot.sh --viewer-inspector artifacts/giwri-ritual-viewer-inspector.png
@@ -126,8 +132,10 @@ jobs:
             artifacts/giwri-first-run-subdued.png
             artifacts/giwri-first-run-deranged.png
             artifacts/giwri-selection-surface.png
+            artifacts/giwri-selection-subdued.png
             artifacts/giwri-selection-warning.png
             artifacts/giwri-ritual-viewer.png
+            artifacts/giwri-ritual-viewer-subdued.png
             artifacts/giwri-ritual-viewer-inspector.png
             artifacts/giwri-ritual-viewer-static-plan.png
           if-no-files-found: error
@@ -154,17 +162,21 @@ jobs:
           | --- | --- | --- |
           | ![First-run presentation selector in Subdued posture](artifacts/giwri-first-run-subdued.png) | ![First-run presentation selector in Ritual posture](artifacts/giwri-first-run.png) | ![First-run presentation selector in Deranged posture](artifacts/giwri-first-run-deranged.png) |
 
-          | Project / Ritual selection | Unresolved project instrument |
+          | Selection — Ritual | Selection — Subdued | Unresolved project instrument |
+          | --- | --- | --- |
+          | ![Project and Ritual selection](artifacts/giwri-selection-surface.png) | ![Operational selection in Subdued posture](artifacts/giwri-selection-subdued.png) | ![Unresolved project warning instrument](artifacts/giwri-selection-warning.png) |
+
+          | Ritual Viewer | Subdued Viewer | Expanded inspector |
+          | --- | --- | --- |
+          | ![Canonical Ritual Viewer](artifacts/giwri-ritual-viewer.png) | ![Operational Viewer in Subdued posture](artifacts/giwri-ritual-viewer-subdued.png) | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) |
+
+          | Static Plan lens | |
           | --- | --- |
-          | ![Project and Ritual selection](artifacts/giwri-selection-surface.png) | ![Unresolved project warning instrument](artifacts/giwri-selection-warning.png) |
-          | **Ritual Viewer** | **Expanded inspector** |
-          | ![Canonical Ritual Viewer](artifacts/giwri-ritual-viewer.png) | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) |
-          | **Static Plan lens** | |
           | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) | |
 
-          The Subdued and Deranged frames select their real first-run postures through ordinary keyboard focus. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary keyboard controls.
+          First-run posture frames and the two operational Subdued frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary pointer controls.
           EOF
-          printf '\n📎 [Download all eight PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+          printf '\n📎 [Download all ten PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
             "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
           gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
@@ -173,8 +185,10 @@ jobs:
             --attach artifacts/giwri-first-run.png \
             --attach artifacts/giwri-first-run-deranged.png \
             --attach artifacts/giwri-selection-surface.png \
+            --attach artifacts/giwri-selection-subdued.png \
             --attach artifacts/giwri-selection-warning.png \
             --attach artifacts/giwri-ritual-viewer.png \
+            --attach artifacts/giwri-ritual-viewer-subdued.png \
             --attach artifacts/giwri-ritual-viewer-inspector.png \
             --attach artifacts/giwri-ritual-viewer-static-plan.png
 
@@ -187,9 +201,9 @@ jobs:
           script: |
             const marker = '<!-- giwri-native-tauri-screenshot -->';
             const body = `${marker}\n### Native Tauri screenshots captured\n\n` +
-              `All eight native frames were captured successfully. Inline media publication needs the ` +
+              `All ten native frames were captured successfully. Inline media publication needs the ` +
               `repository secret \`SCREENSHOT_ATTACHMENT_TOKEN\`: GitHub's attachment API accepts OAuth, classic PAT, or fine-grained PAT credentials with repository write access, but rejects the GitHub App token issued to Actions.\n\n` +
-              `📎 [Download all eight PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
+              `📎 [Download all ten PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
             const comments = await github.paginate(github.rest.issues.listComments, {
