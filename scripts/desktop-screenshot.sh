@@ -258,19 +258,22 @@ def painted_frame(image):
 
 
 def viewer_graph_frame(image):
-    # The checked-in acceptance fixture has authored node plates and conduits
-    # distributed through the central graph band. Its loading projection leaves
-    # this region almost empty. This is deliberately a visual-readiness check,
-    # not a second source of workflow state: the host remains authoritative for
-    # the graph, and the harness merely waits until that graph is actually
-    # visible before it records evidence.
+    # The current Viewer composition has two stable visual invariants that the
+    # selection and loading projections do not share: the Projection/Field
+    # Camera instrument occupies the upper-right anchor, and authored node
+    # plates/conduits occupy the central graph band. Requiring both prevents a
+    # visually dense selection screen from being mistaken for a ready Viewer.
+    # These are rendering-witness checks only; the host remains authoritative
+    # for every graph fact and production code receives no screenshot state.
     width, height = image.size
-    central = image.convert("L").crop(
-        (50, 170, min(1050, width), min(590, height))
-    )
-    histogram = central.histogram()
-    bright_pixels = sum(histogram[71:])
-    return bright_pixels >= 4500
+    gray = image.convert("L")
+    node_band = gray.crop((50, 300, min(1050, width), min(470, height)))
+    projection_anchor = gray.crop((760, 10, min(1090, width), min(180, height)))
+    node_histogram = node_band.histogram()
+    anchor_histogram = projection_anchor.histogram()
+    node_bright_pixels = sum(node_histogram[71:])
+    anchor_bright_pixels = sum(anchor_histogram[71:])
+    return node_bright_pixels >= 4000 and anchor_bright_pixels >= 500
 
 
 def wait_for_frame(predicate, description, timeout):
