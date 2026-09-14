@@ -289,9 +289,9 @@
     both;
 }
 
-.profile-host[data-materialization="particles"] .local-inspector,
-.profile-host[data-materialization="particles"] .schema-lens,
-.profile-host[data-materialization="particles"] .legend {
+.profile-host .workstation[data-materialization="particles"] .local-inspector,
+.profile-host .workstation[data-materialization="particles"] .schema-lens,
+.profile-host .workstation[data-materialization="particles"] .legend {
   filter: drop-shadow(
     0 0 calc(5px + 8px * var(--giwri-active-edge-energy))
       color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent)
