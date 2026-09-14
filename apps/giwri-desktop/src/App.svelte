@@ -273,6 +273,12 @@
     if (nextMode === "schema") schemaLensVisible = true;
   }
 
+  function focusRankFromStaticPlan(rank: number) {
+    const wasFocused = mode === "schema" && focusedRank === rank;
+    mode = "schema";
+    focusedRank = wasFocused ? undefined : rank;
+  }
+
   function resetGraphCamera() {
     graphCamera = fitRitualCamera(graphLayout);
   }
@@ -1144,9 +1150,8 @@
             <button
               type="button"
               class:active={focusedRank === column.rank}
-              onclick={() =>
-                (focusedRank =
-                  focusedRank === column.rank ? undefined : column.rank)}
+              aria-pressed={mode === "schema" && focusedRank === column.rank}
+              onclick={() => focusRankFromStaticPlan(column.rank)}
             >
               <b>R{column.rank}</b>
               <small
@@ -1158,7 +1163,8 @@
         </div>
         <p>
           Rank strata and Expansion / Gather geometry are rebuilt from the
-          validated plan. Select a rank to isolate its plates.
+          validated plan. Select a rank to enter Schema projection and isolate
+          its plates.
         </p>
       </aside>
     {/if}
