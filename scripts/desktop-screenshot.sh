@@ -285,8 +285,11 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         click(550, 690, settle=viewer_settle)
 
     if surface == "viewer-inspector":
-        # The selected authored node carries a compact graph-attached inspector.
-        click(270, 240, settle=0.55)
+        # The canonical static definition selects its first authored node when
+        # the Viewer opens. Exercise the real DEEPEN control on the resulting
+        # graph-attached inspector so this frame validates the expanded
+        # Why/Values/History instrument rather than another compact inspector.
+        click(218, 234, settle=0.75)
     elif surface == "viewer-static-plan":
         # Summon the Static Plan edge instrument.
         click(360, 704, settle=0.55)
