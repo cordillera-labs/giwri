@@ -21,7 +21,8 @@
 # so a mode that ran it would re-enter this script. The mapping may still oblige
 # it, and the hook's argument parsing bounds that at one nested call.
 all_witnesses() {
-    printf '%s\n' alias-check.test.sh rules-check.test.sh duplication.test.sh
+    printf '%s\n' alias-check.test.sh rules-check.test.sh duplication.test.sh \
+        node-supply-chain.test.sh desktop-check.test.sh
 }
 
 # Prints, one per line and without repeats, the witness scripts obliged by the
@@ -33,7 +34,8 @@ witnesses_for() {
     for path in "$@"; do
         case "${path}" in
             scripts/pre-commit.sh | scripts/pre-commit.test.sh | scripts/lib/pre-commit-witnesses.sh)
-                obliged+=(alias-check.test.sh rules-check.test.sh duplication.test.sh pre-commit.test.sh)
+                obliged+=(alias-check.test.sh rules-check.test.sh duplication.test.sh
+                    node-supply-chain.test.sh desktop-check.test.sh pre-commit.test.sh)
                 ;;
             scripts/alias-check.py | scripts/alias-check.test.sh)
                 obliged+=(alias-check.test.sh)
@@ -42,10 +44,25 @@ witnesses_for() {
                 obliged+=(rules-check.test.sh)
                 ;;
             # duplication.test.sh asserts the shape of the gate script itself —
-            # that the hook is its first stage — so check.sh is one of its
-            # subjects even though it is not part of the duplication checker.
+            # that the hook is its first stage — and desktop-check.test.sh
+            # asserts the gate still ends with the desktop leg, so check.sh is
+            # a subject of both even though it is part of neither checker.
             scripts/check.sh)
-                obliged+=(duplication.test.sh)
+                obliged+=(duplication.test.sh desktop-check.test.sh)
+                ;;
+            # The node graph's own gate and the desktop application's gate.
+            # package.json is a subject of both: it carries the exact jscpd pin
+            # the duplication scan reads and the packageManager pin the
+            # supply-chain gate asserts.
+            package.json)
+                obliged+=(duplication.test.sh node-supply-chain.test.sh)
+                ;;
+            pnpm-lock.yaml | pnpm-workspace.yaml | scripts/node-supply-chain.sh | \
+                scripts/node-supply-chain.test.sh)
+                obliged+=(node-supply-chain.test.sh)
+                ;;
+            scripts/desktop-check.sh | scripts/desktop-check.test.sh)
+                obliged+=(desktop-check.test.sh)
                 ;;
             scripts/duplication.sh | scripts/duplication.test.sh | scripts/duplication-judge.py | \
                 scripts/duplication-baseline.json | scripts/lib/duplication-scan.sh)
