@@ -70,22 +70,63 @@
     z-index: 9;
     left: 28px;
     bottom: 28px;
-    width: 230px;
-    padding: 13px 14px;
+    width: 244px;
+    padding: 13px 18px 13px 20px;
     color: var(--ink);
     background: linear-gradient(
-      135deg,
-      rgba(18, 21, 23, 0.97),
-      rgba(7, 9, 10, 0.95)
+      90deg,
+      rgba(13, 16, 18, 0.94),
+      rgba(8, 10, 12, 0.72) 78%,
+      transparent
     );
-    border: 1px solid rgba(170, 124, 255, 0.5);
+    border: 0;
+    border-top: 1px solid rgba(101, 217, 223, 0.28);
+    border-left: 1px solid rgba(170, 124, 255, 0.52);
     box-shadow:
-      inset 0 0 0 1px rgba(232, 226, 207, 0.025),
-      0 0 22px rgba(170, 124, 255, 0.055);
-    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+      inset 3px 0 rgba(170, 124, 255, 0.07),
+      0 -1px rgba(213, 184, 107, 0.05);
     font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
     letter-spacing: 0.045em;
     pointer-events: none;
+  }
+
+  /*
+   * The left datum is the durable half of this hybrid instrument. The short
+   * rail terminates in a witness locus whose color reports only the capability
+   * actually probed above: gold while unresolved/static, green when WebGL2 is
+   * available. It is deliberately not a generic jewel or workflow-status lamp.
+   */
+  .capability-instrument::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 18px;
+    bottom: 18px;
+    width: 1px;
+    background: linear-gradient(
+      to bottom,
+      rgba(101, 217, 223, 0.56),
+      rgba(170, 124, 255, 0.24) 58%,
+      transparent
+    );
+  }
+
+  .capability-instrument::after {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 27px;
+    width: 6px;
+    height: 6px;
+    border: 1px solid rgba(213, 184, 107, 0.72);
+    background: #050709;
+    transform: rotate(45deg);
+    box-shadow: 0 0 7px rgba(213, 184, 107, 0.08);
+  }
+
+  .capability-instrument:has(.available)::after {
+    border-color: rgba(180, 240, 74, 0.88);
+    box-shadow: 0 0 8px rgba(180, 240, 74, 0.14);
   }
 
   .eyebrow {
@@ -135,7 +176,7 @@
 
   @media (max-width: 1180px) {
     .capability-instrument {
-      width: 195px;
+      width: 205px;
     }
     .capability-row {
       grid-template-columns: 1fr;
