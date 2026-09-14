@@ -265,6 +265,13 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
     click(*CONTINUE, settle=1.1)
 
     if surface in {"selection", "selection-subdued", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
+        # Entering the Deranged operational surface initializes its static
+        # WebGL field. On software-rendered native CI that transition can keep
+        # the main thread occupied slightly longer than Ritual/Subdued. Wait
+        # for the real selection surface to settle rather than racing the first
+        # pointer event and accidentally capturing an unselected project.
+        if surface == "viewer-deranged":
+            time.sleep(1.2)
         # Single tracked Ritual fixture lives in the central catalog.
         click(550, 515, settle=0.65)
 
