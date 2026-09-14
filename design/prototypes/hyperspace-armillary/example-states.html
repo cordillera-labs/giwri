@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GIWRI Armillary — Resource Telemetry Example States</title>
+<style>
+:root{color-scheme:dark;--bg:#07060b;--panel:#0d0b12;--panel2:#121019;--text:#eeeaf7;--muted:#9d95ae;--gold:#f0c86b;--border:#30283d}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
+body{padding:24px}
+header{max-width:1180px;margin:0 auto 18px}
+h1{margin:0 0 6px;font-size:22px;font-weight:650;letter-spacing:.01em}
+header p{max-width:850px;margin:0;color:var(--muted)}
+.notice{max-width:1180px;margin:14px auto 20px;border:1px solid #4a3b5d;border-left:3px solid var(--gold);padding:9px 11px;background:rgba(48,38,61,.24);font-size:12px;color:#d8d0e4}
+.grid{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card{min-width:0;border:1px solid var(--border);background:linear-gradient(180deg,#100e16,#09080d)}
+.visual{position:relative;aspect-ratio:16/10;min-height:280px;overflow:hidden;border-bottom:1px solid var(--border);background:radial-gradient(circle at 50% 43%,rgba(88,55,134,.20),transparent 40%),radial-gradient(circle at 50% 50%,#11101a 0%,#08070c 58%,#030205 100%)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.tag{position:absolute;top:10px;left:10px;padding:5px 7px;border:1px solid rgba(240,200,107,.42);background:rgba(7,6,11,.74);font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:#d9c998}
+.body{padding:13px 14px 14px}
+h2{font-size:15px;margin:0 0 4px}
+.desc{margin:0 0 11px;color:var(--muted);font-size:12px}
+.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.metric{border-top:1px solid #2c2635;padding-top:6px;min-width:0}
+.k{font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:#81798f}
+.v{font:12px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.machine-lines{display:grid;gap:4px;margin-top:10px}
+.machine{display:grid;grid-template-columns:68px 1fr;gap:8px;font:11px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;color:#bcb4c8}
+.machine b{font-weight:600;color:#e9e4ef}
+footer{max-width:1180px;margin:18px auto 0;color:#756e80;font-size:11px}
+@media(max-width:850px){body{padding:14px}.grid{grid-template-columns:1fr}.visual{min-height:250px}}
+@media(prefers-reduced-motion:reduce){.tag::after{content:" · static"}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Resource Telemetry Armillary — Example States</h1>
+  <p>Four fixture states intended to test whether the armillary remains interpretable without controls. Each machine is a separate bundle with its own telemetry; equal aggregate load can therefore produce visibly different structures.</p>
+</header>
+
+<div class="notice">Prototype fixture only. These are synthetic example states, not claims about telemetry currently exposed by GIWRI. Origin separation is fixed at 15% of armillary radius.</div>
+
+<main class="grid">
+  <section class="card" data-scene="idle">
+    <div class="visual"><canvas></canvas><div class="tag">local · light</div></div>
+    <div class="body">
+      <h2>Quiet local workstation</h2>
+      <p class="desc">A small local run: few workers, low CPU, moderate memory, little network traffic, no GPU pressure.</p>
+      <div class="metrics">
+        <div class="metric"><div class="k">machines</div><div class="v">1</div></div>
+        <div class="metric"><div class="k">workers</div><div class="v">3</div></div>
+        <div class="metric"><div class="k">CPU</div><div class="v">18%</div></div>
+        <div class="metric"><div class="k">memory</div><div class="v">32%</div></div>
+        <div class="metric"><div class="k">network</div><div class="v">6%</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" data-scene="cpu">
+    <div class="visual"><canvas></canvas><div class="tag">local · CPU bound</div></div>
+    <div class="body">
+      <h2>Parallel local build</h2>
+      <p class="desc">One machine with many workers and CPU near saturation. The bundle stays structurally simple but rotates much more aggressively.</p>
+      <div class="metrics">
+        <div class="metric"><div class="k">machines</div><div class="v">1</div></div>
+        <div class="metric"><div class="k">workers</div><div class="v">12</div></div>
+        <div class="metric"><div class="k">CPU</div><div class="v">97%</div></div>
+        <div class="metric"><div class="k">memory</div><div class="v">54%</div></div>
+        <div class="metric"><div class="k">network</div><div class="v">8%</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" data-scene="gpu">
+    <div class="visual"><canvas></canvas><div class="tag">local · accelerator</div></div>
+    <div class="body">
+      <h2>GPU-heavy inference</h2>
+      <p class="desc">A local accelerator workload. GPU utilization creates coherent twisting while CPU remains moderate and network stays quiet.</p>
+      <div class="metrics">
+        <div class="metric"><div class="k">machines</div><div class="v">1</div></div>
+        <div class="metric"><div class="k">workers</div><div class="v">6</div></div>
+        <div class="metric"><div class="k">CPU</div><div class="v">42%</div></div>
+        <div class="metric"><div class="k">memory</div><div class="v">68%</div></div>
+        <div class="metric"><div class="k">GPU</div><div class="v">94%</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" data-scene="distributed">
+    <div class="visual"><canvas></canvas><div class="tag">swarm · heterogeneous</div></div>
+    <div class="body">
+      <h2>Distributed mixed execution</h2>
+      <p class="desc">Three machines share the armillary, but each bundle is driven separately. The point is to expose imbalance instead of collapsing to aggregate utilization.</p>
+      <div class="metrics">
+        <div class="metric"><div class="k">machines</div><div class="v">3</div></div>
+        <div class="metric"><div class="k">workers</div><div class="v">12</div></div>
+        <div class="metric"><div class="k">origin</div><div class="v">15%</div></div>
+        <div class="metric"><div class="k">net max</div><div class="v">82%</div></div>
+        <div class="metric"><div class="k">GPU max</div><div class="v">88%</div></div>
+      </div>
+      <div class="machine-lines">
+        <div class="machine"><b>violet</b><span>6 workers · CPU 91 · MEM 61 · NET 18 · GPU 0</span></div>
+        <div class="machine"><b>green</b><span>4 workers · CPU 48 · MEM 76 · NET 82 · GPU 0</span></div>
+        <div class="machine"><b>gold</b><span>2 workers · CPU 31 · MEM 52 · NET 24 · GPU 88</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>Reduced-motion environments render a frozen frame. The example set is deliberately capped at four scenes because every tile draws a separate projected fiber field. Benchmark mode: <code>?benchmark=1&amp;frames=600&amp;dt=0.0166666667</code>.</footer>
+
+<script>
+(()=>{
+const hueAnchors=[274,154,43,190];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mix=(a,b,t)=>a+(b-a)*t;
+const samples=52;
+const sampleCount=samples+1;
+const pi=Math.PI;
+const halfPi=pi*.5;
+const tau=pi*2;
+const twoOverPi=2/pi;
+const thirdTau=tau/3;
+const halfThirdTau=thirdTau*.5;
+const invWaveRadius=1/.62;
+const waveLutSize=2048;
+const waveLutScale=waveLutSize/thirdTau;
+const sampleT=new Float64Array(sampleCount);
+const sampleCos=new Float64Array(sampleCount);
+const sampleSin=new Float64Array(sampleCount);
+for(let j=0;j<sampleCount;j++){
+  const t=j/samples*tau;
+  sampleT[j]=t;
+  sampleCos[j]=Math.cos(t);
+  sampleSin[j]=Math.sin(t);
+}
+const machineOriginPresets={
+  2:[[-1,0,0],[1,0,0]],
+  3:[[0,-1,0],[.866,.5,0],[-.866,.5,0]],
+  4:[[-.72,-.72,0],[.72,-.72,0],[.72,.72,0],[-.72,.72,0]]
+};
+const triangleFast=x=>{
+  let y=(x+pi)%tau;
+  if(y<0)y+=tau;
+  y-=pi;
+  const ay=Math.abs(y);
+  const q=ay<=halfPi?ay:pi-ay;
+  return twoOverPi*(y<0?-q:q);
+};
+function fillWaveTrigLut(alpha,networkScale,cosLut,sinLut){
+  for(let i=0;i<=waveLutSize;i++){
+    const phase=i/waveLutSize*thirdTau;
+    const delta=phase>halfThirdTau?phase-thirdTau:phase;
+    const ad=Math.abs(delta);
+    let wave=0;
+    if(ad<.62){
+      const env=1-ad*invWaveRadius;
+      wave=Math.pow(env,1.35)*triangleFast(delta*6.5);
+    }
+    let a=alpha+networkScale*wave;
+    if(a<.06)a=.06;else if(a>halfPi-.06)a=halfPi-.06;
+    cosLut[i]=Math.cos(a);
+    sinLut[i]=Math.sin(a);
+  }
+}
+const params=new URLSearchParams(location.search);
+const benchmark=params.get('benchmark')==='1';
+const benchmarkFrames=Math.max(1,Math.min(10000,Number(params.get('frames'))||600));
+const benchmarkDt=Math.max(.001,Math.min(.25,Number(params.get('dt'))||1/60));
+const reduced=!benchmark && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const benchmarkState={enabled:benchmark,requestedFrames:benchmarkFrames,dt:benchmarkDt,renderedFrames:0,startedAt:0,finishedAt:0,totalRenderMs:0,frameTimes:[]};
+window.__GIWRI_ARMILLARY_BENCHMARK__=benchmarkState;
+
+const scenes={
+  idle:{machines:[{workers:3,cpu:.18,memory:.32,network:.06,gpu:0}],yaw:.28,pitch:-.23,zoom:1.03},
+  cpu:{machines:[{workers:12,cpu:.97,memory:.54,network:.08,gpu:0}],yaw:.40,pitch:-.28,zoom:.96},
+  gpu:{machines:[{workers:6,cpu:.42,memory:.68,network:.08,gpu:.94}],yaw:.34,pitch:-.30,zoom:.96},
+  distributed:{machines:[{workers:6,cpu:.91,memory:.61,network:.18,gpu:0},{workers:4,cpu:.48,memory:.76,network:.82,gpu:0},{workers:2,cpu:.31,memory:.52,network:.24,gpu:.88}],yaw:.36,pitch:-.26,zoom:.92}
+};
+
+function machinePhase(m,n){
+  if(n<=1)return 0;
+  const centered=m-(n-1)/2;
+  return centered*(.07/Math.max(1,(n-1)/2));
+}
+function machineOrigin(m,n){
+  if(n<=1)return[0,0,0];
+  const v=machineOriginPresets[n][m],mag=.15;
+  return[v[0]*mag,v[1]*mag,(m%2?1:-1)*mag*.16];
+}
+function color(machineIndex,local,count,workers,gpu,memory,alpha){
+  const anchor=hueAnchors[machineIndex%hueAnchors.length];
+  const f=count<=1?.5:local/(count-1);
+  const span=mix(4,66,clamp((workers-1)/7,0,1));
+  let hue=anchor+(f-.5)*span;
+  hue=mix(hue,190,gpu*.10);
+  return`hsl(${hue} ${82+gpu*9}% ${62+memory*7}% / ${alpha})`;
+}
+function fillRotationTrig(ang,r){
+  r[0]=Math.cos(ang.xy);r[1]=Math.sin(ang.xy);
+  r[2]=Math.cos(ang.xz);r[3]=Math.sin(ang.xz);
+  r[4]=Math.cos(ang.yz);r[5]=Math.sin(ang.yz);
+  r[6]=Math.cos(ang.xw);r[7]=Math.sin(ang.xw);
+  r[8]=Math.cos(ang.yw);r[9]=Math.sin(ang.yw);
+  r[10]=Math.cos(ang.zw);r[11]=Math.sin(ang.zw);
+}
+function insertionSortDepth(items){
+  for(let i=1;i<items.length;i++){
+    const item=items[i];
+    let j=i-1;
+    while(j>=0&&items[j].z>item.z){items[j+1]=items[j];j--}
+    items[j+1]=item;
+  }
+}
+
+class ArmillaryScene{
+  constructor(card,key){
+    this.card=card;
+    this.canvas=card.querySelector('canvas');
+    this.ctx=this.canvas.getContext('2d');
+    this.state=scenes[key];
+    this.ang={xy:0,xz:0,yz:0,xw:0,yw:0,zw:0};
+    this.rotation=new Float64Array(12);
+    this.wave=0;
+    this.last=performance.now();
+
+    const machines=this.state.machines;
+    const totalWorkers=machines.reduce((s,m)=>s+m.workers,0);
+    this.totalWorkers=totalWorkers;
+    this.avgCpu=machines.reduce((s,m)=>s+m.cpu*m.workers,0)/Math.max(1,totalWorkers);
+    this.avgMemory=machines.reduce((s,m)=>s+m.memory*m.workers,0)/Math.max(1,totalWorkers);
+    this.avgGpu=machines.reduce((s,m)=>s+m.gpu*m.workers,0)/Math.max(1,totalWorkers);
+    this.maxNetwork=Math.max(...machines.map(m=>m.network));
+    const cpu2=this.avgCpu*this.avgCpu;
+    this.speedXY=.035+this.avgCpu*.42+cpu2*1.35;
+    this.speedXZ=this.avgCpu*.24+cpu2*.95;
+    this.speedYZ=this.avgCpu*.15+cpu2*.68+this.totalWorkers/16*.1;
+    this.speedXW=this.avgMemory*.72;
+    this.speedYW=this.avgMemory*.08;
+    this.speedZW=this.avgGpu*1.55;
+    this.waveSpeed=(.20+this.maxNetwork*4.8)*this.maxNetwork;
+    this.hasZwRotation=this.speedZW!==0;
+    this.projectionD=2.55-.55*this.avgMemory;
+    this.scaleFactor=.56*this.state.zoom;
+    this.cyaw=Math.cos(this.state.yaw);
+    this.syaw=Math.sin(this.state.yaw);
+    this.cpitch=Math.cos(this.state.pitch);
+    this.spitch=Math.sin(this.state.pitch);
+    this.drawable=[];
+
+    machines.forEach((m,mi)=>{
+      const count=Math.round(clamp(3+m.workers*1.18,4,18));
+      const phase=machinePhase(mi,machines.length);
+      const origin=machineOrigin(mi,machines.length);
+      const alphaStyle=.38+.34*clamp(m.cpu*.55+m.network*.20+m.gpu*.25,0,1);
+      const width=.72+Math.min(1.05,m.gpu*.65+m.cpu*.25);
+      for(let li=0;li<count;li++){
+        const f=count<=1?.5:li/(count-1);
+        const alpha=.18+f*(halfPi-.36);
+        const beta=li*2.3999632297+phase;
+        const gpuTwistBase=m.gpu*4.2*(f-.5);
+        const gpuWavePhase=f*tau;
+        const zwCos=new Float32Array(sampleCount);
+        const zwSin=new Float32Array(sampleCount);
+        const wavePhase=new Float32Array(sampleCount);
+        const waveCos=new Float32Array(waveLutSize+1);
+        const waveSin=new Float32Array(waveLutSize+1);
+        const networkScale=.24*m.network;
+        fillWaveTrigLut(alpha,networkScale,waveCos,waveSin);
+        for(let j=0;j<sampleCount;j++){
+          const t=sampleT[j];
+          const twisted=beta+gpuTwistBase+m.gpu*.95*Math.sin(t*2+gpuWavePhase);
+          const zw=t+twisted;
+          zwCos[j]=Math.cos(zw);
+          zwSin[j]=Math.sin(zw);
+          let wp=(t-f*.42)%thirdTau;
+          if(wp<0)wp+=thirdTau;
+          wavePhase[j]=wp;
+        }
+        this.drawable.push({
+          ox:origin[0],oy:origin[1],oz:origin[2],
+          zwCos,
+          zwSin,
+          wavePhase,
+          waveCos,
+          waveSin,
+          z:0,
+          pts:new Float32Array(sampleCount*2),
+          stroke:color(mi,li,count,m.workers,m.gpu,m.memory,alphaStyle),
+          width
+        });
+      }
+    });
+
+    this.resize();
+    new ResizeObserver(()=>this.resize()).observe(this.canvas.parentElement);
+  }
+  resize(){
+    const rect=this.canvas.parentElement.getBoundingClientRect();
+    const dpr=Math.min(devicePixelRatio||1,1.5);
+    this.w=Math.max(1,rect.width);this.h=Math.max(1,rect.height);
+    this.canvas.width=Math.round(this.w*dpr);
+    this.canvas.height=Math.round(this.h*dpr);
+    this.ctx.setTransform(dpr,0,0,dpr,0,0);
+    this.ctx.lineJoin='round';
+    this.ctx.lineCap='round';
+    this.cx=this.w*.5;
+    this.cy=this.h*.51;
+    this.minDim=Math.min(this.w,this.h);
+    this.scale=this.minDim*this.scaleFactor;
+    this.ringRadius=this.minDim*.31;
+  }
+  draw(now,forcedDt=null){
+    let dt=forcedDt===null?clamp((now-this.last)/1000,0,.05):forcedDt;this.last=now;
+    if(reduced)dt=0;
+
+    this.ang.xy+=dt*this.speedXY;
+    this.ang.xz+=dt*this.speedXZ;
+    this.ang.yz+=dt*this.speedYZ;
+    this.ang.xw+=dt*this.speedXW;
+    this.ang.yw+=dt*this.speedYW;
+    this.ang.zw+=dt*this.speedZW;
+    this.wave+=dt*this.waveSpeed;
+
+    const ctx=this.ctx,w=this.w,h=this.h;
+    ctx.clearRect(0,0,w,h);
+    const cx=this.cx,cy=this.cy,scale=this.scale;
+    const d=this.projectionD;
+    const r=this.rotation;
+    fillRotationTrig(this.ang,r);
+    const r0=r[0],r1=r[1],r2=r[2],r3=r[3],r4=r[4],r5=r[5];
+    const r6=r[6],r7=r[7],r8=r[8],r9=r[9],r10=r[10],r11=r[11];
+    const cyaw=this.cyaw,syaw=this.syaw,cpitch=this.cpitch,spitch=this.spitch;
+    let networkWave=this.wave%thirdTau;
+    if(networkWave<0)networkWave+=thirdTau;
+    const hasZwRotation=this.hasZwRotation;
+    const items=this.drawable;
+
+    for(let ci=0;ci<items.length;ci++){
+      const curve=items[ci],pts=curve.pts;
+      const zwCos=curve.zwCos,zwSin=curve.zwSin,wavePhase=curve.wavePhase;
+      const waveCos=curve.waveCos,waveSin=curve.waveSin;
+      const ox=curve.ox,oy=curve.oy,oz=curve.oz;
+      let zsum=0;
+      for(let j=0;j<sampleCount;j++){
+        let phase=wavePhase[j]-networkWave;
+        if(phase<0)phase+=thirdTau;
+        const lutPos=phase*waveLutScale;
+        const lutIndex=lutPos|0;
+        const frac=lutPos-lutIndex;
+        const ca=waveCos[lutIndex]+(waveCos[lutIndex+1]-waveCos[lutIndex])*frac;
+        const sa=waveSin[lutIndex]+(waveSin[lutIndex+1]-waveSin[lutIndex])*frac;
+        let x=ca*sampleCos[j];
+        let y=ca*sampleSin[j];
+        let z=sa*zwCos[j];
+        let q=sa*zwSin[j];
+        let u,v;
+        u=x;v=y;x=u*r0-v*r1;y=u*r1+v*r0;
+        u=x;v=z;x=u*r2-v*r3;z=u*r3+v*r2;
+        u=y;v=z;y=u*r4-v*r5;z=u*r5+v*r4;
+        u=x;v=q;x=u*r6-v*r7;q=u*r7+v*r6;
+        u=y;v=q;y=u*r8-v*r9;q=u*r9+v*r8;
+        if(hasZwRotation){u=z;v=q;z=u*r10-v*r11;q=u*r11+v*r10}
+        const denom=d-q;
+        const inv=1/(denom>.12?denom:.12);
+        x=x*inv+ox;
+        y=y*inv+oy;
+        z=z*inv+oz;
+        const rx=x*cyaw-z*syaw;
+        z=x*syaw+z*cyaw;
+        x=rx;
+        const ry=y*cpitch-z*spitch;
+        z=y*spitch+z*cpitch;
+        y=ry;
+        const off=j*2;
+        pts[off]=cx+x*scale;
+        pts[off+1]=cy-y*scale;
+        zsum+=z;
+      }
+      curve.z=zsum/sampleCount;
+    }
+
+    insertionSortDepth(items);
+    let lineWidth=-1;
+    for(let ci=0;ci<items.length;ci++){
+      const curve=items[ci],pts=curve.pts;
+      ctx.beginPath();
+      ctx.moveTo(pts[0],pts[1]);
+      for(let off=2;off<pts.length;off+=2)ctx.lineTo(pts[off],pts[off+1]);
+      ctx.strokeStyle=curve.stroke;
+      if(curve.width!==lineWidth){lineWidth=curve.width;ctx.lineWidth=lineWidth}
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle='rgba(240,200,107,.13)';
+    ctx.lineWidth=.65;
+    ctx.beginPath();
+    ctx.arc(cx,cy,this.ringRadius,0,tau);
+    ctx.stroke();
+  }
+}
+
+const renderers=[...document.querySelectorAll('[data-scene]')].map(card=>new ArmillaryScene(card,card.dataset.scene));
+let didStatic=false;
+function publishBenchmark(){
+  const sorted=benchmarkState.frameTimes.slice().sort((a,b)=>a-b);
+  const pick=q=>sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*q))]:0;
+  benchmarkState.meanFrameMs=benchmarkState.renderedFrames?benchmarkState.totalRenderMs/benchmarkState.renderedFrames:0;
+  benchmarkState.p95FrameMs=pick(.95);
+  benchmarkState.effectiveFps=benchmarkState.totalRenderMs>0?1000*benchmarkState.renderedFrames/benchmarkState.totalRenderMs:0;
+  benchmarkState.complete=true;
+  document.documentElement.dataset.benchmarkComplete='true';
+  dispatchEvent(new CustomEvent('giwri-armillary-benchmark-complete',{detail:benchmarkState}));
+}
+function renderBenchmarkFrame(now){
+  const start=performance.now();
+  renderers.forEach(r=>r.draw(now,benchmarkDt));
+  const elapsed=performance.now()-start;
+  benchmarkState.renderedFrames++;
+  benchmarkState.totalRenderMs+=elapsed;
+  benchmarkState.frameTimes.push(elapsed);
+}
+function frame(now){
+  if(benchmark){
+    if(!benchmarkState.startedAt)benchmarkState.startedAt=performance.now();
+    renderBenchmarkFrame(now);
+    if(benchmarkState.renderedFrames>=benchmarkFrames){
+      benchmarkState.finishedAt=performance.now();
+      publishBenchmark();
+      return;
+    }
+    requestAnimationFrame(frame);
+    return;
+  }
+  renderers.forEach(r=>r.draw(now));
+  if(reduced){if(!didStatic){didStatic=true;return}return}
+  requestAnimationFrame(frame);
+}
+window.giwriArmillaryBenchmarkStep=()=>{
+  if(!benchmark)return null;
+  renderBenchmarkFrame(performance.now());
+  return benchmarkState.renderedFrames;
+};
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

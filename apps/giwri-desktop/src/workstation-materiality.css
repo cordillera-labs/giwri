@@ -1,0 +1,411 @@
+/*
+ * Shared Ritual workstation construction.
+ *
+ * Every presentation profile renders this same DOM/SVG tree. The resolved
+ * presentation contract changes material, ornament, and motion amplitude;
+ * canonical graph geometry and interaction state remain unchanged.
+ */
+
+.profile-host .workstation:not(.selection-surface) {
+  background:
+    radial-gradient(
+      ellipse at 50% 46%,
+      color-mix(in srgb, var(--giwri-color-historical) 8%, transparent),
+      transparent 38%
+    ),
+    linear-gradient(
+      115deg,
+      transparent 0 24%,
+      color-mix(in srgb, var(--giwri-color-authority) 2.5%, transparent) 24.1%
+        24.25%,
+      transparent 24.35% 72%,
+      color-mix(in srgb, var(--giwri-color-inspection) 2%, transparent) 72.1%
+        72.25%,
+      transparent 72.35%
+    ),
+    var(--giwri-surface-background);
+}
+
+.profile-host .ritual-field {
+  isolation: isolate;
+  filter: drop-shadow(0 24px 60px rgb(0 0 0 / 0.34));
+}
+
+.profile-host .ritual-field::before,
+.profile-host .ritual-field::after {
+  opacity: var(--giwri-ornament-opacity);
+}
+
+.profile-host .graph .micro-grid {
+  opacity: calc(0.34 + var(--giwri-ornament-opacity) * 0.28);
+}
+
+.profile-host .graph .field-chassis {
+  pointer-events: none;
+}
+
+.profile-host .graph .chassis-outline {
+  fill: rgb(6 9 10 / calc(var(--giwri-plate-opacity) * 0.28));
+  stroke: rgb(213 184 107 / var(--giwri-structural-rail-alpha));
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .chassis-rail {
+  fill: none;
+  stroke: rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.72));
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .chassis-rail.lower {
+  stroke: rgb(101 217 223 / calc(var(--giwri-structural-rail-alpha) * 0.42));
+}
+
+.profile-host .graph .field-locus {
+  opacity: calc(var(--giwri-ornament-opacity) * 0.5);
+}
+
+.profile-host .graph .field-locus circle,
+.profile-host .graph .field-locus path {
+  fill: none;
+  stroke: var(--giwri-color-historical);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 7;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .field-locus .locus-core {
+  fill: color-mix(in srgb, var(--giwri-color-field) 88%, transparent);
+  stroke: var(--giwri-color-authority);
+  stroke-dasharray: none;
+}
+
+.profile-host .graph .rank-axis {
+  opacity: calc(0.16 + var(--giwri-ornament-opacity) * 0.44);
+}
+
+.profile-host .graph .rank-axis path {
+  fill: none;
+  stroke: var(--giwri-color-authority);
+  stroke-width: 0.65;
+  stroke-dasharray: 1 11;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .rank-axis .rank-crown {
+  stroke-dasharray: none;
+}
+
+.profile-host .graph .rank-axis circle {
+  fill: var(--giwri-color-field);
+  stroke: var(--giwri-color-inspection);
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .rank-axis text {
+  fill: var(--giwri-color-authority);
+  font:
+    7px ui-monospace,
+    monospace;
+  letter-spacing: 1.4px;
+  text-anchor: middle;
+}
+
+.profile-host .graph .scaffold {
+  opacity: calc(var(--giwri-ornament-opacity) * 0.46);
+}
+
+.profile-host .graph .edges .edge-channel {
+  stroke: rgb(2 4 5 / 0.92);
+  stroke-width: 7;
+  stroke-dasharray: none;
+  opacity: 1;
+}
+
+.profile-host .graph .edges .value-edge,
+.profile-host .graph .edges .order-only,
+.profile-host .graph .edges .structural-relation {
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .node {
+  transition:
+    filter var(--giwri-apparition-duration) ease,
+    opacity var(--giwri-apparition-duration) ease;
+}
+
+.profile-host .graph .node-chassis {
+  fill: rgb(3 5 6 / calc(var(--giwri-plate-opacity) * 0.76));
+  stroke: rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.72));
+  stroke-width: 0.9;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .node-plate {
+  fill: rgb(13 17 18 / var(--giwri-plate-opacity));
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-structure) 76%,
+    var(--giwri-color-authority)
+  );
+  stroke-width: 1.35;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .node-engraving {
+  fill: none;
+  stroke: rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.55));
+  stroke-width: 0.65;
+  opacity: var(--giwri-ornament-opacity);
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .node.entry .node-chassis,
+.profile-host .graph .node.entry .node-plate {
+  stroke: var(--giwri-color-authority);
+}
+
+.profile-host .graph .node.template .node-chassis,
+.profile-host .graph .node.template .node-plate {
+  stroke: var(--giwri-color-historical);
+}
+
+.profile-host .graph .node-port circle,
+.profile-host .graph .node-port path {
+  fill: var(--giwri-color-field);
+  stroke: var(--giwri-color-structure);
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .node-port.occupied circle {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 25%,
+    var(--giwri-color-field)
+  );
+  stroke: var(--giwri-color-inspection);
+}
+
+.profile-host .graph .node-port.output.occupied circle {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 25%,
+    var(--giwri-color-field)
+  );
+  stroke: var(--giwri-color-authority);
+}
+
+.profile-host .graph .node-label {
+  fill: var(--giwri-color-text);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 10px;
+  letter-spacing: 0.35px;
+}
+
+.profile-host .graph .node-role {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 82%,
+    var(--giwri-color-inspection)
+  );
+}
+
+.profile-host .graph .node-ports {
+  fill: color-mix(in srgb, var(--giwri-color-text-muted) 78%, transparent);
+  font:
+    5.2px ui-monospace,
+    monospace;
+  letter-spacing: 1.2px;
+  text-anchor: middle;
+  opacity: calc(0.32 + var(--giwri-ornament-opacity) * 0.68);
+}
+
+.profile-host .graph .outer-contour {
+  fill: none;
+  stroke: var(--giwri-color-selected);
+  stroke-width: 1.55;
+  stroke-dasharray: 19 5 3 5;
+  vector-effect: non-scaling-stroke;
+  animation: giwri-selection-circuit var(--giwri-active-edge-duration) linear
+    infinite;
+  animation-play-state: var(--giwri-active-motion-play-state);
+  filter: drop-shadow(
+    0 0 calc(2px + 5px * var(--giwri-active-edge-energy))
+      rgb(180 240 74 / calc(0.12 + var(--giwri-active-edge-energy) * 0.25))
+  );
+}
+
+.profile-host .graph .node.selected .node-chassis {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 72%,
+    var(--giwri-color-authority)
+  );
+}
+
+.profile-host .identity-anchor,
+.profile-host .mode-anchor,
+.profile-host .camera-instrument,
+.profile-host .local-inspector,
+.profile-host .legend,
+.profile-host .schema-lens {
+  background-color: rgb(7 10 11 / var(--giwri-plate-opacity));
+}
+
+.profile-host .identity-anchor::after,
+.profile-host .mode-anchor::after {
+  box-shadow: 0 5px 0 -4px
+    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.5));
+}
+
+.profile-host .hypillary-seal {
+  position: absolute;
+  z-index: 11;
+  right: 112px;
+  bottom: 20px;
+  width: 196px;
+  height: 54px;
+  display: grid;
+  grid-template-columns: 46px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px 5px 5px;
+  border: 0;
+  border-top: 1px solid rgb(170 124 255 / var(--giwri-structural-rail-alpha));
+  border-bottom: 1px solid
+    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.62));
+  background:
+    linear-gradient(
+      112deg,
+      rgb(11 9 17 / 0.94),
+      rgb(5 8 9 / 0.76) 74%,
+      transparent
+    ),
+    var(--giwri-color-field);
+  color: var(--giwri-color-text-muted);
+  text-align: left;
+  clip-path: polygon(
+    0 0,
+    calc(100% - 17px) 0,
+    100% 17px,
+    100% 100%,
+    12px 100%,
+    0 calc(100% - 12px)
+  );
+  opacity: 0.72;
+}
+
+.profile-host .hypillary-seal::before {
+  content: "";
+  position: absolute;
+  inset: 4px 5px 4px 4px;
+  border-left: 1px solid
+    rgb(101 217 223 / calc(var(--giwri-structural-rail-alpha) * 0.55));
+  border-right: 1px solid
+    rgb(170 124 255 / calc(var(--giwri-structural-rail-alpha) * 0.42));
+  opacity: var(--giwri-ornament-opacity);
+  pointer-events: none;
+}
+
+.profile-host .hypillary-glyph {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid
+    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.72));
+  border-radius: 50%;
+}
+
+.profile-host .hypillary-glyph .ring {
+  position: absolute;
+  width: 30px;
+  height: 14px;
+  border: 1px solid var(--giwri-color-historical);
+  border-radius: 50%;
+  opacity: calc(0.3 + var(--giwri-ornament-opacity) * 0.5);
+}
+
+.profile-host .hypillary-glyph .ring-b {
+  rotate: 60deg;
+  border-color: var(--giwri-color-inspection);
+}
+
+.profile-host .hypillary-glyph .ring-c {
+  rotate: -60deg;
+  border-color: var(--giwri-color-authority);
+}
+
+.profile-host .hypillary-core {
+  width: 5px;
+  height: 5px;
+  rotate: 45deg;
+  background: var(--giwri-color-text-muted);
+}
+
+.profile-host .hypillary-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.profile-host .hypillary-copy strong {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 68%,
+    var(--giwri-color-text)
+  );
+  font:
+    0.6rem Georgia,
+    serif;
+  letter-spacing: 0.13em;
+}
+
+.profile-host .hypillary-copy small,
+.profile-host .hypillary-seal > b {
+  font:
+    0.42rem ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+}
+
+.profile-host .hypillary-copy small {
+  color: var(--giwri-color-text-muted);
+}
+
+.profile-host .hypillary-seal > b {
+  align-self: end;
+  padding-bottom: 3px;
+  color: var(--giwri-color-authority);
+  font-weight: 500;
+}
+
+.profile-host .attention-rail {
+  bottom: 14px;
+  min-width: 430px;
+  justify-content: center;
+  padding: 5px 24px;
+  border-top: 1px solid
+    rgb(101 217 223 / calc(var(--giwri-structural-rail-alpha) * 0.42));
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(5 7 9 / 0.88) 14% 86%,
+    transparent
+  );
+}
+
+@keyframes giwri-selection-circuit {
+  to {
+    stroke-dashoffset: -64;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-host .graph .outer-contour {
+    animation: none;
+  }
+}

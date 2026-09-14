@@ -33,10 +33,10 @@
   );
   background:
     linear-gradient(
-        90deg,
-        color-mix(in srgb, var(--giwri-color-selected) 7%, transparent),
-        transparent 17%
-      ),
+      90deg,
+      color-mix(in srgb, var(--giwri-color-selected) 7%, transparent),
+      transparent 17%
+    ),
     linear-gradient(
       135deg,
       color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
