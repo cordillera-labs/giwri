@@ -160,7 +160,11 @@
 }
 
 .intensity-shell[data-intensity="subdued"] .selector .lede {
-  color: color-mix(in srgb, var(--giwri-color-ink) 66%, var(--giwri-color-muted));
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-ink) 66%,
+    var(--giwri-color-muted)
+  );
 }
 
 .intensity-shell .profile:first-child .preview-ring {

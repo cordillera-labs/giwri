@@ -10,25 +10,25 @@
     {
       id: "subdued" as const,
       label: "Subdued",
-      posture: "LORE-FREE / RESTRAINED",
+      posture: "TECHNICAL / MINIMAL MOTION",
       description:
-        "Reduced ornament, low motion, and a clearer technical emphasis.",
+        "The GIWRI palette with technical language, sparse ornament, and quiet functional motion.",
       sigil: "□",
     },
     {
       id: "ritual" as const,
       label: "Ritual",
-      posture: "FLAVORED / RESTRAINED EFFECTS",
+      posture: "LORE / 4X INSTRUMENTATION",
       description:
-        "Occult framing, symbolic instruments, and restrained state-driven effects.",
+        "The authored default: rich hybrid instruments with restrained state-bound effects.",
       sigil: "◇",
     },
     {
       id: "deranged" as const,
       label: "Deranged",
-      posture: "FULL GPU PRESENTATION TARGET",
+      posture: "LORE / FULL GPU FIELD",
       description:
-        "Lore-forward presentation with the full ambient field and graph-local effects when supported.",
+        "The same interface brought fully alive through particles, energy, and reactive field behavior.",
       sigil: "✦",
     },
   ];
@@ -50,6 +50,13 @@
       : intensity === "ritual"
         ? "RESTRAINED"
         : "MINIMAL",
+  );
+  const gpuPosture = $derived(
+    intensity === "deranged"
+      ? "FULL FIELD"
+      : intensity === "ritual"
+        ? "INSTRUMENTS ONLY"
+        : "STATIC FALLBACK",
   );
 
   function isUiIntensity(value: string | null): value is UiIntensity {
@@ -185,12 +192,12 @@
         This profile affects vocabulary, ornament, motion, and rendering
         intensity only. It does not alter {intensity === "subdued"
           ? "workflow"
-          : "Ritual"} semantics, available tools, execution authority, or
-        recorded history.
+          : "Ritual"} semantics, available tools, execution authority, or recorded
+        history.
       </p>
       <div class="rule"><span>SEMANTICS</span><b>UNCHANGED</b></div>
       <div class="rule"><span>CAPABILITIES</span><b>UNCHANGED</b></div>
-      <div class="rule"><span>GPU EFFECTS</span><b>{motionPosture}</b></div>
+      <div class="rule"><span>GPU EFFECTS</span><b>{gpuPosture}</b></div>
       <small
         >GPU presentation is a rendering preference, not evidence that a
         graphics backend is available.</small

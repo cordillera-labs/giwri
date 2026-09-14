@@ -10,6 +10,7 @@
     zoomRitualCamera,
   } from "./lib/ritual-camera";
   import { layoutRitualDefinition } from "./lib/ritual-layout";
+  import { resolvePresentationTokens } from "./lib/presentation-tokens";
   import type {
     ProjectResolutionProbe,
     RitualCatalogEntry,
@@ -28,7 +29,8 @@
   type PresentationIntensity = "subdued" | "ritual" | "deranged";
 
   let surface: Surface = $state("select");
-  let presentationIntensity: PresentationIntensity = $state<PresentationIntensity>("ritual");
+  let presentationIntensity: PresentationIntensity =
+    $state<PresentationIntensity>("ritual");
   let projectResolution = $state<ProjectResolutionProbe | undefined>(undefined);
   let projectResolutionError: string | undefined = $state(undefined);
   let ritualCatalog = $state<RitualCatalogProbe | undefined>(undefined);
@@ -49,7 +51,13 @@
   });
   let graphDrag: GraphDrag | undefined = $state(undefined);
 
-  const groundedVocabulary = $derived(presentationIntensity === "subdued");
+  const groundedVocabulary = $derived(
+    resolvePresentationTokens(presentationIntensity).policy.vocabulary ===
+      "technical",
+  );
+  const renderPolicy = $derived(
+    resolvePresentationTokens(presentationIntensity).policy,
+  );
   const projectResolved = $derived.by(
     () => projectResolution?.resolved === true,
   );
@@ -85,7 +93,11 @@
       ".profile-host[data-intensity]",
     );
     const profile = profileHost?.dataset.intensity;
-    if (profile === "subdued" || profile === "ritual" || profile === "deranged") {
+    if (
+      profile === "subdued" ||
+      profile === "ritual" ||
+      profile === "deranged"
+    ) {
       presentationIntensity = profile;
     }
 
@@ -149,7 +161,7 @@
     const to = pointFor(edge.consumer);
     if (!from || !to) return undefined;
     const bend = Math.max(30, Math.abs(to.x - from.x) * 0.42);
-    return `M${from.x + 48} ${from.y}C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x - 48} ${to.y}`;
+    return `M${from.x + 62} ${from.y}C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x - 62} ${to.y}`;
   }
 
   function relationPath(
@@ -158,7 +170,7 @@
     const from = pointFor(relation.producer);
     const to = pointFor(relation.consumer);
     if (!from || !to) return undefined;
-    return `M${from.x} ${from.y + 34}C${from.x} ${from.y + 78} ${to.x} ${to.y + 78} ${to.x} ${to.y + 34}`;
+    return `M${from.x} ${from.y + 42}C${from.x} ${from.y + 86} ${to.x} ${to.y + 86} ${to.x} ${to.y + 42}`;
   }
 
   function nodeRole(node: RitualDefinitionNode): string {
@@ -167,6 +179,26 @@
     if (node.is_template) return "TEMPLATE";
     if (node.is_entry) return "ENTRY";
     return groundedVocabulary ? "OPERATION" : "SUMMON";
+  }
+
+  function incomingCount(name: string): number {
+    return (
+      (ritualDefinition?.edges.filter((edge) => edge.consumer === name)
+        .length ?? 0) +
+      (ritualDefinition?.relations.filter(
+        (relation) => relation.consumer === name,
+      ).length ?? 0)
+    );
+  }
+
+  function outgoingCount(name: string): number {
+    return (
+      (ritualDefinition?.edges.filter((edge) => edge.producer === name)
+        .length ?? 0) +
+      (ritualDefinition?.relations.filter(
+        (relation) => relation.producer === name,
+      ).length ?? 0)
+    );
   }
 
   function resetGraphCamera() {
@@ -247,7 +279,12 @@
   <title>GIWRI Desktop</title>
 </svelte:head>
 
-<main class="workstation" class:selection-surface={surface === "select"}>
+<main
+  class="workstation"
+  class:selection-surface={surface === "select"}
+  data-materialization={renderPolicy.transitionMaterialization}
+  data-edge-treatment={renderPolicy.activeEdgeTreatment}
+>
   <div class="ambient-grid" aria-hidden="true"></div>
   <div class="orbit orbit-a" aria-hidden="true"></div>
   <div class="orbit orbit-b" aria-hidden="true"></div>
@@ -273,14 +310,11 @@
         ><span>▣</span>PROJECTS<i>›</i></button
       >
       <button class="nav-row" type="button" disabled
-        ><span>◇</span>{groundedVocabulary ? "WORKFLOWS" : "RITUALS"}<i
-          >›</i
+        ><span>◇</span>{groundedVocabulary ? "WORKFLOWS" : "RITUALS"}<i>›</i
         ></button
       >
       <button class="nav-row" type="button" disabled
-        ><span>◌</span>{groundedVocabulary ? "GATES" : "VIGILS"}<i
-          >›</i
-        ></button
+        ><span>◌</span>{groundedVocabulary ? "GATES" : "VIGILS"}<i>›</i></button
       >
       <button class="nav-row" type="button" disabled
         ><span>◷</span>HISTORY<i>›</i></button
@@ -477,7 +511,9 @@
         {:else if ritualCatalog?.available}
           <div class="empty-catalog">
             <strong>
-              {groundedVocabulary ? "NO TRACKED WORKFLOWS" : "NO TRACKED RITUALS"}
+              {groundedVocabulary
+                ? "NO TRACKED WORKFLOWS"
+                : "NO TRACKED RITUALS"}
             </strong>
             <span>
               The resolved project authors no [ritual.&lt;alias&gt;] bindings.
@@ -521,7 +557,10 @@
         <span class="eyebrow">
           {groundedVocabulary ? "PROJECT / WORKFLOW" : "PROJECT / RITUAL"}
         </span>
-        <strong>{selectedRitual?.alias ?? (groundedVocabulary ? "WORKFLOW" : "RITUAL")}</strong>
+        <strong
+          >{selectedRitual?.alias ??
+            (groundedVocabulary ? "WORKFLOW" : "RITUAL")}</strong
+        >
         <span class="machine"
           >{ritualDefinition?.path ??
             selectedRitual?.path ??
@@ -532,7 +571,9 @@
 
     <section
       class="mode-anchor instrument"
-      aria-label={groundedVocabulary ? "Workflow view mode" : "Ritual view mode"}
+      aria-label={groundedVocabulary
+        ? "Workflow view mode"
+        : "Ritual view mode"}
     >
       <span class="eyebrow">PROJECTION</span>
       <div class="mode-switch">
@@ -629,6 +670,47 @@
             fill="url(#micro-grid)"
             class="micro-grid"
           />
+          <g class="field-chassis" aria-hidden="true">
+            <path
+              class="chassis-outline"
+              d={`M62 104H${graphLayout.width * 0.41}l18 -18H${graphLayout.width - 90}v44l18 18v${graphLayout.height - 266}l-22 22H${graphLayout.width * 0.58}l-16 -14H72V${graphLayout.height * 0.62 - 104}l-18 -18V132Z`}
+            />
+            <path
+              class="chassis-rail upper"
+              d={`M82 126H${graphLayout.width * 0.3}l12 -12H${graphLayout.width - 114}`}
+            />
+            <path
+              class="chassis-rail lower"
+              d={`M94 ${graphLayout.height - 118}H${graphLayout.width * 0.46}l14 12H${graphLayout.width - 98}`}
+            />
+            <g class="field-locus">
+              <circle
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r="34"
+              />
+              <path
+                d={`M${graphLayout.width / 2} ${graphLayout.height / 2 - 46}l46 46l-46 46l-46 -46Z`}
+              />
+              <circle
+                class="locus-core"
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r="5"
+              />
+            </g>
+            {#each rankColumns as column (column.rank)}
+              <g class="rank-axis">
+                <path d={`M${column.x} 112V${graphLayout.height - 112}`} />
+                <path
+                  class="rank-crown"
+                  d={`M${column.x - 28} 112h18l10 -10l10 10h18M${column.x - 18} ${graphLayout.height - 112}h36`}
+                />
+                <circle cx={column.x} cy="102" r="3" />
+                <text x={column.x} y="136">RANK {column.rank}</text>
+              </g>
+            {/each}
+          </g>
           <path
             class="scaffold"
             d={`M80 92H${graphLayout.width - 80}M80 ${graphLayout.height - 92}H${graphLayout.width - 80}M180 60V${graphLayout.height - 60}M${graphLayout.width / 2} 38V${graphLayout.height - 38}M${graphLayout.width - 180} 60V${graphLayout.height - 60}`}
@@ -660,11 +742,14 @@
           <g class="edges">
             {#each ritualDefinition.edges as edge (`${edge.producer}:${edge.consumer}:${edge.order_only}`)}
               {@const path = edgePath(edge)}
-              {#if path}<path
+              {#if path}
+                <path class="edge-channel" d={path} />
+                <path
                   class:order-only={edge.order_only}
                   class:value-edge={!edge.order_only}
                   d={path}
-                />{/if}
+                />
+              {/if}
             {/each}
             {#each ritualDefinition.relations as relation (`${relation.producer}:${relation.consumer}:${relation.kind}`)}
               {@const path = relationPath(relation)}
@@ -687,24 +772,50 @@
                   selectedNodeName = node.name;
               }}
             >
-              {#if selectedNodeName === node.name}<rect
+              {#if selectedNodeName === node.name}<path
                   class="outer-contour"
-                  x={node.x - 55}
-                  y={node.y - 40}
-                  width="110"
-                  height="80"
+                  d={`M${node.x - 72} ${node.y - 48}H${node.x + 49}L${node.x + 72} ${node.y - 25}V${node.y + 36}L${node.x + 60} ${node.y + 48}H${node.x - 72}Z`}
                 />{/if}
               <path
-                class="node-plate"
-                d={`M${node.x - 48} ${node.y - 31}H${node.x + 34}L${node.x + 48} ${node.y - 17}V${node.y + 31}H${node.x - 48}Z`}
+                class="node-chassis"
+                d={`M${node.x - 68} ${node.y - 44}H${node.x + 46}L${node.x + 68} ${node.y - 22}V${node.y + 34}L${node.x + 58} ${node.y + 44}H${node.x - 68}Z`}
               />
-              <text class="node-label" x={node.x} y={node.y}>{node.name}</text>
-              <text class="node-role" x={node.x} y={node.y + 17}
+              <path
+                class="node-plate"
+                d={`M${node.x - 62} ${node.y - 38}H${node.x + 42}L${node.x + 62} ${node.y - 18}V${node.y + 30}L${node.x + 54} ${node.y + 38}H${node.x - 62}Z`}
+              />
+              <path
+                class="node-engraving"
+                d={`M${node.x - 53} ${node.y - 27}H${node.x + 32}l11 11M${node.x - 53} ${node.y + 26}H${node.x + 46}`}
+              />
+              <g
+                class="node-port input"
+                class:occupied={incomingCount(node.name) > 0}
+              >
+                <circle cx={node.x - 62} cy={node.y} r="4" />
+                <path d={`M${node.x - 74} ${node.y}h8`} />
+              </g>
+              <g
+                class="node-port output"
+                class:occupied={outgoingCount(node.name) > 0}
+              >
+                <circle cx={node.x + 62} cy={node.y} r="4" />
+                <path d={`M${node.x + 66} ${node.y}h8`} />
+              </g>
+              <text class="node-label" x={node.x} y={node.y - 2}
+                >{node.name}</text
+              >
+              <text class="node-role" x={node.x} y={node.y + 16}
                 >{nodeRole(node)} · RANK {node.rank}</text
+              >
+              <text class="node-ports" x={node.x} y={node.y + 30}
+                >IN {incomingCount(node.name)} · OUT {outgoingCount(
+                  node.name,
+                )}</text
               >
               {#if node.is_entry}<path
                   class="entry-mark"
-                  d={`M${node.x - 39} ${node.y - 24}h8v8h-8z`}
+                  d={`M${node.x - 52} ${node.y - 29}h8v8h-8z`}
                 />{/if}
             </g>
           {/each}
@@ -747,7 +858,9 @@
 
     <aside
       class="camera-instrument instrument"
-      aria-label={groundedVocabulary ? "Workflow graph camera" : "Ritual graph camera"}
+      aria-label={groundedVocabulary
+        ? "Workflow graph camera"
+        : "Ritual graph camera"}
     >
       <span class="eyebrow">FIELD CAMERA</span>
       <div>
@@ -780,10 +893,11 @@
       <aside class="legend instrument">
         <div class="instrument-heading">
           <span class="eyebrow">
-            {groundedVocabulary ? "WORKFLOW KEY / STATIC" : "RITUAL KEY / STATIC"}
-          </span><button
-            type="button"
-            onclick={() => (legendVisible = false)}>DISMISS</button
+            {groundedVocabulary
+              ? "WORKFLOW KEY / STATIC"
+              : "RITUAL KEY / STATIC"}
+          </span><button type="button" onclick={() => (legendVisible = false)}
+            >DISMISS</button
           >
         </div>
         <div>
@@ -826,10 +940,32 @@
           >{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong
         >
         <span
-          >{graphNodes.length} {groundedVocabulary ? "operations" : "summons"} · {rankColumns.length} ranks · no execution state</span
+          >{graphNodes.length}
+          {groundedVocabulary ? "operations" : "summons"} · {rankColumns.length} ranks
+          · no execution state</span
         >
       </aside>
     {/if}
+    <button
+      type="button"
+      class="hypillary-seal"
+      data-renderer={renderPolicy.instrumentGpu}
+      disabled
+      title="Requires authoritative execution resource telemetry"
+      aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} resource telemetry instrument unavailable in static projection`}
+    >
+      <span class="hypillary-glyph" aria-hidden="true">
+        <i class="ring ring-a"></i>
+        <i class="ring ring-b"></i>
+        <i class="ring ring-c"></i>
+        <i class="hypillary-core"></i>
+      </span>
+      <span class="hypillary-copy">
+        <strong>{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong>
+        <small>RESOURCE TELEMETRY</small>
+      </span>
+      <b>LATENT</b>
+    </button>
     <aside class="attention-rail">
       <span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span
         >execution + empirical state intentionally absent</span

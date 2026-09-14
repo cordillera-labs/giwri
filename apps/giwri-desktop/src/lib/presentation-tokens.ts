@@ -31,6 +31,24 @@ export interface PresentationMaterialTokens {
   instrumentShadowAlpha: number;
   ornamentDisplay: "block" | "none";
   chamferSizePx: number;
+  plateOpacity: number;
+  structuralRailAlpha: number;
+  ornamentOpacity: number;
+  ceremonialTextureAlpha: number;
+  contourGapPx: number;
+}
+
+/**
+ * Rendering policy is the expression layer over one shared UI tree. It may
+ * change how existing geometry is drawn, never which workflow state exists or
+ * which interaction is available.
+ */
+export interface PresentationRenderPolicyTokens {
+  vocabulary: "technical" | "lore";
+  ambientField: "off" | "static" | "state-bound";
+  instrumentGpu: "static" | "enabled";
+  transitionMaterialization: "none" | "trace" | "particles";
+  activeEdgeTreatment: "static" | "trace" | "energy";
 }
 
 /**
@@ -55,6 +73,9 @@ export interface PresentationEffectTokens {
   fieldNoiseScale: number;
   bloomContribution: number;
   distortionStrength: number;
+  apparitionDurationMs: number;
+  transitionParticleDensity: number;
+  activeEdgeEnergy: number;
 }
 
 export interface PresentationTokens {
@@ -62,6 +83,7 @@ export interface PresentationTokens {
   semantic: PresentationSemanticTokens;
   material: PresentationMaterialTokens;
   effects: PresentationEffectTokens;
+  policy: PresentationRenderPolicyTokens;
 }
 
 const foundation: PresentationFoundationTokens = {
@@ -104,6 +126,11 @@ const ritual: PresentationTokens = {
     instrumentShadowAlpha: 0.28,
     ornamentDisplay: "block",
     chamferSizePx: 14,
+    plateOpacity: 0.94,
+    structuralRailAlpha: 0.38,
+    ornamentOpacity: 0.72,
+    ceremonialTextureAlpha: 0.12,
+    contourGapPx: 6,
   },
   effects: {
     ambientGridOpacity: 0.2,
@@ -122,6 +149,16 @@ const ritual: PresentationTokens = {
     fieldNoiseScale: 1,
     bloomContribution: 0.18,
     distortionStrength: 0,
+    apparitionDurationMs: 280,
+    transitionParticleDensity: 0,
+    activeEdgeEnergy: 0.22,
+  },
+  policy: {
+    vocabulary: "lore",
+    ambientField: "off",
+    instrumentGpu: "enabled",
+    transitionMaterialization: "trace",
+    activeEdgeTreatment: "trace",
   },
 };
 
@@ -147,6 +184,11 @@ export const presentationProfiles: Record<UiIntensity, PresentationTokens> = {
       instrumentShadowAlpha: 0,
       ornamentDisplay: "none",
       chamferSizePx: 0,
+      plateOpacity: 0.98,
+      structuralRailAlpha: 0.18,
+      ornamentOpacity: 0.08,
+      ceremonialTextureAlpha: 0,
+      contourGapPx: 2,
     },
     effects: {
       ambientGridOpacity: 0.07,
@@ -165,6 +207,16 @@ export const presentationProfiles: Record<UiIntensity, PresentationTokens> = {
       fieldNoiseScale: 1,
       bloomContribution: 0,
       distortionStrength: 0,
+      apparitionDurationMs: 120,
+      transitionParticleDensity: 0,
+      activeEdgeEnergy: 0,
+    },
+    policy: {
+      vocabulary: "technical",
+      ambientField: "off",
+      instrumentGpu: "static",
+      transitionMaterialization: "none",
+      activeEdgeTreatment: "static",
     },
   },
   ritual,
@@ -179,6 +231,11 @@ export const presentationProfiles: Record<UiIntensity, PresentationTokens> = {
       instrumentShadowAlpha: 0.34,
       ornamentDisplay: "block",
       chamferSizePx: 14,
+      plateOpacity: 0.9,
+      structuralRailAlpha: 0.62,
+      ornamentOpacity: 1,
+      ceremonialTextureAlpha: 0.2,
+      contourGapPx: 9,
     },
     effects: {
       ambientGridOpacity: 0.34,
@@ -197,6 +254,16 @@ export const presentationProfiles: Record<UiIntensity, PresentationTokens> = {
       fieldNoiseScale: 1.35,
       bloomContribution: 0.42,
       distortionStrength: 0.08,
+      apparitionDurationMs: 620,
+      transitionParticleDensity: 1,
+      activeEdgeEnergy: 1,
+    },
+    policy: {
+      vocabulary: "lore",
+      ambientField: "state-bound",
+      instrumentGpu: "enabled",
+      transitionMaterialization: "particles",
+      activeEdgeTreatment: "energy",
     },
   },
 };
@@ -207,6 +274,7 @@ export interface GpuPresentationTokens {
   authorityRgba: readonly [number, number, number, number];
   dataRgba: readonly [number, number, number, number];
   effects: Readonly<PresentationEffectTokens>;
+  policy: Readonly<PresentationRenderPolicyTokens>;
 }
 
 function hexToRgba(hex: string): [number, number, number, number] {
@@ -238,6 +306,7 @@ export function resolveGpuPresentationTokens(
     authorityRgba: hexToRgba(tokens.semantic.authority),
     dataRgba: hexToRgba(tokens.semantic.data),
     effects: tokens.effects,
+    policy: tokens.policy,
   };
 }
 
@@ -270,6 +339,17 @@ const cssTokenWriters: ReadonlyArray<
   ],
   ["--giwri-ornament-display", (t) => t.material.ornamentDisplay],
   ["--giwri-chamfer-size", (t) => `${t.material.chamferSizePx}px`],
+  ["--giwri-plate-opacity", (t) => String(t.material.plateOpacity)],
+  [
+    "--giwri-structural-rail-alpha",
+    (t) => String(t.material.structuralRailAlpha),
+  ],
+  ["--giwri-ornament-opacity", (t) => String(t.material.ornamentOpacity)],
+  [
+    "--giwri-ceremonial-texture-alpha",
+    (t) => String(t.material.ceremonialTextureAlpha),
+  ],
+  ["--giwri-contour-gap", (t) => `${t.material.contourGapPx}px`],
   ["--giwri-ambient-grid-opacity", (t) => String(t.effects.ambientGridOpacity)],
   [
     "--giwri-ambient-field-opacity",
@@ -293,6 +373,20 @@ const cssTokenWriters: ReadonlyArray<
   [
     "--giwri-control-edge-halo-alpha",
     (t) => String(t.effects.controlEdgeHaloAlpha),
+  ],
+  ["--giwri-apparition-duration", (t) => `${t.effects.apparitionDurationMs}ms`],
+  [
+    "--giwri-transition-particle-density",
+    (t) => String(t.effects.transitionParticleDensity),
+  ],
+  ["--giwri-active-edge-energy", (t) => String(t.effects.activeEdgeEnergy)],
+  [
+    "--giwri-active-motion-play-state",
+    (t) => (t.policy.activeEdgeTreatment === "static" ? "paused" : "running"),
+  ],
+  [
+    "--giwri-active-edge-duration",
+    (t) => `${t.policy.activeEdgeTreatment === "energy" ? 3.4 : 11}s`,
   ],
 ];
 

@@ -1,11 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { resolveGpuPresentationTokens } from "./presentation-tokens";
+  import type { UiIntensity } from "./presentation-tokens";
 
   type FieldMode = "off" | "preview" | "workstation";
+  type FieldPresentation = {
+    mode: FieldMode;
+    intensity: UiIntensity;
+  };
 
   let canvas: HTMLCanvasElement;
-  const gpuTokens = resolveGpuPresentationTokens("deranged");
+  let gpuTokens = resolveGpuPresentationTokens("deranged");
 
   onMount(() => {
     const context = canvas.getContext("webgl2", {
@@ -160,6 +165,7 @@
     let frame: number | undefined;
     let origin: number | undefined;
     let mode: FieldMode = "off";
+    let activeIntensity: UiIntensity = "deranged";
 
     const stop = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -173,20 +179,44 @@
       frame = requestAnimationFrame(animate);
     };
 
-    const readMode = (): FieldMode => {
-      if (document.querySelector('.intensity-shell[data-intensity="deranged"]')) {
-        return "preview";
+    const readIntensity = (element: Element): UiIntensity | undefined => {
+      const intensity = element.getAttribute("data-intensity");
+      if (
+        intensity === "subdued" ||
+        intensity === "ritual" ||
+        intensity === "deranged"
+      ) {
+        return intensity;
       }
-      if (document.querySelector('.profile-host[data-intensity="deranged"]')) {
-        return "workstation";
+      return undefined;
+    };
+
+    const readPresentation = (): FieldPresentation => {
+      const preview = document.querySelector(
+        ".intensity-shell[data-intensity]",
+      );
+      const workstation = document.querySelector(
+        ".profile-host[data-intensity]",
+      );
+      const root = preview ?? workstation;
+      if (!root) return { mode: "off", intensity: "subdued" };
+
+      const intensity = readIntensity(root) ?? "subdued";
+      const tokens = resolveGpuPresentationTokens(intensity);
+      if (tokens.policy.ambientField === "off") {
+        return { mode: "off", intensity };
       }
-      return "off";
+      return { mode: preview ? "preview" : "workstation", intensity };
     };
 
     const syncPresentation = () => {
-      const nextMode = readMode();
-      if (nextMode === mode && nextMode !== "preview") return;
-      mode = nextMode;
+      const next = readPresentation();
+      const presentationChanged =
+        next.intensity !== activeIntensity || next.mode !== mode;
+      if (!presentationChanged && next.mode !== "preview") return;
+      mode = next.mode;
+      activeIntensity = next.intensity;
+      gpuTokens = resolveGpuPresentationTokens(activeIntensity);
       stop();
       canvas.hidden = mode === "off";
       if (mode === "off") return;
@@ -194,7 +224,11 @@
       // First-run is an explicit appearance preview, so non-semantic field
       // motion is allowed there. Operational workstation surfaces remain
       // static until canonical GIWRI state exists to justify motion.
-      if (mode === "preview" && !reducedMotion.matches) {
+      if (
+        mode === "preview" &&
+        gpuTokens.policy.ambientField === "state-bound" &&
+        !reducedMotion.matches
+      ) {
         frame = requestAnimationFrame(animate);
       } else {
         draw(0);
@@ -202,7 +236,10 @@
     };
 
     const handleResize = () => {
-      if (mode === "workstation" || (mode === "preview" && reducedMotion.matches)) {
+      if (
+        mode === "workstation" ||
+        (mode === "preview" && reducedMotion.matches)
+      ) {
         draw(0);
       }
     };

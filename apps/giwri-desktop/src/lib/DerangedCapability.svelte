@@ -30,7 +30,10 @@
 </script>
 
 {#if visible}
-  <aside class="capability-instrument" aria-label="Deranged presentation capability">
+  <aside
+    class="capability-instrument"
+    aria-label="Deranged presentation capability"
+  >
     <span class="eyebrow">DISPLAY CAPABILITY</span>
     <div class="capability-row">
       <span>FIELD BACKEND</span>
@@ -124,7 +127,9 @@
     padding-top: 9px;
     border-top: 1px solid rgba(101, 217, 223, 0.12);
     color: #69736f;
-    font: 0.5rem/1.5 ui-monospace, monospace;
+    font:
+      0.5rem/1.5 ui-monospace,
+      monospace;
     letter-spacing: 0.025em;
   }
 
