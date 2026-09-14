@@ -38,6 +38,10 @@ case "${1:-}" in
         surface="viewer-subdued"
         shift
         ;;
+    --viewer-deranged)
+        surface="viewer-deranged"
+        shift
+        ;;
     --viewer-inspector)
         surface="viewer-inspector"
         shift
@@ -48,7 +52,7 @@ case "${1:-}" in
         ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-deranged|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -104,7 +108,7 @@ export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
 fixture_dir=''
-if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
+if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
     # Exercise the real host bridge against a real checked-in Ritual document,
     # while making its project binding explicit in an ephemeral CI-only
     # manifest. The Grimoire identity is syntactically valid authored fixture
@@ -250,16 +254,21 @@ if surface == "first-run-subdued":
     click(*SUBDUED, settle=0.55)
 elif surface == "first-run-deranged":
     click(*DERANGED, settle=0.75)
-elif surface in {"selection", "selection-subdued", "selection-warning", "viewer", "viewer-subdued", "viewer-inspector", "viewer-static-plan"}:
-    profile = SUBDUED if surface in {"selection-subdued", "viewer-subdued"} else RITUAL
+elif surface in {"selection", "selection-subdued", "selection-warning", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
+    if surface in {"selection-subdued", "viewer-subdued"}:
+        profile = SUBDUED
+    elif surface == "viewer-deranged":
+        profile = DERANGED
+    else:
+        profile = RITUAL
     click(*profile, settle=0.2)
     click(*CONTINUE, settle=1.1)
 
-    if surface in {"selection", "selection-subdued", "viewer", "viewer-subdued", "viewer-inspector", "viewer-static-plan"}:
+    if surface in {"selection", "selection-subdued", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
         # Single tracked Ritual fixture lives in the central catalog.
         click(550, 515, settle=0.65)
 
-    if surface in {"viewer", "viewer-subdued", "viewer-inspector", "viewer-static-plan"}:
+    if surface in {"viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
         # Registered Viewer continuation, bottom-center of the selection field.
         click(550, 690, settle=1.1)
 
