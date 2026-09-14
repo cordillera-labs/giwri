@@ -166,7 +166,7 @@
     if (ritualDefinition?.gathers.includes(node.name)) return "GATHER";
     if (node.is_template) return "TEMPLATE";
     if (node.is_entry) return "ENTRY";
-    return "SUMMON";
+    return groundedVocabulary ? "OPERATION" : "SUMMON";
   }
 
   function resetGraphCamera() {
@@ -518,8 +518,10 @@
         onclick={() => (surface = "select")}>‹</button
       >
       <div>
-        <span class="eyebrow">PROJECT / RITUAL</span>
-        <strong>{selectedRitual?.alias ?? "RITUAL"}</strong>
+        <span class="eyebrow">
+          {groundedVocabulary ? "PROJECT / WORKFLOW" : "PROJECT / RITUAL"}
+        </span>
+        <strong>{selectedRitual?.alias ?? (groundedVocabulary ? "WORKFLOW" : "RITUAL")}</strong>
         <span class="machine"
           >{ritualDefinition?.path ??
             selectedRitual?.path ??
@@ -528,7 +530,10 @@
       </div>
     </header>
 
-    <section class="mode-anchor instrument" aria-label="Ritual view mode">
+    <section
+      class="mode-anchor instrument"
+      aria-label={groundedVocabulary ? "Workflow view mode" : "Ritual view mode"}
+    >
       <span class="eyebrow">PROJECTION</span>
       <div class="mode-switch">
         <button
@@ -557,12 +562,18 @@
 
     <section
       class="ritual-field"
-      aria-label="Canonical static Ritual structure"
+      aria-label={groundedVocabulary
+        ? "Canonical static workflow structure"
+        : "Canonical static Ritual structure"}
     >
       {#if ritualDefinitionLoading}
         <div class="definition-state instrument">
           <span class="eyebrow">STATIC DEFINITION</span>
-          <strong>READING CANONICAL RITUAL STRUCTURE</strong>
+          <strong>
+            {groundedVocabulary
+              ? "READING CANONICAL WORKFLOW STRUCTURE"
+              : "READING CANONICAL RITUAL STRUCTURE"}
+          </strong>
           <p>
             The viewer is waiting for the host's validated static projection.
           </p>
@@ -579,7 +590,9 @@
           <strong>{ritualDefinition.alias}</strong>
           <p>
             {ritualDefinition.message ??
-              "The host did not provide a static Ritual projection."}
+              (groundedVocabulary
+                ? "The host did not provide a static workflow projection."
+                : "The host did not provide a static Ritual projection.")}
           </p>
         </div>
       {:else if ritualDefinition?.available}
@@ -667,7 +680,7 @@
               class="node"
               role="button"
               tabindex="0"
-              aria-label={`Inspect ${node.name} authored Summon`}
+              aria-label={`Inspect ${node.name} authored ${groundedVocabulary ? "operation" : "Summon"}`}
               onclick={() => (selectedNodeName = node.name)}
               onkeydown={(event) => {
                 if (event.key === "Enter" || event.key === " ")
@@ -734,7 +747,7 @@
 
     <aside
       class="camera-instrument instrument"
-      aria-label="Ritual graph camera"
+      aria-label={groundedVocabulary ? "Workflow graph camera" : "Ritual graph camera"}
     >
       <span class="eyebrow">FIELD CAMERA</span>
       <div>
@@ -766,7 +779,9 @@
     {#if legendVisible}
       <aside class="legend instrument">
         <div class="instrument-heading">
-          <span class="eyebrow">RITUAL KEY / STATIC</span><button
+          <span class="eyebrow">
+            {groundedVocabulary ? "WORKFLOW KEY / STATIC" : "RITUAL KEY / STATIC"}
+          </span><button
             type="button"
             onclick={() => (legendVisible = false)}>DISMISS</button
           >
@@ -785,8 +800,9 @@
           <i class="sample green box"></i><span>current UI selection</span>
         </div>
         <p>
-          All graph structure comes from the host's validated static Ritual
-          projection.
+          {groundedVocabulary
+            ? "All graph structure comes from the host's validated static workflow projection."
+            : "All graph structure comes from the host's validated static Ritual projection."}
         </p>
       </aside>
     {/if}
@@ -810,7 +826,7 @@
           >{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong
         >
         <span
-          >{graphNodes.length} summons · {rankColumns.length} ranks · no execution state</span
+          >{graphNodes.length} {groundedVocabulary ? "operations" : "summons"} · {rankColumns.length} ranks · no execution state</span
         >
       </aside>
     {/if}
