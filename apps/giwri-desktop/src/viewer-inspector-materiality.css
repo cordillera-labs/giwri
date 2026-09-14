@@ -117,9 +117,98 @@
   margin-top: 8px;
 }
 
+/*
+ * Expanded inspection remains one hybrid instrument. The 250px selected-node
+ * core is the durable constructed register; Why / Values / History is its
+ * conjured analytical aperture, not a second freestanding card. Keep the
+ * cyan surface open on the graph-facing and lower edges, and continue the
+ * authored/inspection datum through the narrow gap between the two pieces.
+ */
+.profile-host .ritual-field .local-inspector.expanded > .instrument-heading {
+  position: relative;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 34%,
+    transparent
+  );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.expanded
+  > .instrument-heading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 100%;
+  width: 250px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-authority) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent) 76%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .inspector-tabs {
+  position: relative;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
+}
+
+.profile-host .ritual-field .local-inspector.expanded .inspector-tabs::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: -1px;
+  width: 36px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 38%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout {
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 44%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 78%, transparent);
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 6%, transparent),
+      transparent 64%
+    ),
+    color-mix(in srgb, var(--giwri-color-field) 78%, transparent);
+  box-shadow: inset 3px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.expanded
+  .static-readout::after {
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 12%,
+    var(--giwri-color-field)
+  );
+}
+
 .profile-host[data-intensity="subdued"]
   .ritual-field
   .local-inspector:not(.expanded)
   > .instrument-heading::before {
   box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .ritual-field
+  .local-inspector.expanded
+  .static-readout {
+  background: var(--giwri-color-field);
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 8%, transparent);
 }
