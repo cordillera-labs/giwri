@@ -20,6 +20,7 @@ import "./selection-ready-handoff.css";
 import "./subdued-operational-art-direction.css";
 import "./deranged-operational-art-direction.css";
 import "./workstation-materiality.css";
+import "./viewer-workflow-instruments.css";
 
 const target = document.getElementById("app");
 if (!target) {

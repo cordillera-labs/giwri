@@ -25,6 +25,7 @@
 
   type Surface = "select" | "viewer";
   type ViewMode = "structure" | "schema";
+  type InspectorTab = "why" | "values" | "history";
   type GraphDrag = { pointerId: number; x: number; y: number };
   type PresentationIntensity = "subdued" | "ritual" | "deranged";
 
@@ -43,7 +44,10 @@
   let selectedNodeName: string | undefined = $state(undefined);
   let legendVisible = $state(false);
   let schemaLensVisible = $state(false);
+  let inspectorVisible = $state(true);
   let inspectorExpanded = $state(false);
+  let inspectorTab: InspectorTab = $state("why");
+  let focusedRank: number | undefined = $state(undefined);
   let graphCamera: RitualCameraState = $state({
     zoom: 1,
     centerX: 0.5,
@@ -87,6 +91,55 @@
       ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
       : undefined,
   );
+  const selectedIncomingEdges = $derived(
+    selected
+      ? (ritualDefinition?.edges.filter(
+          (edge) => edge.consumer === selected.name,
+        ) ?? [])
+      : [],
+  );
+  const selectedOutgoingEdges = $derived(
+    selected
+      ? (ritualDefinition?.edges.filter(
+          (edge) => edge.producer === selected.name,
+        ) ?? [])
+      : [],
+  );
+  const selectedRelations = $derived(
+    selected
+      ? (ritualDefinition?.relations.filter(
+          (relation) =>
+            relation.producer === selected.name ||
+            relation.consumer === selected.name,
+        ) ?? [])
+      : [],
+  );
+  const expansionBasin = $derived.by(() => {
+    if (!ritualDefinition) return undefined;
+    const basinNames = [
+      ...ritualDefinition.expansions,
+      ...ritualDefinition.gathers,
+    ];
+    for (const relation of ritualDefinition.relations) {
+      if (!basinNames.includes(relation.producer))
+        basinNames.push(relation.producer);
+      if (!basinNames.includes(relation.consumer))
+        basinNames.push(relation.consumer);
+    }
+    const nodes = graphNodes.filter((node) => basinNames.includes(node.name));
+    if (nodes.length < 2) return undefined;
+    const left = Math.min(...nodes.map((node) => node.x)) - 92;
+    const right = Math.max(...nodes.map((node) => node.x)) + 92;
+    const top = Math.min(...nodes.map((node) => node.y)) - 72;
+    const bottom = Math.max(...nodes.map((node) => node.y)) + 72;
+    return {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+      members: nodes.length,
+    };
+  });
 
   onMount(async () => {
     const profileHost = document.querySelector<HTMLElement>(
@@ -132,6 +185,10 @@
     selectedNodeName = undefined;
     mode = "structure";
     schemaLensVisible = false;
+    inspectorVisible = true;
+    inspectorExpanded = false;
+    inspectorTab = "why";
+    focusedRank = undefined;
     graphDrag = undefined;
 
     try {
@@ -199,6 +256,21 @@
         (relation) => relation.producer === name,
       ).length ?? 0)
     );
+  }
+
+  function inspectNode(name: string) {
+    selectedNodeName = name;
+    inspectorVisible = true;
+    const node = graphNodes.find((candidate) => candidate.name === name);
+    if (mode === "schema" && focusedRank !== undefined && node) {
+      focusedRank = node.rank;
+    }
+  }
+
+  function activateMode(nextMode: ViewMode) {
+    mode = nextMode;
+    focusedRank = undefined;
+    if (nextMode === "schema") schemaLensVisible = true;
   }
 
   function resetGraphCamera() {
@@ -580,12 +652,12 @@
         <button
           class:active={mode === "structure"}
           type="button"
-          onclick={() => (mode = "structure")}>STRUCTURE</button
+          onclick={() => activateMode("structure")}>STRUCTURE</button
         >
         <button
           class:active={mode === "schema"}
           type="button"
-          onclick={() => (mode = "schema")}>SCHEMA</button
+          onclick={() => activateMode("schema")}>SCHEMA</button
         >
         <button
           type="button"
@@ -732,11 +804,31 @@
             <g class="schema-geometry">
               {#each rankColumns as column (column.rank)}
                 <path
+                  class:rank-focused={focusedRank === column.rank}
+                  class:rank-muted={focusedRank !== undefined &&
+                    focusedRank !== column.rank}
                   d={`M${column.x - 76} 86H${column.x + 76}V${graphLayout.height - 86}H${column.x - 76}Z`}
                 />
                 <text x={column.x - 60} y="108">RANK {column.rank}</text>
               {/each}
             </g>
+            {#if expansionBasin}
+              <g
+                class="expansion-basin"
+                aria-label="Derived expansion and gather basin"
+              >
+                <path
+                  d={`M${expansionBasin.x + 16} ${expansionBasin.y}H${expansionBasin.x + expansionBasin.width - 22}l22 22V${expansionBasin.y + expansionBasin.height - 16}l-16 16H${expansionBasin.x}V${expansionBasin.y + 18}Z`}
+                />
+                <path
+                  class="basin-inner"
+                  d={`M${expansionBasin.x + 10} ${expansionBasin.y + 12}H${expansionBasin.x + expansionBasin.width - 28}l16 16V${expansionBasin.y + expansionBasin.height - 20}H${expansionBasin.x + 10}Z`}
+                />
+                <text x={expansionBasin.x + 22} y={expansionBasin.y + 28}>
+                  EXPANSION / GATHER BASIN · {expansionBasin.members} MEMBERS
+                </text>
+              </g>
+            {/if}
           {/if}
 
           <g class="edges">
@@ -762,14 +854,19 @@
               class:selected={selectedNodeName === node.name}
               class:entry={node.is_entry}
               class:template={node.is_template}
+              class:rank-focused={mode === "schema" &&
+                focusedRank === node.rank}
+              class:rank-muted={mode === "schema" &&
+                focusedRank !== undefined &&
+                focusedRank !== node.rank}
               class="node"
               role="button"
               tabindex="0"
               aria-label={`Inspect ${node.name} authored ${groundedVocabulary ? "operation" : "Summon"}`}
-              onclick={() => (selectedNodeName = node.name)}
+              onclick={() => inspectNode(node.name)}
               onkeydown={(event) => {
                 if (event.key === "Enter" || event.key === " ")
-                  selectedNodeName = node.name;
+                  inspectNode(node.name);
               }}
             >
               {#if selectedNodeName === node.name}<path
@@ -821,7 +918,7 @@
           {/each}
         </svg>
 
-        {#if selected && selectedViewportPosition}
+        {#if selected && selectedViewportPosition && inspectorVisible}
           <div
             class="local-inspector instrument"
             class:expanded={inspectorExpanded}
@@ -831,11 +928,19 @@
               <span class="eyebrow"
                 >STATIC DEFINITION / RANK {selected.rank}</span
               >
-              <button
-                type="button"
-                onclick={() => (inspectorExpanded = !inspectorExpanded)}
-                >{inspectorExpanded ? "COLLAPSE" : "INSPECT"}</button
-              >
+              <div class="inspector-actions">
+                <button
+                  type="button"
+                  onclick={() => (inspectorExpanded = !inspectorExpanded)}
+                  >{inspectorExpanded ? "CONDENSE" : "DEEPEN"}</button
+                >
+                <button
+                  class="inspector-dismiss"
+                  type="button"
+                  aria-label="Dismiss inspector"
+                  onclick={() => (inspectorVisible = false)}>×</button
+                >
+              </div>
             </div>
             <strong>{selected.name}</strong>
             <p>
@@ -843,12 +948,81 @@
               {selected.is_template ? "template" : "ordinary plan node"}
             </p>
             {#if inspectorExpanded}
-              <div class="static-readout">
-                <span>AUTHORED STRUCTURE ONLY</span>
-                <small
-                  >No execution status, values, history, retry state, or
-                  empirical measurement is attached to this projection.</small
+              <nav class="inspector-tabs" aria-label="Node inspection depth">
+                <button
+                  class:active={inspectorTab === "why"}
+                  type="button"
+                  onclick={() => (inspectorTab = "why")}>WHY</button
                 >
+                <button
+                  class:active={inspectorTab === "values"}
+                  type="button"
+                  onclick={() => (inspectorTab = "values")}>VALUES</button
+                >
+                <button
+                  class:active={inspectorTab === "history"}
+                  type="button"
+                  onclick={() => (inspectorTab = "history")}>HISTORY</button
+                >
+              </nav>
+              <div class="static-readout inspector-detail">
+                {#if inspectorTab === "why"}
+                  <span>STRUCTURAL CAUSE</span>
+                  <dl>
+                    <dt>RANK</dt>
+                    <dd>{selected.rank}</dd>
+                    <dt>INBOUND</dt>
+                    <dd>{incomingCount(selected.name)}</dd>
+                    <dt>OUTBOUND</dt>
+                    <dd>{outgoingCount(selected.name)}</dd>
+                    <dt>ROLE</dt>
+                    <dd>{nodeRole(selected)}</dd>
+                  </dl>
+                  <small>
+                    Position follows the analyzer-derived topological rank. The
+                    selected plate is registered to the canonical static plan.
+                  </small>
+                {:else if inspectorTab === "values"}
+                  <span>DECLARED BINDINGS</span>
+                  <div class="binding-list">
+                    {#if selectedIncomingEdges.length === 0 && selectedOutgoingEdges.length === 0 && selectedRelations.length === 0}
+                      <small
+                        >No incident bindings are exposed for this node.</small
+                      >
+                    {/if}
+                    {#each selectedIncomingEdges as edge (`in:${edge.producer}:${edge.order_only}`)}
+                      <p>
+                        <b>IN</b><span>{edge.producer}</span><i
+                          >{edge.order_only ? "ORDER" : "VALUE"}</i
+                        >
+                      </p>
+                    {/each}
+                    {#each selectedOutgoingEdges as edge (`out:${edge.consumer}:${edge.order_only}`)}
+                      <p>
+                        <b>OUT</b><span>{edge.consumer}</span><i
+                          >{edge.order_only ? "ORDER" : "VALUE"}</i
+                        >
+                      </p>
+                    {/each}
+                    {#each selectedRelations as relation (`relation:${relation.producer}:${relation.consumer}:${relation.kind}`)}
+                      <p>
+                        <b>REL</b><span
+                          >{relation.producer} → {relation.consumer}</span
+                        ><i>{relation.kind}</i>
+                      </p>
+                    {/each}
+                  </div>
+                  <small
+                    >Binding values themselves are outside this static
+                    projection.</small
+                  >
+                {:else}
+                  <span>HISTORY CHANNEL LATENT</span>
+                  <small>
+                    The current host contract exposes no execution, retry,
+                    reuse, revenance, or longitudinal history for this node.
+                  </small>
+                {/if}
               </div>
             {/if}
           </div>
@@ -913,6 +1087,20 @@
         <div>
           <i class="sample green box"></i><span>current UI selection</span>
         </div>
+        {#if mode === "schema"}
+          <div>
+            <i class="sample rank"></i><span
+              >analyzer-derived topological rank</span
+            >
+          </div>
+          {#if expansionBasin}
+            <div>
+              <i class="sample basin"></i><span
+                >derived Expansion / Gather basin</span
+              >
+            </div>
+          {/if}
+        {/if}
         <p>
           {groundedVocabulary
             ? "All graph structure comes from the host's validated static workflow projection."
@@ -935,15 +1123,43 @@
     </button>
     {#if schemaLensVisible}
       <aside class="schema-lens instrument" id="static-plan-lens">
-        <span class="eyebrow">LENS / STATIC PLAN</span>
+        <div class="instrument-heading">
+          <span class="eyebrow">LENS / STATIC PLAN</span>
+          <button type="button" onclick={() => (schemaLensVisible = false)}
+            >DISMISS</button
+          >
+        </div>
         <strong
-          >{mode === "schema" ? "RANK PROJECTION ACTIVE" : "STRUCTURE"}</strong
+          >{mode === "schema" ? "STRUCTURAL PROJECTION" : "STRUCTURE"}</strong
         >
-        <span
-          >{graphNodes.length}
-          {groundedVocabulary ? "operations" : "summons"} · {rankColumns.length} ranks
-          · no execution state</span
-        >
+        <span>
+          {graphNodes.length}
+          {groundedVocabulary ? "operations" : "summons"}
+          · {rankColumns.length} ranks · {ritualDefinition?.expansions.length ??
+            0}
+          expansions · {ritualDefinition?.gathers.length ?? 0} gathers
+        </span>
+        <div class="rank-register" aria-label="Topological rank isolation">
+          {#each rankColumns as column (column.rank)}
+            <button
+              type="button"
+              class:active={focusedRank === column.rank}
+              onclick={() =>
+                (focusedRank =
+                  focusedRank === column.rank ? undefined : column.rank)}
+            >
+              <b>R{column.rank}</b>
+              <small
+                >{graphNodes.filter((node) => node.rank === column.rank)
+                  .length}</small
+              >
+            </button>
+          {/each}
+        </div>
+        <p>
+          Rank strata and Expansion / Gather geometry are rebuilt from the
+          validated plan. Select a rank to isolate its plates.
+        </p>
       </aside>
     {/if}
     <button

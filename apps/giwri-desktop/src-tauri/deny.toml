@@ -49,6 +49,17 @@ allow = [
     "Zlib",
     "CC0-1.0",
     "Unlicense",
+    # Permissive licenses introduced by the GIWRI engine/CLI closure now used
+    # by the desktop host: ISC and MIT-0 through aws-lc-rs/aws-lc-sys beneath
+    # rustls and jsonwebtoken; bzip2-1.0.6 through libbz2-rs-sys beneath
+    # ocirender. All three already appear in the repository-wide reviewed
+    # attribution policy, and ISC/bzip2-1.0.6 are in the root deny policy.
+    "ISC",
+    "MIT-0",
+    "bzip2-1.0.6",
+    # webpki-root-certs below rustls-native-certs carries this permissive data
+    # license; it is already reviewed by the root and attribution policies.
+    "CDLA-Permissive-2.0",
     # Beyond the root policy's set, each carried by this graph and by no root
     # dependency:
     #

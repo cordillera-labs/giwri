@@ -21,11 +21,18 @@ Rust libraries directly.
 
 ## Rendering architecture
 
-No graph, field, or effect rendering technology is chosen here. The
-direction this scaffold leaves open — DOM for text, controls, inspectors,
-and accessibility; SVG/Canvas/WebGPU/WebGL for graph, field, and effect
-surfaces — is fixed by `docs/gui-visual-design.md` §10 and is out of scope
-for this application shell.
+The current static Viewer uses DOM for text, controls, inspectors, and
+accessibility; SVG for the canonical graph and its derived schema geometry;
+and a separately mounted WebGL field where the presentation policy permits it.
+That hybrid boundary follows `docs/gui-visual-design.md` §10 and may evolve
+without changing which layer owns state.
+
+The host currently exposes a validated static definition only. Structure and
+Schema therefore provide interactive inspection, rank isolation, incident
+binding readouts, and analyzer-derived Expansion/Gather basins. Realized and
+Empirical remain visibly unavailable until a later host contract supplies
+authoritative execution and longitudinal evidence. The Viewer does not fill
+those projections with illustrative state from the design prototypes.
 
 ### Presentation tokens
 
