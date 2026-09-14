@@ -142,7 +142,10 @@ cleanup() {
     fi
     kill "$xvfb_pid" >/dev/null 2>&1 || true
     wait "$xvfb_pid" 2>/dev/null || true
-    rm -rf "$runtime_dir" "$xvfb_log" "$app_log"
+    # WebKit/DBus may briefly recreate XDG_RUNTIME_DIR children (notably
+    # runtime/doc) while its helper processes are shutting down. Cleanup is
+    # best-effort and must never turn an already validated screenshot red.
+    rm -rf "$runtime_dir" "$xvfb_log" "$app_log" 2>/dev/null || true
 }
 trap cleanup EXIT
 
