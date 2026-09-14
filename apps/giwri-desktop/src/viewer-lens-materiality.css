@@ -120,6 +120,62 @@
 }
 
 /*
+ * A rank button is not a dashboard filter. It is the control surface for a
+ * graph projection: activating one enters Schema and isolates the corresponding
+ * analyzer-derived rank. Keep the selected register visibly latched so the
+ * physical lens control and the conjured graph response read as one hybrid
+ * instrument. Green denotes current UI selection; cyan remains the analytical
+ * handoff into the projected geometry.
+ */
+.profile-host .schema-lens .rank-register button {
+  position: relative;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background 120ms ease;
+}
+
+.profile-host .schema-lens .rank-register button.active,
+.profile-host .schema-lens .rank-register button[aria-pressed="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 68%,
+    var(--giwri-color-selected)
+  );
+  color: var(--giwri-color-selected);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 7%,
+    var(--giwri-color-field)
+  );
+  box-shadow:
+    inset 3px 0 var(--giwri-color-selected),
+    inset 0 1px color-mix(in srgb, var(--giwri-color-inspection) 15%, transparent),
+    0 0 9px color-mix(in srgb, var(--giwri-color-selected) 7%, transparent);
+}
+
+.profile-host .schema-lens .rank-register button.active::after,
+.profile-host .schema-lens .rank-register button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 4px;
+  height: 4px;
+  border: 1px solid var(--giwri-color-inspection);
+  rotate: 45deg;
+}
+
+.profile-host .schema-lens .rank-register button.active small,
+.profile-host .schema-lens .rank-register button[aria-pressed="true"] small {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 82%,
+    var(--giwri-color-text)
+  );
+}
+
+/*
  * KEY is notation/history-adjacent rather than live state, so violet carries
  * the summon relation while gold remains the structural edge of the plate.
  */
@@ -188,6 +244,11 @@
 
 .profile-host[data-intensity="subdued"] .schema-lens-seal.active {
   box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens .rank-register button.active,
+.profile-host[data-intensity="subdued"] .schema-lens .rank-register button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--giwri-color-selected);
 }
 
 .profile-host[data-intensity="subdued"] .schema-lens::after,
