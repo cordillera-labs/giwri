@@ -25,8 +25,10 @@
   type Surface = "select" | "viewer";
   type ViewMode = "structure" | "schema";
   type GraphDrag = { pointerId: number; x: number; y: number };
+  type PresentationIntensity = "subdued" | "ritual" | "deranged";
 
   let surface: Surface = $state("select");
+  let presentationIntensity: PresentationIntensity = $state("ritual");
   let projectResolution = $state<ProjectResolutionProbe | undefined>(undefined);
   let projectResolutionError: string | undefined = $state(undefined);
   let ritualCatalog = $state<RitualCatalogProbe | undefined>(undefined);
@@ -47,6 +49,7 @@
   });
   let graphDrag: GraphDrag | undefined = $state(undefined);
 
+  const groundedVocabulary = $derived(presentationIntensity === "subdued");
   const projectResolved = $derived.by(
     () => projectResolution?.resolved === true,
   );
@@ -78,6 +81,14 @@
   );
 
   onMount(async () => {
+    const profileHost = document.querySelector<HTMLElement>(
+      ".profile-host[data-intensity]",
+    );
+    const profile = profileHost?.dataset.intensity;
+    if (profile === "subdued" || profile === "ritual" || profile === "deranged") {
+      presentationIntensity = profile;
+    }
+
     const host = selectHostBridge();
     try {
       projectResolution = await host.projectResolutionProbe();
@@ -248,7 +259,11 @@
       <span class="sigil" aria-hidden="true">△</span>
       <div>
         <strong>GIWRI</strong>
-        <span class="machine">DREAMED ORDER NODE / DESKTOP WORKSTATION</span>
+        <span class="machine">
+          {groundedVocabulary
+            ? "DESKTOP WORKSTATION / PROJECT SELECTION"
+            : "DREAMED ORDER NODE / DESKTOP WORKSTATION"}
+        </span>
       </div>
     </header>
 
@@ -258,15 +273,22 @@
         ><span>▣</span>PROJECTS<i>›</i></button
       >
       <button class="nav-row" type="button" disabled
-        ><span>◇</span>RITUALS<i>›</i></button
+        ><span>◇</span>{groundedVocabulary ? "WORKFLOWS" : "RITUALS"}<i
+          >›</i
+        ></button
       >
       <button class="nav-row" type="button" disabled
-        ><span>◌</span>VIGILS<i>›</i></button
+        ><span>◌</span>{groundedVocabulary ? "GATES" : "VIGILS"}<i
+          >›</i
+        ></button
       >
       <button class="nav-row" type="button" disabled
         ><span>◷</span>HISTORY<i>›</i></button
       >
-      <div class="nav-note">SAME TOOLS.<br />DEEPER WORLDS.</div>
+      <div class="nav-note">
+        {#if groundedVocabulary}CANONICAL STATE.<br />TECHNICAL VIEW.{:else}SAME
+          TOOLS.<br />DEEPER WORLDS.{/if}
+      </div>
     </nav>
 
     <section class="selection-field" aria-labelledby="selection-title">
@@ -274,15 +296,26 @@
         <span class="triangle">△</span>
         <span class="core">◇</span>
       </div>
-      <span class="eyebrow center">PROJECT / RITUAL RESOLUTION</span>
-      <h1 id="selection-title">Open a project and a Ritual</h1>
+      <span class="eyebrow center">
+        {groundedVocabulary
+          ? "PROJECT / WORKFLOW RESOLUTION"
+          : "PROJECT / RITUAL RESOLUTION"}
+      </span>
+      <h1 id="selection-title">
+        {groundedVocabulary
+          ? "Open a project and a workflow"
+          : "Open a project and a Ritual"}
+      </h1>
       <p class="lede">
-        Resolve an initialized GIWRI project, then choose one of its tracked
-        Rituals before entering the workstation.
+        {groundedVocabulary
+          ? "Resolve an initialized GIWRI project, then choose one of its tracked workflow definitions before entering the workstation."
+          : "Resolve an initialized GIWRI project, then choose one of its tracked Rituals before entering the workstation."}
       </p>
-      <span class="fixture-disclaimer"
-        >HOST PROJECT RESOLUTION · PROJECT-AUTHORED RITUAL BINDINGS</span
-      >
+      <span class="fixture-disclaimer">
+        {groundedVocabulary
+          ? "HOST PROJECT RESOLUTION · PROJECT-AUTHORED WORKFLOW BINDINGS"
+          : "HOST PROJECT RESOLUTION · PROJECT-AUTHORED RITUAL BINDINGS"}
+      </span>
 
       <div class="choice-row">
         <div
@@ -329,24 +362,37 @@
           class="choice ritual ritual-readout"
           class:chosen={ritualReady}
           class:locked={!projectResolved || !ritualCatalog?.available}
-          aria-label="Selected tracked Ritual"
+          aria-label={groundedVocabulary
+            ? "Selected tracked workflow"
+            : "Selected tracked Ritual"}
         >
           <span class="choice-icon">◇</span>
           <span class="choice-copy">
             <small>
               {ritualCatalogError
-                ? "RITUAL CATALOG FAILED"
+                ? groundedVocabulary
+                  ? "WORKFLOW CATALOG FAILED"
+                  : "RITUAL CATALOG FAILED"
                 : selectedRitual
-                  ? "TRACKED RITUAL SELECTED"
+                  ? groundedVocabulary
+                    ? "TRACKED WORKFLOW SELECTED"
+                    : "TRACKED RITUAL SELECTED"
                   : ritualCatalog?.available
                     ? ritualCatalog.rituals.length > 0
                       ? "SELECT FROM CATALOG"
-                      : "NO TRACKED RITUALS"
+                      : groundedVocabulary
+                        ? "NO TRACKED WORKFLOWS"
+                        : "NO TRACKED RITUALS"
                     : projectResolved
-                      ? "READING RITUAL CATALOG"
+                      ? groundedVocabulary
+                        ? "READING WORKFLOW CATALOG"
+                        : "READING RITUAL CATALOG"
                       : "PROJECT REQUIRED"}
             </small>
-            <strong>{selectedRitual?.alias ?? "Choose Ritual"}</strong>
+            <strong>
+              {selectedRitual?.alias ??
+                (groundedVocabulary ? "Choose workflow" : "Choose Ritual")}
+            </strong>
             <span class="project-detail">
               {ritualCatalogError ??
                 selectedRitual?.path ??
@@ -366,19 +412,27 @@
         disabled={!ritualReady}
         onclick={enterViewer}
       >
-        <span>ENTER RITUAL VIEWER</span>
-        <small
-          >{ritualReady
-            ? "HOST PROJECT + TRACKED RITUAL READY"
-            : "RESOLVE PROJECT + SELECT TRACKED RITUAL"}</small
-        >
+        <span>
+          {groundedVocabulary ? "ENTER WORKFLOW VIEWER" : "ENTER RITUAL VIEWER"}
+        </span>
+        <small>
+          {ritualReady
+            ? groundedVocabulary
+              ? "HOST PROJECT + TRACKED WORKFLOW READY"
+              : "HOST PROJECT + TRACKED RITUAL READY"
+            : groundedVocabulary
+              ? "RESOLVE PROJECT + SELECT TRACKED WORKFLOW"
+              : "RESOLVE PROJECT + SELECT TRACKED RITUAL"}
+        </small>
       </button>
     </section>
 
     <aside class="resolution-stack">
       <section class="ritual-availability instrument">
         <div class="instrument-heading">
-          <span class="eyebrow">TRACKED RITUALS</span>
+          <span class="eyebrow">
+            {groundedVocabulary ? "TRACKED WORKFLOWS" : "TRACKED RITUALS"}
+          </span>
           <strong class:ok={ritualReady}>
             {ritualReady
               ? "READY"
@@ -402,7 +456,12 @@
         {#if ritualCatalogError}
           <p>{ritualCatalogError}</p>
         {:else if ritualCatalog?.available && ritualCatalog.rituals.length > 0}
-          <div class="ritual-catalog" aria-label="Tracked Ritual catalog">
+          <div
+            class="ritual-catalog"
+            aria-label={groundedVocabulary
+              ? "Tracked workflow catalog"
+              : "Tracked Ritual catalog"}
+          >
             {#each ritualCatalog.rituals as ritual (ritual.alias)}
               <button
                 type="button"
@@ -417,20 +476,25 @@
           </div>
         {:else if ritualCatalog?.available}
           <div class="empty-catalog">
-            <strong>NO TRACKED RITUALS</strong>
-            <span
-              >The resolved project authors no [ritual.&lt;alias&gt;] bindings.</span
-            >
+            <strong>
+              {groundedVocabulary ? "NO TRACKED WORKFLOWS" : "NO TRACKED RITUALS"}
+            </strong>
+            <span>
+              The resolved project authors no [ritual.&lt;alias&gt;] bindings.
+            </span>
           </div>
         {:else}
           <p>
             {ritualCatalog?.message ??
-              "Tracked Ritual bindings become available after canonical project resolution."}
+              (groundedVocabulary
+                ? "Tracked workflow bindings become available after canonical project resolution."
+                : "Tracked Ritual bindings become available after canonical project resolution.")}
           </p>
         {/if}
         <p>
-          Only bindings authored in the resolved project's giwri.toml appear
-          here. The desktop does not scan for arbitrary Ritual files.
+          {groundedVocabulary
+            ? "Only project-authored bindings in the resolved project's giwri.toml appear here. The desktop does not scan for arbitrary workflow definition files."
+            : "Only bindings authored in the resolved project's giwri.toml appear here. The desktop does not scan for arbitrary Ritual files."}
         </p>
       </section>
 
