@@ -56,16 +56,17 @@
 //! its staging name — recorded in the attempt, and recoverable from the CAS
 //! besides.
 
-use crate::anchored_walk::{
-    AccessState, Directory, NodeCreation, NodeIdentity, NodeState, ReservedNamePolicy,
-};
 use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored_at};
 use crate::materialization_cache::MaterializationCache;
 use crate::name_acquisition::{Acquired, Mutations, acquire, release, substituted, vacate};
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
+use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_definition::Capture;
 use giwri_domain::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
+use giwri_threshold::anchored_walk::{
+    AccessState, Directory, NodeCreation, NodeIdentity, NodeState,
+};
 use posix::unistd::{Gid, getegid, geteuid, getgroups};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};

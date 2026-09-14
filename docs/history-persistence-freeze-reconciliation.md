@@ -174,7 +174,7 @@ BindingStatus::Bound / BindingStatus::Unbound
 
 These names/layouts may remain temporarily during migration and testing. Their physical structure is not part of durable semantic identity.
 
-**Status as of M2 slice S7:** the migration has landed. None of the names above exists in the implementation any longer, and `.giwri/lore/` is read by exactly one module — the one-way importer in `crates/giwri-lore/src/legacy_import.rs`, whose own removal is tracked in `DEFERRED.md`. The list above is therefore history rather than a live layout.
+**Status as of M2 slice S7:** the migration has landed. None of the names above exists in the implementation any longer, and `.giwri/lore/` is read by nothing at all — the one-way importer that once read it, `crates/giwri-lore/src/legacy_import.rs`, is deleted, by owner decision on 2026-09-09 (`agent-plans/2026-09-09-project-identity.md`). The list above is therefore history rather than a live layout.
 
 The migration target is:
 

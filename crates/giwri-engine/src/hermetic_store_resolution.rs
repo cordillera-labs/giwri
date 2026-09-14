@@ -152,9 +152,10 @@
 //! contributing a `PATH` into a userspace nothing has projected yet would be a
 //! statement this slice cannot make truthfully.
 
-use crate::anchored_walk::{Directory, EnginePrivateLocation, NodeState};
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_resolution::Unrealized;
 use crate::hermetic_store_tooling::{LocatedNix, NixInvocation, NixStatus, NixTool, NixTooling};
+use giwri_threshold::anchored_walk::{Directory, NodeState};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -589,7 +590,7 @@ fn configuration_files(configuration: &Path) -> Result<Vec<PathBuf>, Unrealized>
 /// below is how a specimen reaches that arm: a directory listing can be made to
 /// fail mid-iteration by a kernel this suite cannot arrange, so the *answer* is
 /// substituted at the one point that reads it — the same shape, and the same
-/// reasoning, as `crate::anchored_walk`'s tamper cells.
+/// reasoning, as `giwri_threshold::anchored_walk`'s tamper cells.
 fn listed_path(entry: std::io::Result<std::fs::DirEntry>) -> std::io::Result<PathBuf> {
     #[cfg(test)]
     if ENTRY_UNLISTABLE.get() {

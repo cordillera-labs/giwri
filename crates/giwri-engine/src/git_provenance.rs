@@ -48,9 +48,9 @@
 //! that would otherwise refresh and rewrite the index is asked with optional
 //! locks disabled, so the refresh informs the answer and is then discarded.
 
-use crate::anchored_walk::{Directory, NodeState};
 use crate::record_encoding::{BodyReader, RecordDecodeError};
 use giwri_definition::CanonicalJson;
+use giwri_threshold::anchored_walk::{Directory, NodeState};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

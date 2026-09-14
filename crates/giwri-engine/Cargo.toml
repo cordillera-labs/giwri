@@ -44,11 +44,12 @@ giwri-threshold = { path = "../giwri-threshold" }
 # (that dependency runs the other way), so anything this crate uses must be
 # named by this crate.
 #
-# `fs` and `dir`: `anchored_walk` resolves one path component at a time against
-# a held directory descriptor (`openat`, `fstatat`, `mkdirat`, `fchmod`,
-# `symlinkat`, `readlinkat`) and lists a directory through that same descriptor,
-# which is what makes the boundary walks unable to be redirected by a path
-# swapped underneath them.
+# `fs`: what is left of this crate's own platform reach after the
+# descriptor-anchored walk moved to `giwri-threshold` — an advisory lock on a
+# provider cache (`hermetic_blob_cache`), a timestamp written no-follow and a
+# fifo built for a fixture (`runtime_cache_reclamation`, `publish`). Not `dir`
+# any longer: listing a directory through a held descriptor was the walk's, and
+# the walk is the boundary crate's.
 #
 # `user`: preservation-first Publish replaces a destination by a node this
 # process creates, so the ownership rule needs to know who this process is
@@ -64,7 +65,7 @@ giwri-threshold = { path = "../giwri-threshold" }
 # crate reaches for rather than of what the workspace enables.
 #
 # Bound as `posix`: see the workspace manifest.
-posix = { workspace = true, features = ["fs", "dir", "user"] }
+posix = { workspace = true, features = ["fs", "user"] }
 
 [dev-dependencies]
 tempfile.workspace = true

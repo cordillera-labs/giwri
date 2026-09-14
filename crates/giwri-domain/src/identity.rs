@@ -4,10 +4,24 @@
 //! not independently created durable historical facts, which use `UUIDv7`
 //! observation identities, and not canonical immutable values, which use
 //! content-derived digests.
+//!
+//! [`ProjectId`] is the one declared identifier that is nonetheless a minted
+//! `UUIDv7`, and it is here rather than beside the observation identities
+//! because of where it comes from: it is *declared* in `giwri.toml` and travels
+//! with the project directory, exactly as the authored names above it do. What
+//! it names, though, is an entity rather than authored structure, and every
+//! candidate derivation for it is either machine-specific — which is what the
+//! project-root token exists to keep out of history — or changes when the
+//! project changes, which would identify a state rather than the thing. So it
+//! is minted, and it answers to the same canonical `UUIDv7` check every durable
+//! identity in this crate answers to.
 
-use serde::Serialize;
+use crate::ObservationIdError;
+use crate::observation::{parse_observation_uuid, validate_observation_uuid};
+use serde::{Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
+use uuid::Uuid;
 
 /// Error returned when an identifier is not canonical enough to persist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,9 +107,171 @@ define_id!(ExpansionSiteId);
 define_id!(StorageObjectId);
 define_id!(PrincipalId);
 
+/// Error returned when a value is not a valid project identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectIdError {
+    MalformedUuid,
+    NotVersion7,
+}
+
+impl fmt::Display for ProjectIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MalformedUuid => f.write_str("project identity must be a valid UUID"),
+            Self::NotVersion7 => f.write_str("project identity must be a version 7 UUID"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectIdError {}
+
+impl From<ObservationIdError> for ProjectIdError {
+    fn from(value: ObservationIdError) -> Self {
+        match value {
+            ObservationIdError::MalformedUuid => Self::MalformedUuid,
+            ObservationIdError::NotVersion7 => Self::NotVersion7,
+        }
+    }
+}
+
+/// The durable identity of one project, declared in its `giwri.toml`.
+///
+/// It is a **claim**, in the same sense the project root is a claim: an
+/// assertion by whoever holds the project, honoured because they are entitled
+/// to make it. That is fine for attribution and is never a basis for
+/// authorization — see `docs/history-identity-vocabulary.md`.
+///
+/// It is spelled bare, as every other identity in this crate is except
+/// [`crate::RecordId`], which prefixes a record *family* keyword because it
+/// names one. A project is not a record family.
+///
+/// A copy of a project preserves it; a fork mints a new one and records what it
+/// derived from. Two replicas of one project therefore carry one identity, and
+/// that duplication is not an integrity failure: same-identity/different-body
+/// is scoped to *record* identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectId(Uuid);
+
+impl ProjectId {
+    /// Mints the identity of a newly established project. Two mints are two
+    /// projects, always.
+    #[must_use]
+    pub fn generate() -> Self {
+        Self(Uuid::now_v7())
+    }
+
+    /// Adopts the exact identity a copied project declares.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProjectIdError::NotVersion7`] when `value` is not a version 7
+    /// UUID.
+    pub fn from_uuid(value: Uuid) -> Result<Self, ProjectIdError> {
+        validate_observation_uuid(value)
+            .map(Self)
+            .map_err(ProjectIdError::from)
+    }
+
+    #[must_use]
+    pub const fn as_uuid(&self) -> Uuid {
+        self.0
+    }
+}
+
+impl fmt::Display for ProjectId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for ProjectId {
+    type Err = ProjectIdError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        parse_observation_uuid(value)
+            .map(Self)
+            .map_err(ProjectIdError::from)
+    }
+}
+
+impl Serialize for ProjectId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.collect_str(&self.0)
+    }
+}
+
+deserialize_from_string!(ProjectId);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A project's durable identity is minted, is a `UUIDv7`, and is spelled
+    /// exactly the way its siblings are spelled: bare. Nothing in this crate
+    /// prefixes a bare identity with a namespace keyword — only [`crate::RecordId`]
+    /// does, because it names a record *family* as well as a fact, and a project
+    /// is not a record family.
+    #[test]
+    fn a_project_identity_is_a_minted_uuidv7_spelled_bare() {
+        let id = ProjectId::generate();
+
+        assert_eq!(id.as_uuid().get_version_num(), 7);
+        assert_ne!(
+            ProjectId::generate(),
+            ProjectId::generate(),
+            "two mints are two projects"
+        );
+        assert_eq!(id.to_string(), id.as_uuid().to_string());
+        assert!(
+            !id.to_string().contains(':'),
+            "a project identity carries no namespace prefix: {id}"
+        );
+
+        assert_eq!(id.to_string().parse::<ProjectId>().unwrap(), id);
+        assert_eq!(ProjectId::from_uuid(id.as_uuid()).unwrap(), id);
+        assert_eq!(serde_json::to_string(&id).unwrap(), format!("\"{id}\""));
+        assert_eq!(
+            serde_json::from_str::<ProjectId>(&format!("\"{id}\"")).unwrap(),
+            id
+        );
+    }
+
+    /// A project identity is parsed by the same check every durable identity in
+    /// this crate answers to, so a version 4 UUID copied out of some other tool
+    /// is refused rather than adopted.
+    #[test]
+    fn a_project_identity_refuses_what_is_not_a_version_7_uuid() {
+        assert_eq!(
+            "not-a-uuid".parse::<ProjectId>(),
+            Err(ProjectIdError::MalformedUuid)
+        );
+
+        let v4: uuid::Uuid = "16fd2706-8baf-433b-82eb-8c7fada847da".parse().unwrap();
+        assert_eq!(
+            v4.to_string().parse::<ProjectId>(),
+            Err(ProjectIdError::NotVersion7)
+        );
+        assert_eq!(ProjectId::from_uuid(v4), Err(ProjectIdError::NotVersion7));
+
+        assert_eq!(
+            ProjectIdError::MalformedUuid.to_string(),
+            "project identity must be a valid UUID"
+        );
+        assert_eq!(
+            ProjectIdError::NotVersion7.to_string(),
+            "project identity must be a version 7 UUID"
+        );
+        let as_error: &dyn std::error::Error = &ProjectIdError::NotVersion7;
+        assert!(!as_error.to_string().is_empty());
+        assert!(format!("{:?}", ProjectIdError::MalformedUuid).contains("MalformedUuid"));
+
+        assert!(serde_json::from_str::<ProjectId>("\"nope\"").is_err());
+        assert!(serde_json::from_str::<ProjectId>("42").is_err());
+        assert!(serde_json::from_str::<ProjectId>("null").is_err());
+    }
 
     #[test]
     fn id_errors_are_precise() {

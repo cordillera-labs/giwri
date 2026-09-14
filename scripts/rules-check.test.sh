@@ -370,6 +370,139 @@ rm -rf "${repo}/crates/demo/src/marker.rs" "${repo}/crates/giwri-definition"
 git -C "${repo}" add -A .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
+# `giwri-threshold` is the operating-system boundary crate, and its whole
+# position depends on depending on no GIWRI crate at all. The rule reads every
+# dependency table, including a target-gated one and a `dev-dependencies`, and
+# it reads the package a renamed key actually resolves to — a ban a rename
+# walks past is not a ban.
+mkdir -p "${repo}/crates/giwri-threshold"
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+
+# Prose may name a GIWRI crate: this manifest explains why `giwri-sandbox`
+# declares its edge unconditionally, and an explanation is not a dependency.
+[dependencies]
+nix = { version = "0.31" }
+
+[dev-dependencies]
+tempfile = { version = "3" }
+THRESHOLD
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+printf 'giwri-domain = { path = "../giwri-domain" }
+' \
+    >> "${repo}/crates/giwri-threshold/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a GIWRI dev-dependency on the boundary crate was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"[dev-dependencies] names giwri-domain"* ]]; then
+    echo 'rules-check test failed: the boundary-crate diagnostic did not name the table and crate' >&2
+    exit 1
+fi
+
+# A target-gated table is a dependency table, and a renamed key is still the
+# package it names. Both forms are how the ban would be walked past by accident
+# rather than on purpose.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+posix = { package = "nix", version = "0.31" }
+vocabulary = { package = "giwri-definition", path = "../giwri-definition" }
+THRESHOLD
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a renamed GIWRI dependency in a gated table was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"names giwri-definition"* ]]; then
+    echo 'rules-check test failed: the renamed-dependency diagnostic did not name the package' >&2
+    exit 1
+fi
+
+# A `{ workspace = true }` entry carries no package name of its own: Cargo
+# resolves it, and any `package =` redirection, from the workspace root
+# manifest's own `[workspace.dependencies]` table. A checker that only ever
+# reads the member manifest's own table entry would see no `package` key on
+# this dict and fall back to the key name `alias`, which does not start with
+# `giwri-`/`giwri_` — walking straight past the ban this fixture's root
+# manifest sets up.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+
+[dependencies]
+alias = { workspace = true }
+THRESHOLD
+cat > "${repo}/Cargo.toml" <<'MANIFEST'
+[workspace]
+members = ["crates/*"]
+
+[workspace.dependencies]
+alias = { package = "giwri-domain", path = "crates/giwri-domain" }
+MANIFEST
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a workspace-inherited alias of giwri-domain was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"names giwri-domain"* ]]; then
+    echo 'rules-check test failed: the workspace-inherited alias diagnostic did not name the package' >&2
+    exit 1
+fi
+
+git -C "${repo}" rm -q --cached Cargo.toml
+rm "${repo}/Cargo.toml"
+
+# A threshold manifest that is not valid TOML at all must fail the check
+# loudly, naming the parse failure, rather than silently reading as "no
+# violations found" because the parser's own stdout came back empty.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+this is not valid TOML at all { [
+THRESHOLD
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a malformed giwri-threshold manifest was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"could not be parsed as TOML"* ]]; then
+    echo 'rules-check test failed: the malformed-manifest diagnostic did not name the parse failure' >&2
+    exit 1
+fi
+
+# An unexpected crash in threshold-dependency-check.py itself — as opposed to
+# a violation, or a manifest it recognizes as malformed and reports on — must
+# fail rules-check.sh loudly rather than being folded into `|| true` on a
+# process substitution, which would leave the invariant silently unevaluated.
+# A root Cargo.toml that is a directory rather than a file raises
+# IsADirectoryError, which the script does not treat as a parse failure to
+# report and exits 0 for — the exception propagates, giving a nonzero exit.
+cat > "${repo}/crates/giwri-threshold/Cargo.toml" <<'THRESHOLD'
+[package]
+name = "giwri-threshold"
+THRESHOLD
+mkdir -p "${repo}/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a crashing threshold-dependency-check.py was silently accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"threshold-dependency-check.py exited"* ]]; then
+    echo 'rules-check test failed: the crash was not reported as an unexpected exit' >&2
+    exit 1
+fi
+rm -rf "${repo}/Cargo.toml"
+
+git -C "${repo}" rm -q --cached crates/giwri-threshold/Cargo.toml
+rm -rf "${repo}/crates/giwri-threshold"
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
 # The platform crate's two workspace declarations must stay one package at one
 # version: Cargo cannot inherit a dependency under a second key, so the alias
 # is a second declaration nothing but this check holds together. This is
@@ -401,5 +534,132 @@ fi
 rm "${repo}/Cargo.toml"
 git -C "${repo}" add .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# Attribution is not authorization: the project an observation is attributed to
+# may be recorded, rendered and passed along, and may never be consulted to
+# decide anything.
+mkdir -p "${repo}/crates/demo/src"
+printf 'fn record(a: &Authority) -> String { a.project().to_string() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+printf 'fn allowed(a: &Authority, b: &Authority) -> bool { a.project() == b.project() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution comparison was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/demo/src/attribution.rs:1"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic did not name the line' >&2
+    exit 1
+fi
+
+# A branch on it is the same failure wearing different syntax.
+printf 'fn allowed(a: &Authority) -> bool {\n    if a.project() {\n        return true;\n    }\n    false\n}\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null 2>&1; then
+    echo 'rules-check test failed: a branch on the attribution was accepted' >&2
+    exit 1
+fi
+
+# The remaining disjuncts are each their own branch in the awk rule, so each
+# gets its own small fixture rather than trusting the first two to stand in
+# for the rest.
+printf 'fn allowed(a: &Authority, b: &Authority) -> bool { a.project() != b.project() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution inequality was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for !=' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority, flag: bool) -> bool { flag && a.project().is_root() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution && was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for &&' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority, flag: bool) -> bool { flag || a.project().is_root() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution || was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for ||' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority) -> bool { match a.project() { _ => true } }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a match on the attribution was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for match' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority) -> bool { matches!(a.project(), _) }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a matches! on the attribution was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for matches!' >&2
+    exit 1
+fi
+
+printf 'fn allowed(a: &Authority, roots: &[ProjectId]) -> bool { roots.contains(&a.project()) }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: an attribution .contains was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"attribution is not authorization"* ]]; then
+    echo 'rules-check test failed: the attribution diagnostic was not specific for .contains' >&2
+    exit 1
+fi
+
+# A flagged phrase appearing only in a comment is prose, not a decision: the
+# rule masks comments before scanning, just like the manifest-name rule does.
+printf '// callers must never compare a.project() == b.project() to decide anything\n/// matches! a.project() && b.project() is likewise only ever discussed here\nfn record(a: &Authority) -> String { a.project().to_string() }\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# And a test module is not production: the laws about attribution are asserted
+# in tests, which necessarily compare it.
+printf 'fn record(a: &Authority) -> String { a.project().to_string() }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn law() { assert_eq!(a.project(), b.project()); }\n}\n' \
+    > "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+git -C "${repo}" rm -q --cached crates/demo/src/attribution.rs
+rm -f "${repo}/crates/demo/src/attribution.rs"
+git -C "${repo}" add -A .
 
 printf 'GIWRI rules-check challenge tests passed.\n'

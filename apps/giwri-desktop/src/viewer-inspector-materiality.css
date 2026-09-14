@@ -1,0 +1,125 @@
+/*
+ * Compact selected-node inspector materiality.
+ *
+ * The local inspector is an interaction projection over the host-backed static
+ * Ritual definition. These rules make the compact form read as a registered
+ * hybrid instrument rather than a generic property card. The green edge keeps
+ * its existing meaning as current UI selection; gold remains authored
+ * structure; cyan marks the inspection/control register. No execution,
+ * readiness, health, history, value, or empirical state is introduced here.
+ */
+.profile-host .ritual-field .local-inspector:not(.expanded) {
+  width: 238px;
+  padding: 9px 12px 11px 15px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 16%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 82%,
+    transparent
+  );
+  background:
+    linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--giwri-color-selected) 7%, transparent),
+        transparent 17%
+      ),
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
+    );
+}
+
+/*
+ * Treat the heading as the instrument's inspection register. The static rail
+ * joins authored-gold construction to the cyan inspection control and ends at a
+ * small witness locus. It is deliberately motionless and does not encode graph
+ * activity.
+ */
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading {
+  position: relative;
+  min-height: 27px;
+  padding-bottom: 7px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: -18px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-authority) 54%, transparent) 0 48%,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent) 74%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading::before {
+  content: "";
+  position: absolute;
+  right: -21px;
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading
+  button {
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+  padding: 4px 7px 4px 9px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    var(--giwri-color-text-muted)
+  );
+}
+
+.profile-host .ritual-field .local-inspector:not(.expanded) > strong {
+  margin-top: 8px;
+}
+
+.profile-host[data-intensity="subdued"]
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading::before {
+  box-shadow: none;
+}

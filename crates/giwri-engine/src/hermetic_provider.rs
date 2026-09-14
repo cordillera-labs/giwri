@@ -70,10 +70,10 @@
 //! credential file — `~/.docker/config.json`, by way of `docker_credential` —
 //! is forbidden, and no such dependency exists in this workspace.
 
-use crate::anchored_walk::EnginePrivateLocation;
 use crate::bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_blob_cache::BlobCache;
 use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
 use crate::hermetic_store_resolution::{
@@ -899,7 +899,7 @@ pub(crate) mod tests {
 
     pub(crate) fn bootstrap_graph() -> ValidatedRitual {
         graph(
-            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n",
         )
@@ -907,7 +907,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sourced_graph(source: &str) -> ValidatedRitual {
         graph(&format!(
-            "giwri_schema = \"0.3.1\"\n[ritual]\n\
+            "giwri_schema = \"0.4.0\"\n[ritual]\n\
              runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
@@ -916,7 +916,7 @@ pub(crate) mod tests {
 
     pub(crate) fn nix_sourced_graph(installable: &str) -> ValidatedRitual {
         graph(&format!(
-            "giwri_schema = \"0.3.1\"\n[ritual]\n\
+            "giwri_schema = \"0.4.0\"\n[ritual]\n\
              runtime.local = {{ source = {{ nix = \"{installable}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"

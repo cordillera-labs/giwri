@@ -1,0 +1,51 @@
+/*
+ * Native-capture registration corrections for the Project / Ritual surface.
+ *
+ * The first redesigned render exposed a CSS containing-block trap: `fixed`
+ * descendants of translated ancestors were fixed to those local instruments,
+ * not to the workstation viewport. Keep the central groups centered without
+ * transforms so the downstream continuation and host-link edge instrument are
+ * genuinely viewport-registered.
+ */
+
+.selection-surface .selection-field {
+  left: 15vw;
+  right: 15vw;
+  top: 108px;
+  width: auto;
+  translate: none;
+}
+
+.selection-surface .resolution-stack {
+  left: 19vw;
+  right: 19vw;
+  top: 405px;
+  width: auto;
+  translate: none;
+}
+
+.selection-surface .host-link {
+  right: 18px;
+  width: 190px;
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .selection-field {
+    left: 15vw;
+    right: 15vw;
+    top: 102px;
+    width: auto;
+  }
+
+  .selection-surface .resolution-stack {
+    left: 19vw;
+    right: 19vw;
+    top: 405px;
+    width: auto;
+  }
+
+  .selection-surface .host-link {
+    right: 18px;
+    width: 190px;
+  }
+}

@@ -18,12 +18,22 @@
 use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
     ExecutorInstanceId, Interface, InvocationCause, ObservationTimestamp, PrincipalRef,
-    PrincipalUse, SelectionSource,
+    PrincipalUse, ProjectId, SelectionSource,
 };
 
-/// The authority context this invocation performs `cause` under, executed by
-/// `executor` where one applies.
-fn authority_for(cause: InvocationCause, executor: Option<ExecutorInstanceId>) -> AuthorityContext {
+/// The authority context this invocation performs `cause` under, for `project`,
+/// executed by `executor` where one applies.
+///
+/// `project` is the identity the caller already holds from the configuration it
+/// read through the project anchor. It is passed rather than re-read: resolving
+/// the manifest a second time at the construction site would re-open the seam
+/// `read_anchored_project` exists to close, and two resolutions of one name can
+/// disagree.
+fn authority_for(
+    cause: InvocationCause,
+    executor: Option<ExecutorInstanceId>,
+    project: ProjectId,
+) -> AuthorityContext {
     AuthorityContext::new(
         ObservationTimestamp::observe(ClockQuality::Unknown),
         PrincipalUse::new(
@@ -32,6 +42,7 @@ fn authority_for(cause: InvocationCause, executor: Option<ExecutorInstanceId>) -
             Assurance::Asserted,
         ),
         cause,
+        project,
     )
     .with_executor(executor)
 }
@@ -40,12 +51,13 @@ fn authority_for(cause: InvocationCause, executor: Option<ExecutorInstanceId>) -
 /// operation under. No executor: a person asking for a Capture is not an
 /// execution environment.
 #[must_use]
-pub fn invocation_authority() -> AuthorityContext {
+pub fn invocation_authority(project: ProjectId) -> AuthorityContext {
     authority_for(
         InvocationCause::Direct {
             interface: Interface::Cli,
         },
         None,
+        project,
     )
 }
 
@@ -61,6 +73,7 @@ pub fn boundary_authority(
     continuation: ExecutionContinuationId,
     activation: ActivationId,
     executor: ExecutorInstanceId,
+    project: ProjectId,
 ) -> AuthorityContext {
     authority_for(
         InvocationCause::Boundary {
@@ -68,6 +81,7 @@ pub fn boundary_authority(
             activation,
         },
         Some(executor),
+        project,
     )
 }
 
@@ -75,9 +89,19 @@ pub fn boundary_authority(
 mod tests {
     use super::*;
 
+    fn project() -> ProjectId {
+        ProjectId::generate()
+    }
+
     #[test]
     fn the_recorded_authority_is_an_unknown_direct_cli_invocation() {
-        let authority = invocation_authority();
+        let project = project();
+        let authority = invocation_authority(project);
+        assert_eq!(
+            authority.project(),
+            project,
+            "the operation is attributed to the project it was performed for"
+        );
         assert_eq!(authority.message(), None);
         assert!(format!("{authority:?}").contains("Cli"));
         assert!(
@@ -94,7 +118,9 @@ mod tests {
         let continuation = ExecutionContinuationId::generate();
         let activation = ActivationId::generate();
         let executor = ExecutorInstanceId::generate();
-        let authority = boundary_authority(continuation, activation, executor);
+        let project = project();
+        let authority = boundary_authority(continuation, activation, executor, project);
+        assert_eq!(authority.project(), project);
 
         assert_eq!(
             authority.invocation(),
@@ -106,7 +132,7 @@ mod tests {
         assert_eq!(authority.executor(), Some(executor));
         assert_eq!(
             authority.principal(),
-            invocation_authority().principal(),
+            invocation_authority(project).principal(),
             "the cause changes; whose authority is exercised does not"
         );
         assert_eq!(authority.message(), None);

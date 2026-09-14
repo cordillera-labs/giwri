@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n",
+        "giwri_schema = \"0.4.0\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.3.1\"\n",
+        "giwri_schema = \"0.4.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -354,12 +354,16 @@ mod tests {
     /// decision.
     ///
     /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, `0.2.4`,
-    /// `0.3.0`, and `0.3.1` bumps were such decisions, and
+    /// `0.3.0`, `0.3.1`, and `0.4.0` bumps were such decisions, and
     /// their shape is visible here: the definition text changed each time (the
-    /// document declares a new constant) and the normalized Ritual changed
-    /// each time (its row moved the `ritual` domain version, which is inside
-    /// the digested bytes), while the overlay and metadata digests below are
-    /// byte-for-byte the ones taken under `0.0.1`. That is the domain-isolation
+    /// document declares a new constant), while the overlay and metadata
+    /// digests below are byte-for-byte the ones taken under `0.0.1`. Every bump
+    /// but the last also moved the normalized Ritual, because its row moved the
+    /// `ritual` domain version, which is inside the digested bytes. `0.4.0`
+    /// moved only the `giwri.toml` surface, so it is the first bump whose
+    /// normalized-Ritual digest below is unchanged as well — the same
+    /// domain-isolation property the overlay has enjoyed all along, now
+    /// exercised on the domain that had never yet stood still. That is the domain-isolation
     /// property, recorded rather than argued: a bump that does not move a
     /// domain does not disturb its stored identities.
     #[test]
@@ -367,7 +371,7 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:66d48216c562c2fa16c6589f90d38d54602c778bc57de7f82786870096ea8fbd"
+            "definition-text:b3:15ed7624f6839d3d151f1be74af982648c95ad8eec6a4972dd1576afbc179f92"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),

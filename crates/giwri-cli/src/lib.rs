@@ -103,6 +103,7 @@ pub use inspect_command::{
     BindingPayload, EdgePayload, ExpansionPayload, GatherPayload, InspectPayload, RelationPayload,
     SlotPayload, SummonPayload, inspect_payload, render_table,
 };
+pub use project_resolution::resolve_project;
 pub use ritual_command::{
     DivergencePayload, RevisionIdentityPayload, RitualImportPayload, RitualRecordPayload,
     RitualSnapshotPayload, RitualStatusPayload, RitualTrackPayload, run as run_ritual,

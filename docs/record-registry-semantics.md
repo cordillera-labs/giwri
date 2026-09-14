@@ -271,7 +271,7 @@ Shared-machine deployment must not introduce a different authority model or make
 
 ## 7. The M1 LoreStore layout was transitional — **the migration has landed**
 
-**Status as of M2 slice S7:** the migration this section required is complete. `giwri-lore` is now a domain facade over `giwri-history`; canonical history record bodies enter the ordinary logical CAS and their identities are admitted through the `RecordRegistry`; `RegisteredRitual.head` and the store-wide mutation lock are gone; and `.giwri/lore/{revisions,rituals,snapshots}` survives only as the read-only source for the one-way `giwri ritual migrate` importer, whose eventual removal is tracked in `DEFERRED.md`. The section below is kept because it names the reasoning, not because it describes the implementation.
+**Status as of M2 slice S7:** the migration this section required is complete. `giwri-lore` is now a domain facade over `giwri-history`; canonical history record bodies enter the ordinary logical CAS and their identities are admitted through the `RecordRegistry`; `RegisteredRitual.head` and the store-wide mutation lock are gone; and `.giwri/lore/{revisions,rituals,snapshots}` is read by nothing at all — the one-way `giwri ritual migrate` importer that once read it is deleted, by owner decision on 2026-09-09 (`agent-plans/2026-09-09-project-identity.md`). The section below is kept because it names the reasoning, not because it describes the implementation.
 
 PR #16's `giwri-lore::LoreStore` predated the final Grimoire/Bloodline/Scion record family and the RecordRegistry/CAS clarification.
 

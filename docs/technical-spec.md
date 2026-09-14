@@ -454,7 +454,7 @@ The three-segment object path is a physical-naming convenience and carries no se
 
 The split between `store/` and `cache/` is the one part of the layout worth relying on: `store/` is authority and losing it loses history, while `cache/` holds only materialization output derived from `store/` and may be removed at any time.
 
-`.giwri/lore/{revisions,rituals,snapshots}` was the transitional Milestone-1 JSON layout for definition history. **Nothing writes it.** History now lives in the ordinary CAS and RecordRegistry above, and the retired tree survives only as a read-only source for the one-way `giwri ritual migrate` importer — see [`definition-revision-store.md`](definition-revision-store.md).
+`.giwri/lore/{revisions,rituals,snapshots}` was the transitional Milestone-1 JSON layout for definition history. **Nothing writes it, and nothing reads it.** History now lives in the ordinary CAS and RecordRegistry above. The one-way `giwri ritual migrate` importer that once read the retired tree is deleted by owner decision on 2026-09-09 — see [`definition-revision-store.md`](definition-revision-store.md).
 
 Execution workspaces are deliberately **not** under `.giwri/`. View assembly refuses any view that resolves into the engine-private root, so materialized execution views are assembled outside it.
 

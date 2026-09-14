@@ -107,7 +107,7 @@
 //! this lineage states: a process that legitimately receives a credential may
 //! still leak it by its own means, and nothing here claims otherwise.
 
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_provider::{NixRuntimeProvider, tests::authority_for, tests::graph as ritual};
 use crate::hermetic_store_fixture::{ScriptedNix, authorized_waking};
 use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};
@@ -192,7 +192,7 @@ impl SecretSource for Vault {
 /// realized from one installable, differing only in the authority they carry.
 fn separated_graph() -> ValidatedRitual {
     ritual(&format!(
-        "giwri_schema = \"0.3.1\"\n\
+        "giwri_schema = \"0.4.0\"\n\
          [ritual]\nname = \"nix-least-authority\"\ndefault-runtime = \"offline-test\"\n\
          entries = [\"agent\", \"offline-test\", \"publish\"]\n\
          [ritual.runtime.agent]\n\

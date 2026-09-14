@@ -155,24 +155,44 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv python install 3.12
           dirname "$(uv python find 3.12)" >> "$GITHUB_PATH"
-      - name: Node for the pinned jscpd
-        # Node's only consumer is the duplication scan (jscpd), which the
-        # docs-only path skips, so this step is skipped with it.
+      - name: Node for the duplication scan
+        # This job's only node consumer is the duplication scan (jscpd), which
+        # the docs-only path skips, so this step is skipped with it. Node 22 is
+        # the version bootstrap-dev.sh names, shared with the `desktop` job so
+        # both node consumers run one supported runtime.
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+      - name: pnpm for the duplication scan
+        # scripts/lib/duplication-scan.sh installs the pinned jscpd with
+        # `pnpm install --frozen-lockfile --ignore-scripts`, so a freshly
+        # registered runner needs pnpm before the duplication step -- and must
+        # not depend on some runner-global pnpm of unknown version. The action
+        # is given no version input on purpose: it reads the exact
+        # `packageManager` pin from the root package.json, which is the same
+        # pin scripts/node-supply-chain.sh asserts.
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
+        uses: pnpm/action-setup@v4
       - name: Confirm the provisioned interpreters
         run: |
           python3 --version
           python3 -c 'import tomllib'
-      - name: Confirm node (skipped on the docs-only fast path)
+      - name: Confirm node and pnpm (skipped on the docs-only fast path)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        run: node --version
+        run: |
+          node --version
+          pnpm --version
       - name: Repository rules
         # The one check a docs-only change is subject to. Runs alias-check's
         # own witness too (previously run by scripts/check.sh but not by this
         # step), so the witness for a CI-blocking check actually runs in CI.
+        #
+        # The two newer witnesses -- node-supply-chain.test.sh and
+        # desktop-check.test.sh -- are deliberately absent here: the `desktop`
+        # job below runs both, immediately before the checks they witness, on
+        # an installed node workspace this job does not have. Running them
+        # twice per change would buy nothing.
         run: |
           bash ./scripts/alias-check.test.sh
           bash ./scripts/rules-check.test.sh
@@ -299,6 +319,77 @@ jobs:
         # Cargo integration tests or doctests. Keep ordinary test execution as
         # an independent merge gate.
         run: cargo +stable test --workspace --all-features
+
+  desktop:
+    # The desktop application: the Svelte frontend under apps/giwri-desktop and
+    # the Tauri host crate under apps/giwri-desktop/src-tauri. The host crate is
+    # a satellite Cargo workspace, so the `quality`, `test`, `coverage`, and
+    # `package` jobs never see its ~700-crate dependency graph and no other job
+    # needs the WebKitGTK development libraries. This job is where the desktop
+    # application answers for itself.
+    name: desktop
+    needs: classify
+    # rule 1: a failed or skipped classify fails safe to the full gate.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' }}
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Node for the desktop application
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: pnpm for the desktop application
+        # No version input: the action reads the exact `packageManager` pin
+        # from the root package.json, the same pin the supply-chain gate below
+        # asserts is still exact.
+        uses: pnpm/action-setup@v4
+      - name: Install Rust toolchain
+        # Bootstrap rustup the same way the other jobs do: this job may land on
+        # a different runner than they did, so their install is no guarantee of
+        # one here. rustfmt and clippy because the Tauri crate's own gates use
+        # them.
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Install cargo-deny
+        # Pinned per TOOL-S3, the same version and the same
+        # command-v-is-existence-only caveat as the quality job's install.
+        run: cargo install cargo-deny --version "=0.20.2" --locked
+      - name: Install the pinned node workspace
+        # Before the witnesses, not only inside the gate: node-supply-chain.test.sh's
+        # positive fixture judges this workspace's real licenses, and
+        # `pnpm licenses list` reads each package's license from its installed
+        # package.json -- on a tree that has not been installed, every package
+        # reports "Unknown" and the witness fails before the gate ever runs. The
+        # gate installs again with the same flags, which is a no-op on a tree the
+        # lock already describes.
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Desktop gate witnesses
+        # The witnesses run immediately before the checks they witness, the way
+        # the duplication and rules pairs do in the quality job: a check whose
+        # witness test does not run in CI can silently stop recognizing its
+        # target. desktop-check.test.sh drives only the host-library preflight,
+        # with pkg-config shadowed, so it builds nothing; node-supply-chain.test.sh
+        # judges the installed graph's licenses and leaves the one registry
+        # round trip, the advisory audit, to the gate itself.
+        run: |
+          bash ./scripts/desktop-check.test.sh
+          bash ./scripts/node-supply-chain.test.sh
+      - name: Desktop gate
+        # One script, the same one scripts/check.sh runs locally, so CI and the
+        # local gate cannot drift on what the desktop application is held to:
+        # `pnpm install --frozen-lockfile --ignore-scripts`, svelte-check, lint,
+        # the production web build, scripts/node-supply-chain.sh, then the
+        # WebKitGTK pkg-config preflight and the satellite crate's cargo fmt,
+        # clippy, test, and deny. A runner without the WebKitGTK development
+        # packages fails that preflight with the exact `apt install` line;
+        # nothing here installs anything with sudo, because provisioning a
+        # runner is an owner action. CARGO_TARGET_DIR is left at the satellite
+        # crate's own default so its build tree never collides with the root's.
+        run: bash ./scripts/desktop-check.sh
 
   coverage:
     name: coverage-library

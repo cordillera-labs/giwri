@@ -53,6 +53,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnknownKey(_) => "unknown_key",
         DefinitionErrorKind::UnexpectedType { .. } => "unexpected_type",
         DefinitionErrorKind::MalformedSchemaVersion(_) => "malformed_schema_version",
+        DefinitionErrorKind::MalformedProjectIdentity(_) => "malformed_project_identity",
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
@@ -355,6 +356,10 @@ mod tests {
     }
 
     #[test]
+    // The vocabulary is exhaustive by construction: one row per kind, so the
+    // length is the size of the enumeration rather than a function doing too
+    // much. The same allowance the schema table takes, for the same reason.
+    #[allow(clippy::too_many_lines)]
     fn every_definition_error_kind_has_a_stable_code() {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (DefinitionErrorKind::Syntax(String::new()), "syntax"),
@@ -375,6 +380,12 @@ mod tests {
                     giwri_definition::SchemaVersionError::ComponentCount,
                 ),
                 "malformed_schema_version",
+            ),
+            (
+                DefinitionErrorKind::MalformedProjectIdentity(
+                    giwri_domain::ProjectIdError::NotVersion7,
+                ),
+                "malformed_project_identity",
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
@@ -821,7 +832,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.3.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -961,34 +972,6 @@ mod tests {
                 "expected_head_mismatch",
             ),
             (LoreErrorKind::IdenticalContent, "identical_content"),
-            (LoreErrorKind::LegacyStoreAbsent, "legacy_store_absent"),
-            (
-                LoreErrorKind::UnreadableLegacyStore(String::new()),
-                "unreadable_legacy_store",
-            ),
-            (
-                LoreErrorKind::UnexpectedLegacyEntry(String::new()),
-                "unexpected_legacy_entry",
-            ),
-            (
-                LoreErrorKind::MalformedLegacyRecord(String::new()),
-                "malformed_legacy_record",
-            ),
-            (
-                LoreErrorKind::LegacyStorageKeyMismatch {
-                    expected: String::new(),
-                    found: String::new(),
-                },
-                "storage_key_mismatch",
-            ),
-            (
-                LoreErrorKind::MissingLegacyDefinition,
-                "missing_snapshot_payload",
-            ),
-            (
-                LoreErrorKind::LegacyDefinitionDigestMismatch,
-                "snapshot_digest_mismatch",
-            ),
             (
                 LoreErrorKind::ContentIndexDefect(String::new()),
                 "content_index_defect",

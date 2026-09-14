@@ -9,7 +9,7 @@ use crate::document::{SCHEMA_VERSION, SchemaVersionError};
 use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
 use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
-use giwri_domain::{LogicalPathError, RecordIdError, RecordKind};
+use giwri_domain::{LogicalPathError, ProjectIdError, RecordIdError, RecordKind};
 use std::fmt;
 
 /// What was wrong at one authored location.
@@ -25,6 +25,10 @@ pub enum DefinitionErrorKind {
         found: &'static str,
     },
     MalformedSchemaVersion(SchemaVersionError),
+    /// `[project].id` is not a project identity. It is parsed rather than
+    /// adopted: a project attribution that is not an identity attributes
+    /// nothing.
+    MalformedProjectIdentity(ProjectIdError),
     UnsupportedSchemaVersion(String),
     EmptyList,
     InvalidName(NameError),
@@ -140,6 +144,7 @@ impl fmt::Display for DefinitionErrorKind {
                 write!(f, "expected {expected}, found {found}")
             }
             Self::MalformedSchemaVersion(error) => write!(f, "{error}"),
+            Self::MalformedProjectIdentity(error) => write!(f, "{error}"),
             Self::UnsupportedSchemaVersion(version) => write!(
                 f,
                 "unsupported schema version '{version}'; this build accepts '{SCHEMA_VERSION}'"
@@ -356,7 +361,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.3.1'",
+                "unsupported schema version '0.0.2'; this build accepts '0.4.0'",
             ),
             (
                 DefinitionErrorKind::EmptyList,

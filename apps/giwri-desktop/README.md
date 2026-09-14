@@ -1,0 +1,90 @@
+# giwri-desktop
+
+The GIWRI desktop frontend: a Svelte + TypeScript + Vite web application that
+runs in a plain browser during development, hosted on the desktop by a thin
+Tauri 2 Rust crate (`src-tauri/`) that reaches GIWRI through the workspace's
+Rust libraries directly.
+
+## Authority boundary
+
+- **Rust/GIWRI core owns canonical state and operations.** The Tauri host
+  crate depends on workspace crates by path (currently only
+  `giwri-protocol`) and calls their library functions directly. It never
+  spawns the `giwri` CLI — the CLI is a sibling client of the same
+  libraries, not the GUI's backend.
+- **Svelte owns presentation and interaction state.**
+- **Tauri transports structured requests, results, and events.** This
+  scaffold establishes _where_ that transport enters the frontend — one
+  module (`src/lib/host/bridge.ts`) with one mocked implementation
+  (`mock.ts`) and one Tauri implementation (`tauri.ts`) — and deliberately
+  does not define what travels through it.
+
+## Rendering architecture
+
+No graph, field, or effect rendering technology is chosen here. The
+direction this scaffold leaves open — DOM for text, controls, inspectors,
+and accessibility; SVG/Canvas/WebGPU/WebGL for graph, field, and effect
+surfaces — is fixed by `docs/gui-visual-design.md` §10 and is out of scope
+for this application shell.
+
+### Presentation tokens
+
+`src/lib/presentation-tokens.ts` is the renderer-independent presentation
+contract. It defines foundation, semantic, material, and effect tokens for
+the Subdued, Ritual, and Deranged presentation profiles. The browser token
+runtime resolves the profile selected by Svelte and publishes its DOM/SVG
+values as `--giwri-*` custom properties; `src/presentation-tokens.css` maps
+those properties into the current implementation.
+
+Future WebGPU/WebGL renderers must consume the same resolved profile through
+`resolveGpuPresentationTokens()` rather than duplicating colors, glow levels,
+noise, pulse, bloom, or distortion constants in shader-specific theme code.
+The GPU-facing effect values are presentation parameters only: they may
+control how a selected-node halo or traversed-edge pulse is rendered, but may
+not decide that a node is selected or that an edge was traversed. Semantic
+state remains owned by GIWRI/Svelte and is only projected through the token
+system.
+
+This separation deliberately makes reskinning compositional: a new profile
+changes the token set while DOM, SVG, and GPU renderers keep the same semantic
+bindings. Renderer-specific implementation details that are not design
+choices should not become tokens.
+
+## Least-privilege Tauri posture
+
+`src-tauri/capabilities/default.json` grants no `core:default` aggregate
+permission and no permission beyond what the one registered command
+(`substrate_probe`) requires. `src-tauri/tauri.conf.json` sets an explicit
+restrictive Content-Security-Policy rather than `null` or an unrestricted
+remote-origin policy; the only allowance beyond `'self'` is the narrow
+localhost/WebSocket access the Vite development server's HMR needs.
+`substrate_probe` itself is a disposable linkage-witness scaffold probe, not
+a command-vocabulary decision — see `src/lib/host/bridge.ts` and
+`src-tauri/src/lib.rs`.
+
+## Host requirements
+
+- Node 22, pnpm 12.3.4 (`corepack enable`, or `npm install -g pnpm@12.3.4`).
+- To run the desktop host (`pnpm tauri dev`) or compile-check the Tauri
+  crate on Linux, the webkit2gtk development libraries:
+
+  ```text
+  sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
+  ```
+
+  The web-only commands below (`dev`, `check`, `lint`, `build`) do not need
+  these libraries.
+
+## Commands
+
+```text
+pnpm install --frozen-lockfile --ignore-scripts     # from the repository root
+pnpm --filter giwri-desktop dev                     # browser at http://localhost:5173, host bridge mocked
+pnpm --filter giwri-desktop check                   # svelte-check
+pnpm --filter giwri-desktop lint
+pnpm --filter giwri-desktop build                   # production web build into apps/giwri-desktop/dist
+pnpm --filter giwri-desktop tauri dev               # desktop host; needs the webkit2gtk packages
+cargo check --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml
+bash scripts/desktop-check.sh                       # everything the desktop CI job runs
+bash scripts/check.sh                               # all-repository gate, including desktop
+```

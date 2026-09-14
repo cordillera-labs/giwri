@@ -42,7 +42,7 @@
 //! kernel-gated suites in `crates/giwri-sandbox/tests` for a store-shaped
 //! realization on a real Nix host.
 
-use crate::anchored_walk::EnginePrivateLocation;
+use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_blob_cache::sha256_of;
 use crate::hermetic_provider::{NixRuntimeProvider, OciRuntimeProvider};
 use crate::hermetic_registry_fixture::{FixtureRegistry, layer};
@@ -263,7 +263,7 @@ fn nix_workload(ground: &Path) -> (Arc<ScriptedNix>, NixRuntimeProvider, Validat
 /// the one difference the comparison is about.
 fn authored(source: &str) -> ValidatedRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.3.1\"\n[ritual]\n\
+        "giwri_schema = \"0.4.0\"\n[ritual]\n\
          runtime.local = {{ source = {source}, capabilities = [], \
          env = {{ {AUTHORED} = \"equivalent\" }} }}\n\
          default-runtime = \"local\"\nname = \"neutrality\"\nentries = [\"{SUMMON}\"]\n\

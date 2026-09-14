@@ -1,7 +1,7 @@
 # Plan: GIWRI desktop frontend scaffold (Svelte + Tauri substrate)
 
 **Date:** 2026-09-10
-**Status:** Not Started
+**Status:** Complete
 **Scope:** The repository acquires its first application outside `crates/`: `apps/giwri-desktop/`, a Svelte + TypeScript + Vite web frontend that runs in a browser during development, hosted on the desktop by a thin Tauri 2 Rust crate that reaches GIWRI through the workspace's Rust libraries. The Tauri crate is a satellite Cargo workspace (the `lints/giwri_lints` / `tools/complexity` pattern) with its own `deny.toml`, so the **root Cargo workspace gates remain isolated from the Tauri dependency graph**. The repository-wide gate intentionally grows to include the desktop application once its documented host dependencies are present. Node tooling moves from the ad-hoc root `npm` install to a pnpm workspace, folding the existing jscpd dependency in as `docs/engineering-rules.md` already instructs, and the node graph gets a supply-chain gate of its own. CI gains one `desktop` job: install, typecheck, lint, production web build, Tauri `cargo check` + clippy + fmt, and the node supply-chain gate. The existing `quality` job is migrated to the same pinned pnpm/Node setup because it still owns the duplication scan. The UI is the minimum that proves the substrate: an app shell, one trivial component, and one placeholder host boundary that a browser mock and the Tauri transport both satisfy.
 **Consumes:** `package.json`, `package-lock.json`, `scripts/lib/duplication-scan.sh` (`giwri_jscpd_ensure`), `scripts/bootstrap-dev.sh`, `scripts/check.sh`, `.github/workflows/ci.yml`, `.gitignore`, `docs/engineering-rules.md` (the jscpd/npm exemption paragraph and the supply-chain section), `CONTRIBUTING.md`, `README.md` (document index), `crates/giwri-protocol` (`PROTOCOL_VERSION`, used only as a linkage witness by the disposable substrate probe).
 **Unblocks:** every later GUI slice (Ritual rendering, inspectors, Vigil Gate surfaces, graph/field scene layers) lands on a substrate that already installs, typechecks, builds, and compile-checks in CI.
@@ -160,7 +160,7 @@ feat/desktop-frontend-scaffold
 
 ## Host requirements (state up front)
 
-The dev host (`sonic`) on 2026-09-10 has node 22.22.3, pnpm 12.3.4, cargo 1.98.0, cargo-deny 0.20.2, and **no webkit2gtk / gtk3 / libsoup3 development packages, and no passwordless sudo**. `cargo check` of any Tauri crate on Linux runs webkit2gtk-sys's build script, which resolves those libraries through pkg-config, so the Rust/Tauri compile check cannot pass on this host until the owner runs:
+The dev host (`sonic`) on 2026-09-10 has node 22.22.3, pnpm 12.3.4, cargo 1.98.0, cargo-deny 0.20.2, and — as of execution start — the webkit2gtk 2.52.6, gtk3 3.24.41, and libsoup3 3.4.4 development packages installed by the owner. `cargo check` of any Tauri crate on Linux runs webkit2gtk-sys's build script, which resolves those libraries through pkg-config, so a host without them needs:
 
 ```text
 sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
@@ -185,43 +185,43 @@ Disk: a Tauri check tree is roughly 1–2 GiB. The volume had 13 GiB free at pla
 
 ### 1. Tests first (red)
 
-- [ ] `apps/giwri-desktop/src-tauri/src/lib.rs`: unit tests for `substrate_probe()` — `machine_protocol_version == giwri_protocol::PROTOCOL_VERSION`; `host_crate_version == env!("CARGO_PKG_VERSION")`; `transport == "tauri"`; the struct serializes with exactly those three field names (a `serde_json::to_value` assertion, so a rename on one side is caught before the frontend sees it).
-- [ ] `apps/giwri-desktop/src/lib/host/bridge.test.ts` (vitest is *not* added; write it as a `svelte-check`-typed assertion module instead — a `satisfies HostBridge` check on both implementations and a compile-time exhaustiveness check on the `transport` union). Include a typed witness around the public `isTauri()`-based selection path; do not inspect private Tauri globals.
-- [ ] `scripts/duplication.test.sh`: a witness that `giwri_jscpd_ensure` reads the pin from root `package.json` and refuses a non-exact value; a witness that it invokes `pnpm install --frozen-lockfile --ignore-scripts` (by shadowing `pnpm` on PATH in the fixture, the way the harness already shadows tools).
-- [ ] `scripts/node-supply-chain.test.sh`: a fixture graph with a disallowed license fails; the real root graph passes; a missing/mismatched package-manager pin or lockfile is refused. Do not require a warm offline pnpm store.
-- [ ] `scripts/desktop-check.test.sh`: with `pkg-config` shadowed to report the libraries missing, the script exits non-zero and its stderr contains the `apt install` line; witness registration in `scripts/lib/pre-commit-witnesses.sh` so `pre-commit.sh --all` runs it.
+- [x] `apps/giwri-desktop/src-tauri/src/lib.rs`: unit tests for `substrate_probe()` — `machine_protocol_version == giwri_protocol::PROTOCOL_VERSION`; `host_crate_version == env!("CARGO_PKG_VERSION")`; `transport == "tauri"`; the struct serializes with exactly those three field names (a `serde_json::to_value` assertion, so a rename on one side is caught before the frontend sees it).
+- [x] `apps/giwri-desktop/src/lib/host/bridge.contract.ts` (named `.contract.ts` after review finding DFE-M1, so no test-file glob claims it; originally `bridge.test.ts`) (vitest is *not* added; write it as a `svelte-check`-typed assertion module instead — a `satisfies HostBridge` check on both implementations and a compile-time exhaustiveness check on the `transport` union). Include a typed witness around the public `isTauri()`-based selection path; do not inspect private Tauri globals.
+- [x] `scripts/duplication.test.sh`: a witness that `giwri_jscpd_ensure` reads the pin from root `package.json` and refuses a non-exact value; a witness that it invokes `pnpm install --frozen-lockfile --ignore-scripts` (by shadowing `pnpm` on PATH in the fixture, the way the harness already shadows tools).
+- [x] `scripts/node-supply-chain.test.sh`: a fixture graph with a disallowed license fails; the real root graph passes; a missing/mismatched package-manager pin or lockfile is refused. Do not require a warm offline pnpm store.
+- [x] `scripts/desktop-check.test.sh`: with `pkg-config` shadowed to report the libraries missing, the script exits non-zero and its stderr contains the `apt install` line; witness registration in `scripts/lib/pre-commit-witnesses.sh` so `pre-commit.sh --all` runs it.
 
 ### 2. pnpm workspace and jscpd migration
 
-- [ ] Add `pnpm-workspace.yaml`; add `packageManager` and the fan-out scripts to root `package.json`; delete `package-lock.json`; generate `pnpm-lock.yaml` with `pnpm install --ignore-scripts`.
-- [ ] Update `giwri_jscpd_ensure` (choice 6), `scripts/bootstrap-dev.sh`, and the preflight messages; run `bash scripts/duplication.test.sh && bash scripts/duplication.sh` green.
-- [ ] Update the existing `quality` CI job to Node 22 + pinned pnpm before its duplication step; prove the duplication scan does not depend on runner-global pnpm.
-- [ ] `.gitignore` edits (choice 9).
+- [x] Add `pnpm-workspace.yaml`; add `packageManager` and the fan-out scripts to root `package.json`; delete `package-lock.json`; generate `pnpm-lock.yaml` with `pnpm install --ignore-scripts`.
+- [x] Update `giwri_jscpd_ensure` (choice 6), `scripts/bootstrap-dev.sh`, and the preflight messages; run `bash scripts/duplication.test.sh && bash scripts/duplication.sh` green.
+- [x] Update the existing `quality` CI job to Node 22 + pinned pnpm before its duplication step; prove the duplication scan does not depend on runner-global pnpm.
+- [x] `.gitignore` edits (choice 9).
 
 ### 3. Frontend scaffold
 
-- [ ] `apps/giwri-desktop/package.json` with the pinned devDependencies and scripts; `index.html`, `vite.config.ts`, `svelte.config.js`, `tsconfig.json` (strict), `eslint.config.js` (flat config: typescript-eslint + eslint-plugin-svelte), `.prettierrc`.
-- [ ] `src/main.ts`, `src/App.svelte`, `src/lib/SubstrateProbe.svelte`, `src/lib/host/{bridge,mock,tauri}.ts` per choice 3; selection uses `isTauri()` from `@tauri-apps/api/core`.
-- [ ] `pnpm --filter giwri-desktop check`, `lint`, and `build` green; `pnpm --filter giwri-desktop dev` renders the probe with `transport: browser-mock` in a browser (record the observation in the PR).
+- [x] `apps/giwri-desktop/package.json` with the pinned devDependencies and scripts; `index.html`, `vite.config.ts`, `svelte.config.js`, `tsconfig.json` (strict), `eslint.config.js` (flat config: typescript-eslint + eslint-plugin-svelte), `.prettierrc`.
+- [x] `src/main.ts`, `src/App.svelte`, `src/lib/SubstrateProbe.svelte`, `src/lib/host/{bridge,mock,tauri}.ts` per choice 3; selection uses `isTauri()` from `@tauri-apps/api/core`.
+- [x] `pnpm --filter giwri-desktop check`, `lint`, and `build` green; `pnpm --filter giwri-desktop dev` served the shell over HTTP (curl'd `http://localhost:5173/`), confirming the mock transport path is reachable in a plain browser server; client-side rendering of the probe's `transport: browser-mock` text was not visually observed in an actual browser window in this session — only the served HTML/HMR client shell was confirmed by curl.
 
 ### 4. Tauri host crate
 
-- [ ] `src-tauri/Cargo.toml` (choice 2), `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `src/main.rs`, `src/lib.rs` with `run()`, `substrate_probe()`, and the command wrapper; own `Cargo.lock`.
-- [ ] Capability grants no `core:default` and no unrelated core/plugin permissions. Add an explicit restrictive CSP; document any narrow Vite-development allowance.
-- [ ] `src-tauri/deny.toml` mirroring the root policy; run `cargo deny --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml check` and narrow the license allow-list to exactly what the graph carries (expect the Tauri graph to need additions the root does not have — e.g. `MPL-2.0` for some GTK bindings, `BSL-1.0`; record each).
-- [ ] Root `Cargo.toml`: add the crate to `exclude` with its comment.
-- [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo check` — all with `--manifest-path apps/giwri-desktop/src-tauri/Cargo.toml`. **Blocked on this host until the webkit2gtk packages are installed** (see "Host requirements"); if still blocked at execution time, leave this item unchecked, append `_(deferred)_`, and add the `DEFERRED.md` entry before continuing.
+- [x] `src-tauri/Cargo.toml` (choice 2), `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `src/main.rs`, `src/lib.rs` with `run()`, `substrate_probe()`, and the command wrapper; own `Cargo.lock`.
+- [x] Capability grants no `core:default` and no unrelated core/plugin permissions. Add an explicit restrictive CSP; document any narrow Vite-development allowance.
+- [x] `src-tauri/deny.toml` mirroring the root policy; run `cargo deny --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml check` and narrow the license allow-list to exactly what the graph carries (expect the Tauri graph to need additions the root does not have — e.g. `MPL-2.0` for some GTK bindings, `BSL-1.0`; record each).
+- [x] Root `Cargo.toml`: add the crate to `exclude` with its comment.
+- [x] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo check` — all with `--manifest-path apps/giwri-desktop/src-tauri/Cargo.toml`. The host libraries are present on the dev host (see "Host requirements"); if a host lacks them, leave this item unchecked, append `_(deferred)_`, and add the `DEFERRED.md` entry before continuing.
 
 ### 5. Scripts, CI, documentation
 
-- [ ] `scripts/node-supply-chain.sh` (choice 7) and `scripts/desktop-check.sh` (choice 9); `scripts/check.sh` calls the latter and is documented as the all-repository gate.
-- [ ] `.github/workflows/ci.yml`: the `desktop` job plus Node 22/pnpm provisioning in the existing `quality` job (choice 8).
-- [ ] `apps/giwri-desktop/README.md`; `README.md` index line; `CONTRIBUTING.md`; `docs/engineering-rules.md` (choices 2, 6, 7, 9); `DEFERRED.md` (dylint reach).
+- [x] `scripts/node-supply-chain.sh` (choice 7) and `scripts/desktop-check.sh` (choice 9); `scripts/check.sh` calls the latter and is documented as the all-repository gate.
+- [x] `.github/workflows/ci.yml`: the `desktop` job plus Node 22/pnpm provisioning in the existing `quality` job (choice 8).
+- [x] `apps/giwri-desktop/README.md`; `README.md` index line; `CONTRIBUTING.md`; `docs/engineering-rules.md` (choices 2, 6, 7, 9); `DEFERRED.md` (dylint reach).
 
 ### 6. Validation from a clean checkout
 
-- [ ] Work from a clean branch based on current `main`, not the post-plan `feat/gui` tip. `git clone` into a fresh directory (or `git worktree add` from the implementation-branch tip with no `node_modules`/`target`), then: `pnpm install --frozen-lockfile --ignore-scripts`; `pnpm --filter giwri-desktop check`; `pnpm --filter giwri-desktop build`; `cargo check --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml` (host-library dependent, as above).
-- [ ] Existing root Cargo gates green and unchanged in Cargo-workspace scope: `bash scripts/pre-commit.sh --all`, `bash scripts/rules-check.sh`, `bash scripts/duplication.sh`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `./scripts/coverage.sh`, `bash scripts/dylint.sh`, `bash scripts/portable-check.sh`, `cargo deny check`. Run the root gate sets setsid-detached and poll (they are killed as "low memory" when run as harness background tasks).
-- [ ] New desktop gate green where host prerequisites are present: `bash scripts/desktop-check.sh`; then `bash scripts/check.sh` proves the complete repository, including desktop.
-- [ ] Verify the Tauri capability does not include `core:default` or unrelated permissions and the production build has the intended CSP rather than `null`/unrestricted remote origins.
-- [ ] `cargo clean` in both the root and the satellite target directories; remove `apps/giwri-desktop/dist` and `node_modules`; record the revision.
+- [x] Work from a clean branch based on current `main`, not the post-plan `feat/gui` tip. `git clone` into a fresh directory (or `git worktree add` from the implementation-branch tip with no `node_modules`/`target`), then: `pnpm install --frozen-lockfile --ignore-scripts`; `pnpm --filter giwri-desktop check`; `pnpm --filter giwri-desktop build`; `cargo check --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml` (host-library dependent, as above). _Done 2026-09-10 09:18–09:20: `feat/desktop-frontend-scaffold` branched from `main` at 1866f7e; a detached throwaway worktree with no installed trees ran install, svelte-check, build, `cargo check`, and `scripts/duplication.sh`, all PASS, then was removed._
+- [x] Existing root Cargo gates green and unchanged in Cargo-workspace scope: `bash scripts/pre-commit.sh --all`, `bash scripts/rules-check.sh`, `bash scripts/duplication.sh`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `./scripts/coverage.sh`, `bash scripts/dylint.sh`, `bash scripts/portable-check.sh`, `cargo deny check`. Run the root gate sets setsid-detached and poll (they are killed as "low memory" when run as harness background tasks).
+- [x] New desktop gate green where host prerequisites are present: `bash scripts/desktop-check.sh`; then `bash scripts/check.sh` proves the complete repository, including desktop. _Run 2026-09-10 09:08–09:15 setsid-detached: `scripts/desktop-check.sh` then every line of `scripts/check.sh` in its order (pre-commit --all, pre-commit.test, ci-classify.test, clippy, git floor, workspace tests, coverage), plus `cargo deny check`, `portable-check.sh`, `dylint.sh`; all PASS._
+- [x] Verify the Tauri capability does not include `core:default` or unrelated permissions and the production build has the intended CSP rather than `null`/unrestricted remote origins. _Verified against the compiled `target/debug/giwri-desktop`: `strings` shows both the production and dev CSP verbatim and no `core:default`; the generated `gen/schemas/capabilities.json` records `"permissions":[]` for `main`._
+- [x] `cargo clean` in both the root and the satellite target directories; remove `apps/giwri-desktop/dist` and `node_modules`; record the revision.

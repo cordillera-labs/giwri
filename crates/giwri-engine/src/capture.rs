@@ -60,7 +60,6 @@
 //! Chronicle's Quill moves by an explicit selection that is a separate record
 //! family, and this one has no opinion about it.
 
-use crate::anchored_walk::{Directory, ReservedNamePolicy};
 use crate::capture_walk::{
     CaptureBoundary, CaptureError, RefinedBoundary, preserve_root_at, preserve_subtree_at,
 };
@@ -68,6 +67,7 @@ use crate::git_provenance::{GitProvenance, observe_git_at};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
 };
+use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_definition::{
     AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
     RefinementError, authority_envelope, read_authority_envelope, validate_refinement,
@@ -78,6 +78,7 @@ use giwri_domain::{
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };
+use giwri_threshold::anchored_walk::Directory;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -1013,6 +1014,7 @@ mod anchoring {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attribution_fixture::fixture_project;
     use giwri_domain::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
     };
@@ -1038,12 +1040,13 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Cli,
             },
+            fixture_project(),
         )
     }
 
     fn config(capture: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n{capture}"
+            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}"
         ))
         .expect("the fixture configuration parses")
     }
@@ -1056,6 +1059,36 @@ mod tests {
         fs::write(root.path().join("src/lib.rs"), b"pub fn main() {}\n")
             .expect("the fixture is written");
         root
+    }
+
+    /// A Capture body written before the project attribution existed is
+    /// refused by the required member's own absence — the same refusal the
+    /// history families report, because both read the envelope through the one
+    /// canonical reader rather than through two.
+    #[test]
+    fn a_capture_written_before_the_attribution_is_refused_by_the_missing_member() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let outcome = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect("the Capture completes");
+        let good = String::from_utf8(
+            outcome
+                .record()
+                .to_canonical_bytes()
+                .expect("the body encodes"),
+        )
+        .expect("UTF-8");
+
+        let before = good.replace(&format!(r#""project":"{}","#, authority().project()), "");
+        assert_ne!(before, good, "the case rewrites something");
+
+        let refused = CaptureRecord::decode(before.as_bytes())
+            .expect_err("an unattributed body is not read as an attributed one");
+        assert!(
+            refused.to_string().contains("project"),
+            "the refusal names the missing member: {refused}"
+        );
     }
 
     /// Invariants 4 and 5, and the standalone requirement: a Capture with no
@@ -1159,6 +1192,7 @@ mod tests {
                     continuation: giwri_domain::ExecutionContinuationId::generate(),
                     activation: giwri_domain::ActivationId::generate(),
                 },
+                fixture_project(),
             )
             .with_executor(Some(giwri_domain::ExecutorInstanceId::generate())),
             &store,
@@ -1709,6 +1743,7 @@ mod tests {
                     r#"{{"authority":{{"invocation":{{"cause":"direct","interface":"cli"}},"#,
                     r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
                     r#""selection_source":"unknown"}},"#,
+                    r#""project":"01920000-0000-7000-8000-000000000001","#,
                     r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}},"#,
                     r#""id":"{id}","#,
                     r#""schema":1,"#,
@@ -1881,6 +1916,7 @@ mod tests {
             InvocationCause::Direct {
                 interface: Interface::Cli,
             },
+            fixture_project(),
         );
 
         let refused = capture(root.path(), &config(""), impossible, &store, &registry)
@@ -1922,7 +1958,7 @@ mod tests {
         let held = project();
         fs::write(
             held.path().join("giwri.toml"),
-            b"giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n",
+            b"giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         )
         .expect("the fixture envelope");
         let anchored = ProjectAnchor::open(held.path()).expect("the root opens");

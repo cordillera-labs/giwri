@@ -241,6 +241,7 @@ fn apply<P, R>(
     publishable: Publishable,
     displacement: Displacement<'_>,
     anchored: &ProjectAnchor,
+    project: giwri_domain::ProjectId,
     content: &giwri_store::ContentStore<P>,
     registry: &R,
 ) -> Result<giwri_engine::PublishOutcome, PublishFailure>
@@ -255,7 +256,7 @@ where
         (Requested::Safe, Publishable::Tree) => publish_safe(
             displacement.source_tree,
             displacement.destination,
-            invocation_authority(),
+            invocation_authority(project),
             content,
             &cache,
             registry,
@@ -263,20 +264,20 @@ where
         (Requested::Safe, Publishable::File) => publish_safe_file(
             *displacement.source_tree,
             displacement.destination,
-            invocation_authority(),
+            invocation_authority(project),
             content,
             registry,
         ),
         (Requested::Merge(_), _) => publish_merge(
             displacement,
-            invocation_authority(),
+            invocation_authority(project),
             content,
             &cache,
             registry,
         ),
         (Requested::Force(_), _) => publish_force(
             displacement,
-            invocation_authority(),
+            invocation_authority(project),
             content,
             &cache,
             registry,
@@ -423,6 +424,10 @@ pub(crate) fn run_anchored(
         index.as_ref(),
     );
     let source = descriptor.digest();
+    // Read once, through the anchor that is already held, exactly as every
+    // other project-anchored stage reads it. Reading `giwri.toml` again at
+    // each construction site would be a second resolution of one name.
+    let config = crate::project_resolution::read_anchored_project(anchored)?;
     let outcome = apply(
         &requested,
         publishable,
@@ -433,6 +438,7 @@ pub(crate) fn run_anchored(
             project_root,
         },
         anchored,
+        config.project.id,
         content.as_ref(),
         &registry,
     )
@@ -469,11 +475,11 @@ mod tests {
         let registry =
             DurableRecordRegistry::observed_by(project_root, content.clone(), observation).unwrap();
         let config =
-            ProjectConfig::parse("giwri_schema = \"0.3.1\"\n[project]\nname = \"p\"\n").unwrap();
+            ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n").unwrap();
         let outcome = capture(
             project_root,
             &config,
-            invocation_authority(),
+            invocation_authority(config.project.id),
             content.as_ref(),
             &registry,
         )
@@ -565,11 +571,29 @@ mod tests {
         );
     }
 
+    /// A manifest the current schema accepts.
+    ///
+    /// A fixture project root is an initialized project because a real one
+    /// always is: project resolution finds a root *by* its `giwri.toml`, and
+    /// Publish reads the project's own configuration through the anchor it
+    /// already holds, exactly as every other project-anchored stage does.
+    const MANIFEST: &str = concat!(
+        "giwri_schema = \"0.4.0\"\n[project]\n",
+        "id = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n"
+    );
+
+    /// An initialized project root with nothing else in it.
+    fn project_root() -> TempDir {
+        let directory = TempDir::new().unwrap();
+        fs::write(directory.path().join("giwri.toml"), MANIFEST).unwrap();
+        directory
+    }
+
     /// A project whose engine root exists, holding one file, and the tree it
     /// captures — the operands every displacing-mode test here is about.
     fn published(bytes: &str) -> (TempDir, ContentDigest) {
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(source.path().join("file.txt"), bytes).unwrap();
         let tree = captured_tree(source.path());
         (source, tree)
@@ -605,7 +629,7 @@ mod tests {
     #[test]
     fn a_bare_file_value_is_refused_by_a_displacing_mode_naming_what_it_needs() {
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         let file = preserved_file(source.path(), b"just bytes\n");
         let destination = TempDir::new().unwrap();
 
@@ -1031,7 +1055,7 @@ mod tests {
     #[test]
     fn tree_publish_accepts_bare_content_id_and_keeps_existing_behavior() {
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();
         let tree = captured_tree(source.path());
         let bare = render_content_id(tree.bytes());
@@ -1055,7 +1079,7 @@ mod tests {
     #[test]
     fn publishing_over_an_occupied_tree_destination_reports_a_human_refusal_summary() {
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();
         let tree = captured_tree(source.path());
 
@@ -1082,7 +1106,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();
         let tree = captured_tree(source.path());
 
@@ -1113,7 +1137,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();
         let tree = captured_tree(source.path());
         let blocked = TempDir::new().unwrap();
@@ -1143,11 +1167,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let elsewhere = TempDir::new().unwrap();
-        fs::write(elsewhere.path().join("giwri.toml"), "").unwrap();
+        fs::write(elsewhere.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(elsewhere.path().join("file.txt"), "hello\n").unwrap();
         let tree = captured_tree(elsewhere.path());
         let source = TempDir::new().unwrap();
-        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("giwri.toml"), MANIFEST).unwrap();
         let mut permissions = fs::metadata(source.path()).unwrap().permissions();
         permissions.set_mode(0o555);
         fs::set_permissions(source.path(), permissions.clone()).unwrap();
@@ -1175,7 +1199,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let elsewhere = TempDir::new().unwrap();
-        fs::write(elsewhere.path().join("giwri.toml"), "").unwrap();
+        fs::write(elsewhere.path().join("giwri.toml"), MANIFEST).unwrap();
         fs::write(elsewhere.path().join("file.txt"), "hello\n").unwrap();
         let tree = captured_tree(elsewhere.path());
         let source = TempDir::new().unwrap();
@@ -1213,7 +1237,7 @@ mod tests {
 
     #[test]
     fn file_publish_accepts_bare_content_id_and_creates_exactly_one_file() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let digest = preserved_file(project.path(), b"round evidence\n");
         let bare = render_content_id(digest.bytes());
         let destination = project.path().join("round.json");
@@ -1240,7 +1264,7 @@ mod tests {
         let source = TempDir::new().unwrap();
         fs::write(
             source.path().join("giwri.toml"),
-            "giwri_schema = \"0.3.1\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         )
         .unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();
@@ -1271,7 +1295,7 @@ mod tests {
 
     #[test]
     fn file_publish_accepts_canonical_digest() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let digest = preserved_file(project.path(), b"canonical\n");
         let destination = project.path().join("canonical.txt");
         let (_, sound) = run(
@@ -1289,7 +1313,7 @@ mod tests {
 
     #[test]
     fn file_publish_refuses_an_occupied_destination_without_overwrite() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let digest = preserved_file(project.path(), b"new\n");
         let destination = project.path().join("round.json");
         fs::write(&destination, b"old\n").unwrap();
@@ -1310,7 +1334,7 @@ mod tests {
 
     #[test]
     fn non_publishable_kind_refuses_before_destination_mutation() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let content = ContentStore::new(LocalObjectStore::create(project.path()).unwrap());
         let digest = content
             .preserve(DigestDomain::CollectionValue, b"collection")
@@ -1339,7 +1363,7 @@ mod tests {
     /// because a file squats where its directories belong.
     #[test]
     fn an_object_store_the_engine_cannot_create_reports_its_own_storage_error() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let store_directory = project
             .path()
             .join(
@@ -1373,7 +1397,7 @@ mod tests {
     /// mutation, and the CLI locates that failure at the destination.
     #[test]
     fn a_file_destination_beneath_a_file_parent_is_a_located_destination_error() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let digest = preserved_file(project.path(), b"blocked\n");
         let blocker = project.path().join("blocker");
         fs::write(&blocker, b"a file where the parent must be\n").unwrap();
@@ -1403,7 +1427,7 @@ mod tests {
     /// located at the reference, and the destination stays untouched.
     #[test]
     fn an_unresolvable_content_ref_is_a_located_source_error() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let destination = project.path().join("must-not-exist");
         let error = run(
             true,
@@ -1420,7 +1444,7 @@ mod tests {
 
     #[test]
     fn malformed_content_ref_is_located() {
-        let project = TempDir::new().unwrap();
+        let project = project_root();
         let error = run(
             true,
             project.path(),

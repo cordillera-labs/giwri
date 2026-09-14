@@ -168,6 +168,7 @@ something genuinely new — and it will never quietly decide for you. See
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
 - [`docs/developer-tooling.md`](docs/developer-tooling.md) — the planned `giwri-dev` repository self-inspection and maintenance interface.
 - [`docs/gui-visual-design.md`](docs/gui-visual-design.md) — non-normative GUI visual language, hybrid rendering direction, and desktop/tablet/mobile interaction posture.
+- [`apps/giwri-desktop/README.md`](apps/giwri-desktop/README.md) — the desktop application (Svelte frontend, Tauri host crate): authority boundary, least-privilege posture, host requirements, and the exact local commands.
 - [`docs/lore.md`](docs/lore.md) — GIWRI-focused canonical lore and CLI voice.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development and 100% coverage policy.
 

@@ -67,6 +67,16 @@ Sides are `crates/<path>:start-end` as the report prints them; `[T]` is a test-g
 | 32 | giwri-store/src/conformance.rs:386-399 | giwri-store/src/registry_conformance.rs:722-735 | 14 | mark | A (above `fn racing_identical_writers_converge`): `the spawn/join/died tally is the racing-writer shape; a helper would take the per-writer closure as a parameter and hide that racing put_if_absent is the whole case` B (above `fn racing_transactions_all_become_authoritative`): `same spawn/join/died tally as the object-store racing case; the closure each writer runs (a whole transaction) is the case, and it stays in line` |
 | 33 | giwri-store/src/durable_registry.rs:563-576 | giwri-store/src/memory_registry.rs:235-248 | 14 | extract-same-crate | move `converges` to `giwri-store/src/record_registry.rs` as one `pub(crate) fn converges(existing: Option<&RegisteredRecord>, admitted: &RegisteredRecord) -> StoreResult<()>` — the same-identity/different-body law decided once for every adapter, which is what CLAUDE.md's shared-invariant rule asks for and what each copy's own doc comment ("the one place the identity law is decided") already claims. Both adapters call it from the same three sites as today; no behaviour change; the existing conflict tests on both adapters cover the shared home. Removes record 33. |
 
+## Note (2026-09-09)
+
+Records 28 and 29 named an `owner-decision` question — whether `giwri-lore`'s
+legacy decoder may share `giwri-history`'s record-body `Cursor` (peek/eat and
+the string-array reader) or must stay frozen apart from it. `crates/giwri-lore/src/legacy_import.rs`
+is deleted by `agent-plans/2026-09-09-project-identity.md`, and both markers
+in `crates/giwri-history/src/record_body.rs` are removed with it. The question
+dissolved rather than resolved: there is no legacy decoder left to share the
+cursor with.
+
 ## Placement notes for the marking commit
 
 - Overlapping same-file pairs (advance.rs 141-158/146-158; capture.rs is not overlapping; slot_observation.rs 432-442/472-482 are separate fns): one marker above the enclosing `impl`/`fn` covers both, per §1.

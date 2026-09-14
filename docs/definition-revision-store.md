@@ -37,7 +37,7 @@ record, and every one of those is an ordinary canonical value in the one logical
 CAS, named by a `RecordId` the one `RecordRegistry` admits.
 
 ```text
-LoreStore          track, status, record, snapshot, import, verify, migrate
+LoreStore          track, status, record, snapshot, import, verify
       |
       v
 giwri-history      Grimoire, RitualRevision, TetherResolution,
@@ -173,7 +173,6 @@ exist).
 | `record <path> [--expect-head <id>] [--allow-identical] [--accept-rival]` | record a RitualRevision and, separately, advance the Bloodline | yes |
 | `snapshot <path> [--note <text>]` | preserve the exact working definition with ancestry unresolved | yes |
 | `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
-| `migrate` | read the retired pre-M2 layout once and record an equivalent history | no — creates one |
 | `verify` | verify everything the project holds | yes |
 
 ### Porcelain composes primitives; it never fuses them
@@ -263,57 +262,15 @@ its exit code: 0 for a sound project, 1 for one with problems, the way a linter
 reports lint. The audit itself succeeded either way — what it found is the
 answer, not a failure to produce one.
 
-## Migrating a pre-M2 project
+## The pre-M2 layout
 
-The retired layout was:
-
-```text
-.giwri/lore/revisions/<revision-uuid>.json   immutable authoring events
-.giwri/lore/rituals/<lineage-uuid>.json      one head pointer per tracked Ritual
-.giwri/lore/snapshots/<definition-text-hex>  the exact authored bytes
-```
-
-Nothing writes it any more. `giwri ritual migrate` reads it once and records an
-equivalent history. Three properties make that safe:
-
-**Identity is derived, never minted.** Copied authoritative facts must reconverge
-idempotently, so two replicas migrating one retired layout must produce the same
-history — same identities, same record bodies, byte for byte:
-
-```text
-lineage uuid    -> grimoire:<uuid>   and   bloodline:<uuid>
-revision uuid   -> ritual_revision:<uuid>
-head uuid       -> bloodline_advance:<uuid>
-```
-
-A `RecordId` is a record family plus a UUID, so reusing one UUID under two
-families yields two distinct identities rather than a collision. The record
-*bodies* must match too, so the observation time is recovered from the UUIDv7
-that identifies the observation rather than stamped as "now", and the principal
-is recorded as unknown, because it is. The retired `binding` and `origin` map as
-`bound`+no parents → `Root`, `bound`+parents → `Parents`, `unbound` →
-`Unresolved`; the head pointer becomes one first selection; `provenance_note`
-becomes the observation's message and `origin` becomes source evidence.
-
-**Durability is granted at import, never claimed retroactively.** The M1 store
-never issued a durability barrier — it staged into a pending file and renamed —
-so nothing claims the imported history was durable before now. Imported records
-get their durability from the substrate at import time, through the same
-Preserve-then-Record ordering every other record crosses. The recovered
-timestamps date the *observation*, not its durability.
-
-**It fails closed, and it never writes back.** The whole translation is assembled
-and validated as one closure, and every derived identity claim is re-checked
-against the definition that arrived with it, before any of it becomes
-authoritative. A retired layout that would produce a false history admits nothing
-at all. Every legacy path is opened read-only, so a failed migration leaves the
-old history exactly as it found it and can simply be run again. Migrating twice
-reconverges rather than duplicating.
-
-One retired shape has no faithful expression: a revision recorded `unbound` while
-naming parents. `Unresolved` carries no partial parent set by construction, and
-truncating such a record's parentage would assert something the old record never
-said, so the importer refuses it and names the mismatch.
+`.giwri/lore/{revisions,rituals,snapshots}` was the transitional Milestone-1
+JSON layout for definition history. Nothing has written it since M2 slice S7.
+The one-way importer that once read it (`giwri ritual migrate`) is deleted by
+owner decision on 2026-09-09, recorded in
+`agent-plans/2026-09-09-project-identity.md`: no data in that layout mattered,
+so the path closed rather than being carried forward. A project still holding
+only the pre-M2 layout has no way into this build; nothing reads it.
 
 ## Deliberately out of scope (for now)
 

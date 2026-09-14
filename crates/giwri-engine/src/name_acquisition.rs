@@ -17,7 +17,7 @@
 //! here is the ordinary concurrent-writer race between cooperating processes
 //! and the accidental collisions that look like one.
 
-use crate::anchored_walk::{Directory, Exchanged, NodeIdentity};
+use giwri_threshold::anchored_walk::{Directory, Exchanged, NodeIdentity};
 use std::ffi::OsStr;
 use std::fmt;
 use std::io;

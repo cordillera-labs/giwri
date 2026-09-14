@@ -55,21 +55,38 @@
 //!
 //! It has no opinion about which paths a caller may touch, what a collision
 //! means, or what gets recorded. It classifies, descends, and creates; every
-//! policy question belongs to [`crate::publish`] and [`crate::capture_walk`],
-//! which is why one primitive can serve both directions without either one's
-//! semantics leaking into the other.
+//! policy question belongs to its caller — the Capture and Publish walks in
+//! `giwri-engine` are the two that exist today — which is why one primitive
+//! can serve both directions without either one's semantics leaking into the
+//! other.
 //!
-//! The single exception is [`ReservedNamePolicy`], which is carried here rather
-//! than decided here: it consumes
-//! [`giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS`], the one authored
-//! vocabulary of engine-reserved names, and only says at which depths a walk
-//! applies it.
+//! There is no exception to that. The one policy this module used to carry —
+//! at which depths a walk refuses GIWRI's engine-reserved names — stayed
+//! behind in `giwri-engine` when the mechanism moved here, because it knows
+//! what `.giwri` means to a project and this crate must know nothing of the
+//! kind.
+//!
+//! # Where it does not build
+//!
+//! The module is gated `#[cfg(target_os = "linux")]`, as this crate's other
+//! module is, and there is no non-Linux story for any of it: `openat`,
+//! `openat2` and `RENAME_EXCHANGE` are Linux's.
+//!
+//! The gate is deliberately *broader* than the true constraint, which is
+//! linux-gnu rather than Linux. [`Directory::exchange_within`] calls
+//! `renameat2`, which `nix` itself gates on
+//! `all(target_os = "linux", target_env = "gnu")`, so a musl build would fail
+//! to resolve that one call however this module were gated. Gating the method
+//! alone would make a musl build possible for everything else, and nothing in
+//! this workspace builds musl; inventing a configuration nobody has asked for
+//! is the worse trade. The residual is stated here so the next reader of a
+//! musl build failure finds the answer beside the cause rather than in a
+//! dependency's own `cfg`.
 
-use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
-use posix::dir::Dir;
-use posix::fcntl::{AT_FDCWD, Flock, FlockArg, OFlag, RenameFlags, openat, readlinkat, renameat2};
-use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
-use posix::unistd::{Gid, UnlinkatFlags, fchownat, symlinkat, unlinkat};
+use nix::dir::Dir;
+use nix::fcntl::{AT_FDCWD, Flock, FlockArg, OFlag, RenameFlags, openat, readlinkat, renameat2};
+use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
+use nix::unistd::{Gid, UnlinkatFlags, fchownat, symlinkat, unlinkat};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -85,63 +102,6 @@ const DESCEND: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)
     .union(OFlag::O_NOFOLLOW)
     .union(OFlag::O_CLOEXEC);
-
-/// At which depths a walk refuses the engine-reserved names.
-///
-/// The names themselves are [`ENGINE_RESERVED_CAPTURE_SEGMENTS`] and are not
-/// restated here. What differs between callers is only *where* the refusal
-/// applies:
-///
-/// - [`Self::FirstSegment`] is the project-anchored reading, and matches the
-///   authored Capture vocabulary exactly: a project-relative node whose first
-///   segment is reserved has no [`giwri_definition::CapturePattern`] spelling
-///   at all, so configuration cannot name it and the walk never enters it —
-///   while a nested `sub/.git` is ordinary content, captured exactly as a
-///   whole-project Capture captures it.
-/// - [`Self::EveryDepth`] is the operator-anchored reading, for a walk whose
-///   anchor may sit *above* a project rather than at one. There, a nested
-///   `.giwri` is some project's engine-private state rather than content, and
-///   entering it would be reading another project's storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReservedNamePolicy {
-    /// Refuse a reserved name only as a project-relative first segment.
-    FirstSegment,
-    /// Refuse a reserved name wherever it appears.
-    EveryDepth,
-}
-
-impl ReservedNamePolicy {
-    /// Whether this policy refuses `name` at a depth the authored pattern
-    /// vocabulary does not already refuse on its own.
-    ///
-    /// The first segment needs no answer here: a reserved name there has no
-    /// `CapturePattern`, and that rejection is what a project-anchored walk
-    /// already reads as "never enter this". This method therefore adds exactly
-    /// the nested refusals [`Self::EveryDepth`] contributes and nothing else,
-    /// so neither policy states the reserved names twice.
-    #[must_use]
-    pub fn refuses_nested(self, name: &str) -> bool {
-        self.refuses_nested_bytes(name.as_bytes())
-    }
-
-    /// The byte-oriented twin of [`Self::refuses_nested`].
-    ///
-    /// A path component walked off the filesystem, or spelled by a caller
-    /// (Publish's destination, in particular), is raw OS bytes and is not
-    /// guaranteed to be valid UTF-8. `ENGINE_RESERVED_CAPTURE_SEGMENTS` is
-    /// itself ASCII, so a component that is not valid UTF-8 can never equal
-    /// one of them and this correctly answers `false` rather than needing a
-    /// lossy conversion. This is the one comparison against the reserved
-    /// vocabulary in the crate; [`Self::refuses_nested`] delegates to it so a
-    /// byte-oriented and a `str`-oriented caller never drift apart.
-    #[must_use]
-    pub fn refuses_nested_bytes(self, name: &[u8]) -> bool {
-        matches!(self, Self::EveryDepth)
-            && ENGINE_RESERVED_CAPTURE_SEGMENTS
-                .iter()
-                .any(|reserved| reserved.as_bytes() == name)
-    }
-}
 
 /// What stood at a path when the walk looked at it.
 ///
@@ -201,11 +161,11 @@ impl std::fmt::Display for NodeState {
 
 /// Kernel identity of one no-follow directory entry.
 ///
-/// It is deliberately available only inside this crate: callers use it to
-/// prove that a later destructive operation still addresses the node they
-/// observed, never as durable filesystem evidence.
+/// Callers use it to prove that a later destructive operation still
+/// addresses the node they observed, never as durable filesystem evidence: it
+/// is a within-operation guard, and nothing that outlives one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NodeIdentity {
+pub struct NodeIdentity {
     state: NodeState,
     device: u64,
     inode: u64,
@@ -249,7 +209,8 @@ impl NodeIdentity {
     /// straddle no move of the caller's own, the change time is evidence and
     /// should be spent, so a caller that can afford the stronger predicate
     /// asks [`Self::same_leaf`] instead.
-    pub(crate) fn same_object(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn same_object(&self, other: &Self) -> bool {
         self.state == other.state && self.device == other.device && self.inode == other.inode
     }
 
@@ -262,7 +223,8 @@ impl NodeIdentity {
     /// hypothetical — it is the ordinary result of a remove-and-recreate — so
     /// a destructive confirmation on a leaf asks this and not
     /// [`Self::same_object`].
-    pub(crate) fn same_leaf(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn same_leaf(&self, other: &Self) -> bool {
         self.same_object(other) && self.changed == other.changed
     }
 
@@ -280,7 +242,8 @@ impl NodeIdentity {
     /// The kind is not compared because a descriptor that answered is a
     /// directory already, and a device and inode name one object on one
     /// filesystem whatever a second reading calls it.
-    pub(crate) const fn names_object(&self, held: (u64, u64)) -> bool {
+    #[must_use]
+    pub const fn names_object(&self, held: (u64, u64)) -> bool {
         self.device == held.0 && self.inode == held.1
     }
 
@@ -290,7 +253,8 @@ impl NodeIdentity {
     /// no caller has to remember the rule: a directory is confirmed as an
     /// object, because emptying it is what moves its change time, and
     /// everything else is confirmed as a leaf.
-    pub(crate) fn still_the_same(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn still_the_same(&self, other: &Self) -> bool {
         if self.state == NodeState::Directory {
             self.same_object(other)
         } else {
@@ -464,10 +428,10 @@ fn tamper_before_descent(within: &Directory, name: &OsStr) {
 /// driver does not implement it answers `EINVAL` or `EOPNOTSUPP`. None of the
 /// three says anything about the names that were passed, which is what makes
 /// them an answer about the *operation* and not a refusal of the request.
-fn absent_operation(errno: posix::errno::Errno) -> bool {
+fn absent_operation(errno: nix::errno::Errno) -> bool {
     matches!(
         errno,
-        posix::errno::Errno::EINVAL | posix::errno::Errno::ENOSYS | posix::errno::Errno::EOPNOTSUPP
+        nix::errno::Errno::EINVAL | nix::errno::Errno::ENOSYS | nix::errno::Errno::EOPNOTSUPP
     )
 }
 
@@ -525,7 +489,7 @@ impl HeldNode {
 /// operation itself still uses the held final descriptor, so a check can never
 /// race into a replacement tree.
 #[derive(Debug, Clone)]
-pub(crate) struct AnchoredDirectory {
+pub struct AnchoredDirectory {
     directories: Vec<Arc<Directory>>,
     components: Vec<(OsString, NodeIdentity)>,
 }
@@ -635,15 +599,18 @@ impl Directory {
     pub fn observe(&self, name: &OsStr) -> io::Result<NodeState> {
         match self.stat(name) {
             Ok(status) => Ok(NodeState::of(&status)),
-            Err(posix::errno::Errno::ENOENT | posix::errno::Errno::ENOTDIR) => {
-                Ok(NodeState::Absent)
-            }
+            Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ENOTDIR) => Ok(NodeState::Absent),
             Err(errno) => Err(errno.into()),
         }
     }
 
     /// The no-follow identity of `name`, or `None` when it is absent.
-    pub(crate) fn entry_identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
+    ///
+    /// # Errors
+    ///
+    /// Returns whatever the operating system refuses the `fstatat` with, other
+    /// than the absence this answers with `None`.
+    pub fn entry_identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
         match self.stat(name) {
             Ok(status) => Ok(Some(NodeIdentity {
                 state: NodeState::of(&status),
@@ -651,7 +618,7 @@ impl Directory {
                 inode: status.st_ino,
                 changed: (status.st_ctime, status.st_ctime_nsec),
             })),
-            Err(posix::errno::Errno::ENOENT | posix::errno::Errno::ENOTDIR) => Ok(None),
+            Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ENOTDIR) => Ok(None),
             Err(errno) => Err(errno.into()),
         }
     }
@@ -677,8 +644,8 @@ impl Directory {
         Ok(NodeState::of(&self.stat(name)?))
     }
 
-    fn stat(&self, name: &OsStr) -> posix::Result<FileStat> {
-        fstatat(self.fd(), name, posix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+    fn stat(&self, name: &OsStr) -> nix::Result<FileStat> {
+        fstatat(self.fd(), name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
     }
 
     /// What this directory itself is.
@@ -753,10 +720,10 @@ impl Directory {
                 .settle_fresh_directory(name)
                 .map(|()| Created::Fresh)
                 .map_err(NodeCreation::Incomplete),
-            Err(posix::errno::Errno::EEXIST) => {
+            Err(nix::errno::Errno::EEXIST) => {
                 match self.observe(name).map_err(NodeCreation::Refused)? {
                     NodeState::Directory => Ok(Created::AlreadyPresent),
-                    _ => Err(NodeCreation::Refused(posix::errno::Errno::EEXIST.into())),
+                    _ => Err(NodeCreation::Refused(nix::errno::Errno::EEXIST.into())),
                 }
             }
             Err(errno) => Err(NodeCreation::Refused(errno.into())),
@@ -800,7 +767,7 @@ impl Directory {
     fn made_this(&self, fresh: &Self) -> io::Result<bool> {
         let here = fstat(self.fd())?;
         let made = fstat(fresh.fd())?;
-        let ours = made.st_uid == posix::unistd::geteuid().as_raw();
+        let ours = made.st_uid == nix::unistd::geteuid().as_raw();
         let same_filesystem = made.st_dev == here.st_dev;
         let empty = fresh.entry_names()?.is_empty();
         Ok(ours && same_filesystem && empty)
@@ -1102,7 +1069,7 @@ impl Directory {
     /// process does not belong to among them.
     pub fn set_group(&self, name: &OsStr, group: u32) -> io::Result<()> {
         let group = Gid::from_raw(group);
-        let flag = posix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW;
+        let flag = nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW;
         Ok(fchownat(self.fd(), name, None, Some(group), flag)?)
     }
 
@@ -1188,11 +1155,11 @@ impl Directory {
     ///
     /// The recursion goes as deep as the tree nests, so a tree nested deeply
     /// enough would exhaust this thread's stack rather than refuse. That is
-    /// accepted rather than overlooked: the only caller is
-    /// `crate::runtime_cache_reclamation`, which removes a cache tree the
-    /// engine built itself beneath `.giwri`, under a name only this invocation
-    /// knows. A depth that could reach the stack is a depth the engine wrote,
-    /// and a bound imposed here would turn the engine's own materialization
+    /// accepted rather than overlooked: the only caller is `giwri-engine`'s
+    /// runtime cache reclamation, which removes a cache tree the engine built
+    /// itself beneath `.giwri`, under a name only this invocation knows. A
+    /// depth that could reach the stack is a depth the engine wrote, and a
+    /// bound imposed here would turn the engine's own materialization
     /// into an unremovable one — residue that could never be reclaimed, which
     /// is a worse failure than the one it would be guarding against. A caller
     /// that walked a tree somebody else composed would need that bound, and
@@ -1272,26 +1239,30 @@ impl AnchoredDirectory {
     /// [`Directory::open`]'s reason: it is the location the caller named, and
     /// a project root reached through a symbolic link is still that project's
     /// root. A root the *engine* named rather than the caller is a different
-    /// question, and [`Self::open_engine_private`] answers it.
-    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+    /// question, and [`Self::open_beneath`] answers it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of the anchor open.
+    pub fn open(path: &Path) -> io::Result<Self> {
         Ok(Self {
             directories: vec![Arc::new(Directory::open(path)?)],
             components: Vec::new(),
         })
     }
 
-    /// Opens the engine-private directory `relative` names beneath the trusted
-    /// root at `root`.
+    /// Opens the directory `relative` names beneath the trusted root at
+    /// `root`, descending every component of the remainder no-follow.
     ///
     /// The difference from [`Self::open`] is the whole point of having two.
     /// An anchor a caller named is the caller's own claim about where its
-    /// project is, and honouring a link there is honouring the claim. An
-    /// engine-private root is nobody's claim: the engine composed the
-    /// remainder out of its own storage layout, no author wrote a character of
-    /// it, and the only thing that may stand at any component of it is the
-    /// directory the engine put there. That matters most where the operation
-    /// is destructive. Reclamation renames and then recursively removes what
-    /// it finds beneath this anchor, and every descriptor guard below it — the
+    /// storage is, and honouring a link there is honouring the claim. The
+    /// remainder is nobody's claim: the caller composed it out of its own
+    /// constants, no author wrote a character of it, and the only thing that
+    /// may stand at any component of it is the directory the caller itself put
+    /// there. That matters most where the operation is destructive. A caller
+    /// that renames and then recursively removes what it finds beneath this
+    /// anchor is the standing case, and every descriptor guard below it — the
     /// no-follow descents, the chain re-verification, the pre-removal identity
     /// confirmations — contains the operation within whatever directory the
     /// anchor opened. Containment within the *wrong* directory is not a guard
@@ -1299,7 +1270,7 @@ impl AnchoredDirectory {
     /// has to be settled for every component rather than for the last one.
     ///
     /// The last one alone was the earlier reading, and it was not enough: a
-    /// symbolic link standing at `.giwri` redirects the whole remainder before
+    /// symbolic link standing at the first component redirects the remainder before
     /// the final component is ever reached, and every rename and removal that
     /// follows then runs inside a directory somebody else chose.
     ///
@@ -1329,12 +1300,12 @@ impl AnchoredDirectory {
     /// # Errors
     ///
     /// Returns `InvalidInput` when `relative` is not a sequence of ordinary
-    /// names — an engine-composed remainder never contains `..`, a root, or a
+    /// names — a composed remainder never contains `..`, a root, or a
     /// prefix, and one that appears to is a caller fault rather than a path to
     /// resolve — and otherwise whatever the operating system refuses the root
     /// open, the whole-path resolution, or a no-follow descent with.
-    pub(crate) fn open_engine_private_beneath(root: &Path, relative: &Path) -> io::Result<Self> {
-        Self::engine_private_beneath(root, relative, false)
+    pub fn open_beneath(root: &Path, relative: &Path) -> io::Result<Self> {
+        Self::beneath(root, relative, false)
     }
 
     /// The same resolution, creating any component that is not there yet.
@@ -1348,13 +1319,13 @@ impl AnchoredDirectory {
     ///
     /// # Errors
     ///
-    /// As [`Self::open_engine_private_beneath`], and additionally whatever the
+    /// As [`Self::open_beneath`], and additionally whatever the
     /// operating system refuses a component's creation with.
-    pub(crate) fn create_engine_private_beneath(root: &Path, relative: &Path) -> io::Result<Self> {
-        Self::engine_private_beneath(root, relative, true)
+    pub fn create_beneath(root: &Path, relative: &Path) -> io::Result<Self> {
+        Self::beneath(root, relative, true)
     }
 
-    fn engine_private_beneath(root: &Path, relative: &Path, creating: bool) -> io::Result<Self> {
+    fn beneath(root: &Path, relative: &Path, creating: bool) -> io::Result<Self> {
         let names = ordinary_names(relative)?;
         if creating {
             // The claimed root is brought into existence the ordinary way,
@@ -1383,12 +1354,12 @@ impl AnchoredDirectory {
             // That routine proves it *authored* what it made — same filesystem,
             // ours, and still empty when it descends — which is exactly right
             // for a publication placing a node nothing else may have touched,
-            // and exactly wrong here. An engine-private cache directory is
-            // shared by every GIWRI process working on the project: a sibling
-            // that wins the `mkdirat` and starts writing a blob into the
+            // and exactly wrong here. A directory this resolution creates
+            // is shared by every process working beneath the same root: a
+            // sibling that wins the `mkdirat` and starts writing into the
             // directory before this one descends has done nothing suspicious,
-            // and refusing over a non-empty directory would make the whole
-            // provider cache unusable under concurrency.
+            // and refusing over a non-empty directory would make a shared
+            // cache unusable under concurrency.
             //
             // What is still proved is the thing this function exists for: the
             // descent below is `O_DIRECTORY | O_NOFOLLOW` through the held
@@ -1401,7 +1372,7 @@ impl AnchoredDirectory {
                     Mode::from_bits_truncate(0o777),
                 ) {
                     Ok(()) => true,
-                    Err(posix::errno::Errno::EEXIST) => false,
+                    Err(nix::errno::Errno::EEXIST) => false,
                     Err(errno) => return Err(errno.into()),
                 }
             } else {
@@ -1420,7 +1391,7 @@ impl AnchoredDirectory {
             && anchored.last().identity()? != witness
         {
             return Err(io::Error::other(
-                "the engine-private path resolved to one directory component by component and \
+                "the anchored path resolved to one directory component by component and \
                  to another as a whole, so neither resolution is trusted",
             ));
         }
@@ -1428,7 +1399,13 @@ impl AnchoredDirectory {
     }
 
     /// Descends one component while retaining every parent descriptor.
-    pub(crate) fn descend(&self, name: &OsStr) -> io::Result<Self> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, the
+    /// `NotFound` of an absent component, the `NotADirectory` of one that is
+    /// not a directory, and the operating system's refusal of the descent.
+    pub fn descend(&self, name: &OsStr) -> io::Result<Self> {
         self.verify()?;
         let parent = self.last();
         let identity = parent.entry_identity(name)?.ok_or_else(|| {
@@ -1470,12 +1447,20 @@ impl AnchoredDirectory {
         Ok(())
     }
 
-    pub(crate) fn entry_names(&self) -> io::Result<Vec<OsString>> {
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, and
+    /// whatever the operating system refuses the question itself with.
+    pub fn entry_names(&self) -> io::Result<Vec<OsString>> {
         self.verify()?;
         self.last().entry_names()
     }
 
-    pub(crate) fn inspect(&self, name: &OsStr) -> io::Result<NodeState> {
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, and
+    /// whatever the operating system refuses the question itself with.
+    pub fn inspect(&self, name: &OsStr) -> io::Result<NodeState> {
         self.verify()?;
         self.last().inspect(name)
     }
@@ -1486,17 +1471,30 @@ impl AnchoredDirectory {
     /// A caller that means to act destructively on `name` later reads this
     /// now and confirms it then: anchoring proves the ancestry, and only an
     /// identity proves the entry.
-    pub(crate) fn entry_identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, and
+    /// whatever the operating system refuses the question itself with.
+    pub fn entry_identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
         self.verify()?;
         self.last().entry_identity(name)
     }
 
-    pub(crate) fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, and
+    /// whatever the operating system refuses the question itself with.
+    pub fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
         self.verify()?;
         self.last().read_symlink(name)
     }
 
-    pub(crate) fn modified_unix_millis(&self, name: &OsStr) -> io::Result<i64> {
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, and
+    /// whatever the operating system refuses the question itself with.
+    pub fn modified_unix_millis(&self, name: &OsStr) -> io::Result<i64> {
         self.verify()?;
         let status = self.last().stat(name)?;
         unix_millis(status.st_mtime, status.st_mtime_nsec)
@@ -1514,7 +1512,7 @@ impl AnchoredDirectory {
     /// # Errors
     ///
     /// Returns the refusal a component that changed identity raises.
-    pub(crate) fn proven(&self) -> io::Result<&Directory> {
+    pub fn proven(&self) -> io::Result<&Directory> {
         self.verify()?;
         Ok(self.last())
     }
@@ -1535,7 +1533,7 @@ impl AnchoredDirectory {
     ///
     /// Returns the operating system's refusal of the open, and of the lock —
     /// the latter carrying whichever `errno` the wait was interrupted with.
-    pub(crate) fn lock(&self, name: &OsStr, exclusive: bool) -> io::Result<Flock<File>> {
+    pub fn lock(&self, name: &OsStr, exclusive: bool) -> io::Result<Flock<File>> {
         self.verify()?;
         let fd = openat(
             self.last().fd(),
@@ -1551,136 +1549,22 @@ impl AnchoredDirectory {
         taken(Flock::lock(File::from(fd), argument))
     }
 
-    pub(crate) fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
+    /// # Errors
+    ///
+    /// Returns the refusal a component that changed identity raises, and
+    /// whatever the operating system refuses the question itself with.
+    pub fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
         self.verify()?;
         self.last().remove_tree(name)
     }
 }
 
-/// Where an engine-private directory is: a root somebody named, and the
-/// remainder the engine composed beneath it.
-///
-/// The split is the whole content of the type, and it exists because the two
-/// halves carry different authority. The root is a claim — an operator ran
-/// `giwri` against this project, or a conformance harness pointed the engine at
-/// this directory — and a claim is honoured, links and all, because a project
-/// reached through a symbolic link is still that project. The remainder is
-/// nobody's claim: it is `.giwri/runtime` and the names beneath it, spelled out
-/// of this crate's own constants, so the only thing that may stand at any
-/// component of it is the directory the engine put there.
-///
-/// Carrying the two together is what lets every consumer resolve the remainder
-/// through [`AnchoredDirectory::open_engine_private_beneath`] rather than
-/// re-splitting a joined pathname at its last component — which was the earlier
-/// shape, and which left every component but the last resolved the ordinary
-/// way.
-#[derive(Debug, Clone)]
-pub struct EnginePrivateLocation {
-    root: PathBuf,
-    relative: PathBuf,
-}
-
-impl EnginePrivateLocation {
-    /// The engine-composed `relative` beneath the trusted `root`.
-    #[must_use]
-    pub fn beneath(root: impl Into<PathBuf>, relative: impl Into<PathBuf>) -> Self {
-        Self {
-            root: root.into(),
-            relative: relative.into(),
-        }
-    }
-
-    /// A location the caller named outright, with no engine-composed remainder
-    /// at all.
-    ///
-    /// For a harness that points the engine at a directory of its own choosing:
-    /// there is nothing beneath the claim to protect, because the claim is the
-    /// whole of the path.
-    #[must_use]
-    pub fn named(path: impl Into<PathBuf>) -> Self {
-        Self {
-            root: path.into(),
-            relative: PathBuf::new(),
-        }
-    }
-
-    /// The same location with its claimed root resolved against the working
-    /// directory, where a relative spelling would otherwise survive into
-    /// somewhere it cannot mean anything.
-    ///
-    /// Only the root half moves. The engine-composed remainder is a sequence of
-    /// ordinary names by construction, and joining it on to make one absolute
-    /// pathname would collapse the split the anchoring depends on.
-    #[must_use]
-    pub fn rooted_absolutely(mut self) -> Self {
-        self.root = std::path::absolute(&self.root).unwrap_or(self.root);
-        self
-    }
-
-    /// The location one component up the engine-composed remainder, or this
-    /// location itself when the remainder has nothing left to drop.
-    ///
-    /// For a lock file that has to sit *beside* the directories it serializes
-    /// rather than inside one of them: the provider that writes into
-    /// `runtime/nix-held-roots` and the reclamation that empties it must both
-    /// name the same file, and a file inside a directory reclamation may empty
-    /// is not that file. A location a caller named outright has no remainder to
-    /// climb and is its own scope, which is the honest answer for a harness
-    /// pointing the engine at a directory of its own.
-    #[must_use]
-    pub fn enclosing(&self) -> Self {
-        Self {
-            root: self.root.clone(),
-            relative: self
-                .relative
-                .parent()
-                .map_or_else(PathBuf::new, Path::to_path_buf),
-        }
-    }
-
-    /// The two halves joined, for display and for composing a path to hand to
-    /// something that takes only a pathname.
-    #[must_use]
-    pub fn path(&self) -> PathBuf {
-        self.root.join(&self.relative)
-    }
-
-    /// The same location with `name` appended to the engine-composed
-    /// remainder — still beneath the same claimed root.
-    #[must_use]
-    pub fn join(&self, name: impl AsRef<Path>) -> Self {
-        Self {
-            root: self.root.clone(),
-            relative: self.relative.join(name),
-        }
-    }
-
-    /// The anchored directory this location names, refusing a symbolic link at
-    /// any component of the remainder.
-    ///
-    /// # Errors
-    ///
-    /// As [`AnchoredDirectory::open_engine_private_beneath`].
-    pub(crate) fn open(&self) -> io::Result<AnchoredDirectory> {
-        AnchoredDirectory::open_engine_private_beneath(&self.root, &self.relative)
-    }
-
-    /// The same, creating any component of the remainder that is not there yet.
-    ///
-    /// # Errors
-    ///
-    /// As [`AnchoredDirectory::create_engine_private_beneath`].
-    pub(crate) fn create(&self) -> io::Result<AnchoredDirectory> {
-        AnchoredDirectory::create_engine_private_beneath(&self.root, &self.relative)
-    }
-}
-
-/// The components of an engine-composed remainder, refused unless every one of
-/// them is an ordinary name.
+/// The components of a composed remainder, refused unless every one of them
+/// is an ordinary name.
 ///
 /// `..`, a root, and a prefix are the three ways a path can mean somewhere
 /// other than beneath what it is resolved against, and none of them appears in
-/// a remainder this crate builds out of its own storage constants. So one that
+/// a remainder a caller builds out of its own constants. So one that
 /// does is not a path to resolve carefully; it is a caller fault, and saying so
 /// is more useful than resolving it. `.` is dropped rather than refused,
 /// because `Path` produces it for spellings that mean exactly what they say.
@@ -1693,7 +1577,7 @@ fn ordinary_names(relative: &Path) -> io::Result<Vec<OsString>> {
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "an engine-private path is a sequence of ordinary names",
+                    "an anchored remainder is a sequence of ordinary names",
                 ));
             }
         }
@@ -1707,7 +1591,7 @@ fn ordinary_names(relative: &Path) -> io::Result<Vec<OsString>> {
 /// `RESOLVE_BENEATH` refuses a resolution that leaves the tree beneath `root`,
 /// and `RESOLVE_NO_SYMLINKS` refuses one that passes through a symbolic link at
 /// *any* component rather than only at the last. Together they are the whole of
-/// what an engine-private path is allowed to be, asked in one operation with no
+/// what an anchored remainder is allowed to be, asked in one operation with no
 /// intermediate state for a concurrent writer to act on.
 ///
 /// `openat2` arrived in Linux 5.6. A kernel without it answers `ENOSYS`, and
@@ -1723,7 +1607,7 @@ fn ordinary_names(relative: &Path) -> io::Result<Vec<OsString>> {
 /// the `ELOOP` and `EXDEV` that are the two flags doing their work — and
 /// whatever the `fstat` of the opened directory refuses.
 fn beneath_without_symlinks(root: &Directory, relative: &Path) -> io::Result<Option<(u64, u64)>> {
-    use posix::fcntl::{OpenHow, ResolveFlag, openat2};
+    use nix::fcntl::{OpenHow, ResolveFlag, openat2};
 
     let how = OpenHow::new()
         .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
@@ -1734,7 +1618,7 @@ fn beneath_without_symlinks(root: &Directory, relative: &Path) -> io::Result<Opt
     // reads a real one's.
     #[cfg(test)]
     let resolved = if WITHOUT_OPENAT2.with(std::cell::Cell::get) {
-        Err(posix::errno::Errno::ENOSYS)
+        Err(nix::errno::Errno::ENOSYS)
     } else {
         resolved
     };
@@ -1743,7 +1627,7 @@ fn beneath_without_symlinks(root: &Directory, relative: &Path) -> io::Result<Opt
             let status = fstat(fd.as_fd())?;
             Ok(Some((status.st_dev, status.st_ino)))
         }
-        Err(posix::errno::Errno::ENOSYS) => Ok(None),
+        Err(nix::errno::Errno::ENOSYS) => Ok(None),
         Err(errno) => Err(errno.into()),
     }
 }
@@ -1759,7 +1643,7 @@ fn beneath_without_symlinks(root: &Directory, relative: &Path) -> io::Result<Opt
 /// no test can provoke *through* the syscall: `flock` waiting on a lock is
 /// refused only by a signal arriving mid-wait. Separated, the conversion is a
 /// total function over both answers and is measured as one.
-fn taken(attempt: Result<Flock<File>, (File, posix::errno::Errno)>) -> io::Result<Flock<File>> {
+fn taken(attempt: Result<Flock<File>, (File, nix::errno::Errno)>) -> io::Result<Flock<File>> {
     match attempt {
         Ok(held) => Ok(held),
         Err((_, errno)) => Err(errno.into()),
@@ -1776,12 +1660,12 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 mod tests {
     use crate::anchored_walk::{
         ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, BEFORE_DESCENT, BETWEEN_RESOLUTIONS, Created,
-        Directory, Exchanged, NodeIdentity, NodeState, ReservedNamePolicy, WITHOUT_OPENAT2,
-        beneath_without_symlinks, taken,
+        Directory, Exchanged, NodeIdentity, NodeState, WITHOUT_OPENAT2, beneath_without_symlinks,
+        taken,
     };
-    use posix::errno::Errno;
-    use posix::fcntl::{Flock, FlockArg};
-    use posix::sys::stat::{Mode, mkdirat, umask};
+    use nix::errno::Errno;
+    use nix::fcntl::{Flock, FlockArg};
+    use nix::sys::stat::{Mode, mkdirat, umask};
     use std::ffi::OsStr;
     use std::ffi::OsString;
     use std::fs;
@@ -1917,9 +1801,9 @@ mod tests {
     #[test]
     fn reading_a_node_swapped_to_a_fifo_is_a_refusal_rather_than_a_hang() {
         let root = TempDir::new().expect("a temporary root");
-        posix::unistd::mkfifo(
+        nix::unistd::mkfifo(
             &root.path().join("swapped"),
-            posix::sys::stat::Mode::from_bits_truncate(0o644),
+            nix::sys::stat::Mode::from_bits_truncate(0o644),
         )
         .expect("the fixture fifo");
         let anchor = Directory::open(root.path()).expect("the anchor opens");
@@ -2352,78 +2236,6 @@ mod tests {
         );
     }
 
-    /// The project-anchored policy refuses at least everything the authored
-    /// Capture vocabulary refuses. `EnginePrivateRoot::classifies` knows only
-    /// `.giwri`, so the pin is written against the wider capture vocabulary and
-    /// notes the classifier's narrower scope rather than asserting equality.
-    #[test]
-    fn the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary() {
-        use giwri_definition::{CapturePattern, CapturePatternError};
-
-        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
-            assert_eq!(
-                CapturePattern::new(name).expect_err("a reserved name has no authored spelling"),
-                CapturePatternError::EngineReserved(name),
-                "{name} has no authored spelling at the first segment"
-            );
-            assert!(
-                !ReservedNamePolicy::FirstSegment.refuses_nested(name),
-                "the first segment is already refused by the pattern vocabulary"
-            );
-            assert!(ReservedNamePolicy::EveryDepth.refuses_nested(name));
-        }
-
-        // The engine-private-root classifier is narrower: it knows only the
-        // engine's own state directory, so it is a subset of the vocabulary
-        // above rather than an equal of it.
-        let engine = giwri_domain::EnginePrivateRoot::giwri_state();
-        assert_eq!(
-            engine.location().as_str(),
-            giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS[0]
-        );
-        assert!(
-            giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS.len() > 1,
-            "the capture vocabulary is a strict superset of the classifier's"
-        );
-
-        assert!(!ReservedNamePolicy::EveryDepth.refuses_nested("src"));
-        assert!(!ReservedNamePolicy::FirstSegment.refuses_nested("src"));
-    }
-
-    /// The byte-slice entry point is the one Publish can call with a raw OS
-    /// path component that need not be valid UTF-8, and it must agree with
-    /// the `str` entry point everywhere the `str` one is answerable, plus
-    /// answer `false` rather than panic on bytes no `str` could represent.
-    #[test]
-    fn the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics() {
-        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
-            assert_eq!(
-                ReservedNamePolicy::EveryDepth.refuses_nested(name),
-                ReservedNamePolicy::EveryDepth.refuses_nested_bytes(name.as_bytes()),
-            );
-            assert_eq!(
-                ReservedNamePolicy::FirstSegment.refuses_nested(name),
-                ReservedNamePolicy::FirstSegment.refuses_nested_bytes(name.as_bytes()),
-            );
-        }
-        assert_eq!(
-            ReservedNamePolicy::EveryDepth.refuses_nested("src"),
-            ReservedNamePolicy::EveryDepth.refuses_nested_bytes(b"src"),
-        );
-
-        // An incomplete two-byte UTF-8 lead: not valid UTF-8, so no `str` can
-        // name it, but a filesystem component can be exactly these bytes.
-        // Built from a non-`const` array rather than written as one literal
-        // so `rustc`'s literal-UTF-8 lint judges the runtime value rather
-        // than complaining about a `str::from_utf8` call it can prove fails
-        // at compile time.
-        let lead: u8 = 0xC3;
-        let non_utf8 = [lead, b'('];
-        assert!(std::str::from_utf8(&non_utf8).is_err());
-        assert!(!ReservedNamePolicy::EveryDepth.refuses_nested_bytes(&non_utf8));
-        assert!(!ReservedNamePolicy::FirstSegment.refuses_nested_bytes(&non_utf8));
-    }
-
     /// A directory that cannot be searched refuses rather than answering, and
     /// the refusal is the operating system's own.
     #[test]
@@ -2495,8 +2307,8 @@ mod tests {
     /// hold in their head. It is used here, and only here, as an independent
     /// witness.
     fn openat2_admits(root: &Path, path: &str) -> bool {
-        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
-        use posix::sys::stat::Mode;
+        use nix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
+        use nix::sys::stat::Mode;
 
         let anchor = Directory::open(root).expect("the anchor opens");
         let how = OpenHow::new()
@@ -2573,9 +2385,9 @@ mod tests {
         )
         .expect("the fixture is executable");
         std::os::unix::fs::symlink("plain", root.path().join("aimed")).expect("the fixture link");
-        posix::unistd::mkfifo(
+        nix::unistd::mkfifo(
             &root.path().join("pipe"),
-            posix::sys::stat::Mode::from_bits_truncate(0o644),
+            nix::sys::stat::Mode::from_bits_truncate(0o644),
         )
         .expect("the fixture fifo");
         let anchor = Directory::open(root.path()).expect("the anchor opens");
@@ -2709,7 +2521,7 @@ mod tests {
     /// miss: `confirmed_same` guarded only the terminal unlink, so a walk that
     /// had already recursed destroyed the replacement's children and *then*
     /// declined to unlink the directory holding nothing. Refusing the descent
-    /// is what makes the guard mean what `open_engine_private` says it means —
+    /// is what makes the guard mean what `open_beneath` says it means —
     /// the removal is contained in the object that was assessed.
     ///
     /// The race is arranged through the seam rather than waited for, for the
@@ -2778,7 +2590,7 @@ mod tests {
         assert_eq!(refused.raw_os_error(), Some(Errno::EINTR as i32));
     }
 
-    /// Whether a refusal is one of the two ways a link at an engine-private
+    /// Whether a refusal is one of the two ways a link at a descended
     /// component is worded.
     ///
     /// `openat2` refuses `RESOLVE_NO_SYMLINKS` with `ELOOP`, which is
@@ -2793,20 +2605,19 @@ mod tests {
             || refused.kind() == io::ErrorKind::NotADirectory
     }
 
-    /// The engine-private anchor refuses a symbolic link standing where the
-    /// engine's own directory should be, rather than anchoring the operation
-    /// inside whatever the link chose.
+    /// The anchor refuses a symbolic link standing where a directory of the
+    /// remainder should be, rather than anchoring the operation inside
+    /// whatever the link chose.
     #[test]
-    fn an_engine_private_anchor_refuses_a_symlinked_final_component() {
+    fn a_beneath_anchor_refuses_a_symlinked_final_component() {
         let workspace = TempDir::new().expect("a workspace");
         let victim = workspace.path().join("victim");
         fs::create_dir(&victim).expect("the victim directory");
         std::os::unix::fs::symlink(&victim, workspace.path().join("runtime"))
             .expect("a writable workspace");
 
-        let refused =
-            AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("runtime"))
-                .expect_err("a link is not the engine's own directory");
+        let refused = AnchoredDirectory::open_beneath(workspace.path(), Path::new("runtime"))
+            .expect_err("a link is not the engine's own directory");
         assert!(
             refused_the_link(&refused),
             "a link is refused however this kernel words it: {refused}"
@@ -2815,9 +2626,8 @@ mod tests {
         let real = workspace.path().join("real");
         fs::create_dir(&real).expect("the engine's own directory");
         fs::write(real.join("inside"), b"i").expect("a writable directory");
-        let anchored =
-            AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("real"))
-                .expect("a real directory anchors");
+        let anchored = AnchoredDirectory::open_beneath(workspace.path(), Path::new("real"))
+            .expect("a real directory anchors");
         assert_eq!(
             anchored.entry_names().expect("the anchor lists"),
             vec![OsString::from("inside")]
@@ -2829,7 +2639,7 @@ mod tests {
     /// shape — parent opened by pathname, last component descended — followed
     /// it without a word.
     #[test]
-    fn an_engine_private_anchor_refuses_a_symlinked_intermediate_component() {
+    fn a_beneath_anchor_refuses_a_symlinked_intermediate_component() {
         let workspace = TempDir::new().expect("a workspace");
         let victim = workspace.path().join("victim");
         fs::create_dir_all(victim.join("runtime")).expect("the victim tree");
@@ -2837,11 +2647,11 @@ mod tests {
         std::os::unix::fs::symlink(&victim, workspace.path().join(".giwri"))
             .expect("a writable workspace");
 
-        let refused = AnchoredDirectory::open_engine_private_beneath(
-            workspace.path(),
-            Path::new(".giwri/runtime"),
-        )
-        .expect_err("a link at an intermediate component is not the engine's own directory");
+        let refused =
+            AnchoredDirectory::open_beneath(workspace.path(), Path::new(".giwri/runtime"))
+                .expect_err(
+                    "a link at an intermediate component is not the engine's own directory",
+                );
         assert!(
             refused_the_link(&refused),
             "a link is refused however this kernel words it: {refused}"
@@ -2855,16 +2665,14 @@ mod tests {
     /// Every component of the remainder is descended, and the whole of it is
     /// the anchor.
     #[test]
-    fn an_engine_private_anchor_descends_the_whole_remainder() {
+    fn a_beneath_anchor_descends_the_whole_remainder() {
         let workspace = TempDir::new().expect("a workspace");
         fs::create_dir_all(workspace.path().join(".giwri/runtime/roots")).expect("the engine tree");
         fs::write(workspace.path().join(".giwri/runtime/roots/one"), b"1").expect("writable");
 
-        let anchored = AnchoredDirectory::open_engine_private_beneath(
-            workspace.path(),
-            Path::new(".giwri/runtime/roots"),
-        )
-        .expect("the whole remainder descends");
+        let anchored =
+            AnchoredDirectory::open_beneath(workspace.path(), Path::new(".giwri/runtime/roots"))
+                .expect("the whole remainder descends");
         assert_eq!(
             anchored.entry_names().expect("the anchor lists"),
             vec![OsString::from("one")]
@@ -2874,15 +2682,15 @@ mod tests {
     /// Creation brings every missing component into existence through the
     /// descriptor of the one above it, and is idempotent.
     #[test]
-    fn an_engine_private_anchor_creates_the_remainder_it_is_asked_for() {
+    fn a_beneath_anchor_creates_the_remainder_it_is_asked_for() {
         let workspace = TempDir::new().expect("a workspace");
         let relative = Path::new(".giwri/runtime/nix-held-roots");
-        let created = AnchoredDirectory::create_engine_private_beneath(workspace.path(), relative)
+        let created = AnchoredDirectory::create_beneath(workspace.path(), relative)
             .expect("the remainder is created");
         assert!(created.entry_names().expect("the anchor lists").is_empty());
         assert!(workspace.path().join(relative).is_dir());
 
-        AnchoredDirectory::create_engine_private_beneath(workspace.path(), relative)
+        AnchoredDirectory::create_beneath(workspace.path(), relative)
             .expect("a second creation finds what the first made");
     }
 
@@ -2890,18 +2698,16 @@ mod tests {
     /// refused rather than followed, which is what makes the creation path as
     /// safe as the opening one.
     #[test]
-    fn an_engine_private_creation_refuses_a_link_at_a_component() {
+    fn a_beneath_creation_refuses_a_link_at_a_component() {
         let workspace = TempDir::new().expect("a workspace");
         let victim = workspace.path().join("victim");
         fs::create_dir(&victim).expect("the victim directory");
         std::os::unix::fs::symlink(&victim, workspace.path().join(".giwri"))
             .expect("a writable workspace");
 
-        let refused = AnchoredDirectory::create_engine_private_beneath(
-            workspace.path(),
-            Path::new(".giwri/runtime"),
-        )
-        .expect_err("a link is not a component the engine created");
+        let refused =
+            AnchoredDirectory::create_beneath(workspace.path(), Path::new(".giwri/runtime"))
+                .expect_err("a link is not a component the engine created");
         assert!(
             refused_the_link(&refused) || refused.kind() == io::ErrorKind::AlreadyExists,
             "a link is refused however this kernel words it: {refused}"
@@ -2912,31 +2718,28 @@ mod tests {
         );
     }
 
-    /// An engine-composed remainder is a sequence of ordinary names. A
+    /// A composed remainder is a sequence of ordinary names. A
     /// spelling that could mean somewhere else is a caller fault and is said to
     /// be one, rather than resolved carefully.
     #[test]
-    fn an_engine_private_anchor_refuses_a_remainder_that_is_not_ordinary_names() {
+    fn a_beneath_anchor_refuses_a_remainder_that_is_not_ordinary_names() {
         let workspace = TempDir::new().expect("a workspace");
         for spelling in ["../elsewhere", "/absolute", ".giwri/../../escape"] {
-            let refused = AnchoredDirectory::open_engine_private_beneath(
-                workspace.path(),
-                Path::new(spelling),
-            )
-            .expect_err("an engine-composed remainder never spells this");
+            let refused = AnchoredDirectory::open_beneath(workspace.path(), Path::new(spelling))
+                .expect_err("a composed remainder never spells this");
             assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
             assert!(refused.to_string().contains("ordinary names"));
         }
         // `.` is dropped rather than refused: it is what `Path` produces for a
         // spelling that means exactly what it says.
-        AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("./"))
+        AnchoredDirectory::open_beneath(workspace.path(), Path::new("./"))
             .expect("a remainder that names the root itself is the root itself");
     }
 
     /// The component walk and `openat2`'s whole-path resolution answer the same
     /// question, and the anchor requires them to agree.
     #[test]
-    fn the_engine_private_anchor_agrees_with_the_whole_path_resolver() {
+    fn the_beneath_anchor_agrees_with_the_whole_path_resolver() {
         let workspace = TempDir::new().expect("a workspace");
         fs::create_dir_all(workspace.path().join("a/b")).expect("the engine tree");
         let victim = workspace.path().join("victim");
@@ -2948,11 +2751,8 @@ mod tests {
         for (spelling, admitted) in [("a/b", true), ("a/linked", false)] {
             let witnessed = beneath_without_symlinks(&anchor, Path::new(spelling))
                 .is_ok_and(|seen| seen.is_some());
-            let walked = AnchoredDirectory::open_engine_private_beneath(
-                workspace.path(),
-                Path::new(spelling),
-            )
-            .is_ok();
+            let walked =
+                AnchoredDirectory::open_beneath(workspace.path(), Path::new(spelling)).is_ok();
             assert_eq!(walked, admitted, "{spelling}: the component walk disagrees");
             assert_eq!(
                 witnessed, admitted,
@@ -2986,11 +2786,7 @@ mod tests {
         );
         for (spelling, admitted) in [("a/b", true), ("a/linked", false)] {
             assert_eq!(
-                AnchoredDirectory::open_engine_private_beneath(
-                    workspace.path(),
-                    Path::new(spelling)
-                )
-                .is_ok(),
+                AnchoredDirectory::open_beneath(workspace.path(), Path::new(spelling)).is_ok(),
                 admitted,
                 "{spelling}: the descent alone is not weaker in what it admits"
             );
@@ -3019,9 +2815,8 @@ mod tests {
             }
         };
         BETWEEN_RESOLUTIONS.with(|slot| *slot.borrow_mut() = Some(Box::new(swap)));
-        let refused =
-            AnchoredDirectory::open_engine_private_beneath(workspace.path(), Path::new("runtime"))
-                .expect_err("two answers about two directories are not an answer");
+        let refused = AnchoredDirectory::open_beneath(workspace.path(), Path::new("runtime"))
+            .expect_err("two answers about two directories are not an answer");
         BETWEEN_RESOLUTIONS.with(|slot| *slot.borrow_mut() = None);
 
         assert!(
