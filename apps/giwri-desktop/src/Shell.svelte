@@ -35,7 +35,7 @@
 
   let initialized = $state(false);
   let firstRun = $state(true);
-  let intensity: UiIntensity = $state("ritual");
+  let intensity: UiIntensity = $state<UiIntensity>("ritual");
   let preferencePersistence = $state<"local" | "unavailable">("local");
 
   const selected = $derived(
