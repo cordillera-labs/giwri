@@ -16,6 +16,17 @@
 }
 
 /*
+ * The first-run selector is the deliberate full-strength appearance preview.
+ * Once Deranged becomes an operational workstation, keep the same GPU field
+ * grammar but push it back behind the authored graph. Richness should collect
+ * in construction and instruments rather than turn the ambient field into the
+ * primary object on screen.
+ */
+body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
+  opacity: 0.38;
+}
+
+/*
  * A pair of static, off-axis containment contours gives the graph its own
  * conjured plane without enclosing it in a dashboard card. These marks are
  * presentation-only and intentionally do not encode graph or execution state.
