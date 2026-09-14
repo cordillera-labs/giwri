@@ -28,7 +28,7 @@
   type PresentationIntensity = "subdued" | "ritual" | "deranged";
 
   let surface: Surface = $state("select");
-  let presentationIntensity: PresentationIntensity = $state("ritual");
+  let presentationIntensity: PresentationIntensity = $state<PresentationIntensity>("ritual");
   let projectResolution = $state<ProjectResolutionProbe | undefined>(undefined);
   let projectResolutionError: string | undefined = $state(undefined);
   let ritualCatalog = $state<RitualCatalogProbe | undefined>(undefined);
