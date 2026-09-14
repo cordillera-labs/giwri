@@ -277,7 +277,12 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
 
     if surface in {"viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
         # Registered Viewer continuation, bottom-center of the selection field.
-        click(550, 690, settle=1.1)
+        # The upgraded Deranged field does more work on the software-rendered
+        # WebKitGTK runner; allow its canonical definition probe to finish
+        # before recording the acceptance frame instead of accepting a validly
+        # painted loading state as the operational Viewer.
+        viewer_settle = 3.0 if surface == "viewer-deranged" else 1.1
+        click(550, 690, settle=viewer_settle)
 
     if surface == "viewer-inspector":
         # The selected authored node carries a compact graph-attached inspector.
