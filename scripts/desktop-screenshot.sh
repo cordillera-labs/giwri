@@ -179,7 +179,7 @@ import time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
-from Xlib import X, display
+from Xlib import X, XK, display
 from Xlib.ext import xtest
 
 out = Path(sys.argv[1])
@@ -290,6 +290,27 @@ def materialized_lens_frame(reference, image):
     return sum(histogram[6:]) >= 1800
 
 
+def changed_pixels(reference, image, box, threshold=6):
+    before = reference.crop(box).convert("L")
+    after = image.crop(box).convert("L")
+    histogram = ImageChops.difference(before, after).histogram()
+    return sum(histogram[threshold:])
+
+
+def rank_handoff_frame(reference, image):
+    # A real Static Plan rank activation must change both the Projection anchor
+    # and the graph plane: the UI enters Schema and isolates one analyzer-derived
+    # rank. Requiring both regions prevents the selected rank button's local
+    # highlight from being mistaken for a complete analytical handoff.
+    width, height = image.size
+    projection_box = (760, 10, min(1090, width), min(180, height))
+    graph_box = (50, 180, min(1050, width), min(520, height))
+    return (
+        changed_pixels(reference, image, projection_box) >= 250
+        and changed_pixels(reference, image, graph_box) >= 2400
+    )
+
+
 def wait_for_frame(predicate, description, timeout):
     deadline = time.monotonic() + timeout
     last_geo = None
@@ -327,6 +348,16 @@ def click(x, y, settle=0.35):
     d.sync()
     xtest.fake_input(d, X.ButtonPress, 1)
     xtest.fake_input(d, X.ButtonRelease, 1)
+    d.sync()
+    time.sleep(settle)
+
+
+def press_key(name, settle=0.12):
+    keycode = d.keysym_to_keycode(XK.string_to_keysym(name))
+    if keycode == 0:
+        raise RuntimeError(f"X11 could not resolve key {name}")
+    xtest.fake_input(d, X.KeyPress, keycode)
+    xtest.fake_input(d, X.KeyRelease, keycode)
     d.sync()
     time.sleep(settle)
 
@@ -389,9 +420,24 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         # assuming the WebKit client drawable is exactly 750px high.
         static_geo, static_plan_baseline = capture_window()
         click(346, static_geo.height - 48, settle=0.15)
-        wait_for_frame(
+        _, materialized_plan = wait_for_frame(
             lambda image: materialized_lens_frame(static_plan_baseline, image),
             "summoned Static Plan lens",
+            4.0,
+        )
+
+        # The pointer activation leaves focus on the durable Static Plan seal.
+        # Traverse the ordinary focus order into the summoned instrument:
+        # Dismiss is first, then the first real analyzer-derived rank control.
+        # Activating that control must enter Schema and visibly isolate the
+        # corresponding rank on the graph; no screenshot-only application state
+        # or fabricated workflow fact is involved.
+        press_key("Tab")
+        press_key("Tab")
+        press_key("Return", settle=0.15)
+        wait_for_frame(
+            lambda image: rank_handoff_frame(materialized_plan, image),
+            "Static Plan rank handoff into Schema",
             4.0,
         )
 
