@@ -1,5 +1,6 @@
 import { mount, unmount } from "svelte";
 import Shell from "./Shell.svelte";
+import DerangedCapability from "./lib/DerangedCapability.svelte";
 import DerangedField from "./lib/DerangedField.svelte";
 import { installPresentationTokenRuntime } from "./lib/presentation-tokens";
 import "./presentation-tokens.css";
@@ -25,12 +26,14 @@ if (!target) {
 
 const disconnectPresentationTokens = installPresentationTokenRuntime(document);
 const derangedField = mount(DerangedField, { target: document.body });
+const derangedCapability = mount(DerangedCapability, { target: document.body });
 const app = mount(Shell, { target });
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     disconnectPresentationTokens();
     void unmount(derangedField);
+    void unmount(derangedCapability);
   });
 }
 
