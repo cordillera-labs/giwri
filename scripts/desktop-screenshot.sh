@@ -178,7 +178,7 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 from Xlib import X, display
 from Xlib.ext import xtest
 
@@ -276,6 +276,20 @@ def viewer_graph_frame(image):
     return node_bright_pixels >= 4000 and anchor_bright_pixels >= 500
 
 
+def materialized_lens_frame(reference, image):
+    # A summoned Static Plan lens occupies the lower-left/center instrument
+    # plane above its seal. Compare only that region with the already-rendered
+    # Viewer so the seal's own hover/active treatment cannot satisfy the
+    # witness. This observes presentation state only; it does not infer any
+    # execution or workflow fact.
+    width, height = image.size
+    box = (20, max(430, height - 320), min(560, width), max(440, height - 60))
+    before = reference.crop(box).convert("L")
+    after = image.crop(box).convert("L")
+    histogram = ImageChops.difference(before, after).histogram()
+    return sum(histogram[6:]) >= 1800
+
+
 def wait_for_frame(predicate, description, timeout):
     deadline = time.monotonic() + timeout
     last_geo = None
@@ -369,8 +383,16 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         # Why/Values/History instrument rather than another compact inspector.
         click(218, 234, settle=0.75)
     elif surface == "viewer-static-plan":
-        # Summon the Static Plan edge instrument.
-        click(360, 704, settle=0.55)
+        # Summon the Static Plan edge instrument. Capture the settled Viewer
+        # before activation and then require visible materialization in the
+        # lens plane; a no-op click must not produce a green acceptance frame.
+        _, static_plan_baseline = capture_window()
+        click(346, 714, settle=0.15)
+        wait_for_frame(
+            lambda image: materialized_lens_frame(static_plan_baseline, image),
+            "summoned Static Plan lens",
+            4.0,
+        )
 
 try:
     geo, image = capture_window()
