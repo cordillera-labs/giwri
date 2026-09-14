@@ -383,11 +383,12 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         # Why/Values/History instrument rather than another compact inspector.
         click(218, 234, settle=0.75)
     elif surface == "viewer-static-plan":
-        # Summon the Static Plan edge instrument. Capture the settled Viewer
-        # before activation and then require visible materialization in the
-        # lens plane; a no-op click must not produce a green acceptance frame.
-        _, static_plan_baseline = capture_window()
-        click(346, 714, settle=0.15)
+        # Summon the Static Plan edge instrument. The control is CSS-registered
+        # 30px above the viewport bottom with a 35px minimum height, so activate
+        # its actual vertical center from the mapped window geometry rather than
+        # assuming the WebKit client drawable is exactly 750px high.
+        static_geo, static_plan_baseline = capture_window()
+        click(346, static_geo.height - 48, settle=0.15)
         wait_for_frame(
             lambda image: materialized_lens_frame(static_plan_baseline, image),
             "summoned Static Plan lens",
