@@ -88,45 +88,76 @@ jobs:
       - name: Build production desktop frontend
         run: pnpm --filter giwri-desktop build
 
-      - name: Capture first-run native Tauri surface
+      - name: Build native Tauri screenshot binary
         run: |
-          bash ./scripts/desktop-screenshot.sh --first-run artifacts/giwri-first-run.png
-          # Every following capture is from this exact checkout and can reuse the
-          # production binary. Standalone script calls still build by default.
+          CARGO_TARGET_DIR="$HOME/.cache/giwri-desktop-screenshot-target" CARGO_INCREMENTAL=0 \
+            pnpm --filter giwri-desktop tauri build --no-bundle
           echo 'GIWRI_SCREENSHOT_SKIP_BUILD=1' >> "$GITHUB_ENV"
 
+      # Capture steps deliberately continue independently. Native WebKitGTK/Xvfb
+      # can occasionally lose one frame even though the application and the
+      # other target surfaces are healthy. Preserve every successful frame as
+      # review evidence, then fail the job explicitly after publication if any
+      # requested surface did not capture. This does not weaken acceptance: a
+      # missing frame still makes the workflow red.
+      - name: Capture first-run native Tauri surface
+        id: capture-first-run
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --first-run artifacts/giwri-first-run.png
+
       - name: Capture Subdued first-run presentation
+        id: capture-first-run-subdued
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --first-run-subdued artifacts/giwri-first-run-subdued.png
 
       - name: Capture Deranged first-run presentation
+        id: capture-first-run-deranged
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --first-run-deranged artifacts/giwri-first-run-deranged.png
 
       - name: Capture Project / Ritual selection surface
+        id: capture-selection
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --selection artifacts/giwri-selection-surface.png
 
       - name: Capture Subdued operational selection surface
+        id: capture-selection-subdued
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --selection-subdued artifacts/giwri-selection-subdued.png
 
       - name: Capture unresolved project selection instrument
+        id: capture-selection-warning
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --selection-warning artifacts/giwri-selection-warning.png
 
       - name: Capture canonical Ritual Viewer surface
+        id: capture-viewer
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer artifacts/giwri-ritual-viewer.png
 
       - name: Capture Subdued operational Viewer surface
+        id: capture-viewer-subdued
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-subdued artifacts/giwri-ritual-viewer-subdued.png
 
       - name: Capture Deranged operational Viewer surface
+        id: capture-viewer-deranged
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-deranged artifacts/giwri-ritual-viewer-deranged.png
 
       - name: Capture expanded Ritual Viewer inspector
+        id: capture-viewer-inspector
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-inspector artifacts/giwri-ritual-viewer-inspector.png
 
       - name: Capture summoned Static Plan lens
+        id: capture-viewer-static-plan
+        continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-static-plan artifacts/giwri-ritual-viewer-static-plan.png
 
       - name: Upload Tauri screenshots
         id: screenshot
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}
@@ -142,12 +173,12 @@ jobs:
             artifacts/giwri-ritual-viewer-deranged.png
             artifacts/giwri-ritual-viewer-inspector.png
             artifacts/giwri-ritual-viewer-static-plan.png
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Publish screenshots as native PR attachments
         id: native-attachments
-        if: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -198,7 +229,7 @@ jobs:
             --attach artifacts/giwri-ritual-viewer-static-plan.png
 
       - name: Publish artifact-only screenshot comment when attachment credential is unavailable
-        if: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
         uses: actions/github-script@v8
         env:
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
@@ -256,3 +287,42 @@ jobs:
                 comment_id: stale.id,
               });
             }
+
+      - name: Fail when any native screenshot capture failed
+        if: ${{ always() }}
+        env:
+          FIRST_RUN: ${{ steps.capture-first-run.outcome }}
+          FIRST_RUN_SUBDUED: ${{ steps.capture-first-run-subdued.outcome }}
+          FIRST_RUN_DERANGED: ${{ steps.capture-first-run-deranged.outcome }}
+          SELECTION: ${{ steps.capture-selection.outcome }}
+          SELECTION_SUBDUED: ${{ steps.capture-selection-subdued.outcome }}
+          SELECTION_WARNING: ${{ steps.capture-selection-warning.outcome }}
+          VIEWER: ${{ steps.capture-viewer.outcome }}
+          VIEWER_SUBDUED: ${{ steps.capture-viewer-subdued.outcome }}
+          VIEWER_DERANGED: ${{ steps.capture-viewer-deranged.outcome }}
+          VIEWER_INSPECTOR: ${{ steps.capture-viewer-inspector.outcome }}
+          VIEWER_STATIC_PLAN: ${{ steps.capture-viewer-static-plan.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "first-run=$FIRST_RUN" \
+            "first-run-subdued=$FIRST_RUN_SUBDUED" \
+            "first-run-deranged=$FIRST_RUN_DERANGED" \
+            "selection=$SELECTION" \
+            "selection-subdued=$SELECTION_SUBDUED" \
+            "selection-warning=$SELECTION_WARNING" \
+            "viewer=$VIEWER" \
+            "viewer-subdued=$VIEWER_SUBDUED" \
+            "viewer-deranged=$VIEWER_DERANGED" \
+            "viewer-inspector=$VIEWER_INSPECTOR" \
+            "viewer-static-plan=$VIEWER_STATIC_PLAN"; do
+            printf '%s\n' "$pair"
+            if [[ "$pair" != *=success ]]; then
+              failed=1
+            fi
+          done
+          if ((failed)); then
+            echo 'One or more native screenshot captures failed; successful frames were preserved in the workflow artifact.' >&2
+            exit 1
+          fi
