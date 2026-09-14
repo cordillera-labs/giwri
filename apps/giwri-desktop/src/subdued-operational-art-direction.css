@@ -21,6 +21,7 @@
 .profile-host[data-intensity="subdued"] .selection-field h1,
 .profile-host[data-intensity="subdued"] .choice-copy strong,
 .profile-host[data-intensity="subdued"] .ritual-catalog button span,
+.profile-host[data-intensity="subdued"] .identity-anchor strong,
 .profile-host[data-intensity="subdued"] .local-inspector > strong,
 .profile-host[data-intensity="subdued"] .definition-state strong {
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
@@ -72,8 +73,22 @@
 .profile-host[data-intensity="subdued"] .schema-lens-seal {
   border-color: rgba(143, 199, 202, 0.28);
   color: #8fc7ca;
+  clip-path: none;
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"] .legend-seal > span,
+.profile-host[data-intensity="subdued"] .schema-lens-seal > span {
+  display: none;
 }
 
 .profile-host[data-intensity="subdued"] .schema-lens-seal::before {
   border-left-color: rgba(184, 178, 157, 0.28);
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument,
+.profile-host[data-intensity="subdued"] .legend,
+.profile-host[data-intensity="subdued"] .schema-lens,
+.profile-host[data-intensity="subdued"] .local-inspector {
+  border-color: rgba(143, 199, 202, 0.22);
 }
