@@ -233,6 +233,75 @@ if window is None:
     print(app_log.read_text(errors="replace"), file=sys.stderr)
     sys.exit(1)
 
+
+def capture_window():
+    geo = window.get_geometry()
+    raw = window.get_image(0, 0, geo.width, geo.height, X.ZPixmap, 0xFFFFFFFF)
+    if raw is None:
+        raise RuntimeError("X11 returned no image data for the GIWRI window")
+    image = Image.frombytes("RGB", (geo.width, geo.height), raw.data, "raw", "BGRX")
+    return geo, image
+
+
+def frame_metrics(image):
+    stats = ImageStat.Stat(image)
+    mean = sum(stats.mean) / 3
+    stddev = sum(stats.stddev) / 3
+    colors = image.convert("RGB").getcolors(maxcolors=4096)
+    color_count = "4096+" if colors is None else str(len(colors))
+    return mean, stddev, color_count
+
+
+def painted_frame(image):
+    mean, stddev, _ = frame_metrics(image)
+    return mean <= 245 and stddev >= 3
+
+
+def viewer_graph_frame(image):
+    # The checked-in acceptance fixture has authored node plates and conduits
+    # distributed through the central graph band. Its loading projection leaves
+    # this region almost empty. This is deliberately a visual-readiness check,
+    # not a second source of workflow state: the host remains authoritative for
+    # the graph, and the harness merely waits until that graph is actually
+    # visible before it records evidence.
+    width, height = image.size
+    central = image.convert("L").crop(
+        (50, 170, min(1050, width), min(590, height))
+    )
+    histogram = central.histogram()
+    bright_pixels = sum(histogram[71:])
+    return bright_pixels >= 4500
+
+
+def wait_for_frame(predicate, description, timeout):
+    deadline = time.monotonic() + timeout
+    last_geo = None
+    last_image = None
+    while time.monotonic() < deadline:
+        try:
+            last_geo, last_image = capture_window()
+        except RuntimeError:
+            time.sleep(0.2)
+            continue
+        if predicate(last_image):
+            return last_geo, last_image
+        time.sleep(0.2)
+
+    if last_image is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        last_image.save(out)
+        mean, stddev, color_count = frame_metrics(last_image)
+        print(
+            f"Timed out waiting for {description}: mean={mean:.2f}, "
+            f"stddev={stddev:.2f}, colors={color_count}",
+            file=sys.stderr,
+        )
+    else:
+        print(f"Timed out waiting for {description}; no frame was readable", file=sys.stderr)
+    print(app_log.read_text(errors="replace"), file=sys.stderr)
+    sys.exit(1)
+
+
 # Native CI geometry is intentionally fixed at 1100x750 by tauri.conf.json.
 # These points sit well inside the corresponding real controls, avoiding the
 # focus-order coupling that previously made screenshots depend on prior runs.
@@ -245,7 +314,10 @@ def click(x, y, settle=0.35):
     time.sleep(settle)
 
 
-time.sleep(1.2)
+# A mapped WebKit window can briefly be an all-white backing surface before its
+# first composited frame. Do not start navigation—or accept the plain first-run
+# surface—until the actual application has painted.
+wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
 
 # First-run card centers and continuation.
 SUBDUED = (350, 390)
@@ -280,12 +352,12 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
 
     if surface in {"viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
         # Registered Viewer continuation, bottom-center of the selection field.
-        # The upgraded Deranged field does more work on the software-rendered
-        # WebKitGTK runner; allow its canonical definition probe to finish
-        # before recording the acceptance frame instead of accepting a validly
-        # painted loading state as the operational Viewer.
-        viewer_settle = 3.0 if surface == "viewer-deranged" else 1.1
-        click(550, 690, settle=viewer_settle)
+        # The canonical definition probe is asynchronous and native WebKitGTK
+        # scheduling varies significantly between runs. Poll the actual rendered
+        # graph instead of guessing a fixed settle interval; a painted loading
+        # projection is not valid Viewer acceptance evidence.
+        click(550, 690, settle=0.2)
+        wait_for_frame(viewer_graph_frame, "canonical Ritual graph", 12.0)
 
     if surface == "viewer-inspector":
         # The canonical static definition selects its first authored node when
@@ -297,21 +369,16 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         # Summon the Static Plan edge instrument.
         click(360, 704, settle=0.55)
 
-geo = window.get_geometry()
-raw = window.get_image(0, 0, geo.width, geo.height, X.ZPixmap, 0xFFFFFFFF)
-if raw is None:
-    print("X11 returned no image data for the GIWRI window", file=sys.stderr)
+try:
+    geo, image = capture_window()
+except RuntimeError as cause:
+    print(str(cause), file=sys.stderr)
     sys.exit(1)
 
-image = Image.frombytes("RGB", (geo.width, geo.height), raw.data, "raw", "BGRX")
 out.parent.mkdir(parents=True, exist_ok=True)
 image.save(out)
 
-stats = ImageStat.Stat(image)
-mean = sum(stats.mean) / 3
-stddev = sum(stats.stddev) / 3
-colors = image.convert("RGB").getcolors(maxcolors=4096)
-color_count = "4096+" if colors is None else str(len(colors))
+mean, stddev, color_count = frame_metrics(image)
 
 if mean > 245 or stddev < 3:
     print(
