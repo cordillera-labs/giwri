@@ -1,0 +1,79 @@
+/*
+ * Grounded/Subdued operational art direction.
+ *
+ * Subdued is the grounded technical rendering of the same GIWRI ontology.
+ * These rules change presentation geometry and typography only: no host facts,
+ * graph topology, execution state, analytical metrics, or canonical identities
+ * are introduced or transformed here.
+ */
+
+/* Constructed technical housings use registered orthogonal geometry rather
+ * than the rotated seal language reserved for Ritual/Deranged presentation. */
+.profile-host[data-intensity="subdued"] .brand-anchor .sigil,
+.profile-host[data-intensity="subdued"] .choice-icon,
+.profile-host[data-intensity="subdued"] .status-gem {
+  transform: none;
+}
+
+/* Grounded mode should not inherit ceremonial display typography. Keep the
+ * anti-real workstation hierarchy, but make labels read as engineering
+ * instrumentation rather than inscription. */
+.profile-host[data-intensity="subdued"] .selection-field h1,
+.profile-host[data-intensity="subdued"] .choice-copy strong,
+.profile-host[data-intensity="subdued"] .ritual-catalog button span,
+.profile-host[data-intensity="subdued"] .local-inspector > strong,
+.profile-host[data-intensity="subdued"] .definition-state strong {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+}
+
+.profile-host[data-intensity="subdued"] .selection-field h1 {
+  letter-spacing: 0.035em;
+}
+
+.profile-host[data-intensity="subdued"] .lede {
+  color: #98a4a0;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+}
+
+/* The circular scaffold is presentation-only geometry. In grounded mode the
+ * same host-backed graph sits on orthogonal registration guides instead of a
+ * ritual field. Static/schema information remains available unchanged. */
+.profile-host[data-intensity="subdued"] .graph .scaffold.ring {
+  display: none;
+}
+
+.profile-host[data-intensity="subdued"] .graph .scaffold:not(.ring) {
+  stroke: rgba(143, 199, 202, 0.14);
+  stroke-dasharray: 1 9;
+}
+
+.profile-host[data-intensity="subdued"] .graph .micro-grid {
+  color: #8fc7ca;
+}
+
+/* Keep selected-state green and edge-family colors intact, but remove the
+ * ceremonial plate bias from ordinary static nodes. */
+.profile-host[data-intensity="subdued"] .graph .node-plate {
+  fill: #0a0e10;
+  stroke: rgba(143, 199, 202, 0.34);
+}
+
+.profile-host[data-intensity="subdued"] .graph .node.entry .node-plate {
+  stroke: rgba(184, 178, 157, 0.6);
+}
+
+.profile-host[data-intensity="subdued"] .graph .node.template .node-plate {
+  stroke: rgba(144, 133, 159, 0.58);
+}
+
+/* Peripheral controls should read as registered workstation instruments, not
+ * miniature seals, while retaining the same actions and accessibility state. */
+.profile-host[data-intensity="subdued"] .legend-seal,
+.profile-host[data-intensity="subdued"] .schema-lens-seal {
+  border-color: rgba(143, 199, 202, 0.28);
+  color: #8fc7ca;
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens-seal::before {
+  border-left-color: rgba(184, 178, 157, 0.28);
+}
