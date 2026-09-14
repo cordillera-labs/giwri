@@ -116,6 +116,9 @@ jobs:
       - name: Capture Subdued operational Viewer surface
         run: bash ./scripts/desktop-screenshot.sh --viewer-subdued artifacts/giwri-ritual-viewer-subdued.png
 
+      - name: Capture Deranged operational Viewer surface
+        run: bash ./scripts/desktop-screenshot.sh --viewer-deranged artifacts/giwri-ritual-viewer-deranged.png
+
       - name: Capture expanded Ritual Viewer inspector
         run: bash ./scripts/desktop-screenshot.sh --viewer-inspector artifacts/giwri-ritual-viewer-inspector.png
 
@@ -136,6 +139,7 @@ jobs:
             artifacts/giwri-selection-warning.png
             artifacts/giwri-ritual-viewer.png
             artifacts/giwri-ritual-viewer-subdued.png
+            artifacts/giwri-ritual-viewer-deranged.png
             artifacts/giwri-ritual-viewer-inspector.png
             artifacts/giwri-ritual-viewer-static-plan.png
           if-no-files-found: error
@@ -166,17 +170,17 @@ jobs:
           | --- | --- | --- |
           | ![Project and Ritual selection](artifacts/giwri-selection-surface.png) | ![Operational selection in Subdued posture](artifacts/giwri-selection-subdued.png) | ![Unresolved project warning instrument](artifacts/giwri-selection-warning.png) |
 
-          | Ritual Viewer | Subdued Viewer | Expanded inspector |
+          | Viewer — Ritual | Viewer — Subdued | Viewer — Deranged |
           | --- | --- | --- |
-          | ![Canonical Ritual Viewer](artifacts/giwri-ritual-viewer.png) | ![Operational Viewer in Subdued posture](artifacts/giwri-ritual-viewer-subdued.png) | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) |
+          | ![Canonical Ritual Viewer](artifacts/giwri-ritual-viewer.png) | ![Operational Viewer in Subdued posture](artifacts/giwri-ritual-viewer-subdued.png) | ![Operational Viewer in Deranged posture](artifacts/giwri-ritual-viewer-deranged.png) |
 
-          | Static Plan lens | |
+          | Expanded inspector | Static Plan lens |
           | --- | --- |
-          | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) | |
+          | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) |
 
-          First-run posture frames and the two operational Subdued frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary pointer controls.
+          First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary pointer controls.
           EOF
-          printf '\n📎 [Download all ten PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+          printf '\n📎 [Download all eleven PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
             "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
           gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
@@ -189,6 +193,7 @@ jobs:
             --attach artifacts/giwri-selection-warning.png \
             --attach artifacts/giwri-ritual-viewer.png \
             --attach artifacts/giwri-ritual-viewer-subdued.png \
+            --attach artifacts/giwri-ritual-viewer-deranged.png \
             --attach artifacts/giwri-ritual-viewer-inspector.png \
             --attach artifacts/giwri-ritual-viewer-static-plan.png
 
@@ -201,9 +206,9 @@ jobs:
           script: |
             const marker = '<!-- giwri-native-tauri-screenshot -->';
             const body = `${marker}\n### Native Tauri screenshots captured\n\n` +
-              `All ten native frames were captured successfully. Inline media publication needs the ` +
+              `All eleven native frames were captured successfully. Inline media publication needs the ` +
               `repository secret \`SCREENSHOT_ATTACHMENT_TOKEN\`: GitHub's attachment API accepts OAuth, classic PAT, or fine-grained PAT credentials with repository write access, but rejects the GitHub App token issued to Actions.\n\n` +
-              `📎 [Download all ten PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
+              `📎 [Download all eleven PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
             const comments = await github.paginate(github.rest.issues.listComments, {
