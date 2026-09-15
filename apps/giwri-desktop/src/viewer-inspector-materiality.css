@@ -10,11 +10,12 @@
  *
  * Keep the compact apparition genuinely local without sitting directly on the
  * selected node. The base App positioning follows the node through pan/zoom;
- * this tighter footprint and upward/right registration leaves more of the
- * graph plane and its outgoing topology visible around ordinary selections.
+ * this tighter footprint and upward/right registration leaves the selected
+ * plate itself legible while keeping the instrument close enough to read as
+ * attached inspection rather than detached dashboard chrome.
  */
 .profile-host .ritual-field .local-inspector:not(.expanded) {
-  left: clamp(20%, calc(var(--node-x) + 7%), 70%);
+  left: clamp(26%, calc(var(--node-x) + 13%), 72%);
   top: clamp(5%, calc(var(--node-y) - 18%), 60%);
   width: 210px;
   padding: 9px 12px 11px 15px;
