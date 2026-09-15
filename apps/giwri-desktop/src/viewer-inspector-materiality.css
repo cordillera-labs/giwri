@@ -8,15 +8,15 @@
  * structure; cyan marks the inspection/control register. No execution,
  * readiness, health, history, value, or empirical state is introduced here.
  *
- * Keep the compact apparition genuinely local without sitting directly on the
- * selected node. The base App positioning follows the node through pan/zoom;
- * this tighter footprint and right/up registration leaves the selected plate
- * and its immediate ports/topology legible while keeping the instrument close
- * enough to read as attached inspection rather than detached dashboard chrome.
+ * Keep the compact apparition genuinely local without sitting on graph
+ * topology. The base App positioning follows the node through pan/zoom; place
+ * the compact instrument above the selected plate rather than pushing it into
+ * the next rank. A short static registration trace preserves the object-bound
+ * inspection relation without resembling execution flow.
  */
 .profile-host .ritual-field .local-inspector:not(.expanded) {
-  left: clamp(32%, calc(var(--node-x) + 20%), 72%);
-  top: clamp(5%, calc(var(--node-y) - 18%), 60%);
+  left: clamp(6%, calc(var(--node-x) - 6%), 70%);
+  top: clamp(5%, calc(var(--node-y) - 32%), 48%);
   width: 210px;
   padding: 9px 12px 11px 15px;
   border-top-color: color-mix(
@@ -50,6 +50,20 @@
       color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
       color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
     );
+}
+
+.profile-host .ritual-field .local-inspector:not(.expanded)::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 100%;
+  width: 28px;
+  height: 24px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 38%, transparent);
+  pointer-events: none;
 }
 
 /*
