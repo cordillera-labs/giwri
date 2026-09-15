@@ -92,17 +92,11 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   filter: drop-shadow(0 0 5px rgba(213, 184, 107, 0.11));
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-field
-  .node.template
-  .node-plate {
+.profile-host[data-intensity="deranged"] .ritual-field .node.template .node-plate {
   filter: drop-shadow(0 0 6px rgba(170, 124, 255, 0.16));
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-field
-  .node.selected
-  .node-plate {
+.profile-host[data-intensity="deranged"] .ritual-field .node.selected .node-plate {
   filter: drop-shadow(0 0 7px rgba(180, 240, 74, 0.17));
 }
 
@@ -114,10 +108,7 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   opacity: 0.86;
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-field
-  .edges
-  .structural-relation {
+.profile-host[data-intensity="deranged"] .ritual-field .edges .structural-relation {
   opacity: 0.88;
 }
 
