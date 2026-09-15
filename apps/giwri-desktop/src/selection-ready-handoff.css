@@ -11,11 +11,7 @@
 
 .selection-surface:has(.choice.project.chosen) .choice.project {
   position: relative;
-  border-bottom-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 28%,
-    transparent
-  );
+  border-bottom-color: color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
 }
 
 /* The resolved project exposes a short registration lead rather than a status
@@ -74,11 +70,7 @@
 .selection-surface:has(.choice.project.chosen) .ritual-availability {
   position: relative;
   padding-top: 22px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 30%,
-    transparent
-  );
+  border-top-color: color-mix(in srgb, var(--giwri-color-inspection) 30%, transparent);
 }
 
 .selection-surface:has(.choice.project.chosen) .ritual-availability::before {
@@ -87,10 +79,8 @@
   top: 2px;
   left: 18px;
   padding: 1px 7px 2px;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent);
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
   background: var(--giwri-color-field);
   color: color-mix(
     in srgb,
@@ -108,29 +98,15 @@
 
 .selection-surface:has(.choice.project.chosen)
   .ritual-availability:has(.ritual-catalog button.selected) {
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 38%,
-    transparent
-  );
-  border-left-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 36%,
-    transparent
-  );
+  border-top-color: color-mix(in srgb, var(--giwri-color-selected) 38%, transparent);
+  border-left-color: color-mix(in srgb, var(--giwri-color-authority) 36%, transparent);
 }
 
 /* The selected authored binding is the operator's durable detent in this
  * assembly. Cyan marks the binding/register relation, green only the current
  * selection, and the row stays static so it cannot be read as execution flow. */
-.selection-surface:has(.choice.project.chosen)
-  .ritual-catalog
-  button.selected {
-  border-left-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 72%,
-    transparent
-  );
+.selection-surface:has(.choice.project.chosen) .ritual-catalog button.selected {
+  border-left-color: color-mix(in srgb, var(--giwri-color-inspection) 72%, transparent);
   box-shadow:
     inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 24%, transparent),
     inset 0 1px color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
@@ -156,12 +132,9 @@
   width: 13px;
   height: 7px;
   translate: -50% 0;
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 68%, transparent);
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--giwri-color-selected) 68%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
   background: var(--giwri-color-field);
   pointer-events: none;
 }
@@ -179,6 +152,5 @@
   .selection-surface:has(.choice.project.chosen)
   .ritual-catalog
   button.selected {
-  box-shadow: inset 2px 0
-    color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
 }
