@@ -131,7 +131,8 @@
   );
   box-shadow:
     inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 24%, transparent),
-    inset 0 1px color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+    inset 0 1px
+      color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
 }
 
 /* Native 1100x750 capture showed the pre-existing selected-Ritual spine ending
