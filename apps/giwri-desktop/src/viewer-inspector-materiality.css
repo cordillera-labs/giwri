@@ -7,9 +7,16 @@
  * its existing meaning as current UI selection; gold remains authored
  * structure; cyan marks the inspection/control register. No execution,
  * readiness, health, history, value, or empirical state is introduced here.
+ *
+ * Keep the compact apparition genuinely local without sitting directly on the
+ * selected node. The base App positioning follows the node through pan/zoom;
+ * this tighter footprint and upward/right registration leaves more of the
+ * graph plane and its outgoing topology visible around ordinary selections.
  */
 .profile-host .ritual-field .local-inspector:not(.expanded) {
-  width: 238px;
+  left: clamp(20%, calc(var(--node-x) + 7%), 70%);
+  top: clamp(5%, calc(var(--node-y) - 18%), 60%);
+  width: 210px;
   padding: 9px 12px 11px 15px;
   border-top-color: color-mix(
     in srgb,
