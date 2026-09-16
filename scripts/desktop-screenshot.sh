@@ -387,6 +387,22 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
     click(*profile, settle=0.2)
     click(*CONTINUE, settle=1.1)
 
+    if surface == "selection-warning":
+        # This surface intentionally launches outside an initialized project.
+        # The first selection frame can still be the transient host-resolution
+        # projection ("Reading project root"). Treat that frame as a baseline
+        # and require the resolution instrument itself to visibly change before
+        # accepting the warning capture. Because no valid project fixture exists
+        # for this surface, that settled host result is necessarily the real
+        # project-resolution warning rather than fabricated screenshot state.
+        _, resolving_project = capture_window()
+        warning_box = (190, 309, 910, 391)
+        wait_for_frame(
+            lambda image: changed_pixels(resolving_project, image, warning_box) >= 250,
+            "settled project-resolution warning instrument",
+            8.0,
+        )
+
     if surface in {"selection", "selection-subdued", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
         # Entering the Deranged operational surface initializes its static
         # WebGL field. On software-rendered native CI that transition can keep
