@@ -109,10 +109,6 @@ export NO_AT_BRIDGE=1
 launch_dir="$repo_root"
 fixture_dir=''
 if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
-    # Exercise the real host bridge against a real checked-in Ritual document,
-    # while making its project binding explicit in an ephemeral CI-only
-    # manifest. The Grimoire identity is syntactically valid authored fixture
-    # metadata; no history or execution facts are fabricated or displayed.
     fixture_dir="$runtime_dir/viewer-project"
     mkdir -p "$fixture_dir"
     cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
@@ -142,9 +138,6 @@ cleanup() {
     fi
     kill "$xvfb_pid" >/dev/null 2>&1 || true
     wait "$xvfb_pid" 2>/dev/null || true
-    # WebKit/DBus may briefly recreate XDG_RUNTIME_DIR children (notably
-    # runtime/doc) while its helper processes are shutting down. Cleanup is
-    # best-effort and must never turn an already validated screenshot red.
     rm -rf "$runtime_dir" "$xvfb_log" "$app_log" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -158,18 +151,10 @@ fi
 
 (
     cd "$launch_dir"
-    # WebKit can retain localStorage beneath HOME independently of XDG paths.
-    # Give every requested surface an isolated home so each capture starts from
-    # the same first-run state instead of depending on earlier captures.
     HOME="$runtime_dir/home" exec "$binary"
 ) >"$app_log" 2>&1 &
 app_pid=$!
 
-# Discover and capture the mapped X11 drawable itself. Capturing the Xvfb root
-# framebuffer is not sufficient evidence: on a headless GTK/WebKit session the
-# root can remain black even while a child window is mapped and painted.
-# Surface navigation uses ordinary pointer activation of the real controls;
-# production application code receives no screenshot-only route or state.
 uv run --quiet \
     --with 'python-xlib==0.33' \
     --with 'pillow==11.3.0' \
@@ -258,13 +243,6 @@ def painted_frame(image):
 
 
 def viewer_graph_frame(image):
-    # The current Viewer composition has two stable visual invariants that the
-    # selection and loading projections do not share: the Projection/Field
-    # Camera instrument occupies the upper-right anchor, and authored node
-    # plates/conduits occupy the central graph band. Requiring both prevents a
-    # visually dense selection screen from being mistaken for a ready Viewer.
-    # These are rendering-witness checks only; the host remains authoritative
-    # for every graph fact and production code receives no screenshot state.
     width, height = image.size
     gray = image.convert("L")
     node_band = gray.crop((50, 300, min(1050, width), min(470, height)))
@@ -277,11 +255,6 @@ def viewer_graph_frame(image):
 
 
 def materialized_lens_frame(reference, image):
-    # A summoned Static Plan lens occupies the lower-left/center instrument
-    # plane above its seal. Compare only that region with the already-rendered
-    # Viewer so the seal's own hover/active treatment cannot satisfy the
-    # witness. This observes presentation state only; it does not infer any
-    # execution or workflow fact.
     width, height = image.size
     box = (20, max(430, height - 320), min(560, width), max(440, height - 60))
     before = reference.crop(box).convert("L")
@@ -298,10 +271,6 @@ def changed_pixels(reference, image, box, threshold=6):
 
 
 def rank_handoff_frame(reference, image):
-    # A real Static Plan rank activation must change both the Projection anchor
-    # and the graph plane: the UI enters Schema and isolates one analyzer-derived
-    # rank. Requiring both regions prevents the selected rank button's local
-    # highlight from being mistaken for a complete analytical handoff.
     width, height = image.size
     projection_box = (760, 10, min(1090, width), min(180, height))
     graph_box = (50, 180, min(1050, width), min(520, height))
@@ -340,9 +309,6 @@ def wait_for_frame(predicate, description, timeout):
     sys.exit(1)
 
 
-# Native CI geometry is intentionally fixed at 1100x750 by tauri.conf.json.
-# These points sit well inside the corresponding real controls, avoiding the
-# focus-order coupling that previously made screenshots depend on prior runs.
 def click(x, y, settle=0.35):
     window.warp_pointer(x, y)
     d.sync()
@@ -362,12 +328,8 @@ def press_key(name, settle=0.12):
     time.sleep(settle)
 
 
-# A mapped WebKit window can briefly be an all-white backing surface before its
-# first composited frame. Do not start navigation—or accept the plain first-run
-# surface—until the actual application has painted.
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
 
-# First-run card centers and continuation.
 SUBDUED = (350, 390)
 RITUAL = (550, 390)
 DERANGED = (750, 390)
@@ -385,16 +347,13 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
     else:
         profile = RITUAL
     click(*profile, settle=0.2)
-    click(*CONTINUE, settle=1.1)
+    # The unresolved-project host probe can settle in well under the ordinary
+    # continuation delay. For its witness, sample immediately after activation
+    # so the baseline is the resolving projection rather than (intermittently)
+    # the already-settled warning instrument.
+    click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
 
     if surface == "selection-warning":
-        # This surface intentionally launches outside an initialized project.
-        # The first selection frame can still be the transient host-resolution
-        # projection ("Reading project root"). Treat that frame as a baseline
-        # and require the resolution instrument itself to visibly change before
-        # accepting the warning capture. Because no valid project fixture exists
-        # for this surface, that settled host result is necessarily the real
-        # project-resolution warning rather than fabricated screenshot state.
         _, resolving_project = capture_window()
         warning_box = (190, 309, 910, 391)
         wait_for_frame(
@@ -404,36 +363,17 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         )
 
     if surface in {"selection", "selection-subdued", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
-        # Entering the Deranged operational surface initializes its static
-        # WebGL field. On software-rendered native CI that transition can keep
-        # the main thread occupied slightly longer than Ritual/Subdued. Wait
-        # for the real selection surface to settle rather than racing the first
-        # pointer event and accidentally capturing an unselected project.
         if surface == "viewer-deranged":
             time.sleep(1.2)
-        # Single tracked Ritual fixture lives in the central catalog.
         click(550, 515, settle=0.65)
 
     if surface in {"viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
-        # Registered Viewer continuation, bottom-center of the selection field.
-        # The canonical definition probe is asynchronous and native WebKitGTK
-        # scheduling varies significantly between runs. Poll the actual rendered
-        # graph instead of guessing a fixed settle interval; a painted loading
-        # projection is not valid Viewer acceptance evidence.
         click(550, 690, settle=0.2)
         wait_for_frame(viewer_graph_frame, "canonical Ritual graph", 12.0)
 
     if surface == "viewer-inspector":
-        # The canonical static definition selects its first authored node when
-        # the Viewer opens. Exercise the real DEEPEN control on the resulting
-        # graph-attached inspector so this frame validates the expanded
-        # Why/Values/History instrument rather than another compact inspector.
         click(218, 234, settle=0.75)
     elif surface == "viewer-static-plan":
-        # Summon the Static Plan edge instrument. The control is CSS-registered
-        # 30px above the viewport bottom with a 35px minimum height, so activate
-        # its actual vertical center from the mapped window geometry rather than
-        # assuming the WebKit client drawable is exactly 750px high.
         static_geo, static_plan_baseline = capture_window()
         click(346, static_geo.height - 48, settle=0.15)
         _, materialized_plan = wait_for_frame(
@@ -441,13 +381,6 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
             "summoned Static Plan lens",
             4.0,
         )
-
-        # The pointer activation leaves focus on the durable Static Plan seal.
-        # Traverse the ordinary focus order into the summoned instrument:
-        # Dismiss is first, then the first real analyzer-derived rank control.
-        # Activating that control must enter Schema and visibly isolate the
-        # corresponding rank on the graph; no screenshot-only application state
-        # or fabricated workflow fact is involved.
         press_key("Tab")
         press_key("Tab")
         press_key("Return", settle=0.15)
