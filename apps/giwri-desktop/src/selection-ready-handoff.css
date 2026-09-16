@@ -176,8 +176,7 @@
 
 .profile-host[data-intensity="subdued"]
   .selection-surface:has(.choice.project.chosen)
-  .ritual-catalog
-  button.selected {
+  .ritual-catalog button.selected {
   box-shadow: inset 2px 0
     color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
 }
