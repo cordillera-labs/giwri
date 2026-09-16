@@ -113,22 +113,44 @@
   background: color-mix(in srgb, var(--giwri-color-field) 76%, transparent);
 }
 
+/* The canonical diagnostic sits in a registered physical bed rather than loose
+ * row copy. The cyan edge ticks are datum marks only: they do not encode a
+ * severity, progress value, or second source of project state. */
 .selection-surface .choice.project.locked .choice-copy {
   position: relative;
-  padding-left: 2px;
+  margin: 1px 0;
+  padding: 7px 14px 7px 12px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent) 0 1px,
+      transparent 1px 18px
+    )
+    0 0 / 100% 3px no-repeat,
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-field) 78%, transparent),
+      color-mix(in srgb, var(--giwri-color-plate) 52%, transparent) 72%,
+      transparent
+    );
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
 }
 
 .selection-surface .choice.project.locked .choice-copy::before {
   content: "";
   position: absolute;
-  left: -9px;
-  top: 2px;
-  bottom: 2px;
-  width: 1px;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
   background: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent),
-    color-mix(in srgb, var(--giwri-color-authority) 16%, transparent)
+    color-mix(in srgb, var(--giwri-color-inspection) 72%, transparent),
+    color-mix(in srgb, var(--giwri-color-authority) 42%, transparent)
   );
 }
 
