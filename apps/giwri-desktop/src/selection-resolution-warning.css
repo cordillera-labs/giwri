@@ -126,11 +126,11 @@
     color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
   background:
     repeating-linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent) 0 1px,
-      transparent 1px 18px
-    )
-    0 0 / 100% 3px no-repeat,
+        90deg,
+        color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent) 0 1px,
+        transparent 1px 18px
+      )
+      0 0 / 100% 3px no-repeat,
     linear-gradient(
       90deg,
       color-mix(in srgb, var(--giwri-color-field) 78%, transparent),
