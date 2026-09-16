@@ -232,3 +232,8 @@
   box-shadow: inset 2px 0
     color-mix(in srgb, var(--giwri-color-inspection) 8%, transparent);
 }
+
+.profile-host[data-intensity="subdued"] .local-inspector::before,
+.profile-host[data-intensity="subdued"] .local-inspector::after {
+  box-shadow: none;
+}
