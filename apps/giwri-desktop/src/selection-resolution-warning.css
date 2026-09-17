@@ -5,23 +5,16 @@
  * the already-unresolved project readout is presented: as a persistent hybrid
  * diagnostic instrument rather than a dimmed setup row or interrupting modal.
  * The host-provided location/message remains the actual diagnostic payload.
+ *
+ * Perimeter construction belongs to frame-system.css. The project diagnostic
+ * is a Ward; this file supplies only its semantic material, internal register,
+ * and host-evidence hierarchy.
  */
 
 .selection-surface .choice.project.locked {
   position: relative;
   grid-template-columns: 50px 1fr 28px;
   opacity: 1;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 66%,
-    transparent
-  );
-  border-left-color: var(--giwri-color-authority);
-  border-bottom-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 18%,
-    transparent
-  );
   background:
     linear-gradient(
       90deg,
@@ -39,12 +32,8 @@
       color-mix(in srgb, var(--giwri-color-authority) 7%, transparent),
       transparent 45%
     );
-  box-shadow:
-    inset 3px 0
-      color-mix(in srgb, var(--giwri-color-authority) 30%, transparent),
-    inset 0 0 0 1px
-      color-mix(in srgb, var(--giwri-color-authority) 8%, transparent),
-    0 0 18px color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
+  box-shadow: 0 0 18px
+    color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
 }
 
 /* Stable physical registration rail with a small witness locus. The diamond is
@@ -137,7 +126,6 @@
       color-mix(in srgb, var(--giwri-color-plate) 52%, transparent) 72%,
       transparent
     );
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
 }
 
 .selection-surface .choice.project.locked .choice-copy::before {
@@ -295,11 +283,7 @@
 .profile-host[data-intensity="subdued"]
   .selection-surface
   .choice.project.locked {
-  box-shadow:
-    inset 2px 0
-      color-mix(in srgb, var(--giwri-color-authority) 24%, transparent),
-    inset 0 0 0 1px
-      color-mix(in srgb, var(--giwri-color-authority) 7%, transparent);
+  box-shadow: none;
 }
 
 .profile-host[data-intensity="subdued"]
