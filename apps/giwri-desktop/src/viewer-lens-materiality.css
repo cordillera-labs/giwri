@@ -7,6 +7,9 @@
  * as detached dashboard cards. The connectors are presentation-only geometry:
  * they do not encode execution, traversal, readiness, health, or empirical
  * state.
+ *
+ * Outer housing geometry belongs to frame-system.css. This file owns material,
+ * semantic accents, registration witnesses, and local interaction state only.
  */
 .profile-host .schema-lens,
 .profile-host .legend {
@@ -16,9 +19,6 @@
     color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
     color-mix(in srgb, var(--giwri-color-field) 94%, transparent)
   );
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--giwri-color-text) 2%, transparent),
-    0 16px 30px rgba(0, 0, 0, 0.2);
 }
 
 /*
@@ -32,16 +32,6 @@
   min-width: 148px;
   min-height: 40px;
   padding: 6px 12px 6px 9px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 40%,
-    transparent
-  );
-  border-bottom-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 24%,
-    transparent
-  );
 }
 
 .profile-host .schema-lens-seal:focus-visible {
@@ -51,11 +41,6 @@
 }
 
 .profile-host .schema-lens-seal.active {
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 78%,
-    transparent
-  );
   box-shadow:
     inset 0 1px
       color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent),
@@ -76,16 +61,6 @@
   bottom: 72px;
   width: 250px;
   padding: 10px 12px 11px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 28%,
-    transparent
-  );
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 44%,
-    transparent
-  );
   background:
     linear-gradient(
       90deg,
@@ -194,19 +169,10 @@
  * that it is actively projecting into the graph. The physical rank detent stays
  * green while the conjured aperture and registration witness move toward cyan.
  * This is still local UI projection state only: no execution or empirical
- * meaning is implied by the stronger field registration.
+ * meaning is implied by the stronger field registration. The Ward perimeter
+ * itself remains unchanged.
  */
 .profile-host .schema-lens:has(.rank-register button[aria-pressed="true"]) {
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 42%,
-    var(--giwri-color-authority)
-  );
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 46%,
-    var(--giwri-color-inspection)
-  );
   background:
     linear-gradient(
       90deg,
@@ -219,12 +185,6 @@
       color-mix(in srgb, var(--giwri-color-plate) 91%, transparent),
       color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
     );
-  box-shadow:
-    inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 34%, transparent),
-    inset 0 0 0 1px
-      color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent),
-    0 0 16px color-mix(in srgb, var(--giwri-color-inspection) 5%, transparent),
-    0 16px 30px rgba(0, 0, 0, 0.2);
 }
 
 .profile-host
@@ -245,23 +205,14 @@
 
 /*
  * KEY is notation/history-adjacent rather than live state, so violet carries
- * the summon relation while gold remains the structural edge of the plate.
+ * the summon relation while gold remains the structural material of the shared
+ * Ward housing.
  */
 .profile-host .legend {
   right: 24px;
   bottom: 72px;
   width: 280px;
   padding: 12px 13px 13px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 24%,
-    transparent
-  );
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 42%,
-    transparent
-  );
 }
 
 .profile-host .legend::before {
@@ -305,11 +256,6 @@
   );
 }
 
-.profile-host[data-intensity="subdued"] .schema-lens,
-.profile-host[data-intensity="subdued"] .legend {
-  box-shadow: none;
-}
-
 .profile-host[data-intensity="subdued"] .schema-lens-seal.active {
   box-shadow: none;
 }
@@ -323,12 +269,6 @@
   .rank-register
   button[aria-pressed="true"] {
   box-shadow: inset 3px 0 var(--giwri-color-selected);
-}
-
-.profile-host[data-intensity="subdued"]
-  .schema-lens:has(.rank-register button[aria-pressed="true"]) {
-  box-shadow: inset 3px 0
-    color-mix(in srgb, var(--giwri-color-selected) 28%, transparent);
 }
 
 .profile-host[data-intensity="subdued"] .schema-lens::after,
