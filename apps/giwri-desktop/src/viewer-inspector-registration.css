@@ -3,114 +3,59 @@
  *
  * The host-backed static Ritual projection already owns selection and camera
  * state. This file changes only how the existing local inspector is composed
- * around that projected selection. The solid plate is the durable instrument;
- * the green/gold nested contours and short registration lead make its UI
- * relationship to the selected authored node explicit without implying
- * execution, health, traversal, or empirical state.
+ * around that projected selection. Frame-system.css owns the perimeter. The
+ * inspector should remain a graph-bound apparition rather than becoming the
+ * dominant workstation surface.
  */
 .profile-host .ritual-field .local-inspector {
   top: clamp(84px, calc(var(--node-y) - 158px), calc(100% - 150px));
-  clip-path: none;
   overflow: visible;
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 76%, transparent);
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
-    color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
+    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 82%, transparent)
   );
-  box-shadow:
-    inset 0 0 0 4px var(--giwri-color-plate),
-    inset 0 0 0 5px
-      color-mix(in srgb, var(--giwri-color-authority) 46%, transparent),
-    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 22%, transparent),
-    0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
 }
 
-/*
- * Expansion is an apparition from the same registered instrument, not a
- * larger property card. Keep the durable 250px core intact and summon the
- * existing static-scope readout as a secondary inspection plate. Native
- * WebKitGTK clips positioned descendants that escape the instrument's original
- * border box even when overflow is visible, so expanded mode owns a transparent
- * registration corridor inside the same envelope instead of depending on
- * overflow for its graph attachment.
- *
- * Expanded placement uses the envelope's left edge rather than inheriting the
- * compact inspector's -50% translation. The first 250px remains centered on
- * the selected node whenever there is room, then clamps as one complete
- * instrument at the field edge. This keeps both the durable core and its cyan
- * apparition visible while preserving the lead's registration to the node.
- */
+/* Expansion is an apparition from the same registered instrument, not a
+ * detached property card. Keep the durable core compact and reserve a corridor
+ * for the graph-registration mast so native WebKitGTK does not clip it. */
 .profile-host .ritual-field .local-inspector.expanded {
-  --expanded-registration-corridor: 72px;
-  left: clamp(18px, calc(var(--node-x) - 125px), calc(100% - 488px));
-  top: clamp(84px, calc(var(--node-y) - 218px), calc(100% - 210px));
-  width: 470px;
+  --expanded-registration-corridor: 64px;
+  left: clamp(18px, calc(var(--node-x) - 112px), calc(100% - 438px));
+  top: clamp(84px, calc(var(--node-y) - 196px), calc(100% - 198px));
+  width: 420px;
   padding-bottom: calc(10px + var(--expanded-registration-corridor));
-  translate: 0 0;
-  border: 0;
+  translate: 0;
   background:
     linear-gradient(
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
+        color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
+        color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent)
       )
-      0 0 / 250px 1px no-repeat,
-    linear-gradient(
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
-      )
-      0 calc(100% - var(--expanded-registration-corridor)) / 250px 1px no-repeat,
-    linear-gradient(
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
-      )
-      0 0 / 1px calc(100% - var(--expanded-registration-corridor)) no-repeat,
-    linear-gradient(
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent),
-        color-mix(in srgb, var(--giwri-color-inspection) 70%, transparent)
-      )
-      249px 0 / 1px calc(100% - var(--expanded-registration-corridor)) no-repeat,
+      0 0 / 226px 1px no-repeat,
     linear-gradient(
         135deg,
-        color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
-        color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
+        color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+        color-mix(in srgb, var(--giwri-color-field) 86%, transparent)
       )
-      0 0 / 250px calc(100% - var(--expanded-registration-corridor)) no-repeat;
-  box-shadow: none;
+      0 0 / 226px calc(100% - var(--expanded-registration-corridor)) no-repeat;
 }
 
 .profile-host .ritual-field .local-inspector.expanded > .instrument-heading,
 .profile-host .ritual-field .local-inspector.expanded > strong,
 .profile-host .ritual-field .local-inspector.expanded > p {
-  width: 226px;
+  width: 202px;
 }
 
 .profile-host .ritual-field .local-inspector.expanded .static-readout {
   position: absolute;
   z-index: 22;
   top: 30px;
-  left: 262px;
-  width: 208px;
+  left: 238px;
+  width: 182px;
   min-height: 92px;
   margin: 0;
   padding: 11px 12px 12px;
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 38%, transparent);
-  border-left-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 78%,
-    transparent
-  );
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--giwri-color-field) 94%, transparent),
-    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent)
-  );
-  box-shadow:
-    inset 3px 0
-      color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent),
-    0 12px 28px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
 }
 
 .profile-host .ritual-field .local-inspector.expanded .static-readout::before {
@@ -122,7 +67,7 @@
   height: 1px;
   background: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 76%,
+    var(--giwri-color-inspection) 64%,
     transparent
   );
 }
@@ -135,93 +80,63 @@
   width: 7px;
   height: 7px;
   border: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 88%, transparent);
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
   background: var(--giwri-color-field);
   rotate: 45deg;
 }
 
-/*
- * The compact instrument sits close enough to its selected node that a short
- * overflow lead remains legible in native WebKitGTK. Use a filled hairline
- * rather than a border so the registration survives captured scale.
- */
+/* The compact instrument sits close enough to its selected node that a short
+ * registration mast is sufficient. It is static UI relation geometry, not an
+ * execution/activity trace. */
 .profile-host .local-inspector::before {
   display: block;
   z-index: 20;
   top: 100%;
   left: calc(50% - 1px);
-  width: 2px;
-  height: 24px;
+  width: 1px;
+  height: 18px;
   border: 0;
-  background: color-mix(in srgb, var(--giwri-color-selected) 82%, transparent);
-  box-shadow: 0 0 8px
-    color-mix(in srgb, var(--giwri-color-selected) 16%, transparent);
+  background: color-mix(in srgb, var(--giwri-color-selected) 64%, transparent);
 }
 
 .profile-host .local-inspector::after {
   display: block;
   z-index: 21;
-  top: calc(100% + 20px);
-  left: calc(50% - 4px);
-  width: 8px;
-  height: 8px;
+  top: calc(100% + 15px);
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
   border: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 92%, transparent);
+    color-mix(in srgb, var(--giwri-color-selected) 78%, transparent);
   background: var(--giwri-color-field);
-  box-shadow: 0 0 8px
-    color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
 }
 
-/*
- * Expanded inspection sits materially higher than the compact plate so the
- * cyan apparition can remain legible. WebKitGTK may clip descendants outside
- * that larger envelope, so the expanded mast and witness live wholly inside
- * its reserved registration corridor. This is UI registration geometry, not
- * an execution/activity trace.
- */
+/* Expanded inspection keeps the registration witness inside its reserved
+ * corridor. The cyan shift identifies inspection interaction only. */
 .profile-host .local-inspector.expanded::before {
   top: calc(100% - var(--expanded-registration-corridor));
-  left: 124px;
+  left: 112px;
   height: calc(var(--expanded-registration-corridor) - 8px);
   background: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 82%,
+    var(--giwri-color-inspection) 66%,
     transparent
   );
 }
 
 .profile-host .local-inspector.expanded::after {
-  top: calc(100% - 12px);
-  left: 121px;
+  top: calc(100% - 10px);
+  left: 109px;
   border-color: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 92%,
+    var(--giwri-color-inspection) 78%,
     transparent
   );
-  box-shadow: 0 0 8px
-    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
 }
 
-.profile-host[data-intensity="subdued"] .local-inspector {
-  box-shadow:
-    inset 0 0 0 4px var(--giwri-color-plate),
-    inset 0 0 0 5px
-      color-mix(in srgb, var(--giwri-color-authority) 32%, transparent),
-    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 12%, transparent);
-}
-
-.profile-host[data-intensity="subdued"] .local-inspector.expanded {
-  box-shadow: none;
-}
-
+.profile-host[data-intensity="subdued"] .local-inspector,
 .profile-host[data-intensity="subdued"]
   .local-inspector.expanded
   .static-readout {
-  box-shadow: inset 2px 0
-    color-mix(in srgb, var(--giwri-color-inspection) 8%, transparent);
-}
-
-.profile-host[data-intensity="subdued"] .local-inspector::before,
-.profile-host[data-intensity="subdued"] .local-inspector::after {
   box-shadow: none;
 }
