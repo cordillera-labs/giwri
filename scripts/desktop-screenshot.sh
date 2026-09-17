@@ -6,50 +6,17 @@ cd "$repo_root"
 
 surface="${GIWRI_SCREENSHOT_SURFACE:-first-run}"
 case "${1:-}" in
-    --first-run)
-        surface="first-run"
-        shift
-        ;;
-    --first-run-subdued)
-        surface="first-run-subdued"
-        shift
-        ;;
-    --first-run-deranged)
-        surface="first-run-deranged"
-        shift
-        ;;
-    --selection)
-        surface="selection"
-        shift
-        ;;
-    --selection-subdued)
-        surface="selection-subdued"
-        shift
-        ;;
-    --selection-warning)
-        surface="selection-warning"
-        shift
-        ;;
-    --viewer)
-        surface="viewer"
-        shift
-        ;;
-    --viewer-subdued)
-        surface="viewer-subdued"
-        shift
-        ;;
-    --viewer-deranged)
-        surface="viewer-deranged"
-        shift
-        ;;
-    --viewer-inspector)
-        surface="viewer-inspector"
-        shift
-        ;;
-    --viewer-static-plan)
-        surface="viewer-static-plan"
-        shift
-        ;;
+    --first-run) surface="first-run"; shift ;;
+    --first-run-subdued) surface="first-run-subdued"; shift ;;
+    --first-run-deranged) surface="first-run-deranged"; shift ;;
+    --selection) surface="selection"; shift ;;
+    --selection-subdued) surface="selection-subdued"; shift ;;
+    --selection-warning) surface="selection-warning"; shift ;;
+    --viewer) surface="viewer"; shift ;;
+    --viewer-subdued) surface="viewer-subdued"; shift ;;
+    --viewer-deranged) surface="viewer-deranged"; shift ;;
+    --viewer-inspector) surface="viewer-inspector"; shift ;;
+    --viewer-static-plan) surface="viewer-static-plan"; shift ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
         printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-deranged|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
@@ -72,12 +39,9 @@ if ((${#missing[@]} > 0)); then
 fi
 
 mkdir -p "$(dirname "$out")" "$target_dir"
-
 if [[ "${GIWRI_SCREENSHOT_SKIP_BUILD:-0}" != "1" ]]; then
-    CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
-        pnpm --filter giwri-desktop tauri build --no-bundle
+    CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 pnpm --filter giwri-desktop tauri build --no-bundle
 fi
-
 if [[ ! -x "$binary" ]]; then
     echo "Tauri production build did not produce the expected binary: $binary" >&2
     exit 1
@@ -133,28 +97,22 @@ cleanup() {
     rm -rf "$runtime_dir" "$xvfb_log" "$app_log" 2>/dev/null || true
 }
 trap cleanup EXIT
-
 sleep 0.5
 if ! kill -0 "$xvfb_pid" >/dev/null 2>&1; then
     echo 'Xvfb exited before the desktop application started.' >&2
     cat "$xvfb_log" >&2
     exit 1
 fi
-
 (
     cd "$launch_dir"
     HOME="$runtime_dir/home" exec "$binary"
 ) >"$app_log" 2>&1 &
 app_pid=$!
 
-uv run --quiet \
-    --with 'python-xlib==0.33' \
-    --with 'pillow==11.3.0' \
-    python - "$out" "$app_pid" "$app_log" "$surface" <<'PY'
+uv run --quiet --with 'python-xlib==0.33' --with 'pillow==11.3.0' python - "$out" "$app_pid" "$app_log" "$surface" <<'PY'
 import sys
 import time
 from pathlib import Path
-
 from PIL import Image, ImageChops, ImageStat
 from Xlib import X, XK, display
 from Xlib.ext import xtest
@@ -163,34 +121,26 @@ out = Path(sys.argv[1])
 app_pid = int(sys.argv[2])
 app_log = Path(sys.argv[3])
 surface = sys.argv[4]
-
 d = display.Display()
 root = d.screen().root
-
 
 def descendants(window):
     for child in window.query_tree().children:
         yield child
         yield from descendants(child)
 
-
 def window_pid(window):
     atom = d.intern_atom("_NET_WM_PID")
     prop = window.get_full_property(atom, X.AnyPropertyType)
-    if prop is None or not len(prop.value):
-        return None
+    if prop is None or not len(prop.value): return None
     return int(prop.value[0])
-
 
 def mapped_geometry(window):
     attrs = window.get_attributes()
-    if attrs.map_state != X.IsViewable:
-        return None
+    if attrs.map_state != X.IsViewable: return None
     geo = window.get_geometry()
-    if geo.width < 400 or geo.height < 300:
-        return None
+    if geo.width < 400 or geo.height < 300: return None
     return geo
-
 
 window = None
 for _ in range(80):
@@ -201,219 +151,139 @@ for _ in range(80):
                 break
         except Exception:
             continue
-    if window is not None:
-        break
+    if window is not None: break
     time.sleep(0.1)
-
 if window is None:
     print("GIWRI window did not map", file=sys.stderr)
     print(app_log.read_text(errors="replace"), file=sys.stderr)
     sys.exit(1)
 
-
 def capture_window():
     geo = window.get_geometry()
     raw = window.get_image(0, 0, geo.width, geo.height, X.ZPixmap, 0xFFFFFFFF)
-    if raw is None:
-        raise RuntimeError("X11 returned no image data for the GIWRI window")
-    image = Image.frombytes("RGB", (geo.width, geo.height), raw.data, "raw", "BGRX")
-    return geo, image
-
+    if raw is None: raise RuntimeError("X11 returned no image data for the GIWRI window")
+    return geo, Image.frombytes("RGB", (geo.width, geo.height), raw.data, "raw", "BGRX")
 
 def frame_metrics(image):
     stats = ImageStat.Stat(image)
     mean = sum(stats.mean) / 3
     stddev = sum(stats.stddev) / 3
     colors = image.convert("RGB").getcolors(maxcolors=4096)
-    color_count = "4096+" if colors is None else str(len(colors))
-    return mean, stddev, color_count
-
+    return mean, stddev, "4096+" if colors is None else str(len(colors))
 
 def painted_frame(image):
     mean, stddev, _ = frame_metrics(image)
     return mean <= 245 and stddev >= 3
-
 
 def viewer_graph_frame(image):
     width, height = image.size
     gray = image.convert("L")
     node_band = gray.crop((50, 300, min(1050, width), min(470, height)))
     projection_anchor = gray.crop((760, 10, min(1090, width), min(180, height)))
-    node_histogram = node_band.histogram()
-    anchor_histogram = projection_anchor.histogram()
-    node_bright_pixels = sum(node_histogram[71:])
-    anchor_bright_pixels = sum(anchor_histogram[71:])
-    return node_bright_pixels >= 4000 and anchor_bright_pixels >= 500
-
+    return sum(node_band.histogram()[71:]) >= 4000 and sum(projection_anchor.histogram()[71:]) >= 500
 
 def materialized_lens_frame(reference, image):
     width, height = image.size
     box = (20, max(430, height - 320), min(560, width), max(440, height - 60))
-    before = reference.crop(box).convert("L")
-    after = image.crop(box).convert("L")
-    histogram = ImageChops.difference(before, after).histogram()
+    histogram = ImageChops.difference(reference.crop(box).convert("L"), image.crop(box).convert("L")).histogram()
     return sum(histogram[6:]) >= 1800
 
-
 def changed_pixels(reference, image, box, threshold=6):
-    before = reference.crop(box).convert("L")
-    after = image.crop(box).convert("L")
-    histogram = ImageChops.difference(before, after).histogram()
+    histogram = ImageChops.difference(reference.crop(box).convert("L"), image.crop(box).convert("L")).histogram()
     return sum(histogram[threshold:])
-
 
 def rank_handoff_frame(reference, image):
     width, height = image.size
     projection_box = (760, 10, min(1090, width), min(180, height))
     graph_box = (50, 180, min(1050, width), min(520, height))
-    return (
-        changed_pixels(reference, image, projection_box) >= 250
-        and changed_pixels(reference, image, graph_box) >= 2400
-    )
-
+    return changed_pixels(reference, image, projection_box) >= 250 and changed_pixels(reference, image, graph_box) >= 2400
 
 def wait_for_frame(predicate, description, timeout):
     deadline = time.monotonic() + timeout
-    last_geo = None
-    last_image = None
+    last_geo = last_image = None
     while time.monotonic() < deadline:
-        try:
-            last_geo, last_image = capture_window()
+        try: last_geo, last_image = capture_window()
         except RuntimeError:
-            time.sleep(0.2)
-            continue
-        if predicate(last_image):
-            return last_geo, last_image
+            time.sleep(0.2); continue
+        if predicate(last_image): return last_geo, last_image
         time.sleep(0.2)
-
     if last_image is not None:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        last_image.save(out)
+        out.parent.mkdir(parents=True, exist_ok=True); last_image.save(out)
         mean, stddev, color_count = frame_metrics(last_image)
-        print(
-            f"Timed out waiting for {description}: mean={mean:.2f}, "
-            f"stddev={stddev:.2f}, colors={color_count}",
-            file=sys.stderr,
-        )
-    else:
-        print(f"Timed out waiting for {description}; no frame was readable", file=sys.stderr)
-    print(app_log.read_text(errors="replace"), file=sys.stderr)
-    sys.exit(1)
-
+        print(f"Timed out waiting for {description}: mean={mean:.2f}, stddev={stddev:.2f}, colors={color_count}", file=sys.stderr)
+    else: print(f"Timed out waiting for {description}; no frame was readable", file=sys.stderr)
+    print(app_log.read_text(errors="replace"), file=sys.stderr); sys.exit(1)
 
 def click(x, y, settle=0.35):
-    window.warp_pointer(x, y)
-    d.sync()
-    xtest.fake_input(d, X.ButtonPress, 1)
-    xtest.fake_input(d, X.ButtonRelease, 1)
-    d.sync()
-    time.sleep(settle)
-
+    window.warp_pointer(int(round(x)), int(round(y))); d.sync()
+    xtest.fake_input(d, X.ButtonPress, 1); xtest.fake_input(d, X.ButtonRelease, 1); d.sync(); time.sleep(settle)
 
 def press_key(name, settle=0.12):
     keycode = d.keysym_to_keycode(XK.string_to_keysym(name))
-    if keycode == 0:
-        raise RuntimeError(f"X11 could not resolve key {name}")
-    xtest.fake_input(d, X.KeyPress, keycode)
-    xtest.fake_input(d, X.KeyRelease, keycode)
-    d.sync()
-    time.sleep(settle)
+    if keycode == 0: raise RuntimeError(f"X11 could not resolve key {name}")
+    xtest.fake_input(d, X.KeyPress, keycode); xtest.fake_input(d, X.KeyRelease, keycode); d.sync(); time.sleep(settle)
 
+def ritual_world_to_window(geo, world_x, world_y, world_width=960, world_height=560):
+    """Project initial-fit Ritual coordinates through the rendered SVG viewport.
+
+    App.svelte places .ritual-field at 9vh 7vw 10vh. The SVG uses the initial
+    1x camera viewport and the default xMidYMid meet aspect-ratio behavior.
+    Keeping the witness in this same geometry avoids hard-coding one accidental
+    native-window pixel for a graph node.
+    """
+    field_x = geo.width * 0.07
+    field_y = geo.height * 0.09
+    field_width = geo.width * 0.86
+    field_height = geo.height * 0.81
+    scale = min(field_width / world_width, field_height / world_height)
+    rendered_width = world_width * scale
+    rendered_height = world_height * scale
+    origin_x = field_x + (field_width - rendered_width) / 2
+    origin_y = field_y + (field_height - rendered_height) / 2
+    return origin_x + world_x * scale, origin_y + world_y * scale
 
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
-
-SUBDUED = (350, 390)
-RITUAL = (550, 390)
-DERANGED = (750, 390)
-CONTINUE = (550, 585)
-
-if surface == "first-run-subdued":
-    click(*SUBDUED, settle=0.55)
-elif surface == "first-run-deranged":
-    click(*DERANGED, settle=0.75)
-elif surface in {"selection", "selection-subdued", "selection-warning", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
-    if surface in {"selection-subdued", "viewer-subdued"}:
-        profile = SUBDUED
-    elif surface == "viewer-deranged":
-        profile = DERANGED
-    else:
-        profile = RITUAL
-    click(*profile, settle=0.2)
-    click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
-
+SUBDUED=(350,390); RITUAL=(550,390); DERANGED=(750,390); CONTINUE=(550,585)
+if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
+elif surface == "first-run-deranged": click(*DERANGED, settle=0.75)
+elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
+    profile = SUBDUED if surface in {"selection-subdued","viewer-subdued"} else DERANGED if surface == "viewer-deranged" else RITUAL
+    click(*profile, settle=0.2); click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
     if surface == "selection-warning":
-        _, resolving_project = capture_window()
-        warning_box = (190, 309, 910, 391)
-        wait_for_frame(
-            lambda image: changed_pixels(resolving_project, image, warning_box) >= 250,
-            "settled project-resolution warning instrument",
-            8.0,
-        )
-
-    if surface in {"selection", "selection-subdued", "viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
-        if surface == "viewer-deranged":
-            time.sleep(1.2)
-        click(550, 515, settle=0.65)
-
-    if surface in {"viewer", "viewer-subdued", "viewer-deranged", "viewer-inspector", "viewer-static-plan"}:
-        click(550, 690, settle=0.2)
-        wait_for_frame(viewer_graph_frame, "canonical Ritual graph", 12.0)
-
+        _, resolving_project = capture_window(); warning_box=(190,309,910,391)
+        wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument",8.0)
+    if surface in {"selection","selection-subdued","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
+        if surface == "viewer-deranged": time.sleep(1.2)
+        click(550,515,settle=0.65)
+    if surface in {"viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
+        click(550,690,settle=0.2); wait_for_frame(viewer_graph_frame,"canonical Ritual graph",12.0)
     if surface == "viewer-inspector":
-        # The boundary-summons fixture has four ranks. Select the authored
-        # publish-report node in the rightmost rank, then deepen the inspector.
-        # This deliberately exercises the expanded Ward's right-edge clamp
-        # instead of merely proving that a compact inspector can render.
-        _, compact_baseline = capture_window()
-        click(882, 234, settle=0.45)
-        _, selected_right_edge = capture_window()
-        press_key("Tab")
-        press_key("Return", settle=0.2)
-        inspector_box = (620, 70, 1095, 500)
-        wait_for_frame(
-            lambda image: changed_pixels(selected_right_edge, image, inspector_box) >= 1800,
-            "expanded right-edge Viewer inspector",
-            4.0,
-        )
+        # boundary-summons has four single-node ranks. layoutRitualDefinition
+        # therefore places publish-report at world (840, 280) in the initial
+        # 960x560 graph. Project that authored geometry through the actual
+        # native window instead of guessing a fixed screen pixel.
+        graph_geo, compact_baseline = capture_window()
+        node_x, node_y = ritual_world_to_window(graph_geo, 840, 280)
+        click(node_x, node_y, settle=0.45)
+        _, selected_right_edge = wait_for_frame(
+            lambda image: changed_pixels(compact_baseline,image,(600,120,min(1095,graph_geo.width),520))>=600,
+            "selected right-edge Viewer node and compact inspector",4.0)
+        press_key("Tab"); press_key("Return",settle=0.2)
+        inspector_box=(600,70,min(1095,graph_geo.width),560)
+        wait_for_frame(lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=1800,"expanded right-edge Viewer inspector",4.0)
     elif surface == "viewer-static-plan":
-        static_geo, static_plan_baseline = capture_window()
-        click(346, static_geo.height - 48, settle=0.15)
-        _, materialized_plan = wait_for_frame(
-            lambda image: materialized_lens_frame(static_plan_baseline, image),
-            "summoned Static Plan lens",
-            4.0,
-        )
-        press_key("Tab")
-        press_key("Tab")
-        press_key("Return", settle=0.15)
-        wait_for_frame(
-            lambda image: rank_handoff_frame(materialized_plan, image),
-            "Static Plan rank handoff into Schema",
-            4.0,
-        )
-
-try:
-    geo, image = capture_window()
-except RuntimeError as cause:
-    print(str(cause), file=sys.stderr)
-    sys.exit(1)
-
-out.parent.mkdir(parents=True, exist_ok=True)
-image.save(out)
-
-mean, stddev, color_count = frame_metrics(image)
-
-if mean > 245 or stddev < 3:
-    print(
-        f"Captured GIWRI window looks unrendered: mean={mean:.2f}, stddev={stddev:.2f}, colors={color_count}",
-        file=sys.stderr,
-    )
-    print(app_log.read_text(errors="replace"), file=sys.stderr)
-    sys.exit(1)
-
-print(
-    f"Captured {surface} GIWRI window {geo.width}x{geo.height}; mean={mean:.2f}, pixel stddev={stddev:.2f}, colors={color_count}"
-)
+        static_geo, static_plan_baseline = capture_window(); click(346,static_geo.height-48,settle=0.15)
+        _, materialized_plan = wait_for_frame(lambda image: materialized_lens_frame(static_plan_baseline,image),"summoned Static Plan lens",4.0)
+        press_key("Tab"); press_key("Tab"); press_key("Return",settle=0.15)
+        wait_for_frame(lambda image: rank_handoff_frame(materialized_plan,image),"Static Plan rank handoff into Schema",4.0)
+try: geo,image=capture_window()
+except RuntimeError as cause: print(str(cause),file=sys.stderr); sys.exit(1)
+out.parent.mkdir(parents=True,exist_ok=True); image.save(out)
+mean,stddev,color_count=frame_metrics(image)
+if mean>245 or stddev<3:
+    print(f"Captured GIWRI window looks unrendered: mean={mean:.2f}, stddev={stddev:.2f}, colors={color_count}",file=sys.stderr)
+    print(app_log.read_text(errors="replace"),file=sys.stderr); sys.exit(1)
+print(f"Captured {surface} GIWRI window {geo.width}x{geo.height}; mean={mean:.2f}, pixel stddev={stddev:.2f}, colors={color_count}")
 PY
 
 echo "Captured validated native Tauri ${surface} surface -> $out"
