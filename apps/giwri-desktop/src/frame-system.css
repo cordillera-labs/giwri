@@ -1,18 +1,28 @@
 /*
  * Shared desktop frame construction grammar.
  *
- * The Moon XVIII instrument prototype established four useful frame families:
- * Temple, Split Rail, Ward, and Open Rail. They are presentation grammar, not
- * workflow semantics. Keep the family orthogonal to Subdued/Ritual/Deranged:
- * intensity controls material/effect strength while the family controls edge
- * construction.
+ * Moon XVIII established four useful frame families: Temple, Split Rail, Ward,
+ * and Open Rail. They are presentation grammar, not workflow semantics. Keep
+ * family orthogonal to Subdued/Ritual/Deranged: intensity controls material and
+ * effect strength while family controls edge construction.
  *
- * Surface-specific styles may still supply layout, fill, and semantic accent
- * colors. They should not independently invent missing edges. A broken contour
- * belongs here only when it is part of a named family.
+ * Surface-specific styles may supply layout, fill, and semantic accent. They
+ * should not independently invent missing perimeter edges. Existing surfaces
+ * are aliased into the same family selectors below so the canonical geometry is
+ * literally shared rather than reimplemented per screen.
  */
 
-:where(.frame-temple, .frame-split, .frame-ward, .frame-rail) {
+:where(
+  .frame-temple,
+  .frame-split,
+  .frame-ward,
+  .frame-rail,
+  .intensity-shell .profile,
+  .selection-surface .choice.project.locked,
+  .profile-host .mode-anchor.instrument,
+  .profile-host .definition-state.instrument,
+  .profile-host .ritual-field .local-inspector.instrument
+) {
   --frame-structure: color-mix(
     in srgb,
     var(--giwri-color-structure) 74%,
@@ -30,9 +40,13 @@
   );
 }
 
-/* TEMPLE — closed, durable apparatus. Use where the housing itself establishes
- * trust/continuity. No unexplained edge gaps. */
-:where(.frame-temple) {
+/* TEMPLE — closed durable apparatus. Use where the housing itself establishes
+ * trust and continuity. There are no unexplained edge gaps. */
+:where(
+  .frame-temple,
+  .intensity-shell .profile:first-child,
+  .profile-host .mode-anchor.instrument
+) {
   border: 1px solid var(--frame-authority);
   clip-path: polygon(
     var(--giwri-chamfer-size) 0,
@@ -49,8 +63,9 @@
 }
 
 /* SPLIT RAIL — complete outer registration with a second inset rail. The split
- * is between rails, not a random hole in the perimeter. */
-:where(.frame-split) {
+ * is between rails, not a random hole in the perimeter. Deranged's preview uses
+ * this family because the field is contained by visibly redundant structure. */
+:where(.frame-split, .intensity-shell .profile:nth-child(3)) {
   border: 1px solid var(--frame-authority);
   clip-path: polygon(
     0 0,
@@ -67,10 +82,17 @@
       color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
 }
 
-/* WARD — closed containment frame with an inspection register inside it. This
- * is the default for warnings/refusals: attention changes the register, not the
- * integrity of the housing. */
-:where(.frame-ward) {
+/* WARD — closed containment frame with an inspection register inside it.
+ * Warnings/refusals use this family: attention changes the register, not the
+ * integrity of the housing. Ritual's preview uses it as the native hybrid
+ * construction between plain Temple and field-heavy Split Rail. */
+:where(
+  .frame-ward,
+  .intensity-shell .profile:nth-child(2),
+  .selection-surface .choice.project.locked,
+  .profile-host .definition-state.instrument,
+  .profile-host .ritual-field .local-inspector.instrument.expanded
+) {
   border: 1px solid var(--frame-authority);
   clip-path: polygon(
     0 0,
@@ -84,10 +106,15 @@
     inset 0 0 0 1px var(--frame-inspection);
 }
 
-/* OPEN RAIL — intentionally un-housed instrumentation. Only the two vertical
- * registration rails are structural; the open top/bottom are therefore
- * symmetrical and unmistakable rather than accidental missing borders. */
-:where(.frame-rail) {
+/* OPEN RAIL — intentionally unhoused instrumentation. Only the two vertical
+ * registration rails are structural; the open top/bottom are symmetrical and
+ * unmistakable rather than accidental missing borders. The compact selected
+ * node inspector is the current operational example: it is an apparition tied
+ * to a graph object rather than a durable housing. */
+:where(
+  .frame-rail,
+  .profile-host .ritual-field .local-inspector.instrument:not(.expanded)
+) {
   border-width: 0 1px;
   border-style: solid;
   border-color: var(--frame-structure);
@@ -97,97 +124,41 @@
     inset -3px 0 color-mix(in srgb, var(--giwri-color-authority) 14%, transparent);
 }
 
-/* Canonical assignments for current desktop surfaces. These aliases let the
- * existing DOM adopt the shared grammar without adding semantic state. New
- * components should prefer the explicit frame-* utility class. */
-
-/* First-run posture previews deliberately demonstrate three constructions. */
-.intensity-shell .profile:first-child {
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-structure) 52%, transparent);
-  clip-path: none;
-}
-
-.intensity-shell .profile:nth-child(2) {
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 58%, transparent);
-  clip-path: polygon(
-    var(--giwri-chamfer-size) 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% 100%,
-    0 100%,
-    0 var(--giwri-chamfer-size)
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
-}
-
-.intensity-shell .profile:nth-child(3) {
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 66%, transparent);
-  clip-path: polygon(
-    0 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% 100%,
-    var(--giwri-chamfer-size) 100%,
-    0 calc(100% - var(--giwri-chamfer-size))
-  );
-  box-shadow:
-    inset 0 0 0 1px
-      color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent),
-    inset 0 0 0 var(--giwri-contour-gap)
-      color-mix(in srgb, var(--giwri-color-authority) 7%, transparent);
-}
-
-/* Project-resolution attention is a Ward: the host diagnostic can be severe
- * without making the physical registration plate look damaged. */
+/* Semantic accents modify a family's material without changing its geometry. */
 .selection-surface .choice.project.locked {
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 66%, transparent);
-  clip-path: polygon(
-    0 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% 100%,
-    0 100%
+  --frame-authority: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 66%,
+    transparent
   );
 }
 
-/* Viewer controls are durable registered apparatus. The local inspector is the
- * deliberate exception: it is an apparition, so its open rail remains useful. */
-.profile-host .mode-anchor.instrument,
-.profile-host .definition-state.instrument {
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
-}
-
-.profile-host .ritual-field .local-inspector.instrument {
-  border-top: 0;
-  border-bottom: 0;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 82%, transparent);
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
-  clip-path: none;
-}
-
-.profile-host .ritual-field .local-inspector.instrument.expanded {
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
-  clip-path: polygon(
-    0 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% 100%,
-    0 100%
+.profile-host .ritual-field .local-inspector.instrument:not(.expanded) {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 82%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
   );
 }
 
 /* Subdued removes chamfers/effect richness through tokens but keeps whichever
- * frame family the surface selected. Intentional openings therefore survive as
- * geometry while accidental gaps do not appear merely because intensity fell. */
-[data-intensity="subdued"] :where(.frame-temple, .frame-split, .frame-ward) {
+ * frame family the surface selected. Intentional Open Rail geometry therefore
+ * survives while closed families become quieter rectilinear apparatus. */
+[data-intensity="subdued"]
+  :where(
+    .frame-temple,
+    .frame-split,
+    .frame-ward,
+    .intensity-shell .profile,
+    .selection-surface .choice.project.locked,
+    .profile-host .mode-anchor.instrument,
+    .profile-host .definition-state.instrument,
+    .profile-host .ritual-field .local-inspector.instrument.expanded
+  ) {
   clip-path: none;
 }
