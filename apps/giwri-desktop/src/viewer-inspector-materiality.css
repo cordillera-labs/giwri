@@ -2,17 +2,11 @@
  * Compact selected-node inspector materiality.
  *
  * The local inspector is an interaction projection over the host-backed static
- * Ritual definition. These rules make the compact form read as a registered
- * hybrid instrument rather than a generic property card. The green edge keeps
- * its existing meaning as current UI selection; gold remains authored
- * structure; cyan marks the inspection/control register. No execution,
- * readiness, health, history, value, or empirical state is introduced here.
- *
- * Keep the compact apparition genuinely local without sitting on graph
- * topology. The base App positioning follows the node through pan/zoom; place
- * the compact instrument above the selected plate rather than pushing it into
- * the next rank. A short static registration trace preserves the object-bound
- * inspection relation without resembling execution flow.
+ * Ritual definition. Frame-system.css owns its perimeter: compact is Open Rail,
+ * expanded is Ward. This file owns placement, internal registration, semantic
+ * material, and the graph-bound inspection trace only. Green remains current UI
+ * selection; gold remains authored structure; cyan marks inspection/control.
+ * No execution, readiness, health, history, value, or empirical state is added.
  */
 .profile-host .ritual-field .local-inspector:not(.expanded) {
   left: clamp(18px, calc(var(--node-x) - 105px), calc(100% - 228px));
@@ -20,26 +14,6 @@
   width: 210px;
   padding: 9px 12px 11px 15px;
   translate: 0;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 34%,
-    transparent
-  );
-  border-right-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 16%,
-    transparent
-  );
-  border-bottom-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 28%,
-    transparent
-  );
-  border-left-color: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 82%,
-    transparent
-  );
   background:
     linear-gradient(
       90deg,
@@ -53,6 +27,9 @@
     );
 }
 
+/* A short static registration trace ties the apparition to its graph object.
+ * This is deliberately internal/relational geometry, not a missing housing edge
+ * and not execution flow. */
 .profile-host .ritual-field .local-inspector:not(.expanded)::after {
   content: "";
   position: absolute;
@@ -67,12 +44,9 @@
   pointer-events: none;
 }
 
-/*
- * Treat the heading as the instrument's inspection register. The static rail
- * joins authored-gold construction to the cyan inspection control and ends at a
- * small witness locus. It is deliberately motionless and does not encode graph
- * activity.
- */
+/* The heading is the instrument's inspection register. Its rail joins authored
+ * construction to inspection control and ends at a small functional witness
+ * locus. It is motionless and does not encode graph activity. */
 .profile-host
   .ritual-field
   .local-inspector:not(.expanded)
@@ -140,13 +114,9 @@
   margin-top: 8px;
 }
 
-/*
- * Expanded inspection remains one hybrid instrument. The 250px selected-node
- * core is the durable constructed register; Why / Values / History is its
- * conjured analytical aperture, not a second freestanding card. Keep the
- * cyan surface open on the graph-facing and lower edges, and continue the
- * authored/inspection datum through the narrow gap between the two pieces.
- */
+/* Expanded inspection remains one Ward-housed hybrid instrument. The selected
+ * node core is the durable register; Why / Values / History is its conjured
+ * analytical aperture. The rules below are internal subdivisions only. */
 .profile-host .ritual-field .local-inspector.expanded > .instrument-heading {
   position: relative;
   border-bottom-color: color-mix(
