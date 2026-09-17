@@ -22,11 +22,13 @@
  * Selection is a graph-local UI event, not activity. Let the selected authored
  * plate become the nearfield focus while keeping every conduit fully legible:
  * the topology is still the machine and must not be mistaken for execution
- * traversal. The attenuation is deliberately shallow so unselected Summons
- * remain readable rather than collapsing into decorative background.
+ * traversal. Native WebKitGTK capture showed that 78% compounded too strongly
+ * with the graph's already restrained text treatment, so attenuation stays
+ * deliberately shallow: unselected Summons remain first-class readable graph
+ * objects rather than collapsing into decorative background.
  */
 .profile-host .graph:has(.node.selected) .node:not(.selected) {
-  opacity: 0.78;
+  opacity: 0.9;
 }
 
 .profile-host .graph .node.selected .node-chassis {
