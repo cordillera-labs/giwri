@@ -32,13 +32,51 @@
 }
 
 .profile-host .graph .node.selected .node-chassis {
-  stroke: color-mix(in srgb, var(--giwri-color-selected) 48%, var(--giwri-color-gold));
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 48%,
+    var(--giwri-color-gold)
+  );
   stroke-width: 1.35;
 }
 
 .profile-host .graph .node.selected .node-plate {
   fill: color-mix(in srgb, #0d1112 92%, var(--giwri-color-selected));
   stroke: var(--giwri-color-selected);
+}
+
+/*
+ * Occupied ports are already derived from canonical incident edge/relation
+ * counts. On the selected plate, let those real attachment loci become small
+ * structural witnesses: cyan for inbound, gold for outbound. This strengthens
+ * the selected node's local connectivity without pretending an edge traversed
+ * or an Activation exists. Unoccupied ports remain quiet.
+ */
+.profile-host .graph .node.selected .node-port.occupied circle {
+  fill: var(--giwri-color-selected);
+  stroke-width: 1.35;
+}
+
+.profile-host .graph .node.selected .node-port.occupied path {
+  stroke-width: 1.8;
+}
+
+.profile-host .graph .node.selected .node-port.input.occupied circle,
+.profile-host .graph .node.selected .node-port.input.occupied path {
+  stroke: var(--giwri-color-cyan);
+}
+
+.profile-host .graph .node.selected .node-port.output.occupied circle,
+.profile-host .graph .node.selected .node-port.output.occupied path {
+  stroke: var(--giwri-color-gold);
+}
+
+.profile-host .graph .node.selected .node-port.input.occupied circle {
+  fill: color-mix(in srgb, var(--giwri-color-cyan) 36%, #0d1112);
+}
+
+.profile-host .graph .node.selected .node-port.output.occupied circle {
+  fill: color-mix(in srgb, var(--giwri-color-gold) 36%, #0d1112);
 }
 
 /*
@@ -69,7 +107,9 @@
 
 .profile-host .graph .outer-contour {
   stroke-width: 2.25;
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--giwri-color-selected) 32%, transparent));
+  filter: drop-shadow(
+    0 0 3px color-mix(in srgb, var(--giwri-color-selected) 32%, transparent)
+  );
 }
 
 /*
