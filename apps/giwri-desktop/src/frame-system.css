@@ -125,8 +125,10 @@
   border-color: var(--frame-structure);
   clip-path: none;
   box-shadow:
-    inset 3px 0 color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent),
-    inset -3px 0 color-mix(in srgb, var(--giwri-color-authority) 14%, transparent);
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent),
+    inset -3px 0
+      color-mix(in srgb, var(--giwri-color-authority) 14%, transparent);
 }
 
 /* Semantic accents modify a family's material without changing its geometry. */
