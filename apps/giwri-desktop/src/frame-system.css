@@ -140,6 +140,14 @@
   );
 }
 
+/* The host probe's unresolved housing is present while canonical resolution is
+ * still pending as well as when the host returns an actionable unresolved
+ * result. Keep the frame cartouche state-neutral; the host-backed text inside
+ * the instrument owns the actual pending/required/failed distinction. */
+.selection-surface .choice.project.locked::after {
+  content: "HOST RESOLUTION";
+}
+
 .profile-host .schema-lens {
   --frame-authority: color-mix(
     in srgb,
