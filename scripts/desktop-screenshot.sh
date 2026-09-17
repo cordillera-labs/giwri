@@ -73,10 +73,6 @@ fi
 
 mkdir -p "$(dirname "$out")" "$target_dir"
 
-# The workflow captures several states from one immutable checkout. Its first
-# capture performs the production Tauri build, then later captures may reuse
-# that exact binary with GIWRI_SCREENSHOT_SKIP_BUILD=1. Standalone invocations
-# still build by default, so this optimization cannot silently use a stale app.
 if [[ "${GIWRI_SCREENSHOT_SKIP_BUILD:-0}" != "1" ]]; then
     CARGO_TARGET_DIR="$target_dir" CARGO_INCREMENTAL=0 \
         pnpm --filter giwri-desktop tauri build --no-bundle
@@ -99,10 +95,6 @@ export DISPLAY=:99
 export GDK_BACKEND=x11
 export LIBGL_ALWAYS_SOFTWARE=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1
-# WebKitGTK's default DMA-BUF renderer can still try to open a DRM card even
-# when Mesa software rendering and accelerated compositing are disabled. Native
-# screenshot CI deliberately runs through Xvfb, so force WebKit's shared-memory
-# path as well; this keeps capture independent of self-hosted runner GPU ACLs.
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export NO_AT_BRIDGE=1
 
@@ -347,10 +339,6 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
     else:
         profile = RITUAL
     click(*profile, settle=0.2)
-    # The unresolved-project host probe can settle in well under the ordinary
-    # continuation delay. For its witness, sample immediately after activation
-    # so the baseline is the resolving projection rather than (intermittently)
-    # the already-settled warning instrument.
     click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
 
     if surface == "selection-warning":
@@ -372,7 +360,21 @@ elif surface in {"selection", "selection-subdued", "selection-warning", "viewer"
         wait_for_frame(viewer_graph_frame, "canonical Ritual graph", 12.0)
 
     if surface == "viewer-inspector":
-        click(218, 234, settle=0.75)
+        # The boundary-summons fixture has four ranks. Select the authored
+        # publish-report node in the rightmost rank, then deepen the inspector.
+        # This deliberately exercises the expanded Ward's right-edge clamp
+        # instead of merely proving that a compact inspector can render.
+        _, compact_baseline = capture_window()
+        click(882, 234, settle=0.45)
+        _, selected_right_edge = capture_window()
+        press_key("Tab")
+        press_key("Return", settle=0.2)
+        inspector_box = (620, 70, 1095, 500)
+        wait_for_frame(
+            lambda image: changed_pixels(selected_right_edge, image, inspector_box) >= 1800,
+            "expanded right-edge Viewer inspector",
+            4.0,
+        )
     elif surface == "viewer-static-plan":
         static_geo, static_plan_baseline = capture_window()
         click(346, static_geo.height - 48, settle=0.15)
