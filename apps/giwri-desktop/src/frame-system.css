@@ -21,6 +21,8 @@
   .selection-surface .choice.project.locked,
   .profile-host .mode-anchor.instrument,
   .profile-host .definition-state.instrument,
+  .profile-host .schema-lens,
+  .profile-host .legend,
   .profile-host .ritual-field .local-inspector.instrument
 ) {
   --frame-structure: color-mix(
@@ -83,14 +85,17 @@
 }
 
 /* WARD — closed containment frame with an inspection register inside it.
- * Warnings/refusals use this family: attention changes the register, not the
- * integrity of the housing. Ritual's preview uses it as the native hybrid
- * construction between plain Temple and field-heavy Split Rail. */
+ * Warnings/refusals and summoned analytical lenses use this family: attention
+ * changes the register, not the integrity of the housing. Ritual's preview uses
+ * it as the native hybrid construction between plain Temple and field-heavy
+ * Split Rail. */
 :where(
   .frame-ward,
   .intensity-shell .profile:nth-child(2),
   .selection-surface .choice.project.locked,
   .profile-host .definition-state.instrument,
+  .profile-host .schema-lens,
+  .profile-host .legend,
   .profile-host .ritual-field .local-inspector.instrument.expanded
 ) {
   border: 1px solid var(--frame-authority);
@@ -133,6 +138,22 @@
   );
 }
 
+.profile-host .schema-lens {
+  --frame-authority: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 44%,
+    transparent
+  );
+}
+
+.profile-host .legend {
+  --frame-authority: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 42%,
+    transparent
+  );
+}
+
 .profile-host .ritual-field .local-inspector.instrument:not(.expanded) {
   border-left-color: color-mix(
     in srgb,
@@ -158,6 +179,8 @@
     .selection-surface .choice.project.locked,
     .profile-host .mode-anchor.instrument,
     .profile-host .definition-state.instrument,
+    .profile-host .schema-lens,
+    .profile-host .legend,
     .profile-host .ritual-field .local-inspector.instrument.expanded
   ) {
   clip-path: none;
