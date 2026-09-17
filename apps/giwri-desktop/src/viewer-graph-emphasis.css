@@ -11,10 +11,32 @@
   transform-box: fill-box;
   transform-origin: center;
   transform: scale(1.12);
+  transition: opacity 120ms ease-out;
 }
 
 .profile-host .graph .node.selected {
   transform: scale(1.18);
+}
+
+/*
+ * Selection is a graph-local UI event, not activity. Let the selected authored
+ * plate become the nearfield focus while keeping every conduit fully legible:
+ * the topology is still the machine and must not be mistaken for execution
+ * traversal. The attenuation is deliberately shallow so unselected Summons
+ * remain readable rather than collapsing into decorative background.
+ */
+.profile-host .graph:has(.node.selected) .node:not(.selected) {
+  opacity: 0.78;
+}
+
+.profile-host .graph .node.selected .node-chassis {
+  stroke: color-mix(in srgb, var(--giwri-color-selected) 48%, var(--giwri-color-gold));
+  stroke-width: 1.35;
+}
+
+.profile-host .graph .node.selected .node-plate {
+  fill: color-mix(in srgb, #0d1112 92%, var(--giwri-color-selected));
+  stroke: var(--giwri-color-selected);
 }
 
 /*
@@ -45,6 +67,7 @@
 
 .profile-host .graph .outer-contour {
   stroke-width: 2.25;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--giwri-color-selected) 32%, transparent));
 }
 
 /*
@@ -64,4 +87,8 @@
 .profile-host .graph .edges .structural-relation {
   stroke-width: 1.4;
   opacity: 0.8;
+}
+
+.profile-host[data-intensity="subdued"] .graph .outer-contour {
+  filter: none;
 }
