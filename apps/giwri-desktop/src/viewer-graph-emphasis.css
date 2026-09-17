@@ -79,6 +79,25 @@
 }
 
 /*
+ * The existing port stems are the only safe nearfield segment to emphasize
+ * without annotating edge DOM with endpoint identity. Let those canonical
+ * occupied stems carry a restrained registration field toward the conduit.
+ * This is deliberately static and short-range: it says "attached here", not
+ * "flowing now". Subdued retains the geometry but removes the emitted field.
+ */
+.profile-host .graph .node.selected .node-port.input.occupied path {
+  filter: drop-shadow(
+    0 0 2px color-mix(in srgb, var(--giwri-color-data) 34%, transparent)
+  );
+}
+
+.profile-host .graph .node.selected .node-port.output.occupied path {
+  filter: drop-shadow(
+    0 0 2px color-mix(in srgb, var(--giwri-color-authority) 30%, transparent)
+  );
+}
+
+/*
  * Keep authored Summon names registered inside their fixed construction
  * plates. Native capture is the authority here: at 10.4px the longest checked
  * fixture name, reobserve-source, still escaped the plate after group scaling.
@@ -130,6 +149,11 @@
   opacity: 0.8;
 }
 
-.profile-host[data-intensity="subdued"] .graph .outer-contour {
+.profile-host[data-intensity="subdued"] .graph .outer-contour,
+.profile-host[data-intensity="subdued"]
+  .graph
+  .node.selected
+  .node-port.occupied
+  path {
   filter: none;
 }
