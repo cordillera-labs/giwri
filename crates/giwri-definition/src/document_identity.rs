@@ -22,7 +22,7 @@
 //! A domain that is absent from the document has no record and therefore no
 //! identity in its domain — absence is not an empty record.
 
-use crate::canonical_json::CanonicalJson;
+use giwri_domain::CanonicalJson;
 use crate::document::RitualDocument;
 use crate::document_normalization::{
     NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,

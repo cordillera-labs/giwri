@@ -34,6 +34,14 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Write as _;
 
+/// The canonical record layout version, carried inside every record's digested
+/// bytes.
+///
+/// Every record family shares it, so it versions the layout rather than any
+/// one family's members, and it belongs beside the encoder that writes those
+/// bytes rather than in any one encoder above.
+pub const CANONICAL_RECORD_SCHEMA: i32 = 1;
+
 /// Largest integer magnitude IEEE-754 double precision addresses without
 /// ambiguity: 2^53 − 1, the ECMAScript safe-integer bound RFC 8785
 /// Appendix B note (1) recommends staying within.

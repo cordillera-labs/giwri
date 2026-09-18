@@ -1,7 +1,7 @@
 //! The one canonical encoding of the provenance envelope every
 //! authority-bearing observation carries.
 //!
-//! [`giwri_domain::AuthorityContext`] is written by more than one record family —
+//! [`crate::AuthorityContext`] is written by more than one record family —
 //! the history-authority bodies above this crate, and the Capture observation
 //! beside them — and all of them digest their bodies. Two hand-written encoders
 //! of one envelope would be two canonicalizations of one fact, which is exactly
@@ -35,7 +35,7 @@
 //! constrained to exclude the characters that would need an exotic escape.
 
 use crate::canonical_json::CanonicalJson;
-use giwri_domain::{
+use crate::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
     ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
     OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, ProjectId,
@@ -516,7 +516,7 @@ pub fn read_authority_envelope<R: EnvelopeReader>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_domain::{
+    use crate::{
         ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
         ObservationTimestamp, OperationMessage, PrincipalCandidates, PrincipalId, PrincipalUse,
         WakingId,

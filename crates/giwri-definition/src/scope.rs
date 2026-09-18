@@ -29,7 +29,10 @@ use std::fmt;
 
 /// Engine-private project directories that Capture never traverses and that
 /// configuration therefore may not mention.
-pub const ENGINE_RESERVED_CAPTURE_SEGMENTS: [&str; 2] = [".giwri", ".git"];
+///
+/// Defined by [`giwri_domain`], which states the fact on the engine's own
+/// authority, and re-exported here as vocabulary the authored files respect.
+pub use giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 
 /// The path body without the inert trailing slash an author may have written.
 fn node_body(value: &str) -> &str {

@@ -821,8 +821,6 @@ name = "giwri-definition"
 version = "0.1.0"
 dependencies = [
  "giwri-domain",
- "serde",
- "serde_json",
  "toml",
  "unicode-normalization",
 ]

@@ -3,7 +3,7 @@
 //! that coincide, today, with an authored key of [`crate::grammar`].
 //!
 //! They are deliberately **not** imported from there. A record's layout is
-//! versioned by [`CANONICAL_RECORD_SCHEMA`](crate::CANONICAL_RECORD_SCHEMA)
+//! versioned by [`CANONICAL_RECORD_SCHEMA`](giwri_domain::CANONICAL_RECORD_SCHEMA)
 //! and its identity composed from `DomainSchemas`, never from the authored
 //! constant, so an authored-key rename — a `giwri_schema` change — must never
 //! silently alter recorded bytes

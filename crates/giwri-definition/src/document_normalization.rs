@@ -88,7 +88,7 @@
 //! than given an invented spelling; integers outside ±(2^53 − 1) and non-finite
 //! floats are refused for the reasons RFC 8785 gives.
 
-use crate::canonical_json::{CanonicalJson, CanonicalJsonError};
+use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
 use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
@@ -100,10 +100,6 @@ use crate::ritual::{
 };
 use crate::scope::ViewPath;
 use std::fmt;
-
-/// The canonical record layout version, carried inside every record's digested
-/// bytes.
-pub const CANONICAL_RECORD_SCHEMA: i32 = 1;
 
 /// What could not be normalized into a canonical value.
 #[derive(Debug, Clone, PartialEq)]

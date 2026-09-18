@@ -87,7 +87,7 @@
 //! already canonical (it does not depend on authored declaration order), so
 //! re-sorting here would only duplicate work already done.
 
-use crate::canonical_json::CanonicalJson;
+use giwri_domain::CanonicalJson;
 use crate::document_normalization::{
     PathSpelling, binding_record, canonical_set, capture_summon_record, expansion_record,
     gather_record, input_record, member, names, publish_summon_record, push_keyed_constructs,
