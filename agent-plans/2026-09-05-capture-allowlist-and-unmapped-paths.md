@@ -50,9 +50,9 @@ unmapped = "warn"                                  # optional; "warn" (default) 
 - `unmapped` is a policy key, not a boundary key: it never reaches `SourceRootEvidence`, so two projects differing only in their declared policy produce identical Capture evidence for identical content, and no existing record family is re-encoded. This matches the freeze law the boundary-execution slice worked under.
 - Project-reserved paths (`giwri.toml`, every `[ritual.<alias>].path`) are always captured and never need to appear in `include`; their proper ancestors are traversal; an `exclude` covering one, covering one of its ancestors, or lying beneath a directory-valued binding's subtree is a located parse error (`exclude_covers_reserved`), so no parsed configuration carries an exclude the boundary would have to ignore. The resolved reserved set is recorded on `SourceRootEvidence` (see below), so a `0.5.0` record re-derives its own boundary without consulting the bindings as they are now.
 
-### Explicit Capture Summon selections (no change, decision 8)
+### Explicit Capture Summon selections (grant-exclude refusals unchanged, decision 8)
 
-- Refinement validation behaves exactly as today. The grant-exclude refusals (`SourceExcluded`, `IncludeExcluded`) already exist and keep their variants, ordering, and messages; a selection narrowing within the included set, including one wider than a nested grant exclude, still validates. `validate_refinement` gains a `&ReservedPaths` parameter so the grant side answers the same relation the walk uses (decision 2); a selection may name a reserved path, since the grant authorizes it.
+- Refinement validation keeps every refusal a grant exclude produces today, and removes one that is not a grant exclude's. The grant-exclude refusals (`SourceExcluded`, `IncludeExcluded`) already exist and keep their variants, ordering, and messages; a selection narrowing within the included set, including one wider than a nested grant exclude, still validates. `validate_refinement` gains a `&ReservedPaths` parameter so the grant side answers the same relation the walk uses (decision 2); a selection may name a reserved path, since the grant authorizes it — which is the one answer that moves, validating where it is `SourceOutsideGrant` today.
 
 ### Whole-root boundaries that are not the project grant
 
