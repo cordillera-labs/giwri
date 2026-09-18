@@ -254,7 +254,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `state-transition-and-dataflow-semantics.md`.
 - **Evidence:** `crates/giwri-engine/src/activation.rs` —
   `reuse_planning_is_reached_and_always_misses`;
-  `crates/giwri-definition/src/ritual/tests.rs` —
+  `crates/giwri-grammar/src/ritual/tests.rs` —
   `an_explicit_never_reuse_is_preserved_rather_than_collapsed`,
   `a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation`.
 - **Class:** behavioral execution fixture (negative) + authored-surface conformance.
@@ -359,12 +359,12 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Owner:** `control-execution-semantics.md`;
   `gather-population-record-encoding.md`;
   `gather-projection-and-materialization-semantics.md`.
-- **Evidence:** `crates/giwri-definition/src/graph_structural.rs` —
+- **Evidence:** `crates/giwri-ritual/src/graph_structural.rs` —
   `an_expansion_maps_a_declared_summon_over_a_declared_collection`,
   `a_gather_names_its_expansion_and_a_slot_of_that_expansions_template`,
   `a_template_is_activated_by_expansion_membership_only`,
   `expansion_wiring_participates_in_cycle_detection`;
-  `crates/giwri-definition/src/ritual/tests.rs` —
+  `crates/giwri-grammar/src/ritual/tests.rs` —
   `gather_slots_are_constrained_to_the_v0_0_1_population_shape`;
   `crates/giwri-engine/src/scheduler.rs` — `an_expansion_template_is_not_visited`,
   `a_gather_is_a_producer_this_traversal_cannot_route_through`.
@@ -505,7 +505,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `crates/giwri-engine/src/terminal.rs` —
   `a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause`
   and `a_refusal_to_establish_a_ceiling_is_not_a_payload_failure`;
-  `crates/giwri-definition/src/ritual/tests.rs` —
+  `crates/giwri-grammar/src/ritual/tests.rs` —
   `the_authored_surface_admits_no_resource_table_beyond_timeout_and_the_slot_limit`;
   and `crates/giwri-sandbox/tests/kernel_isolation.rs` —
   `criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries`
@@ -599,7 +599,7 @@ alone; nothing here rewrites it.
 | # | Fixture | Owner today | Reconciliation |
 | --- | --- | --- | --- |
 | 1 | adaptive finite map from runtime collection | `control-execution-semantics.md`, `gather-projection-and-materialization-semantics.md` | **missing** — expansion has no executor path (5.11) |
-| 2 | stable-key map with reorder and duplicate content | `gather-population-record-encoding.md` | **partly satisfied** — the population slot's frozen shape is proven by `crates/giwri-definition/src/ritual/tests.rs`'s `gather_slots_are_constrained_to_the_v0_0_1_population_shape` and `a_gather_names_engine_produced_population_slots`; the runtime reorder and duplicate-content cases are missing |
+| 2 | stable-key map with reorder and duplicate content | `gather-population-record-encoding.md` | **partly satisfied** — the population slot's frozen shape is proven by `crates/giwri-grammar/src/ritual/tests.rs`'s `gather_slots_are_constrained_to_the_v0_0_1_population_shape` and `a_gather_names_engine_produced_population_slots`; the runtime reorder and duplicate-content cases are missing |
 | 3 | hybrid semantic + deterministic decomposition | `control-execution-semantics.md` | **missing** — depends on 1 |
 | 4 | scoped visibility miss | `state-transition-and-dataflow-semantics.md`, `waking-host-filesystem-boundary.md` | **satisfied under another name** — `crates/giwri-engine/src/harvest.rs`'s `a_nested_read_subpath_is_not_observed_as_a_product` and `crates/giwri-sandbox/tests/kernel_isolation.rs`'s `criterion_3_the_payload_sees_only_its_execution_view` |
 | 5 | partial mapped contract failure | `control-execution-semantics.md` | **missing** — the single-Summon half is satisfied by `crates/giwri-engine/src/waking.rs`'s `a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own`; the mapped half depends on 1 |
