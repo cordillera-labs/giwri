@@ -245,18 +245,18 @@ git -C "${repo}" add .
 # Both rules below read a file's production region — everything above its first
 # top-level `#[cfg(test)]` — so these fixtures establish that boundary as much
 # as the rules that stand on it.
-mkdir -p "${repo}/crates/giwri-definition/src/grammar"
+mkdir -p "${repo}/crates/giwri-grammar/src/vocabulary"
 
 # A read that spells its authored key is a violation, and the diagnostic names
 # the line.
 printf 'fn parse(r: &mut R) { let _ = r.required("command"); }\n' \
-    > "${repo}/crates/giwri-definition/src/probe.rs"
+    > "${repo}/crates/giwri-grammar/src/probe.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
     echo 'rules-check test failed: a literal authored key at a read site was accepted' >&2
     exit 1
 fi
-if [[ "${output}" != *"crates/giwri-definition/src/probe.rs:1"* ]]; then
+if [[ "${output}" != *"crates/giwri-grammar/src/probe.rs:1"* ]]; then
     echo 'rules-check test failed: the literal-key diagnostic did not name the line' >&2
     exit 1
 fi
@@ -264,7 +264,7 @@ fi
 # The same call below the file's first top-level `#[cfg(test)]` is test code
 # and is not scanned.
 printf 'fn parse(r: &mut R) { let _ = r.required(KEY); }\n#[cfg(test)]\nmod tests {\n    fn t(r: &mut R) { let _ = r.required("command"); }\n}\n' \
-    > "${repo}/crates/giwri-definition/src/probe.rs"
+    > "${repo}/crates/giwri-grammar/src/probe.rs"
 git -C "${repo}" add .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
@@ -273,7 +273,7 @@ GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 # violation. This is what makes the boundary "the file's first *top-level*
 # test module" rather than "the first occurrence of the string".
 printf 'mod inner {\n    #[cfg(test)]\n    const X: u8 = 0;\n}\nfn parse(r: &mut R) { let _ = r.required("command"); }\n' \
-    > "${repo}/crates/giwri-definition/src/probe.rs"
+    > "${repo}/crates/giwri-grammar/src/probe.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
     echo 'rules-check test failed: an indented cfg(test) ended the production region' >&2
@@ -285,39 +285,39 @@ fi
 # scan must follow the call across the wrap rather than stopping at the
 # physical line.
 printf 'fn parse(r: &mut R) {\n    let _ = r.required(\n        "some-longer-key-name",\n    );\n}\n' \
-    > "${repo}/crates/giwri-definition/src/probe.rs"
+    > "${repo}/crates/giwri-grammar/src/probe.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
     echo 'rules-check test failed: a rustfmt-wrapped literal authored key was accepted' >&2
     exit 1
 fi
-if [[ "${output}" != *"crates/giwri-definition/src/probe.rs:2"* ]]; then
+if [[ "${output}" != *"crates/giwri-grammar/src/probe.rs:2"* ]]; then
     echo 'rules-check test failed: the wrapped-key diagnostic did not name the call line' >&2
     exit 1
 fi
 
 # A wrapped call whose argument is a constant is the correct shape and must
 # stay accepted: the wrap itself is not the violation.
-printf 'fn parse(r: &mut R) {\n    let _ = r.required(\n        grammar::SOME_LONGER_KEY,\n    );\n}\n' \
-    > "${repo}/crates/giwri-definition/src/probe.rs"
+printf 'fn parse(r: &mut R) {\n    let _ = r.required(\n        vocabulary::SOME_LONGER_KEY,\n    );\n}\n' \
+    > "${repo}/crates/giwri-grammar/src/probe.rs"
 git -C "${repo}" add .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
 # A file that is nothing but a test module — `tests.rs`, or anything under a
 # `tests/` directory — is test code throughout, because it carries no
 # `#[cfg(test)]` line of its own to cut at.
-rm "${repo}/crates/giwri-definition/src/probe.rs"
-mkdir -p "${repo}/crates/giwri-definition/src/parser"
+rm "${repo}/crates/giwri-grammar/src/probe.rs"
+mkdir -p "${repo}/crates/giwri-grammar/src/parser"
 printf 'fn t(r: &mut R) { let _ = r.required("command"); }\n' \
-    > "${repo}/crates/giwri-definition/src/parser/tests.rs"
+    > "${repo}/crates/giwri-grammar/src/parser/tests.rs"
 git -C "${repo}" add -A .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
-# The grammar module is where the authored keys are defined, so it is exempt
+# The vocabulary module is where the authored keys are defined, so it is exempt
 # from both rules.
-rm "${repo}/crates/giwri-definition/src/parser/tests.rs"
+rm "${repo}/crates/giwri-grammar/src/parser/tests.rs"
 printf 'pub const COMMAND: &str = "command";\npub const PROJECT_MANIFEST: &str = "giwri.toml";\nfn probe(r: &mut R) { let _ = r.required("command"); }\n' \
-    > "${repo}/crates/giwri-definition/src/grammar/documents.rs"
+    > "${repo}/crates/giwri-grammar/src/vocabulary/documents.rs"
 git -C "${repo}" add -A .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
@@ -365,8 +365,8 @@ printf '/* see giwri.toml for the schema */\nconst MARKER: &str = PROJECT_MANIFE
 git -C "${repo}" add .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
-git -C "${repo}" rm -q --cached crates/demo/src/marker.rs crates/giwri-definition/src/grammar/documents.rs
-rm -rf "${repo}/crates/demo/src/marker.rs" "${repo}/crates/giwri-definition" 
+git -C "${repo}" rm -q --cached crates/demo/src/marker.rs crates/giwri-grammar/src/vocabulary/documents.rs
+rm -rf "${repo}/crates/demo/src/marker.rs" "${repo}/crates/giwri-grammar" 
 git -C "${repo}" add -A .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 
@@ -413,14 +413,14 @@ name = "giwri-threshold"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 posix = { package = "nix", version = "0.31" }
-vocabulary = { package = "giwri-definition", path = "../giwri-definition" }
+elaboration = { package = "giwri-ritual", path = "../giwri-ritual" }
 THRESHOLD
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
     echo 'rules-check test failed: a renamed GIWRI dependency in a gated table was accepted' >&2
     exit 1
 fi
-if [[ "${output}" != *"names giwri-definition"* ]]; then
+if [[ "${output}" != *"names giwri-ritual"* ]]; then
     echo 'rules-check test failed: the renamed-dependency diagnostic did not name the package' >&2
     exit 1
 fi
@@ -475,7 +475,7 @@ if [[ "${output}" != *"could not be parsed as TOML"* ]]; then
     exit 1
 fi
 
-# An unexpected crash in threshold-dependency-check.py itself — as opposed to
+# An unexpected crash in crate-dependency-check.py itself — as opposed to
 # a violation, or a manifest it recognizes as malformed and reports on — must
 # fail rules-check.sh loudly rather than being folded into `|| true` on a
 # process substitution, which would leave the invariant silently unevaluated.
@@ -489,10 +489,10 @@ THRESHOLD
 mkdir -p "${repo}/Cargo.toml"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
-    echo 'rules-check test failed: a crashing threshold-dependency-check.py was silently accepted' >&2
+    echo 'rules-check test failed: a crashing crate-dependency-check.py was silently accepted' >&2
     exit 1
 fi
-if [[ "${output}" != *"threshold-dependency-check.py exited"* ]]; then
+if [[ "${output}" != *"crate-dependency-check.py exited"* ]]; then
     echo 'rules-check test failed: the crash was not reported as an unexpected exit' >&2
     exit 1
 fi
@@ -500,6 +500,125 @@ rm -rf "${repo}/Cargo.toml"
 
 git -C "${repo}" rm -q --cached crates/giwri-threshold/Cargo.toml
 rm -rf "${repo}/crates/giwri-threshold"
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# The layering table is four rows, not one. `giwri-domain` may name no GIWRI
+# crate, `giwri-grammar` may name `giwri-domain`, `giwri-ritual` may name
+# `giwri-grammar` and `giwri-domain`, and `giwri-threshold` (above) may name
+# none. Each row is checked in every dependency table, by the package a key
+# actually resolves to, exactly as the boundary row is.
+mkdir -p "${repo}/crates/giwri-domain" "${repo}/crates/giwri-grammar" \
+    "${repo}/crates/giwri-ritual" "${repo}/crates/giwri-store"
+
+# Each crate naming only its permitted set passes.
+cat > "${repo}/crates/giwri-domain/Cargo.toml" <<'DOMAIN'
+[package]
+name = "giwri-domain"
+
+[dependencies]
+serde = { version = "1" }
+DOMAIN
+cat > "${repo}/crates/giwri-grammar/Cargo.toml" <<'GRAMMAR'
+[package]
+name = "giwri-grammar"
+
+[dependencies]
+giwri-domain = { path = "../giwri-domain" }
+toml = { version = "0.9" }
+GRAMMAR
+cat > "${repo}/crates/giwri-ritual/Cargo.toml" <<'RITUAL'
+[package]
+name = "giwri-ritual"
+
+[dependencies]
+giwri-grammar = { path = "../giwri-grammar" }
+
+[dev-dependencies]
+giwri-domain = { path = "../giwri-domain" }
+RITUAL
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# A crate the table does not name is not checked at all: the rule is a stated
+# charter per crate, not a workspace-wide layering guess.
+cat > "${repo}/crates/giwri-store/Cargo.toml" <<'STORE'
+[package]
+name = "giwri-store"
+
+[dependencies]
+giwri-ritual = { path = "../giwri-ritual" }
+STORE
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+git -C "${repo}" rm -q --cached crates/giwri-store/Cargo.toml
+rm -rf "${repo}/crates/giwri-store"
+git -C "${repo}" add -A .
+
+# Grammar naming the crate above it is the inversion the table exists to
+# refuse: the authored files are parsed before any Ritual is elaborated.
+printf 'giwri-ritual = { path = "../giwri-ritual" }\n' \
+    >> "${repo}/crates/giwri-grammar/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: giwri-grammar naming giwri-ritual was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/giwri-grammar/Cargo.toml"*"names giwri-ritual"* ]]; then
+    echo 'rules-check test failed: the grammar-row diagnostic did not name the manifest and package' >&2
+    exit 1
+fi
+cat > "${repo}/crates/giwri-grammar/Cargo.toml" <<'GRAMMAR'
+[package]
+name = "giwri-grammar"
+
+[dependencies]
+giwri-domain = { path = "../giwri-domain" }
+GRAMMAR
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# Ritual may name the two crates beneath it and nothing else; a consumer crate
+# is not one of them.
+printf 'giwri-engine = { path = "../giwri-engine" }\n' \
+    >> "${repo}/crates/giwri-ritual/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: giwri-ritual naming giwri-engine was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/giwri-ritual/Cargo.toml"*"names giwri-engine"* ]]; then
+    echo 'rules-check test failed: the ritual-row diagnostic did not name the manifest and package' >&2
+    exit 1
+fi
+cat > "${repo}/crates/giwri-ritual/Cargo.toml" <<'RITUAL'
+[package]
+name = "giwri-ritual"
+
+[dependencies]
+giwri-grammar = { path = "../giwri-grammar" }
+RITUAL
+git -C "${repo}" add .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+
+# Domain is the bottom crate: it names no GIWRI crate in any table, and a
+# dev-dependency is no weaker an edge here than it is on the boundary crate.
+printf '\n[dev-dependencies]\ngiwri-grammar = { path = "../giwri-grammar" }\n' \
+    >> "${repo}/crates/giwri-domain/Cargo.toml"
+git -C "${repo}" add .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: giwri-domain naming giwri-grammar was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/giwri-domain/Cargo.toml"*"[dev-dependencies] names giwri-grammar"* ]]; then
+    echo 'rules-check test failed: the domain-row diagnostic did not name the table and package' >&2
+    exit 1
+fi
+
+git -C "${repo}" rm -q --cached crates/giwri-domain/Cargo.toml \
+    crates/giwri-grammar/Cargo.toml crates/giwri-ritual/Cargo.toml
+rm -rf "${repo}/crates/giwri-domain" "${repo}/crates/giwri-grammar" \
+    "${repo}/crates/giwri-ritual"
 git -C "${repo}" add -A .
 GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 

@@ -1,7 +1,7 @@
 # Plan: three crates with one-sentence charters — domain, grammar, ritual
 
 **Date:** 2026-09-17 (revised the same day after rounds 1 to 4)
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** `giwri-definition` holds three things that have nothing to do with each other: the parser and local validator for the two authored files, the elaboration of a parsed Ritual into a graph and a plan, and the canonical-JSON encoder that gives every record in the system its identity bytes. The crate's name says none of them, and the crate every other crate depends on for its identity bytes is a parser crate. This plan divides it by responsibility into two crates and moves the encoder down: **`giwri-domain`** (recorded nouns, their invariants, and the canonical bytes they are identified by), **`giwri-grammar`** (authored text, parsed and locally validated, and the reserved vocabulary), and **`giwri-ritual`** (what a Ritual means once parsed, and its identity). Every public item keeps its name and its behaviour; every test moves with its module; no record byte changes. The placement rule the split follows is written into `docs/technical-spec.md`, which today names no crate at all, and the dependency law between the crates is enforced by the checker the boundary crate already has. Moving the encoder into `giwri-domain` revises a decision `docs/gather-population-record-encoding.md` settled on 2026-08-25 against exactly that move; this plan proposes the revision explicitly (D3) rather than contradicting the document.
 **Consumes:** `crates/giwri-definition/src/` as it stands on `1866f7e` (27 top-level modules, 5 in `grammar/`, 354 `#[test]`s); its 5 dependent crates (`giwri-history`, `giwri-lore`, `giwri-sandbox`, `giwri-cli`, `giwri-engine`: 122 `use giwri_definition` blocks — 4, 7, 12, 29, 70 by crate in that order — of which 44 name items from more than one destination crate under the D4 table, plus 223 fully-qualified `giwri_definition::` paths in code bodies); `scripts/rules-check.sh` (the authored-grammar-home rule: comment `:194`, exemption `:216`, `definition_crate_source` `:233`, violation messages `:366,369`) and `scripts/rules-check.test.sh` (including the threshold fixture at `:410-424`, whose synthetic manifest names `giwri-definition`); `docs/gather-population-record-encoding.md` §"Encoding contract inherited from requirement 6" (`:56-69`) and S2 (`:664-670`), the settled decision D3 revises; `docs/engineering-rules.md:289-297`, which scopes the dependency ban to `giwri-threshold` alone and which D7 revises; `scripts/threshold-dependency-check.py` and the `rules-check.sh` assertion that calls it; `docs/engineering-rules.md` §"The authored grammar has one home"; the #94 rename (`ad978ea`, 205 files) as the worked precedent for a workspace-wide crate rename.
 **Unblocks:** `agent-plans/2026-09-17-capture-boundary-relation.md` (slice 1), written against the `0.4.0` tree and executable in either order with this plan: whichever lands second re-points the other's two new modules exactly as this plan re-points the other 27, and this plan's extraction of the reserved-segments array is the file that slice then adds its named constants to; every later plan that has to decide where a type lives, which now has a rule to decide by.
@@ -37,6 +37,59 @@ Measured on `1866f7e`.
 | `giwri-domain` already declares `serde_json` | `crates/giwri-domain/Cargo.toml:25-26`, as a dev-dependency |
 | `scripts/portable-check.sh` reaches definition only through `giwri-sandbox` | `:21` checks `-p giwri-sandbox`, whose definition imports are all grammar-group; after the split no ritual module is cross-compiled unless named |
 | The duplication ratchet keys on totals, not paths | `scripts/duplication-baseline.json` contains no crate path; moving files does not invalidate it |
+
+### Pre-move measurement, recorded during execution (`090b62d`)
+
+Re-run per checklist item 1.3 as `use crate::…;` statements per module (multi-line brace lists expanded, `//` comment lines excluded so intra-doc links are not counted). Group letters are D4's.
+
+| module | group | modules it `use`s |
+|---|---|---|
+| `authored_duration` | grammar | — |
+| `authority_envelope` | domain | `canonical_json` (domain) |
+| `byte_limit` | grammar | — |
+| `canonical_json` | domain | — |
+| `capture_refinement` | grammar | `path_overlap`, `project`, `scope` (grammar) |
+| `document` | grammar | `authored_duration`, `error`, `fault_overlay`, `grammar`, `name`, `reader`, `ritual`, `worked_example` (grammar) |
+| `document_identity` | ritual | `canonical_json` (domain); `document`, `error`, `fault_overlay`, `name`, `worked_example` (grammar); `document_normalization` (ritual) |
+| `document_normalization` | ritual | `canonical_json` (domain); `document`, `fault_overlay`, `name`, `ritual`, `scope` (grammar); `record_members` (ritual) |
+| `elaborated_graph` | ritual | `canonical_json` (domain); `document`, `name`, `ritual` (grammar); `document_identity`, `document_normalization`, `graph`, `graph_error`, `record_members` (ritual) |
+| `error` | grammar | `document`, `name`, `scope`, `secret_requirement` (grammar) |
+| `fault_overlay` | grammar | `document`, `error`, `grammar`, `name`, `reader`, `ritual` (grammar) |
+| `grammar` | grammar | `name` (grammar) |
+| `graph` | ritual | `document`, `name`, `ritual` (grammar); `graph_error` (ritual) |
+| `graph_error` | ritual | `name`, `ritual`, `scope` (grammar) |
+| `graph_structural` | ritual | `document`, `name`, `path_overlap`, `ritual`, `scope`, `worked_example` (grammar); `graph_error` (ritual) |
+| `name` | grammar | — |
+| `path_overlap` | grammar | `ritual`, `scope` (grammar) |
+| `project` | grammar | `document`, `error`, `grammar`, `path_overlap`, `reader`, `scope` (grammar) |
+| `reader` | grammar | `error`, `name`, `scope` (grammar) |
+| `record_members` | ritual | `grammar` (grammar) |
+| `ritual` | grammar | `authored_duration`, `byte_limit`, `document`, `error`, `grammar`, `name`, `reader`, `runtime_source`, `scope`, `secret_requirement` (grammar) |
+| `runtime_identity` | ritual | `document`, `name`, `ritual` (grammar); `document_normalization`, `graph` (ritual) |
+| `runtime_source` | grammar | — |
+| `scope` | grammar | — |
+| `secret_requirement` | grammar | — |
+| `static_plan` | ritual | `document`, `name`, `worked_example` (grammar); `graph` (ritual) |
+| `worked_example` | grammar | — |
+
+**No finding.** No grammar module `use`s a ritual module; neither encoder module `use`s anything above domain (`canonical_json` imports nothing at all, `authority_envelope` imports `canonical_json` only). Ritual importing grammar — the permitted direction — is what phase 4 rewrites.
+
+Intra-doc links that cross the new boundary downward and must be rewritten (phases 3 and 4):
+
+| site | link | rewrite |
+|---|---|---|
+| `grammar/mod.rs:20,21,27` | `crate::document_normalization`, `crate::elaborated_graph`, `crate::record_members` | `giwri_ritual::…` code spans (grammar cannot link upward) |
+| `record_members.rs:2` | `crate::document_normalization`, `crate::elaborated_graph` | stay, now crate-local in ritual |
+| `record_members.rs:3` | `crate::grammar` | `giwri_grammar::vocabulary` code span |
+| `record_members.rs:6` | `crate::CANONICAL_RECORD_SCHEMA` | `giwri_domain::CANONICAL_RECORD_SCHEMA` |
+| `document_normalization.rs:514` | `crate::runtime_source` (code span) | `giwri_grammar::runtime_source` |
+| `document.rs:24`, `grammar/fault_overlay.rs:3` | `crate::grammar::…` | `crate::vocabulary::…` (D5 rename, not a boundary crossing) |
+
+### The D8 counts, recorded before the move (`090b62d`)
+
+- Workspace `#[test]` total: **2279** (`giwri-cli` 370, `giwri-definition` 354, `giwri-domain` 75, `giwri-engine` 838, `giwri-fault` 0, `giwri-history` 96, `giwri-lore` 51, `giwri-protocol` 6, `giwri-sandbox` 245, `giwri-store` 190, `giwri-threshold` 54).
+- Per-crate pins: `giwri-domain` 75, `giwri-definition` 354. After the move, `giwri-domain` + `giwri-grammar` + `giwri-ritual` = 429, and the workspace total stays 2279.
+- Canonical-bytes fixtures, counted as literal 64-hex digest expectations per file: `giwri-domain/src/tree.rs` 8, `giwri-definition/src/document_identity.rs` 4, `giwri-cli/src/why_execution_command.rs` 4, `giwri-engine/src/hermetic_provider.rs` 3, `giwri-definition/src/runtime_identity.rs` 3, `giwri-history/src/ritual_revision.rs` 2, `giwri-engine/src/runtime_cache_reclamation.rs` 1, `giwri-engine/src/hermetic_blob_cache.rs` 1, `giwri-domain/src/content_ref.rs` 1, `giwri-definition/src/runtime_source.rs` 1, `giwri-definition/src/document_normalization.rs` 1 — 29 in 11 files. Every one must read identically after the move.
 
 ## Decisions
 
@@ -78,10 +131,10 @@ The measured import graph (What is established) is what makes the table a partit
 
 ### 1. The law, as failing checks
 
-- [ ] `scripts/rules-check.test.sh`: fixtures for the generalized dependency check — a `giwri-grammar` manifest naming `giwri-ritual` fails; a `giwri-ritual` manifest naming `giwri-engine` fails; a `giwri-domain` manifest naming `giwri-grammar` fails; each naming only its permitted set passes; a manifest for a crate not in the table is not checked; the existing threshold fixtures keep their verdicts, with the one at `:410-424` re-pointed from `giwri-definition` to a crate that still exists and its `vocabulary` alias renamed so it does not share a name with the D5 module
-- [ ] `scripts/rules-check.test.sh`: the authored-grammar-home rule re-pointed — an authored key literal under `crates/giwri-grammar/src/vocabulary/` passes, one elsewhere under `crates/giwri-grammar/src/` fails, and the old `crates/giwri-definition/src/grammar/` fixtures are retired (the path no longer exists to exempt)
-- [ ] re-run the module import measurement as `use crate::…;` statements per module (multi-line brace lists included) and record it in this plan's evidence table as the pre-move partition; any `use` from a grammar module into a ritual module, or from either encoder module into anything above domain, is a finding, not a thing to fix silently (ritual importing grammar is the permitted direction and is what phase 4 rewrites); separately list the intra-doc links that cross (`grammar/mod.rs:12-16,20-27`, `record_members.rs:1-3`) for phase 3 and 4 to rewrite
-- [ ] record the three counts D8 pins: workspace `#[test]` total, the list of canonical-bytes fixtures, and the per-crate test totals for `giwri-domain` (75) and `giwri-definition` (354)
+- [x] `scripts/rules-check.test.sh`: fixtures for the generalized dependency check — a `giwri-grammar` manifest naming `giwri-ritual` fails; a `giwri-ritual` manifest naming `giwri-engine` fails; a `giwri-domain` manifest naming `giwri-grammar` fails; each naming only its permitted set passes; a manifest for a crate not in the table is not checked; the existing threshold fixtures keep their verdicts, with the one at `:410-424` re-pointed from `giwri-definition` to a crate that still exists and its `vocabulary` alias renamed so it does not share a name with the D5 module
+- [x] `scripts/rules-check.test.sh`: the authored-grammar-home rule re-pointed — an authored key literal under `crates/giwri-grammar/src/vocabulary/` passes, one elsewhere under `crates/giwri-grammar/src/` fails, and the old `crates/giwri-definition/src/grammar/` fixtures are retired (the path no longer exists to exempt)
+- [x] re-run the module import measurement as `use crate::…;` statements per module (multi-line brace lists included) and record it in this plan's evidence table as the pre-move partition; any `use` from a grammar module into a ritual module, or from either encoder module into anything above domain, is a finding, not a thing to fix silently (ritual importing grammar is the permitted direction and is what phase 4 rewrites); separately list the intra-doc links that cross (`grammar/mod.rs:12-16,20-27`, `record_members.rs:1-3`) for phase 3 and 4 to rewrite
+- [x] record the three counts D8 pins: workspace `#[test]` total, the list of canonical-bytes fixtures, and the per-crate test totals for `giwri-domain` (75) and `giwri-definition` (354)
 
 ### 2. The encoder goes down
 
