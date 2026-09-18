@@ -427,6 +427,11 @@ mod tests {
     /// A filename with no portable Capture spelling is omitted from both
     /// lists and counted, rather than refusing to establish the project or
     /// writing a manifest the schema would refuse.
+    ///
+    /// Two ways a name can be unspellable, and both are met here: a name that
+    /// is valid UTF-8 but holds a character the scope vocabulary refuses, and
+    /// a name that is not UTF-8 at all — which the operating system admits and
+    /// no authored surface can express.
     #[test]
     fn an_unspellable_entry_is_omitted_and_counted() {
         let root = populated(&["src", "od\\d"]);
@@ -434,6 +439,19 @@ mod tests {
         assert!(block.contains("include = [\"src\"]"), "{block}");
         assert!(block.contains("1 entry was omitted"), "{block}");
         ProjectConfig::parse(&starter_configuration("odd", &block))
+            .expect("what init writes, the schema accepts");
+
+        use std::os::unix::ffi::OsStrExt as _;
+        fs::write(
+            root.path()
+                .join(std::ffi::OsStr::from_bytes(&[0xFF, 0xFE, b'x'])),
+            b"x",
+        )
+        .unwrap();
+        let block = capture_block(root.path()).unwrap();
+        assert!(block.contains("include = [\"src\"]"), "{block}");
+        assert!(block.contains("2 entries were omitted"), "{block}");
+        ProjectConfig::parse(&starter_configuration("odder", &block))
             .expect("what init writes, the schema accepts");
     }
 

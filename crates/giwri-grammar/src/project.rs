@@ -673,18 +673,13 @@ exclude = [
             )))
             .expect_err("an exclude that reaches a reserved path does not parse");
             assert_eq!(error.location(), "capture.exclude[0]");
-            let DefinitionErrorKind::ExcludeCoversReserved {
-                exclude,
-                reserved: named,
-            } = error.kind()
-            else {
-                panic!(
-                    "expected an exclude_covers_reserved refusal, got {:?}",
-                    error.kind()
-                );
-            };
-            assert_eq!(exclude, entry);
-            assert_eq!(named, reserved);
+            assert_eq!(
+                error.kind(),
+                &DefinitionErrorKind::ExcludeCoversReserved {
+                    exclude: entry.to_owned(),
+                    reserved: reserved.to_owned(),
+                }
+            );
             let message = error.kind().to_string();
             assert!(message.contains(entry), "{message}");
             assert!(message.contains(reserved), "{message}");
@@ -784,10 +779,10 @@ exclude = [
     /// one node warn once rather than twice naming each other.
     #[test]
     fn an_exclude_covered_by_another_exclude_warns_once_at_the_covered_entry() {
-        for (excludes, location, coverer) in [
-            (["a/b/", "a/b/c/"], "capture.exclude[1]", "a/b/"),
-            (["a/b/c/", "a/b/"], "capture.exclude[0]", "a/b/"),
-            (["a/", "a"], "capture.exclude[1]", "a/"),
+        for (excludes, location, covered, coverer) in [
+            (["a/b/", "a/b/c/"], "capture.exclude[1]", "a/b/c/", "a/b/"),
+            (["a/b/c/", "a/b/"], "capture.exclude[0]", "a/b/c/", "a/b/"),
+            (["a/", "a"], "capture.exclude[1]", "a", "a/"),
         ] {
             let grant = capture(&["a/"], &excludes);
             let warnings: Vec<_> = grant
@@ -801,12 +796,17 @@ exclude = [
                 })
                 .collect();
             assert_eq!(warnings.len(), 1, "{excludes:?}");
-            assert_eq!(warnings[0].location(), location, "{excludes:?}");
-            let CaptureWarningKind::ExcludeCoveredByExclude { covered_by, .. } = warnings[0].kind()
-            else {
-                unreachable!("filtered above")
-            };
-            assert_eq!(&covered_by.to_authored(), coverer, "{excludes:?}");
+            assert_eq!(
+                warnings[0],
+                CaptureWarning::new(
+                    location,
+                    CaptureWarningKind::ExcludeCoveredByExclude {
+                        exclude: pattern(covered),
+                        covered_by: pattern(coverer),
+                    }
+                ),
+                "{excludes:?}"
+            );
         }
     }
 
@@ -814,19 +814,18 @@ exclude = [
     /// include some exclude empties, which the allowlist does not change.
     #[test]
     fn an_include_some_exclude_empties_still_warns_with_the_same_message() {
-        let grant = capture(&["src/", "README.md"], &["README.md"]);
-        let warnings: Vec<_> = grant
-            .useless_narrowing()
-            .into_iter()
-            .filter(|warning| {
-                matches!(
-                    warning.kind(),
-                    CaptureWarningKind::IncludeEntirelyExcluded { .. }
-                )
-            })
-            .collect();
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].location(), "capture.include[1]");
+        let warnings = capture(&["src/", "README.md"], &["README.md"]).useless_narrowing();
+        assert_eq!(
+            warnings,
+            vec![CaptureWarning::new(
+                "capture.include[1]",
+                CaptureWarningKind::IncludeEntirelyExcluded {
+                    include: pattern("README.md"),
+                    exclude: pattern("README.md"),
+                }
+            )],
+            "the exclude has an effect; the include it empties is what has none"
+        );
         assert_eq!(
             warnings[0].kind().to_string(),
             "include 'README.md' is entirely excluded by 'README.md' and captures nothing"

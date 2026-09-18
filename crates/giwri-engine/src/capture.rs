@@ -1388,6 +1388,35 @@ mod tests {
             );
         }
 
+        // A Summon record replays through its own `selection` member, which is
+        // the side `RefinedBoundary` conjoined with the grant.
+        for selection in [
+            CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            CaptureSummon {
+                source: pattern("rituals"),
+                include: vec![pattern("rituals/ci.toml")],
+                exclude: Vec::new(),
+            },
+        ] {
+            let summoned = capture_within(
+                root.path(),
+                &bound_config("[capture]\ninclude = [\"src/\"]\n"),
+                &selection,
+                authority(),
+                &store,
+                &registry,
+            )
+            .expect("the Summon completes");
+            assert_eq!(
+                replay(&store, root.path(), summoned.record()),
+                summoned.tree()
+            );
+        }
+
         // And still after a further binding is added: the record carries the
         // set it was taken under, not whatever the manifest says now.
         let before = capture(

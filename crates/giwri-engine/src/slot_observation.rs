@@ -570,9 +570,9 @@ mod tests {
         let metadata = fs::metadata(root.path()).expect("the fixture root is readable");
         let observed = observe_tree(&store, &name("snapshot"), root.path(), &metadata)
             .expect("the tree slot observes");
-        let SlotObservation::Satisfied(candidate) = &observed else {
-            panic!("a readable directory is a candidate value: {observed:?}");
-        };
+        let candidate = observed
+            .candidate()
+            .expect("a readable directory is a candidate value");
         let listed: Vec<String> = store
             .load_tree(&candidate.value())
             .expect("the preserved tree loads")
