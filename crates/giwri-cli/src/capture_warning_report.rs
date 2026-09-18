@@ -39,9 +39,19 @@ pub fn warning_line(warning: &MachineWarning) -> String {
 mod tests {
     use super::*;
 
+    /// This module has no fixture tree at all — the helper only feeds
+    /// `capture_warnings` — so an effective grant is the whole of what the
+    /// empty argument needs to mean.
+    const EFFECTIVE_GRANT: &str = "[capture]\ninclude = [\"src/\"]\n";
+
     fn config(text: &str) -> ProjectConfig {
+        let text = if text.is_empty() {
+            EFFECTIVE_GRANT
+        } else {
+            text
+        };
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{text}"
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{text}"
         ))
         .unwrap()
     }
@@ -60,21 +70,21 @@ mod tests {
     #[test]
     fn each_useless_narrowing_becomes_a_coded_located_machine_warning() {
         let warnings = capture_warnings(&config(
-            "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
         ));
         assert_eq!(
             warnings,
             vec![MachineWarning::new(
-                "exclude_refines_no_include",
+                "exclude_covered_by_exclude",
                 "capture.exclude[0]",
-                "exclude 'docs/' refines no include pattern and narrows nothing",
+                "exclude 'docs/api/' is already covered by exclude 'docs/' and removes nothing further",
             )]
         );
         assert_eq!(
             warning_line(&warnings[0]),
             concat!(
-                "warning: capture.exclude[0]: exclude 'docs/' refines no include pattern ",
-                "and narrows nothing"
+                "warning: capture.exclude[0]: exclude 'docs/api/' is already covered by ",
+                "exclude 'docs/' and removes nothing further"
             )
         );
     }

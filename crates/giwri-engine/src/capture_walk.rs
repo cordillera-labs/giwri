@@ -98,7 +98,8 @@
 use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_domain::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
 use giwri_grammar::{
-    Capture, CapturePattern, CapturePatternError, ExcludeIndex, NodeDisposition, disposition,
+    Capture, CapturePattern, CapturePatternError, ExcludeIndex, NodeDisposition, ReservedPaths,
+    disposition,
 };
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{Directory, NodeState};
@@ -233,21 +234,56 @@ pub trait Boundary {
     fn participation(&self, pattern: &CapturePattern) -> NodeDisposition;
 }
 
+/// Everything beneath the root, with no authored boundary at all.
+///
+/// This is the boundary of a walk whose participation question was already
+/// settled elsewhere: a `tree` slot observing a view the binding algebra
+/// already carved, and the pre-state a Publish preserves before mutating a
+/// destination. Neither is reading a project Capture grant, and neither may
+/// be narrowed by one.
+///
+/// It is a boundary rather than an absent one so that "everything" is a thing
+/// the walk is *told*, not a value some `Default` happens to mean. The
+/// engine-reserved names stay the walk's own concern, a separate parameter at
+/// both call sites, exactly as they are under an authored boundary.
+#[derive(Debug, Clone, Copy)]
+pub struct WholeRoot;
+
+impl Boundary for WholeRoot {
+    fn participation(&self, _pattern: &CapturePattern) -> NodeDisposition {
+        NodeDisposition::Included
+    }
+}
+
 /// The effective Capture boundary, as the walk asks it.
 ///
-/// It holds the authored [`Capture`] and nothing derived: the include/exclude
-/// algebra is [`disposition`]'s, applied per node, so an exclude refines every
-/// level of the walk rather than only the level it was written against.
+/// It holds the authored [`Capture`] and the project-reserved set that grant
+/// resolves to, and nothing derived beyond them: the include/exclude algebra
+/// is [`disposition`]'s, applied per node, so an exclude refines every level
+/// of the walk rather than only the level it was written against.
+///
+/// The reserved set is the **grant's**, built once where the boundary is and
+/// readable back out of it, so a later consumer that needs it beside a
+/// boundary reads this one rather than deriving a second copy that could
+/// disagree with the one the walk and the record used.
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureBoundary<'a> {
     capture: &'a Capture,
+    reserved: &'a ReservedPaths,
 }
 
 impl<'a> CaptureBoundary<'a> {
-    /// The boundary `capture` authored.
+    /// The boundary `capture` authored, over the project-reserved set
+    /// `reserved`.
     #[must_use]
-    pub const fn new(capture: &'a Capture) -> Self {
-        Self { capture }
+    pub const fn new(capture: &'a Capture, reserved: &'a ReservedPaths) -> Self {
+        Self { capture, reserved }
+    }
+
+    /// The project-reserved set this boundary was constructed with.
+    #[must_use]
+    pub const fn reserved(&self) -> &'a ReservedPaths {
+        self.reserved
     }
 }
 
@@ -255,7 +291,7 @@ impl Boundary for CaptureBoundary<'_> {
     /// What the boundary says about the node `pattern` names, read from the one
     /// statement of the relation and decided nowhere here.
     fn participation(&self, pattern: &CapturePattern) -> NodeDisposition {
-        disposition(self.capture, pattern)
+        disposition(self.capture, self.reserved, pattern)
     }
 }
 
@@ -280,12 +316,29 @@ pub struct RefinedBoundary<'a> {
 
 impl<'a> RefinedBoundary<'a> {
     /// The boundary `selection` carves out of `grant`.
+    ///
+    /// `reserved` is the grant's project-reserved set;
+    /// `selection_reserved` is the selection's own, which is always
+    /// [`ReservedPaths::empty`] — a Summon reserves nothing and captures a
+    /// reserved path only when it names one. The caller owns that empty value
+    /// so this stays `const` and borrows rather than promoting a temporary.
     #[must_use]
-    pub const fn new(grant: &'a Capture, selection: &'a Capture) -> Self {
+    pub const fn new(
+        grant: &'a Capture,
+        reserved: &'a ReservedPaths,
+        selection: &'a Capture,
+        selection_reserved: &'a ReservedPaths,
+    ) -> Self {
         Self {
-            grant: CaptureBoundary::new(grant),
-            selection: CaptureBoundary::new(selection),
+            grant: CaptureBoundary::new(grant, reserved),
+            selection: CaptureBoundary::new(selection, selection_reserved),
         }
+    }
+
+    /// The project-reserved set the grant side was constructed with.
+    #[must_use]
+    pub const fn reserved(&self) -> &'a ReservedPaths {
+        self.grant.reserved()
     }
 }
 
@@ -816,9 +869,34 @@ mod tests {
         ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
+    /// Every top-level entry this module's fixture roots build, as one
+    /// grant.
+    ///
+    /// Under the allowlist there is no "everything", so the tests whose
+    /// subject is *not* the boundary say so once here rather than fifty
+    /// times at their call sites. The set is measured from the roots the
+    /// module actually constructs — `project()`, the nested-reserved root,
+    /// the escaping-link root, and the two sockets — and an include entry
+    /// naming nothing on a given root is inert, which is what lets one set
+    /// serve every root. `socket` must be named or the walk never reaches the
+    /// node whose kind two tests exist to see refused. `giwri.toml` is not
+    /// named: it is project-reserved and captured without being listed.
+    const EVERY_FIXTURE_ENTRY: &str = concat!(
+        "[capture]\ninclude = [",
+        "\"README.md\", \"a\", \"dangling\", \"escape\", \"file\", \"link\", ",
+        "\"run.sh\", \"secret\", \"secret.txt\", \"socket\", \"src\", \"sub\", ",
+        "\"target\", \"up\", \"upward\"",
+        "]\n"
+    );
+
     fn config(capture: &str) -> ProjectConfig {
+        let capture = if capture.is_empty() {
+            EVERY_FIXTURE_ENTRY
+        } else {
+            capture
+        };
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}"
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}"
         ))
         .expect("the fixture configuration parses")
     }
@@ -852,9 +930,14 @@ mod tests {
 
     fn digest_of(store: &Store, root: &Path, capture: &str) -> giwri_domain::ContentDigest {
         let config = config(capture);
-        preserve_root(store, root, CaptureBoundary::new(&config.capture))
-            .expect("the fixture walks")
-            .digest()
+        let reserved = ReservedPaths::from(&config);
+        preserve_root(
+            store,
+            root,
+            CaptureBoundary::new(&config.capture, &reserved),
+        )
+        .expect("the fixture walks")
+        .digest()
     }
 
     fn names(store: &Store, digest: &giwri_domain::ContentDigest) -> Vec<String> {
@@ -865,6 +948,50 @@ mod tests {
             .iter()
             .map(|entry| entry.name().to_owned())
             .collect()
+    }
+
+    /// The boundary carries the reserved set it was built with, so a consumer
+    /// that needs the set beside a boundary reads it back out rather than
+    /// deriving a second copy that could disagree with the walk's.
+    #[test]
+    fn a_boundary_answers_with_the_reserved_set_it_was_constructed_with() {
+        let grant = config("[capture]\ninclude = [\"src/\"]\n");
+        let reserved = ReservedPaths::from(&grant);
+        assert_eq!(
+            CaptureBoundary::new(&grant.capture, &reserved).reserved(),
+            &reserved
+        );
+
+        let selection = Capture {
+            include: vec![pattern("src")],
+            exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
+        };
+        let none = ReservedPaths::empty();
+        let refined = RefinedBoundary::new(&grant.capture, &reserved, &selection, &none);
+        assert_eq!(
+            refined.reserved(),
+            &reserved,
+            "the grant's set is the one a refinement carries; the selection reserves nothing"
+        );
+    }
+
+    /// `WholeRoot` answers `Included` for every node, which is what the two
+    /// walks whose participation question was settled elsewhere need.
+    #[test]
+    fn the_whole_root_boundary_takes_every_node() {
+        for node in ["src", "src/lib.rs", "anything/at/all"] {
+            assert_eq!(
+                WholeRoot.participation(&pattern(node)),
+                NodeDisposition::Included
+            );
+        }
+        assert!(format!("{WholeRoot:?}").contains("WholeRoot"));
+        let copied = WholeRoot;
+        assert_eq!(
+            copied.participation(&pattern("src")),
+            NodeDisposition::Included
+        );
     }
 
     /// Invariant 1: the walk is a function of the tree alone. Two walks agree,
@@ -993,15 +1120,21 @@ mod tests {
 
         let grant = config("");
         let selection = Capture {
-            include: Some(vec![pattern("src")]),
+            include: vec![pattern("src")],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
         assert_eq!(
             subtree_digest(
                 &store,
                 root.path(),
                 "src",
-                RefinedBoundary::new(&grant.capture, &selection),
+                RefinedBoundary::new(
+                    &grant.capture,
+                    &ReservedPaths::from(&grant),
+                    &selection,
+                    &ReservedPaths::empty(),
+                ),
                 ReservedNamePolicy::FirstSegment,
             ),
             under_src,
@@ -1052,10 +1185,13 @@ mod tests {
 
         let grant = config("");
         let selection = Capture {
-            include: Some(vec![pattern("sub")]),
+            include: vec![pattern("sub")],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
-        let refined = RefinedBoundary::new(&grant.capture, &selection);
+        let reserved = ReservedPaths::from(&grant);
+        let none = ReservedPaths::empty();
+        let refined = RefinedBoundary::new(&grant.capture, &reserved, &selection, &none);
         assert_eq!(
             subtree_digest(
                 &store,
@@ -1097,14 +1233,20 @@ mod tests {
 
         let grant = config("[capture]\ninclude = [\"a/b\"]\n");
         let selection = Capture {
-            include: Some(vec![pattern("a")]),
+            include: vec![pattern("a")],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
         let digest = subtree_digest(
             &store,
             root.path(),
             "a",
-            RefinedBoundary::new(&grant.capture, &selection),
+            RefinedBoundary::new(
+                &grant.capture,
+                &ReservedPaths::from(&grant),
+                &selection,
+                &ReservedPaths::empty(),
+            ),
             ReservedNamePolicy::FirstSegment,
         );
         assert_eq!(names(&store, &digest), ["b"], "only the granted part");
@@ -1126,22 +1268,29 @@ mod tests {
         write(root.path(), "a/secrets/key", b"secret\n");
         write(root.path(), "a/kept.txt", b"kept\n");
 
-        let grant = config("[capture]\nexclude = [\"a/secrets\"]\n");
+        let grant = config("[capture]\ninclude = [\"a\"]\nexclude = [\"a/secrets\"]\n");
         for selection in [
             Capture {
-                include: Some(vec![pattern("a")]),
+                include: vec![pattern("a")],
                 exclude: Vec::new(),
+                unmapped: giwri_grammar::UnmappedPolicy::Warn,
             },
             Capture {
-                include: Some(vec![pattern("a"), pattern("a/secrets")]),
+                include: vec![pattern("a"), pattern("a/secrets")],
                 exclude: Vec::new(),
+                unmapped: giwri_grammar::UnmappedPolicy::Warn,
             },
         ] {
             let digest = subtree_digest(
                 &store,
                 root.path(),
                 "a",
-                RefinedBoundary::new(&grant.capture, &selection),
+                RefinedBoundary::new(
+                    &grant.capture,
+                    &ReservedPaths::from(&grant),
+                    &selection,
+                    &ReservedPaths::empty(),
+                ),
                 ReservedNamePolicy::FirstSegment,
             );
             assert_eq!(names(&store, &digest), ["kept.txt"]);
@@ -1224,14 +1373,20 @@ mod tests {
         let root = TempDir::new().expect("a temporary root");
         let grant = config("");
         let selection = Capture {
-            include: Some(vec![pattern("absent")]),
+            include: vec![pattern("absent")],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
         let refused = preserve_subtree(
             &store,
             root.path(),
             &pattern("absent"),
-            RefinedBoundary::new(&grant.capture, &selection),
+            RefinedBoundary::new(
+                &grant.capture,
+                &ReservedPaths::from(&grant),
+                &selection,
+                &ReservedPaths::empty(),
+            ),
             ReservedNamePolicy::FirstSegment,
         )
         .expect_err("there is no such subtree");
@@ -1241,7 +1396,7 @@ mod tests {
         let missing = preserve_root(
             &store,
             &root.path().join("absent"),
-            CaptureBoundary::new(&grant.capture),
+            CaptureBoundary::new(&grant.capture, &ReservedPaths::from(&grant)),
         )
         .expect_err("there is no such root");
         assert_eq!(refusal(&missing), ("unreadable", true));
@@ -1312,11 +1467,23 @@ mod tests {
         let store = store();
         let root = project();
 
-        for capture in ["", "[capture]\ninclude = [\"src/\"]\n"] {
-            let listed = names(&store, &digest_of(&store, root.path(), capture));
-            assert!(!listed.contains(&".giwri".to_owned()), "{listed:?}");
-            assert!(!listed.contains(&".git".to_owned()), "{listed:?}");
-        }
+        // `WholeRoot` is the only boundary that now means "everything", and
+        // it is the only one that could put a root-level engine-reserved name
+        // inside a boundary at all: no `CapturePattern` spells a reserved
+        // first segment, and none covers the root. So the walk's own refusal
+        // is proved against it.
+        let whole = preserve_root(&store, root.path(), WholeRoot).expect("the fixture walks");
+        let listed = names(&store, &whole.digest());
+        assert!(!listed.is_empty(), "the whole root observes real content");
+        assert!(!listed.contains(&".giwri".to_owned()), "{listed:?}");
+        assert!(!listed.contains(&".git".to_owned()), "{listed:?}");
+
+        let granted = names(
+            &store,
+            &digest_of(&store, root.path(), "[capture]\ninclude = [\"src/\"]\n"),
+        );
+        assert!(!granted.contains(&".giwri".to_owned()), "{granted:?}");
+        assert!(!granted.contains(&".git".to_owned()), "{granted:?}");
 
         // Attempting to include one is not a boundary this module evaluates: it
         // is a configuration the definition layer refuses outright, which is why
@@ -1324,7 +1491,7 @@ mod tests {
         for attempt in [".giwri/", ".git/", ".git/config"] {
             assert!(
                 ProjectConfig::parse(&format!(
-                    "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"{attempt}\"]\n"
+                    "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"{attempt}\"]\n"
                 ))
                 .is_err(),
                 "{attempt} must not be listable"
@@ -1346,24 +1513,19 @@ mod tests {
         assert!(CapturePattern::new("src/.git").is_ok());
     }
 
-    /// Invariant 3: the four authored configurations, each producing the
+    /// Invariant 3: the three authored configurations, each producing the
     /// boundary the authored-surface schema states.
+    ///
+    /// There were four while omission meant the whole root. Under the
+    /// allowlist a manifest that states no `include` does not parse, so the
+    /// omission arm and the exclude-over-the-default arm are retired with the
+    /// default they demonstrated; what they pinned — that omission and
+    /// `include = []` are different boundaries — is now the parse refusal
+    /// `giwri-grammar` states.
     #[test]
-    fn the_four_authored_boundaries_each_select_what_they_say() {
+    fn the_three_authored_boundaries_each_select_what_they_say() {
         let store = store();
         let root = project();
-
-        // Omitted: the whole root minus the reserved paths.
-        assert_eq!(
-            names(&store, &digest_of(&store, root.path(), "")),
-            vec![
-                "README.md".to_owned(),
-                "link".to_owned(),
-                "run.sh".to_owned(),
-                "src".to_owned(),
-                "target".to_owned(),
-            ]
-        );
 
         // An explicitly empty Capture: an intentionally empty project state,
         // which is a real preserved tree rather than nothing at all.
@@ -1374,10 +1536,18 @@ mod tests {
             TreeRecord::new([]).expect("the empty record").digest(),
             "an empty Capture is the empty tree, and converges with every other"
         );
-        assert_ne!(
-            empty,
-            digest_of(&store, root.path(), ""),
-            "omission and an explicit empty include are different boundaries"
+
+        // An include set, taken whole.
+        assert_eq!(
+            names(
+                &store,
+                &digest_of(
+                    &store,
+                    root.path(),
+                    "[capture]\ninclude = [\"README.md\", \"src/\"]\n"
+                )
+            ),
+            vec!["README.md".to_owned(), "src".to_owned()]
         );
 
         // Include refined by a narrower exclude, at every level of the walk.
@@ -1398,18 +1568,6 @@ mod tests {
             .child()
             .to_owned();
         assert_eq!(names(&store, &src), vec!["lib.rs".to_owned()]);
-
-        // An exclude also refines the whole-root default, without an include.
-        let defaulted = digest_of(&store, root.path(), "[capture]\nexclude = [\"target/\"]\n");
-        assert_eq!(
-            names(&store, &defaulted),
-            vec![
-                "README.md".to_owned(),
-                "link".to_owned(),
-                "run.sh".to_owned(),
-                "src".to_owned(),
-            ]
-        );
     }
 
     /// A directory entered only to reach an include beneath it is not itself
@@ -1502,14 +1660,19 @@ mod tests {
     fn a_useless_narrowing_captures_and_warns_rather_than_failing() {
         let store = store();
         let root = project();
-        let inert = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n");
+        let inert =
+            config("[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n");
 
         let warnings = inert.capture.useless_narrowing();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert_eq!(warnings[0].location(), "capture.exclude[0]");
 
-        let preserved = preserve_root(&store, root.path(), CaptureBoundary::new(&inert.capture))
-            .expect("an inert exclude never fails a Capture");
+        let preserved = preserve_root(
+            &store,
+            root.path(),
+            CaptureBoundary::new(&inert.capture, &ReservedPaths::from(&inert)),
+        )
+        .expect("an inert exclude never fails a Capture");
         assert_eq!(
             names(&store, &preserved.digest()),
             vec!["src".to_owned()],
@@ -1523,7 +1686,7 @@ mod tests {
         let empty = preserve_root(
             &store,
             root.path(),
-            CaptureBoundary::new(&swallowed.capture),
+            CaptureBoundary::new(&swallowed.capture, &ReservedPaths::from(&swallowed)),
         )
         .expect("an emptied include never fails a Capture");
         assert!(names(&store, &empty.digest()).is_empty());
@@ -1627,9 +1790,11 @@ mod tests {
         (named, std::error::Error::source(error).is_some())
     }
 
+    /// The refusal these fixtures exist for is the *walk's*, so the boundary
+    /// is [`WholeRoot`]: an entry the walk cannot name has no `CapturePattern`
+    /// spelling either, so no authored grant could reach it to be refused.
     fn walk_err(store: &Store, root: &Path) -> CaptureError {
-        let whole_root = config("");
-        preserve_root(store, root, CaptureBoundary::new(&whole_root.capture))
+        preserve_root(store, root, WholeRoot)
             .expect_err("this fixture cannot be observed truthfully")
     }
 
@@ -1674,8 +1839,12 @@ mod tests {
         let root = project();
         let config = config("");
 
-        let refused = preserve_root(&store, root.path(), CaptureBoundary::new(&config.capture))
-            .expect_err("the observer stops the first Preserve");
+        let refused = preserve_root(
+            &store,
+            root.path(),
+            CaptureBoundary::new(&config.capture, &ReservedPaths::from(&config)),
+        )
+        .expect_err("the observer stops the first Preserve");
         assert_eq!(refusal(&refused), ("storage", true));
         assert!(
             observer
@@ -1695,8 +1864,12 @@ mod tests {
         // Without the interruption the same walk completes, and every value the
         // root tree names is present.
         let store = self::store();
-        let preserved = preserve_root(&store, root.path(), CaptureBoundary::new(&config.capture))
-            .expect("the walk completes");
+        let preserved = preserve_root(
+            &store,
+            root.path(),
+            CaptureBoundary::new(&config.capture, &ReservedPaths::from(&config)),
+        )
+        .expect("the walk completes");
         let tree = store.load_tree(&preserved.digest()).expect("loads");
         let absent: Vec<&str> = tree
             .entries()
@@ -1755,14 +1928,20 @@ mod tests {
         ] {
             let selected = CapturePattern::new(source).expect("the fixture source is a scope");
             let selection = Capture {
-                include: Some(vec![selected.clone()]),
+                include: vec![selected.clone()],
                 exclude: Vec::new(),
+                unmapped: giwri_grammar::UnmappedPolicy::Warn,
             };
             let preserved = preserve_subtree(
                 &store,
                 root.path(),
                 &selected,
-                RefinedBoundary::new(&config.capture, &selection),
+                RefinedBoundary::new(
+                    &config.capture,
+                    &ReservedPaths::from(&config),
+                    &selection,
+                    &ReservedPaths::empty(),
+                ),
                 ReservedNamePolicy::FirstSegment,
             )
             .expect("a file-valued source preserves");
@@ -1798,14 +1977,15 @@ mod tests {
     fn a_file_valued_source_the_boundary_refuses_preserves_the_empty_tree() {
         let store = store();
         let root = project();
-        let config = config("[capture]\nexclude = [\"README.md\"]\n");
+        let config =
+            config("[capture]\ninclude = [\"src/\", \"README.md\"]\nexclude = [\"README.md\"]\n");
         let source = CapturePattern::new("README.md").expect("the fixture source is a scope");
 
         let preserved = preserve_subtree(
             &store,
             root.path(),
             &source,
-            CaptureBoundary::new(&config.capture),
+            CaptureBoundary::new(&config.capture, &ReservedPaths::from(&config)),
             ReservedNamePolicy::FirstSegment,
         )
         .expect("the refused source still preserves an observation");
@@ -1840,14 +2020,20 @@ mod tests {
         for (source, found) in [("link", NodeState::Symlink), ("socket", NodeState::Other)] {
             let selected = CapturePattern::new(source).expect("the fixture source is a scope");
             let selection = Capture {
-                include: Some(vec![selected.clone()]),
+                include: vec![selected.clone()],
                 exclude: Vec::new(),
+                unmapped: giwri_grammar::UnmappedPolicy::Warn,
             };
             let refused = preserve_subtree(
                 &store,
                 root.path(),
                 &selected,
-                RefinedBoundary::new(&config.capture, &selection),
+                RefinedBoundary::new(
+                    &config.capture,
+                    &ReservedPaths::from(&config),
+                    &selection,
+                    &ReservedPaths::empty(),
+                ),
                 ReservedNamePolicy::FirstSegment,
             )
             .expect_err("a source of no publishable kind is refused");
@@ -1884,14 +2070,20 @@ mod tests {
 
         let source = CapturePattern::new("README.md").expect("the fixture source is a scope");
         let selection = Capture {
-            include: Some(vec![source.clone()]),
+            include: vec![source.clone()],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
         let refused = preserve_subtree(
             &store,
             root.path(),
             &source,
-            RefinedBoundary::new(&config.capture, &selection),
+            RefinedBoundary::new(
+                &config.capture,
+                &ReservedPaths::from(&config),
+                &selection,
+                &ReservedPaths::empty(),
+            ),
             ReservedNamePolicy::FirstSegment,
         )
         .expect_err("a sealed source cannot be observed truthfully");
@@ -1910,12 +2102,14 @@ mod tests {
         let root = project();
         let grant = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n");
         let selection = Capture {
-            include: Some(vec![pattern("src/")]),
+            include: vec![pattern("src/")],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
         assert_eq!(
             giwri_grammar::validate_refinement(
                 &grant.capture,
+                &ReservedPaths::from(&grant),
                 &pattern("src"),
                 std::slice::from_ref(&pattern("src/")),
                 &[],
@@ -1927,7 +2121,12 @@ mod tests {
             &store,
             root.path(),
             "src",
-            RefinedBoundary::new(&grant.capture, &selection),
+            RefinedBoundary::new(
+                &grant.capture,
+                &ReservedPaths::from(&grant),
+                &selection,
+                &ReservedPaths::empty(),
+            ),
             ReservedNamePolicy::FirstSegment,
         );
         assert_eq!(
@@ -1941,9 +2140,9 @@ mod tests {
 #[cfg(test)]
 mod golden_boundary_table {
     use super::{Boundary, CaptureBoundary, RefinedBoundary};
-    use giwri_grammar::{Capture, CapturePattern, NodeDisposition};
+    use giwri_grammar::{Capture, CapturePattern, NodeDisposition, ReservedPaths};
 
-    /// What the boundaries answered about one node on the `0.4.0` tree,
+    /// What the boundaries answered about one node on the `0.5.0` tree,
     /// recorded as a literal before the relation replaced `Participation` and
     /// surviving its retirement as the walk's contract.
     ///
@@ -1961,156 +2160,92 @@ mod golden_boundary_table {
     /// One recorded answer: a grant `include`/`exclude`, an optional narrowing
     /// selection `include`, the node asked about, and what came back.
     type GoldenRow = (
-        Option<&'static [&'static str]>,
+        &'static [&'static str],
         &'static [&'static str],
         Option<&'static [&'static str]>,
         &'static str,
         Recorded,
     );
 
-    /// Every grant shape the boundary relation distinguishes — whole-root,
-    /// intentionally empty, includes only, excludes only, both, and an exclude
-    /// nested inside an include — crossed with no selection and, for every
-    /// shape but the empty grant, which nothing can narrow, one narrowing
-    /// selection.
+    /// Every grant shape the boundary relation distinguishes —
+    /// intentionally empty, includes only, and an exclude nested inside an
+    /// include — crossed with no selection and, for every shape but the empty
+    /// grant, which nothing can narrow, one narrowing selection.
+    ///
+    /// The whole-root rows are retired with the boundary they recorded: under
+    /// the allowlist a manifest that states no `include` does not parse, and
+    /// the boundary that now means "everything" is [`WholeRoot`], which
+    /// answers `Included` unconditionally and has no table to cross.
     const GOLDEN: &[GoldenRow] = &[
-        // whole-root, selection None
-        (None, &[], None, "src", Recorded::Take),
-        (None, &[], None, "src/lib.rs", Recorded::Take),
-        (None, &[], None, "src/generated", Recorded::Take),
-        (None, &[], None, "src/generated/table.rs", Recorded::Take),
-        (None, &[], None, "docs", Recorded::Take),
-        (None, &[], None, "docs/build", Recorded::Take),
-        (None, &[], None, "target", Recorded::Take),
-        (None, &[], None, "target/debris.o", Recorded::Take),
-        (None, &[], None, "other", Recorded::Take),
-        // whole-root, selection Some(&["src/generated"])
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "src",
-            Recorded::Traverse,
-        ),
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "src/lib.rs",
-            Recorded::Skip,
-        ),
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "src/generated",
-            Recorded::Take,
-        ),
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "src/generated/table.rs",
-            Recorded::Take,
-        ),
-        (None, &[], Some(&["src/generated"]), "docs", Recorded::Skip),
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "docs/build",
-            Recorded::Skip,
-        ),
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "target",
-            Recorded::Skip,
-        ),
-        (
-            None,
-            &[],
-            Some(&["src/generated"]),
-            "target/debris.o",
-            Recorded::Skip,
-        ),
-        (None, &[], Some(&["src/generated"]), "other", Recorded::Skip),
         // empty grant, selection None
-        (Some(&[]), &[], None, "src", Recorded::Skip),
-        (Some(&[]), &[], None, "src/lib.rs", Recorded::Skip),
-        (Some(&[]), &[], None, "src/generated", Recorded::Skip),
-        (
-            Some(&[]),
-            &[],
-            None,
-            "src/generated/table.rs",
-            Recorded::Skip,
-        ),
-        (Some(&[]), &[], None, "docs", Recorded::Skip),
-        (Some(&[]), &[], None, "docs/build", Recorded::Skip),
-        (Some(&[]), &[], None, "target", Recorded::Skip),
-        (Some(&[]), &[], None, "target/debris.o", Recorded::Skip),
-        (Some(&[]), &[], None, "other", Recorded::Skip),
+        (&[], &[], None, "src", Recorded::Skip),
+        (&[], &[], None, "src/lib.rs", Recorded::Skip),
+        (&[], &[], None, "src/generated", Recorded::Skip),
+        (&[], &[], None, "src/generated/table.rs", Recorded::Skip),
+        (&[], &[], None, "docs", Recorded::Skip),
+        (&[], &[], None, "docs/build", Recorded::Skip),
+        (&[], &[], None, "target", Recorded::Skip),
+        (&[], &[], None, "target/debris.o", Recorded::Skip),
+        (&[], &[], None, "other", Recorded::Skip),
         // includes only, selection None
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "src",
             Recorded::Traverse,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "src/lib.rs",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "src/generated",
             Recorded::Take,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "src/generated/table.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "docs",
             Recorded::Take,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "docs/build",
             Recorded::Take,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "target",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "target/debris.o",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             None,
             "other",
@@ -2118,183 +2253,127 @@ mod golden_boundary_table {
         ),
         // includes only, selection Some(&["src"])
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "src",
             Recorded::Traverse,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "src/lib.rs",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "src/generated",
             Recorded::Take,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "src/generated/table.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "docs",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "docs/build",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "target",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "target/debris.o",
             Recorded::Skip,
         ),
         (
-            Some(&["src/generated", "docs"]),
+            &["src/generated", "docs"],
             &[],
             Some(&["src"]),
             "other",
             Recorded::Skip,
         ),
-        // excludes only, selection None
-        (None, &["target"], None, "src", Recorded::Take),
-        (None, &["target"], None, "src/lib.rs", Recorded::Take),
-        (None, &["target"], None, "src/generated", Recorded::Take),
-        (
-            None,
-            &["target"],
-            None,
-            "src/generated/table.rs",
-            Recorded::Take,
-        ),
-        (None, &["target"], None, "docs", Recorded::Take),
-        (None, &["target"], None, "docs/build", Recorded::Take),
-        (None, &["target"], None, "target", Recorded::Skip),
-        (None, &["target"], None, "target/debris.o", Recorded::Skip),
-        (None, &["target"], None, "other", Recorded::Take),
-        // excludes only, selection Some(&["src"])
-        (None, &["target"], Some(&["src"]), "src", Recorded::Take),
-        (
-            None,
-            &["target"],
-            Some(&["src"]),
-            "src/lib.rs",
-            Recorded::Take,
-        ),
-        (
-            None,
-            &["target"],
-            Some(&["src"]),
-            "src/generated",
-            Recorded::Take,
-        ),
-        (
-            None,
-            &["target"],
-            Some(&["src"]),
-            "src/generated/table.rs",
-            Recorded::Take,
-        ),
-        (None, &["target"], Some(&["src"]), "docs", Recorded::Skip),
-        (
-            None,
-            &["target"],
-            Some(&["src"]),
-            "docs/build",
-            Recorded::Skip,
-        ),
-        (None, &["target"], Some(&["src"]), "target", Recorded::Skip),
-        (
-            None,
-            &["target"],
-            Some(&["src"]),
-            "target/debris.o",
-            Recorded::Skip,
-        ),
-        (None, &["target"], Some(&["src"]), "other", Recorded::Skip),
         // both, selection None
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "src",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "src/lib.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "src/generated",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "src/generated/table.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "docs",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "docs/build",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "target",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "target/debris.o",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             None,
             "other",
@@ -2302,191 +2381,167 @@ mod golden_boundary_table {
         ),
         // both, selection Some(&["src"])
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "src",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "src/lib.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "src/generated",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "src/generated/table.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "docs",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "docs/build",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "target",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "target/debris.o",
             Recorded::Skip,
         ),
         (
-            Some(&["src", "docs"]),
+            &["src", "docs"],
             &["docs/build"],
             Some(&["src"]),
             "other",
             Recorded::Skip,
         ),
         // nested exclude, selection None
+        (&["src"], &["src/generated"], None, "src", Recorded::Take),
         (
-            Some(&["src"]),
-            &["src/generated"],
-            None,
-            "src",
-            Recorded::Take,
-        ),
-        (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             None,
             "src/lib.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             None,
             "src/generated",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             None,
             "src/generated/table.rs",
             Recorded::Skip,
         ),
+        (&["src"], &["src/generated"], None, "docs", Recorded::Skip),
         (
-            Some(&["src"]),
-            &["src/generated"],
-            None,
-            "docs",
-            Recorded::Skip,
-        ),
-        (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             None,
             "docs/build",
             Recorded::Skip,
         ),
+        (&["src"], &["src/generated"], None, "target", Recorded::Skip),
         (
-            Some(&["src"]),
-            &["src/generated"],
-            None,
-            "target",
-            Recorded::Skip,
-        ),
-        (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             None,
             "target/debris.o",
             Recorded::Skip,
         ),
-        (
-            Some(&["src"]),
-            &["src/generated"],
-            None,
-            "other",
-            Recorded::Skip,
-        ),
+        (&["src"], &["src/generated"], None, "other", Recorded::Skip),
         // nested exclude, selection Some(&["src"])
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "src",
             Recorded::Take,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "src/lib.rs",
             Recorded::Take,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "src/generated",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "src/generated/table.rs",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "docs",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "docs/build",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "target",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "target/debris.o",
             Recorded::Skip,
         ),
         (
-            Some(&["src"]),
+            &["src"],
             &["src/generated"],
             Some(&["src"]),
             "other",
@@ -2498,10 +2553,11 @@ mod golden_boundary_table {
         CapturePattern::new(value).expect("the fixture pattern is a portable scope")
     }
 
-    fn capture(include: Option<&[&str]>, exclude: &[&str]) -> Capture {
+    fn capture(include: &[&str], exclude: &[&str]) -> Capture {
         Capture {
-            include: include.map(|entries| entries.iter().map(|e| pattern(e)).collect()),
+            include: include.iter().map(|e| pattern(e)).collect(),
             exclude: exclude.iter().map(|e| pattern(e)).collect(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         }
     }
 
@@ -2516,13 +2572,15 @@ mod golden_boundary_table {
     #[test]
     fn the_boundaries_answer_the_golden_table() {
         for (include, exclude, selection, node, expected) in GOLDEN {
-            let grant = capture(*include, exclude);
+            let grant = capture(include, exclude);
             let node = pattern(node);
+            let reserved = ReservedPaths::empty();
             let answer = match selection {
-                None => CaptureBoundary::new(&grant).participation(&node),
+                None => CaptureBoundary::new(&grant, &reserved).participation(&node),
                 Some(entries) => {
-                    let selection = capture(Some(entries), &[]);
-                    RefinedBoundary::new(&grant, &selection).participation(&node)
+                    let selection = capture(entries, &[]);
+                    RefinedBoundary::new(&grant, &reserved, &selection, &reserved)
+                        .participation(&node)
                 }
             };
             assert_eq!(

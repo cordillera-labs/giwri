@@ -24,7 +24,7 @@ use tempfile::TempDir;
 /// The executable worked example. Each Summon is annotated with the boundary
 /// law it stands for.
 const EXAMPLE: &str = concat!(
-    "giwri_schema = \"0.4.0\"\n\n",
+    "giwri_schema = \"0.5.0\"\n\n",
     "[ritual]\n",
     "name = \"boundary-summons\"\n",
     "entries = [\"build-report\"]\n",
@@ -68,7 +68,7 @@ fn project() -> TempDir {
     let root = TempDir::new().expect("a temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n",
+        "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n",
     )
     .expect("the configuration is written");
     fs::create_dir(root.path().join("src")).expect("the fixture directory");
@@ -143,12 +143,15 @@ fn the_boundary_example_runs_admission_capture_reobserve_vigil_and_publish() {
     }
 
     // The report lists the instance-initial project state the admission
-    // Capture pinned — the engine-private `.giwri` root excluded, because it is
-    // never ordinary project content.
+    // Capture pinned, which under the allowlist is exactly what the grant
+    // names — `src` — plus the manifest, which is project-reserved and
+    // captured without being listed. `published/` and `ritual.toml` are on
+    // the mutable root and outside the grant, so they are not in it; the
+    // engine-private `.giwri` root never is.
     let published = root.path().join("published/report.txt");
     let report = fs::read_to_string(&published).expect("the artifact was published");
     assert_eq!(
-        report, "giwri.toml\npublished\nritual.toml\nsrc\n",
+        report, "giwri.toml\nsrc\n",
         "the engine applied the immutable artifact to the mutable project"
     );
 

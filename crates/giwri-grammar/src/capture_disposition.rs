@@ -15,14 +15,23 @@
 //!
 //! # The rules, in the order they are tested
 //!
-//! 1. An `exclude` equal to or containing the node removes it, and the
+//! 1. A **project-reserved** path — the manifest, and every tracked Ritual
+//!    document the project binds — participates whatever the authored table
+//!    says, and a proper ancestor of one is traversed to reach it. This is
+//!    read before the excludes, because a Capture that omitted the manifest
+//!    or a bound document could not be read back against the grant that
+//!    produced it (`docs/boundary-summon-semantics.md` §0). No *parsed*
+//!    configuration can put an `exclude` in front of this rule — one that
+//!    reaches a reserved path does not parse — but [`Capture`]'s fields are
+//!    public, so the precedence is stated rather than assumed.
+//! 2. An `exclude` equal to or containing the node removes it, and the
 //!    **first** such entry in authored order is the one named. Excludes are
-//!    read first and unconditionally, which is what makes a narrower exclude
+//!    read before the includes, which is what makes a narrower exclude
 //!    refine a broader include at every level.
-//! 2. An omitted `include` is the preservation-first whole-root default, and
-//!    everything the excludes leave participates.
 //! 3. An explicit `include = []` is an intentionally empty Capture and leaves
-//!    nothing.
+//!    nothing. It is the authored spelling of "capture no project content",
+//!    and it is the *only* way to reach it: `include` is required, so a
+//!    manifest that states no grant is refused rather than defaulted.
 //! 4. An `include` equal to or containing the node takes it.
 //! 5. A node that is a proper ancestor of an `include` is traversed toward it,
 //!    not taken.
@@ -44,6 +53,7 @@
 use crate::path_overlap::{Containment, capture_containment, covers};
 use crate::project::Capture;
 use crate::scope::CapturePattern;
+use crate::vocabulary::reserved::ReservedPaths;
 
 /// Why a node is outside the boundary: which authored `exclude` entry removed
 /// it, or that no authored entry is responsible for it at all.
@@ -75,28 +85,44 @@ pub enum NodeDisposition {
     Unmapped,
 }
 
-/// What `capture` says about the node `node` names.
+/// What `capture`, under the project-reserved set `reserved`, says about the
+/// node `node` names.
 ///
 /// The rules are tested in the order the module documentation states them.
+/// `reserved` is a property of the **grant**: a selection side is asked with
+/// [`ReservedPaths::empty`], because a Summon reserves nothing of its own and
+/// captures a reserved path only when it names one.
 #[must_use]
-pub fn disposition(capture: &Capture, node: &CapturePattern) -> NodeDisposition {
+pub fn disposition(
+    capture: &Capture,
+    reserved: &ReservedPaths,
+    node: &CapturePattern,
+) -> NodeDisposition {
+    if reserved.paths().iter().any(|scope| covers(scope, node)) {
+        return NodeDisposition::Included;
+    }
+    if reserved
+        .paths()
+        .iter()
+        .any(|scope| capture_containment(scope, node) == Some(Containment::ContainedBy))
+    {
+        return NodeDisposition::Traverse;
+    }
     if let Some(index) = capture.exclude.iter().position(|scope| covers(scope, node)) {
         return NodeDisposition::Excluded {
             by: ExcludeIndex::Authored(index),
         };
     }
-    let Some(include) = capture.include.as_ref() else {
-        return NodeDisposition::Included;
-    };
-    if include.is_empty() {
+    if capture.include.is_empty() {
         return NodeDisposition::Excluded {
             by: ExcludeIndex::EmptyGrant,
         };
     }
-    if include.iter().any(|scope| covers(scope, node)) {
+    if capture.include.iter().any(|scope| covers(scope, node)) {
         return NodeDisposition::Included;
     }
-    if include
+    if capture
+        .include
         .iter()
         .any(|scope| capture_containment(scope, node) == Some(Containment::ContainedBy))
     {
@@ -111,96 +137,152 @@ pub(crate) fn pattern(value: &str) -> CapturePattern {
 }
 
 #[cfg(test)]
-pub(crate) fn capture(include: Option<&[&str]>, exclude: &[&str]) -> Capture {
+pub(crate) fn capture(include: &[&str], exclude: &[&str]) -> Capture {
     Capture {
-        include: include.map(|entries| entries.iter().map(|e| pattern(e)).collect()),
+        include: include.iter().map(|e| pattern(e)).collect(),
         exclude: exclude.iter().map(|e| pattern(e)).collect(),
+        unmapped: crate::project::UnmappedPolicy::Warn,
     }
+}
+
+/// A project-reserved set spelled directly, for the rows whose subject is the
+/// reserved rule rather than the authored table.
+#[cfg(test)]
+pub(crate) fn reserved(paths: &[&str]) -> ReservedPaths {
+    ReservedPaths::of(paths.iter().map(|e| pattern(e)))
 }
 
 /// Every case the grammar crate reads the relation against, one or more per
 /// rule, in the order the relation tests them.
 #[cfg(test)]
-pub(crate) fn cases() -> Vec<(Capture, CapturePattern, NodeDisposition)> {
+#[allow(
+    clippy::too_many_lines,
+    reason = "one case list, read as a table; splitting it would hide which rule a row belongs to"
+)]
+pub(crate) fn cases() -> Vec<(Capture, ReservedPaths, CapturePattern, NodeDisposition)> {
     use ExcludeIndex::{Authored, EmptyGrant};
     use NodeDisposition::{Excluded, Included, Traverse, Unmapped};
+    let none = ReservedPaths::empty;
     vec![
+        // Rule 1: a project-reserved path participates whatever the grant
+        // says, because a Capture that omitted the manifest or a tracked
+        // Ritual document could not be read back against the grant that
+        // produced it.
+        (
+            capture(&["src/"], &[]),
+            reserved(&["giwri.toml"]),
+            pattern("giwri.toml"),
+            Included,
+        ),
+        (
+            capture(&["src/"], &[]),
+            reserved(&["rituals/ci.toml"]),
+            pattern("rituals/ci.toml"),
+            Included,
+        ),
+        // A directory-valued binding reserves its whole subtree.
+        (
+            capture(&["src/"], &[]),
+            reserved(&["rituals"]),
+            pattern("rituals/notes/deep.md"),
+            Included,
+        ),
+        // Rule 1's traversal half: a proper ancestor of a reserved path is
+        // entered to reach it, even when the grant maps it to nothing at all.
+        (
+            capture(&["src/"], &[]),
+            reserved(&["rituals/ci.toml"]),
+            pattern("rituals"),
+            Traverse,
+        ),
+        // Rule 1 before rule 2. No parsed configuration reaches these rows —
+        // an `exclude` that reaches a reserved path does not parse — but
+        // `ProjectConfig`'s fields are public and a hand-built value can put
+        // one here, so the precedence is stated where the rule is.
+        (
+            capture(&["src/"], &["giwri.toml"]),
+            reserved(&["giwri.toml"]),
+            pattern("giwri.toml"),
+            Included,
+        ),
+        (
+            capture(&["src/"], &["rituals/"]),
+            reserved(&["rituals/ci.toml"]),
+            pattern("rituals"),
+            Traverse,
+        ),
         // Rule 2: an exclude equal to or containing the node wins outright.
         (
-            capture(Some(&["src/"]), &["src/generated/"]),
+            capture(&["src/"], &["src/generated/"]),
+            none(),
             pattern("src/generated"),
             Excluded { by: Authored(0) },
         ),
         (
-            capture(Some(&["src/"]), &["src/generated/"]),
+            capture(&["src/"], &["src/generated/"]),
+            none(),
             pattern("src/generated/parser.rs"),
             Excluded { by: Authored(0) },
         ),
         // Rule 2 tie-break: the first covering exclude in authored order.
         (
-            capture(Some(&["src/lib.rs"]), &["src/", "src/lib.rs"]),
+            capture(&["src/lib.rs"], &["src/", "src/lib.rs"]),
+            none(),
             pattern("src/lib.rs"),
             Excluded { by: Authored(0) },
         ),
         (
-            capture(Some(&["src/lib.rs"]), &["docs/", "src/", "src/lib.rs"]),
+            capture(&["src/lib.rs"], &["docs/", "src/", "src/lib.rs"]),
+            none(),
             pattern("src/lib.rs"),
             Excluded { by: Authored(1) },
         ),
-        // Rule 2 before rule 3: the whole-root default does not outrank it.
+        // Rule 2 before rule 3: an empty grant does not outrank it.
         (
-            capture(None, &["secrets/"]),
-            pattern("secrets/keys"),
-            Excluded { by: Authored(0) },
-        ),
-        // Rule 2 before rule 4: an empty grant does not outrank it either.
-        (
-            capture(Some(&[]), &["target/"]),
+            capture(&[], &["target/"]),
+            none(),
             pattern("target/debug"),
             Excluded { by: Authored(0) },
         ),
-        // Rule 3: `include` absent is the whole-root default.
-        (capture(None, &[]), pattern("src/lib.rs"), Included),
-        (
-            capture(None, &["secrets/"]),
-            pattern("src/lib.rs"),
-            Included,
-        ),
-        (capture(None, &["secrets/"]), pattern("elsewhere"), Included),
-        // Rule 4: an explicit `include = []` removes everything it does not
+        // Rule 3: an explicit `include = []` removes everything it does not
         // exclude, and no authored entry is responsible.
         (
-            capture(Some(&[]), &[]),
+            capture(&[], &[]),
+            none(),
             pattern("src"),
             Excluded { by: EmptyGrant },
         ),
         (
-            capture(Some(&[]), &["target/"]),
+            capture(&[], &["target/"]),
+            none(),
             pattern("src/lib.rs"),
             Excluded { by: EmptyGrant },
         ),
-        // Rule 5: an include equal to or containing the node.
-        (capture(Some(&["src/"]), &[]), pattern("src"), Included),
+        // Rule 4: an include equal to or containing the node.
+        (capture(&["src/"], &[]), none(), pattern("src"), Included),
         (
-            capture(Some(&["src/"]), &[]),
+            capture(&["src/"], &[]),
+            none(),
             pattern("src/lib.rs"),
             Included,
         ),
         (
-            capture(Some(&["docs/", "src/"]), &[]),
+            capture(&["docs/", "src/"], &[]),
+            none(),
             pattern("docs/guide.md"),
             Included,
         ),
-        // Rule 6: a proper ancestor of an include is traversed, not taken.
-        (capture(Some(&["a/b"]), &[]), pattern("a"), Traverse),
-        (capture(Some(&["a/b/c"]), &[]), pattern("a/b"), Traverse),
-        // Rule 7: the grant says nothing at all.
-        (capture(Some(&["src/"]), &[]), pattern("docs"), Unmapped),
-        (capture(Some(&["a/b"]), &[]), pattern("a/c"), Unmapped),
+        // Rule 5: a proper ancestor of an include is traversed, not taken.
+        (capture(&["a/b"], &[]), none(), pattern("a"), Traverse),
+        (capture(&["a/b/c"], &[]), none(), pattern("a/b"), Traverse),
+        // Rule 6: the grant says nothing at all.
+        (capture(&["src/"], &[]), none(), pattern("docs"), Unmapped),
+        (capture(&["a/b"], &[]), none(), pattern("a/c"), Unmapped),
         // Containment compares bytes, so a differently cased node is neither
         // included by `src/` nor excluded by `target/`.
         (
-            capture(Some(&["src/"]), &["target/"]),
+            capture(&["src/"], &["target/"]),
+            none(),
             pattern("Target"),
             Unmapped,
         ),
@@ -209,17 +291,20 @@ pub(crate) fn cases() -> Vec<(Capture, CapturePattern, NodeDisposition)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExcludeIndex, NodeDisposition, capture, cases, disposition, pattern};
+    use super::{
+        ExcludeIndex, NodeDisposition, ReservedPaths, capture, cases, disposition, pattern,
+        reserved,
+    };
 
     /// Every rule of the relation, one row or more per rule, read from the one
     /// case list the crate's other modules read too.
     #[test]
     fn the_relation_answers_every_case_in_the_definition_list() {
-        for (grant, node, expected) in cases() {
+        for (grant, reserved, node, expected) in cases() {
             assert_eq!(
-                disposition(&grant, &node),
+                disposition(&grant, &reserved, &node),
                 expected,
-                "grant {grant:?} against node {node}"
+                "grant {grant:?} with reserved {reserved:?} against node {node}"
             );
         }
     }
@@ -228,19 +313,26 @@ mod tests {
     /// is the first authored position that covers the node.
     #[test]
     fn an_excluded_answer_names_the_first_covering_authored_exclude() {
-        for (grant, node, expected) in cases() {
+        for (grant, _, node, expected) in cases() {
             let NodeDisposition::Excluded {
                 by: ExcludeIndex::Authored(index),
             } = expected
             else {
                 continue;
             };
+            // The node is granted on its own, so what the one-entry fixture
+            // below answers is the exclude's doing and nothing else's.
+            let alone = node.to_authored();
             let named = grant
                 .exclude
                 .get(index)
                 .expect("the index is an authored position in capture.exclude");
             assert_eq!(
-                super::disposition(&capture(None, &[named.to_string().as_str()]), &node),
+                super::disposition(
+                    &capture(&[alone.as_str()], &[named.to_string().as_str()]),
+                    &ReservedPaths::empty(),
+                    &node
+                ),
                 NodeDisposition::Excluded {
                     by: ExcludeIndex::Authored(0)
                 },
@@ -248,7 +340,11 @@ mod tests {
             );
             for earlier in &grant.exclude[..index] {
                 assert_ne!(
-                    super::disposition(&capture(None, &[earlier.to_string().as_str()]), &node),
+                    super::disposition(
+                        &capture(&[alone.as_str()], &[earlier.to_string().as_str()]),
+                        &ReservedPaths::empty(),
+                        &node
+                    ),
                     NodeDisposition::Excluded {
                         by: ExcludeIndex::Authored(0)
                     },
@@ -263,16 +359,41 @@ mod tests {
     /// only.
     #[test]
     fn a_narrower_exclude_inside_an_include_removes_only_what_it_covers() {
-        let grant = capture(Some(&["src/"]), &["src/generated/"]);
+        let grant = capture(&["src/"], &["src/generated/"]);
+        let none = ReservedPaths::empty();
         assert_eq!(
-            disposition(&grant, &pattern("src/lib.rs")),
+            disposition(&grant, &none, &pattern("src/lib.rs")),
             NodeDisposition::Included
         );
         assert_eq!(
-            disposition(&grant, &pattern("src/generated/parser.rs")),
+            disposition(&grant, &none, &pattern("src/generated/parser.rs")),
             NodeDisposition::Excluded {
                 by: ExcludeIndex::Authored(0)
             }
+        );
+    }
+
+    /// The reserved rule is read before the excludes and before the grant, so
+    /// a tracked document beneath a directory the grant never names still
+    /// participates and its parent is still entered.
+    #[test]
+    fn a_reserved_path_participates_whatever_the_grant_and_the_excludes_say() {
+        let grant = capture(&["src/"], &["rituals/"]);
+        let bound = reserved(&["rituals/ci.toml"]);
+        assert_eq!(
+            disposition(&grant, &bound, &pattern("rituals/ci.toml")),
+            NodeDisposition::Included
+        );
+        assert_eq!(
+            disposition(&grant, &bound, &pattern("rituals")),
+            NodeDisposition::Traverse
+        );
+        assert_eq!(
+            disposition(&grant, &bound, &pattern("rituals/notes")),
+            NodeDisposition::Excluded {
+                by: ExcludeIndex::Authored(0)
+            },
+            "the exclude still governs everything the reserved rule does not reach"
         );
     }
 }

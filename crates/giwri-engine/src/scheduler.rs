@@ -545,7 +545,7 @@ mod tests {
     }
 
     fn graph(body: &str) -> ValidatedRitual {
-        let document = format!("giwri_schema = \"0.4.0\"\n\n{body}");
+        let document = format!("giwri_schema = \"0.5.0\"\n\n{body}");
         ValidatedRitual::validate(
             RitualDocument::parse(&document)
                 .expect("the document parses")

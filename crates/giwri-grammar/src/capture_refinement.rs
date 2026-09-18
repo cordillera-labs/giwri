@@ -59,6 +59,7 @@ use crate::capture_disposition::{NodeDisposition, disposition};
 use crate::path_overlap::{capture_containment, covers};
 use crate::project::Capture;
 use crate::scope::CapturePattern;
+use crate::vocabulary::reserved::ReservedPaths;
 use std::fmt;
 
 /// Why an explicit Capture selection is not a refinement of its project grant.
@@ -157,8 +158,10 @@ fn reachable_from(source: &CapturePattern, pattern: &CapturePattern) -> bool {
 /// refuse a Capture that observes exactly what the project authorized, spelled
 /// from a directory above it.
 ///
-/// An omitted `include` is the preservation-first whole-root default and leaves
-/// everything observable; an explicit empty one leaves nothing.
+/// An explicit empty grant leaves nothing observable, and a project-reserved
+/// path is reachable whatever the grant's own entries say — which is why the
+/// predicate takes the grant's [`ReservedPaths`] rather than deriving a set of
+/// its own.
 ///
 /// # Domain
 ///
@@ -169,9 +172,9 @@ fn reachable_from(source: &CapturePattern, pattern: &CapturePattern) -> bool {
 /// excludes are deliberately not folded in here: the caller has just scanned
 /// them, and a predicate that answered "reachable" by also weighing exclusions
 /// would stop being the traversal half of the relation.
-fn grant_reaches(grant: &Capture, source: &CapturePattern) -> bool {
+fn grant_reaches(grant: &Capture, reserved: &ReservedPaths, source: &CapturePattern) -> bool {
     matches!(
-        disposition(grant, source),
+        disposition(grant, reserved, source),
         NodeDisposition::Included | NodeDisposition::Traverse
     )
 }
@@ -193,8 +196,9 @@ fn grant_reaches(grant: &Capture, source: &CapturePattern) -> bool {
 /// the two are kept apart here rather than left to one predicate that has to
 /// mean both.
 ///
-/// An omitted `include` is the whole-root default and authorizes everything; an
-/// explicit empty one authorizes nothing.
+/// An explicit empty grant authorizes nothing. A project-reserved path is
+/// authorized whatever the grant's own entries say, which is what lets a
+/// Summon select one.
 ///
 /// # Domain
 ///
@@ -202,8 +206,8 @@ fn grant_reaches(grant: &Capture, source: &CapturePattern) -> bool {
 /// entry no grant `exclude` covers** — the domain [`validate_refinement`]
 /// establishes with its `IncludeExcluded` pre-check, which refuses a covered
 /// selection include before this predicate is consulted.
-fn grant_authorizes(grant: &Capture, pattern: &CapturePattern) -> bool {
-    disposition(grant, pattern) == NodeDisposition::Included
+fn grant_authorizes(grant: &Capture, reserved: &ReservedPaths, pattern: &CapturePattern) -> bool {
+    disposition(grant, reserved, pattern) == NodeDisposition::Included
 }
 
 /// Checks that an explicit Capture selection refines `grant` rather than
@@ -216,6 +220,7 @@ fn grant_authorizes(grant: &Capture, pattern: &CapturePattern) -> bool {
 /// apply to the `source` it was written beside.
 pub fn validate_refinement(
     grant: &Capture,
+    reserved: &ReservedPaths,
     source: &CapturePattern,
     include: &[CapturePattern],
     exclude: &[CapturePattern],
@@ -226,7 +231,7 @@ pub fn validate_refinement(
             exclude: removed.clone(),
         });
     }
-    if !grant_reaches(grant, source) {
+    if !grant_reaches(grant, reserved, source) {
         return Err(RefinementError::SourceOutsideGrant {
             source: source.clone(),
         });
@@ -245,7 +250,7 @@ pub fn validate_refinement(
                 exclude: removed.clone(),
             });
         }
-        if !grant_authorizes(grant, entry) {
+        if !grant_authorizes(grant, reserved, entry) {
             return Err(RefinementError::IncludeOutsideGrant {
                 include: entry.clone(),
             });
@@ -266,12 +271,13 @@ pub fn validate_refinement(
 
 #[cfg(test)]
 mod tests {
-    use crate::capture_disposition::{ExcludeIndex, NodeDisposition, cases, disposition};
+    use crate::capture_disposition::{ExcludeIndex, NodeDisposition, cases, disposition, reserved};
     use crate::capture_refinement::{
         RefinementError, grant_authorizes, grant_reaches, validate_refinement,
     };
     use crate::project::Capture;
     use crate::scope::CapturePattern;
+    use crate::vocabulary::reserved::ReservedPaths;
 
     fn pattern(value: &str) -> CapturePattern {
         CapturePattern::new(value).expect("the fixture pattern is a portable scope")
@@ -281,25 +287,33 @@ mod tests {
         values.iter().map(|value| pattern(value)).collect()
     }
 
-    fn grant(include: Option<&[&str]>, exclude: &[&str]) -> Capture {
+    fn grant(include: &[&str], exclude: &[&str]) -> Capture {
         Capture {
-            include: include.map(patterns),
+            include: patterns(include),
             exclude: patterns(exclude),
+            unmapped: crate::project::UnmappedPolicy::Warn,
         }
     }
 
-    /// The preservation-first default grants the whole root, so any source
-    /// inside it refines rather than widens.
+    /// The reserved set a grant with no tracked documents carries. Most cases
+    /// here are about the authored table alone, so they read this.
+    fn none() -> ReservedPaths {
+        ReservedPaths::empty()
+    }
+
+    /// A source the grant includes refines rather than widens, and so does a
+    /// selection narrowing it further.
     #[test]
-    fn a_source_inside_the_whole_root_default_is_accepted() {
-        let grant = grant(None, &[]);
+    fn a_source_inside_the_grant_is_accepted() {
+        let grant = grant(&["results"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("results"), &[], &[]),
+            validate_refinement(&grant, &none(), &pattern("results"), &[], &[]),
             Ok(())
         );
         assert_eq!(
             validate_refinement(
                 &grant,
+                &none(),
                 &pattern("results"),
                 &patterns(&["results/reports"]),
                 &patterns(&["results/reports/scratch"]),
@@ -312,12 +326,15 @@ mod tests {
     /// narrowing case.
     #[test]
     fn a_source_beneath_an_explicit_include_is_accepted() {
-        let grant = grant(Some(&["a"]), &[]);
+        let grant = grant(&["a"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a/b"), &[], &[]),
+            validate_refinement(&grant, &none(), &pattern("a/b"), &[], &[]),
             Ok(())
         );
-        assert_eq!(validate_refinement(&grant, &pattern("a"), &[], &[]), Ok(()));
+        assert_eq!(
+            validate_refinement(&grant, &none(), &pattern("a"), &[], &[]),
+            Ok(())
+        );
     }
 
     /// Settled decision 6: a source broader than a grant include is valid. The
@@ -325,19 +342,22 @@ mod tests {
     /// granted part of the subtree rather than the whole of it.
     #[test]
     fn a_source_above_a_grant_include_traverses_rather_than_widens() {
-        let grant = grant(Some(&["a/b"]), &[]);
-        assert_eq!(validate_refinement(&grant, &pattern("a"), &[], &[]), Ok(()));
+        let grant = grant(&["a/b"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a/b"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &[], &[]),
+            Ok(())
+        );
+        assert_eq!(
+            validate_refinement(&grant, &none(), &pattern("a"), &patterns(&["a/b"]), &[]),
             Ok(())
         );
     }
 
     #[test]
     fn a_source_outside_the_grant_entirely_is_refused_naming_it() {
-        let grant = grant(Some(&["a"]), &[]);
+        let grant = grant(&["a"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("elsewhere"), &[], &[]),
+            validate_refinement(&grant, &none(), &pattern("elsewhere"), &[], &[]),
             Err(RefinementError::SourceOutsideGrant {
                 source: pattern("elsewhere")
             })
@@ -348,10 +368,10 @@ mod tests {
     /// subtree any Summon can select out of it.
     #[test]
     fn an_empty_grant_refuses_every_source() {
-        let grant = grant(Some(&[]), &[]);
+        let grant = grant(&[], &[]);
         for source in ["a", "a/b", "results"] {
             assert_eq!(
-                validate_refinement(&grant, &pattern(source), &[], &[]),
+                validate_refinement(&grant, &none(), &pattern(source), &[], &[]),
                 Err(RefinementError::SourceOutsideGrant {
                     source: pattern(source)
                 })
@@ -361,21 +381,21 @@ mod tests {
 
     #[test]
     fn a_source_the_project_excludes_is_refused_naming_both_patterns() {
-        let grant = grant(None, &["secrets"]);
+        let grant = grant(&["a"], &["a/secrets"]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("secrets/keys"), &[], &[]),
+            validate_refinement(&grant, &none(), &pattern("a/secrets/keys"), &[], &[]),
             Err(RefinementError::SourceExcluded {
-                source: pattern("secrets/keys"),
-                exclude: pattern("secrets"),
+                source: pattern("a/secrets/keys"),
+                exclude: pattern("a/secrets"),
             })
         );
     }
 
     #[test]
     fn a_selection_include_outside_its_own_source_is_refused() {
-        let grant = grant(None, &[]);
+        let grant = grant(&["a", "b"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["b/c"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &patterns(&["b/c"]), &[]),
             Err(RefinementError::IncludeOutsideSource {
                 include: pattern("b/c"),
                 source: pattern("a"),
@@ -388,16 +408,28 @@ mod tests {
     /// entry beneath it.
     #[test]
     fn a_selection_include_re_importing_a_project_exclude_is_refused() {
-        let grant = grant(None, &["a/secrets"]);
+        let grant = grant(&["a"], &["a/secrets"]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a/secrets"]), &[]),
+            validate_refinement(
+                &grant,
+                &none(),
+                &pattern("a"),
+                &patterns(&["a/secrets"]),
+                &[]
+            ),
             Err(RefinementError::IncludeExcluded {
                 include: pattern("a/secrets"),
                 exclude: pattern("a/secrets"),
             })
         );
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a/secrets/keys"]), &[]),
+            validate_refinement(
+                &grant,
+                &none(),
+                &pattern("a"),
+                &patterns(&["a/secrets/keys"]),
+                &[]
+            ),
             Err(RefinementError::IncludeExcluded {
                 include: pattern("a/secrets/keys"),
                 exclude: pattern("a/secrets"),
@@ -410,9 +442,9 @@ mod tests {
     /// source is inside the source and outside the grant.
     #[test]
     fn a_selection_include_outside_the_grant_is_refused_even_inside_the_source() {
-        let grant = grant(Some(&["a/b"]), &[]);
+        let grant = grant(&["a/b"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a/c"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &patterns(&["a/c"]), &[]),
             Err(RefinementError::IncludeOutsideGrant {
                 include: pattern("a/c")
             })
@@ -427,25 +459,25 @@ mod tests {
     /// request, and only the source is allowed to sit above the grant.
     #[test]
     fn a_selection_include_above_the_grant_is_refused_rather_than_widening_it() {
-        let grant = grant(Some(&["a/b"]), &[]);
+        let grant = grant(&["a/b"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &patterns(&["a"]), &[]),
             Err(RefinementError::IncludeOutsideGrant {
                 include: pattern("a")
             }),
             "a selection may refine the project grant and may never widen past it"
         );
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a/b"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &patterns(&["a/b"]), &[]),
             Ok(()),
             "the grant itself is still selectable, and so is anything beneath it"
         );
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &patterns(&["a/b/c"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &patterns(&["a/b/c"]), &[]),
             Ok(())
         );
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &[], &[]),
+            validate_refinement(&grant, &none(), &pattern("a"), &[], &[]),
             Ok(()),
             "a source above the grant is a traversal boundary, not a widening"
         );
@@ -453,16 +485,16 @@ mod tests {
 
     #[test]
     fn a_selection_exclude_that_cannot_apply_to_its_source_is_refused() {
-        let grant = grant(None, &[]);
+        let grant = grant(&["a"], &[]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &[], &patterns(&["b"])),
+            validate_refinement(&grant, &none(), &pattern("a"), &[], &patterns(&["b"])),
             Err(RefinementError::ExcludeOutsideSource {
                 exclude: pattern("b"),
                 source: pattern("a"),
             })
         );
         assert_eq!(
-            validate_refinement(&grant, &pattern("a"), &[], &patterns(&["a"])),
+            validate_refinement(&grant, &none(), &pattern("a"), &[], &patterns(&["a"])),
             Ok(()),
             "an exclude that empties its own source is inert, not incoherent"
         );
@@ -527,14 +559,14 @@ mod tests {
     /// refuse first — which is why the excludes are not folded into them.
     #[test]
     fn the_predicates_are_the_relation_on_the_domain_the_pre_checks_establish() {
-        for (grant, node, expected) in cases() {
+        for (grant, reserved, node, expected) in cases() {
             if let NodeDisposition::Excluded {
                 by: ExcludeIndex::Authored(index),
             } = expected
             {
                 let removed = grant.exclude[index].clone();
                 assert_eq!(
-                    validate_refinement(&grant, &node, &[], &[]),
+                    validate_refinement(&grant, &reserved, &node, &[], &[]),
                     Err(RefinementError::SourceExcluded {
                         source: node.clone(),
                         exclude: removed.clone(),
@@ -543,13 +575,19 @@ mod tests {
                 );
                 for ancestor in ancestors(&node) {
                     if !matches!(
-                        disposition(&grant, &ancestor),
+                        disposition(&grant, &reserved, &ancestor),
                         NodeDisposition::Included | NodeDisposition::Traverse
                     ) {
                         continue;
                     }
                     assert_eq!(
-                        validate_refinement(&grant, &ancestor, std::slice::from_ref(&node), &[]),
+                        validate_refinement(
+                            &grant,
+                            &reserved,
+                            &ancestor,
+                            std::slice::from_ref(&node),
+                            &[]
+                        ),
                         Err(RefinementError::IncludeExcluded {
                             include: node.clone(),
                             exclude: removed,
@@ -563,7 +601,7 @@ is asked: {node} beneath {ancestor}"
             }
 
             assert_eq!(
-                grant_reaches(&grant, &node),
+                grant_reaches(&grant, &reserved, &node),
                 matches!(
                     expected,
                     NodeDisposition::Included | NodeDisposition::Traverse
@@ -571,20 +609,75 @@ is asked: {node} beneath {ancestor}"
                 "grant_reaches is the traversal half of the relation: {node}"
             );
             assert_eq!(
-                grant_authorizes(&grant, &node),
+                grant_authorizes(&grant, &reserved, &node),
                 expected == NodeDisposition::Included,
                 "grant_authorizes is the authorization half of the relation: {node}"
             );
         }
     }
 
+    /// The two refusals the reserved rule deliberately removes, both of them
+    /// for a selection naming a project-reserved path under a grant that does
+    /// not name it.
+    ///
+    /// `grant_reaches` is symmetric containment, so a **source** that is a
+    /// reserved path is `SourceOutsideGrant` without the rule;
+    /// `grant_authorizes` is directional, so a selection **include** naming a
+    /// reserved path beneath an already-reachable source is
+    /// `IncludeOutsideGrant` without it. Both now validate, and they are the
+    /// whole of what decision 8 permits to move.
+    #[test]
+    fn a_selection_naming_a_reserved_path_validates_where_it_once_widened() {
+        let grant = grant(&["src/"], &[]);
+        let bound = reserved(&["rituals/ci.toml"]);
+        let unreserved = ReservedPaths::empty();
+
+        assert_eq!(
+            validate_refinement(&grant, &unreserved, &pattern("rituals/ci.toml"), &[], &[]),
+            Err(RefinementError::SourceOutsideGrant {
+                source: pattern("rituals/ci.toml"),
+            }),
+            "without the reserved rule the source is outside the grant"
+        );
+        assert_eq!(
+            validate_refinement(&grant, &bound, &pattern("rituals/ci.toml"), &[], &[]),
+            Ok(()),
+            "a reserved source is reachable whatever the grant's own entries say"
+        );
+
+        assert_eq!(
+            validate_refinement(
+                &grant,
+                &unreserved,
+                &pattern("rituals"),
+                &patterns(&["rituals/ci.toml"]),
+                &[]
+            ),
+            Err(RefinementError::SourceOutsideGrant {
+                source: pattern("rituals"),
+            }),
+            "and without it the source above one is outside the grant too"
+        );
+        assert_eq!(
+            validate_refinement(
+                &grant,
+                &bound,
+                &pattern("rituals"),
+                &patterns(&["rituals/ci.toml"]),
+                &[]
+            ),
+            Ok(()),
+            "a selection include naming a reserved path is authorized"
+        );
+    }
+
     /// An exclude that refines an include rather than emptying it leaves the
     /// selection valid and is enforced by the walk, not by the validator.
     #[test]
     fn a_selection_equal_to_a_grant_include_with_a_narrower_exclude_validates() {
-        let grant = grant(Some(&["src/"]), &["src/generated/"]);
+        let grant = grant(&["src/"], &["src/generated/"]);
         assert_eq!(
-            validate_refinement(&grant, &pattern("src"), &patterns(&["src/"]), &[]),
+            validate_refinement(&grant, &none(), &pattern("src"), &patterns(&["src/"]), &[]),
             Ok(()),
             "the selection asks for exactly what the grant grants"
         );

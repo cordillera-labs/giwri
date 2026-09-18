@@ -517,6 +517,18 @@ The engine/admin process may expose these commands to an authorized user outside
 
 ---
 
+## 14.1 Why the Capture boundary is an allowlist, in storage terms
+
+**[Stated 2026-09-17]** The project Capture grant is an authored-surface question and [`authored-surface-schema.md`](authored-surface-schema.md) settles it. What belongs here is the storage consequence, because it is the one an author will meet as a bill.
+
+Capture is content-addressed and structure-sharing, so the cost of admitting a directory is not its size but its **churn**. A large, stable subtree costs once: every later Capture of an unchanged tree converges on the digest it already had, and admits no novel object at all. A subtree that changes between observations costs on **every** admission, and the cost is the changed content plus a new tree record for every directory on the path to it — so a build output directory that is rewritten on each run is the most expensive thing a project can capture, while a large vendored dependency that never moves is nearly free.
+
+That inverts the intuition a byte count gives, and it is why the default flipped. Under a whole-root default the paths a project accumulates without deciding about — build outputs, package caches, editor state, coverage trees — are exactly the churning ones, and they are admitted silently, forever, by a manifest that says nothing. Under an allowlist a path costs storage only because somebody granted it, in a file they can read.
+
+Reclamation is the answer for content **already admitted**: narrowing a grant changes what later observations take and never retracts an observation, because a recorded Capture is an immutable fact about what the project was. Sections 7 and 12 above govern what may then be released and what retention obligations stand in the way.
+
+---
+
 ## 15. V1 boundary
 
 Minimal local-only V1 does **not** require remote object stores, distributed retention claims, Embalm/Exhume, promised payloads, or automatic Hydration.

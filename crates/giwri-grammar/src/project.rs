@@ -7,12 +7,19 @@
 //! trailing slash is accepted and means nothing extra: `src` and `src/` are
 //! one entry.
 //!
-//! Capture is preservation-first. If the author omits `[capture]`, or declares
-//! `[capture]` without `include`, the effective boundary is the whole mutable
-//! project root except engine-reserved paths. An explicit `include = []`
-//! instead means "capture no project content". The distinction is preserved in
-//! the parsed model so elaboration can apply the safe whole-root default rather
-//! than collapsing omission into an empty selection.
+//! Capture is an explicit allowlist. `include` is the grant, and it is
+//! required: a manifest that omits `[capture]`, or declares it without
+//! `include`, states no boundary at all and is refused rather than defaulted.
+//! `include = []` is the spelling for "capture no project content", so the
+//! author who means nothing says so and the author who means something says
+//! what. Excludes refine whatever `include` selects.
+//!
+//! Two classes of path are outside that grant's reach. The engine-reserved
+//! directories `.giwri` and `.git` are never captured and may not be named;
+//! the project-*reserved* paths — this file, and every `[ritual.<alias>].path`
+//! — are always captured and may not be excluded, because a Capture that
+//! omitted them could not be read back against the grant that produced it.
+//! [`crate::vocabulary::reserved::ReservedPaths`] is that second set.
 //!
 //! A boundary entry that is algebraically valid but has no effect is a
 //! warning, not a rejection: [`Capture::useless_narrowing`] names each inert
@@ -20,15 +27,21 @@
 //! them without failing the parse. It reads the emptied include from
 //! [`crate::capture_disposition::disposition`] rather than deciding coverage
 //! again for itself.
+//!
+//! An authored entry that is *refused* rather than warned about is an entry
+//! whose stated effect the boundary would not have: an `exclude` reaching a
+//! project-reserved path is the one such case, and it is refused here so that
+//! no parsed configuration carries an exclude the boundary ignores.
 
 use crate::capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::path_overlap::capture_containment;
-use crate::reader::{Result, TableReader, ValueReader, parse_document};
+use crate::path_overlap::{Containment, capture_containment};
+use crate::reader::{Keyword, Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
 use crate::vocabulary::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
 use crate::vocabulary::project_config::{capture, project, ritual_binding};
+use crate::vocabulary::reserved::{ReservedPaths, tracked_scope};
 use giwri_domain::{LogicalPath, ProjectId, RecordId, RecordKind};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -64,18 +77,53 @@ impl Project {
     }
 }
 
-/// The authored Capture boundary.
+/// What a project does about a node beneath its root that the grant maps to
+/// nothing at all.
 ///
-/// `include = None` means the author omitted `include`, which elaborates to
-/// the whole mutable project root (excluding engine-reserved paths). An
-/// explicit `include = []` is represented as `Some(Vec::new())` and means an
-/// intentionally empty Capture. Narrower excludes refine either the implicit
-/// whole-root selection or an explicit include set.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The key is parsed at `0.5.0` so the authored grammar is complete in one
+/// bump. Nothing reads it yet: the reporting that acts on it is a later slice,
+/// and this policy has no effect until then. It is a *policy* key rather than
+/// a boundary key — it never reaches recorded Capture evidence, so changing it
+/// changes no observation's bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UnmappedPolicy {
+    /// Say so and continue. The project mapping is incomplete, which is an
+    /// ordinary state of a project being brought under Capture.
+    #[default]
+    Warn,
+    /// Refuse the admission. A project that has finished stating its boundary
+    /// may hold itself to it.
+    Refuse,
+}
+
+impl Keyword for UnmappedPolicy {
+    const EXPECTED: &'static str = "\"warn\", \"refuse\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "warn" => Some(Self::Warn),
+            "refuse" => Some(Self::Refuse),
+            _ => None,
+        }
+    }
+}
+
+/// The authored Capture boundary: the explicit grant, and what refines it.
+///
+/// `include` is the grant and it is required — [`ProjectConfig::parse`]
+/// refuses a manifest that states none — so there is no default whole root to
+/// fall back to and no [`Default`] to reach for. An explicit `include = []` is
+/// an intentionally empty Capture; narrower excludes refine whatever the
+/// include set selects.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capture {
-    pub include: Option<Vec<CapturePattern>>,
+    /// The grant. An empty one is the authored statement "capture nothing".
+    pub include: Vec<CapturePattern>,
     /// Narrower excludes refine the effective include boundary.
     pub exclude: Vec<CapturePattern>,
+    /// What to do about a node the grant maps to nothing. Parsed at `0.5.0`
+    /// and inert until the reporting slice lands.
+    pub unmapped: UnmappedPolicy,
 }
 
 impl Capture {
@@ -83,14 +131,23 @@ impl Capture {
         let mut reader = value.table()?;
         let include = read_optional_patterns(&mut reader, capture::INCLUDE)?;
         let exclude = read_optional_patterns(&mut reader, capture::EXCLUDE)?.unwrap_or_default();
+        let unmapped = reader
+            .optional(capture::UNMAPPED)
+            .map(|entry| entry.keyword())
+            .transpose()?
+            .unwrap_or_default();
         reader.finish()?;
-        Ok(Self { include, exclude })
-    }
-
-    /// Whether the author relies on the preservation-first whole-root default.
-    #[must_use]
-    pub const fn uses_default_whole_root(&self) -> bool {
-        self.include.is_none()
+        // Last, deliberately: a per-entry `InvalidCapturePattern` and an
+        // undeclared key are more specific defects than a missing grant, and
+        // reporting the specific one first is the ordering every other `parse`
+        // in this file already has.
+        let include =
+            include.ok_or_else(|| value.error(DefinitionErrorKind::CaptureIncludeRequired))?;
+        Ok(Self {
+            include,
+            exclude,
+            unmapped,
+        })
     }
 
     /// The authored Capture entries that are algebraically valid but capture
@@ -103,24 +160,27 @@ impl Capture {
     /// Two independent facts are reported, each located at the entry it is
     /// about and each settled over *every* include:
     ///
-    /// - an exclude that stands in no containment relation to any include
-    ///   narrows nothing (and neither does any exclude beside an explicit
-    ///   `include = []`). An exclude that refines *or* empties even one
-    ///   include has an effect and is never itself warned about.
+    /// - an exclude beside an explicit `include = []` has no boundary left to
+    ///   refine, and an exclude another exclude already covers removes nothing
+    ///   the first did not. An exclude that is merely disjoint from every
+    ///   include is **not** among them: under the allowlist that is the
+    ///   disposition statement an unmapped-path report reads, not an inert
+    ///   entry.
     /// - an include some exclude swallows entirely captures nothing, whether
     ///   or not that same exclude usefully refines a different include.
     ///
-    /// Under the preservation-first whole-root default every valid exclude
-    /// refines the root and there is no authored include to empty, so an
-    /// omitted `include` never produces a warning.
+    /// The project-reserved paths never reach here. An `exclude` that would
+    /// void itself against one does not parse, so there is no warning to raise
+    /// and this surface stays a function of the `[capture]` table alone.
     #[must_use]
     pub fn useless_narrowing(&self) -> Vec<CaptureWarning> {
-        let Some(include) = self.include.as_ref() else {
-            return Vec::new();
-        };
+        let include = self.include.as_slice();
+        // A selection reserves nothing of its own, and this is an authored
+        // `[capture]` table read on its own terms.
+        let reserved = ReservedPaths::empty();
         let mut warnings = Vec::new();
         for (index, exclude) in self.exclude.iter().enumerate() {
-            if let Some(kind) = inert_exclude(include, exclude) {
+            if let Some(kind) = inert_exclude(include, &self.exclude, index, exclude) {
                 warnings.push(CaptureWarning::new(
                     format!("capture.exclude[{index}]"),
                     kind,
@@ -136,7 +196,7 @@ impl Capture {
             // names — the first exclude in authored order that covers it.
             if let NodeDisposition::Excluded {
                 by: ExcludeIndex::Authored(by),
-            } = disposition(self, entry)
+            } = disposition(self, &reserved, entry)
             {
                 warnings.push(CaptureWarning::new(
                     format!("capture.include[{index}]"),
@@ -151,11 +211,25 @@ impl Capture {
     }
 }
 
-/// Why one exclude entry narrows nothing against an explicit include set, or
-/// `None` when it stands in some containment relation to at least one include
-/// and therefore has an effect on the boundary.
+/// Why the exclude entry at `index` removes nothing some other authored entry
+/// has not already removed, or `None` when it has an effect of its own.
+///
+/// At most one answer per entry, and the empty grant short-circuits before
+/// anything else: `include = []` is the complete statement "capture nothing",
+/// which is the more useful thing to tell an author than that one of their
+/// excludes covers another.
+///
+/// The covered-by tie-break is authored position. Strict containment warns at
+/// the *contained* entry whichever order the two were written in, because that
+/// is the entry with nothing of its own to remove. Two spellings of one node —
+/// `a/` and `a` are one entry under the path-scope algebra, and
+/// [`read_optional_patterns`] neither sorts nor dedupes — cover each other, so
+/// the later of the two is the one that warns rather than both naming each
+/// other.
 fn inert_exclude(
     include: &[CapturePattern],
+    excludes: &[CapturePattern],
+    index: usize,
     exclude: &CapturePattern,
 ) -> Option<CaptureWarningKind> {
     if include.is_empty() {
@@ -163,13 +237,20 @@ fn inert_exclude(
             exclude.clone(),
         ));
     }
-    if include
-        .iter()
-        .any(|pattern| capture_containment(exclude, pattern).is_some())
-    {
-        return None;
-    }
-    Some(CaptureWarningKind::ExcludeRefinesNoInclude(exclude.clone()))
+    let covered_by =
+        excludes.iter().enumerate().find(|(other, candidate)| {
+            match capture_containment(candidate, exclude) {
+                Some(Containment::Contains) => true,
+                Some(Containment::Equal) => *other < index,
+                _ => false,
+            }
+        });
+    covered_by.map(
+        |(_, candidate)| CaptureWarningKind::ExcludeCoveredByExclude {
+            exclude: exclude.clone(),
+            covered_by: candidate.clone(),
+        },
+    )
 }
 
 /// What is uselessly narrow about one authored Capture entry.
@@ -178,8 +259,14 @@ pub enum CaptureWarningKind {
     /// `include = []` is an intentionally empty Capture, so this exclude has
     /// no boundary left to refine.
     ExcludeRefinesEmptyCapture(CapturePattern),
-    /// The exclude is disjoint from every explicit include.
-    ExcludeRefinesNoInclude(CapturePattern),
+    /// Another authored exclude already covers this one, so it removes
+    /// nothing the first did not.
+    ExcludeCoveredByExclude {
+        /// The entry that removes nothing of its own.
+        exclude: CapturePattern,
+        /// The entry that already removed it.
+        covered_by: CapturePattern,
+    },
     /// An exclude equals or contains this include, emptying it rather than
     /// refining it, so the include captures nothing.
     IncludeEntirelyExcluded {
@@ -195,9 +282,12 @@ impl fmt::Display for CaptureWarningKind {
                 f,
                 "exclude '{exclude}' refines an explicitly empty capture (include = []) and narrows nothing"
             ),
-            Self::ExcludeRefinesNoInclude(exclude) => write!(
+            Self::ExcludeCoveredByExclude {
+                exclude,
+                covered_by,
+            } => write!(
                 f,
-                "exclude '{exclude}' refines no include pattern and narrows nothing"
+                "exclude '{exclude}' is already covered by exclude '{covered_by}' and removes nothing further"
             ),
             Self::IncludeEntirelyExcluded { include, exclude } => write!(
                 f,
@@ -284,7 +374,14 @@ pub struct RitualBinding {
 impl RitualBinding {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let path = reader.required(ritual_binding::PATH)?.logical_path()?;
+        let declared = reader.required(ritual_binding::PATH)?;
+        let path = declared.logical_path()?;
+        // A tracked document beneath an engine-reserved directory is one no
+        // Capture could ever preserve, so the binding is refused here rather
+        // than accepted and then silently skipped everywhere it is read. The
+        // rule is the scope vocabulary's; this only meets it.
+        tracked_scope(&path)
+            .map_err(|error| declared.error(DefinitionErrorKind::InvalidCapturePattern(error)))?;
         let grimoire = reader
             .required(ritual_binding::GRIMOIRE)?
             .record_reference(RecordKind::Grimoire)?;
@@ -312,7 +409,8 @@ pub struct ProjectConfig {
     /// own surface is [`DomainSchemas::project`].
     pub schemas: DomainSchemas,
     pub project: Project,
-    /// Authored Capture narrowing. Omission preserves the whole-root default.
+    /// The authored Capture grant. Required: a manifest that states none is
+    /// refused rather than defaulted.
     pub capture: Capture,
     /// Project-facing Ritual aliases, by alias. A project that consumes no
     /// Grimoire declares none, which is an ordinary state rather than a
@@ -350,13 +448,39 @@ impl ProjectConfig {
         let project = Project::parse(&reader.required(project::TABLE)?)?;
         let capture = match reader.optional(capture::TABLE) {
             Some(entry) => Capture::parse(&entry)?,
-            None => Capture::default(),
+            None => {
+                return Err(DefinitionError::new(
+                    "",
+                    DefinitionErrorKind::CaptureIncludeRequired,
+                ));
+            }
         };
         let rituals = match reader.optional(ritual_binding::TABLE) {
             Some(entry) => read_bindings(&entry)?,
             None => BTreeMap::new(),
         };
         reader.finish()?;
+        // The reserved set is resolved once both halves that produce it are
+        // read, and an `exclude` that reaches any of it is refused before the
+        // configuration exists. That is what makes the always-captured rule an
+        // invariant rather than an exception: every authored `exclude` a
+        // parsed configuration carries has the effect it reads as having.
+        let reserved = ReservedPaths::resolve(rituals.values().map(|binding| &binding.path));
+        for (index, exclude) in capture.exclude.iter().enumerate() {
+            if let Some(reached) = reserved
+                .paths()
+                .iter()
+                .find(|path| capture_containment(exclude, path).is_some())
+            {
+                return Err(DefinitionError::new(
+                    format!("{}.{}[{index}]", capture::TABLE, capture::EXCLUDE),
+                    DefinitionErrorKind::ExcludeCoversReserved {
+                        exclude: exclude.to_authored(),
+                        reserved: reached.to_authored(),
+                    },
+                ));
+            }
+        }
         Ok(Self {
             schema_version,
             schemas,
@@ -394,7 +518,7 @@ mod tests {
     use giwri_domain::{LogicalPathError, ProjectIdError};
 
     /// The `giwri.toml` example of `docs/authored-surface-schema.md`.
-    const EXAMPLE: &str = r#"giwri_schema = "0.4.0"
+    const EXAMPLE: &str = r#"giwri_schema = "0.5.0"
 
 [project]
 id = "01920000-0000-7000-8000-000000000001"
@@ -430,6 +554,302 @@ exclude = [
             rendered.push('\n');
         }
         rendered
+    }
+
+    /// A `giwri.toml` declaring `capture` as `capture` spells it.
+    fn manifest(capture: &str) -> String {
+        format!(
+            "giwri_schema = \"{SCHEMA_VERSION}\"\n[project]\nid = {FIXTURE_PROJECT_VALUE}\nname = \"p\"\n{capture}"
+        )
+    }
+
+    /// The allowlist law: the grant is what `include` states, so a manifest
+    /// that states none grants nothing and is refused rather than quietly
+    /// admitting the whole root. `include = []` stays the spelling for
+    /// "capture nothing", which is why the refusal names it.
+    #[test]
+    fn a_manifest_that_declares_no_include_is_refused() {
+        let omitted =
+            ProjectConfig::parse(&manifest("")).expect_err("an omitted [capture] grants nothing");
+        assert_eq!(omitted.location(), "");
+        assert_eq!(omitted.kind(), &DefinitionErrorKind::CaptureIncludeRequired);
+        let message = omitted.kind().to_string();
+        assert!(message.contains("include"), "{message}");
+        assert!(message.contains("include = []"), "{message}");
+
+        let declared = ProjectConfig::parse(&manifest("[capture]\nexclude = [\"target/\"]\n"))
+            .expect_err("a [capture] table without include grants nothing either");
+        assert_eq!(declared.location(), "capture");
+        assert_eq!(
+            declared.kind(),
+            &DefinitionErrorKind::CaptureIncludeRequired
+        );
+
+        let empty = ProjectConfig::parse(&manifest("[capture]\ninclude = []\n"))
+            .expect("an explicitly empty Capture is a boundary, not an omission");
+        assert!(empty.capture.include.is_empty());
+        assert!(empty.capture.exclude.is_empty());
+    }
+
+    /// The refusal is the last thing `Capture::parse` does, so a manifest with
+    /// a second defect reports the more specific one first — the ordering
+    /// every other `parse` in this file already has.
+    #[test]
+    fn the_missing_include_refusal_runs_after_every_more_specific_one() {
+        let reserved = ProjectConfig::parse(&manifest("[capture]\nexclude = [\".giwri\"]\n"))
+            .expect_err("an engine-reserved entry is refused by its own name");
+        assert_eq!(
+            reserved.kind(),
+            &DefinitionErrorKind::InvalidCapturePattern(CapturePatternError::EngineReserved(
+                ".giwri"
+            ))
+        );
+
+        let unknown = ProjectConfig::parse(&manifest("[capture]\nignore = [\"x\"]\n"))
+            .expect_err("the authored surface is closed");
+        assert_eq!(
+            unknown.kind(),
+            &DefinitionErrorKind::UnknownKey("ignore".to_owned())
+        );
+    }
+
+    /// `unmapped` is a policy key with a closed pair of spellings and a
+    /// documented default. Nothing reads it yet; the grammar is complete in
+    /// one bump so the reporting slice adds behaviour rather than a schema
+    /// version.
+    #[test]
+    fn the_unmapped_policy_defaults_to_warn_and_admits_exactly_two_spellings() {
+        let absent = ProjectConfig::parse(&manifest("[capture]\ninclude = []\n")).unwrap();
+        assert_eq!(absent.capture.unmapped, UnmappedPolicy::Warn);
+
+        for (spelling, expected) in [
+            ("warn", UnmappedPolicy::Warn),
+            ("refuse", UnmappedPolicy::Refuse),
+        ] {
+            let config = ProjectConfig::parse(&manifest(&format!(
+                "[capture]\ninclude = []\nunmapped = \"{spelling}\"\n"
+            )))
+            .expect("a declared policy parses");
+            assert_eq!(config.capture.unmapped, expected);
+        }
+
+        let error = ProjectConfig::parse(&manifest(
+            "[capture]\ninclude = []\nunmapped = \"ignore\"\n",
+        ))
+        .expect_err("the pair is closed");
+        assert_eq!(error.location(), "capture.unmapped");
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::UnknownValue {
+                value: "ignore".to_owned(),
+                expected: "\"warn\", \"refuse\"",
+            }
+        );
+    }
+
+    /// A grant `exclude` that reaches a project-reserved path does not parse.
+    /// Refusing it at parse is what makes the always-captured guarantee an
+    /// invariant rather than an exception: no parsed configuration carries an
+    /// exclude the boundary ignores.
+    #[test]
+    fn an_exclude_that_reaches_a_project_reserved_path_is_refused() {
+        let bindings = format!(
+            "[{}.ci]\npath = \"rituals/ci.toml\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n",
+            ritual_binding::TABLE
+        );
+        let directory = format!(
+            "[{}.dir]\npath = \"rituals\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n",
+            ritual_binding::TABLE
+        );
+
+        for (entry, reserved, tail) in [
+            ("giwri.toml", "giwri.toml", String::new()),
+            ("rituals/ci.toml", "rituals/ci.toml", bindings.clone()),
+            ("rituals/", "rituals/ci.toml", bindings.clone()),
+            ("rituals/notes/", "rituals", directory.clone()),
+        ] {
+            let error = ProjectConfig::parse(&manifest(&format!(
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"{entry}\"]\n{tail}"
+            )))
+            .expect_err("an exclude that reaches a reserved path does not parse");
+            assert_eq!(error.location(), "capture.exclude[0]");
+            let DefinitionErrorKind::ExcludeCoversReserved {
+                exclude,
+                reserved: named,
+            } = error.kind()
+            else {
+                panic!(
+                    "expected an exclude_covers_reserved refusal, got {:?}",
+                    error.kind()
+                );
+            };
+            assert_eq!(exclude, entry);
+            assert_eq!(named, reserved);
+            let message = error.kind().to_string();
+            assert!(message.contains(entry), "{message}");
+            assert!(message.contains(reserved), "{message}");
+        }
+
+        // An exclude in no containment relation to any reserved path is
+        // ordinary narrowing and still parses.
+        let fine = ProjectConfig::parse(&manifest(&format!(
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n{bindings}"
+        )))
+        .expect("an exclude that reaches nothing reserved narrows normally");
+        assert_eq!(fine.capture.exclude, vec![pattern("src/generated/")]);
+    }
+
+    /// An `include = []` grant is a complete statement, and an exclude beside
+    /// it is inert rather than refused.
+    #[test]
+    fn an_empty_grant_admits_an_exclude_and_authorizes_no_selection() {
+        let config = ProjectConfig::parse(&manifest(
+            "[capture]\ninclude = []\nexclude = [\"target/\"]\n",
+        ))
+        .expect("an exclude beside an empty grant parses");
+        assert!(config.capture.include.is_empty());
+
+        let refusal = crate::validate_refinement(
+            &config.capture,
+            &ReservedPaths::from(&config),
+            &pattern("src"),
+            &[],
+            &[],
+        )
+        .expect_err("an empty grant authorizes no selection at all");
+        assert!(matches!(
+            refusal,
+            crate::RefinementError::SourceOutsideGrant { .. }
+        ));
+    }
+
+    /// The retired warning and the kept one have different subjects: an
+    /// exclude disjoint from every include is the disposition statement the
+    /// reporting slice reads, while an exclude beside an explicitly empty
+    /// grant still narrows nothing.
+    #[test]
+    fn a_disjoint_exclude_no_longer_warns_and_an_empty_grant_still_does() {
+        let disjoint = capture(&["src/"], &["target/"]);
+        assert!(
+            disjoint.useless_narrowing().is_empty(),
+            "under the allowlist a disjoint exclude states a disposition"
+        );
+
+        let empty = capture(&[], &["target/"]);
+        let warnings = empty.useless_narrowing();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].location(), "capture.exclude[0]");
+        assert_eq!(
+            warnings[0].kind(),
+            &CaptureWarningKind::ExcludeRefinesEmptyCapture(pattern("target/"))
+        );
+        assert_eq!(
+            warnings[0].kind().to_string(),
+            "exclude 'target/' refines an explicitly empty capture (include = []) and narrows nothing"
+        );
+    }
+
+    /// One entry answers one thing. Under an empty grant the empty-capture
+    /// statement is the entry's one answer, and the covered-by warning is not
+    /// also raised — while the same two entries under a real grant are.
+    #[test]
+    fn the_empty_capture_warning_is_the_only_answer_an_empty_grant_gives() {
+        let empty = capture(&[], &["a/", "a/b/"]);
+        let warnings = empty.useless_narrowing();
+        assert_eq!(warnings.len(), 2);
+        for warning in &warnings {
+            assert!(matches!(
+                warning.kind(),
+                CaptureWarningKind::ExcludeRefinesEmptyCapture(_)
+            ));
+        }
+
+        let granted = capture(&["a/"], &["a/", "a/b/"]);
+        let covered: Vec<_> = granted
+            .useless_narrowing()
+            .into_iter()
+            .filter(|warning| {
+                matches!(
+                    warning.kind(),
+                    CaptureWarningKind::ExcludeCoveredByExclude { .. }
+                )
+            })
+            .collect();
+        assert_eq!(covered.len(), 1);
+        assert_eq!(covered[0].location(), "capture.exclude[1]");
+    }
+
+    /// An exclude another exclude already covers narrows nothing the first did
+    /// not. The warning is raised at the covered entry, and two spellings of
+    /// one node warn once rather than twice naming each other.
+    #[test]
+    fn an_exclude_covered_by_another_exclude_warns_once_at_the_covered_entry() {
+        for (excludes, location, coverer) in [
+            (["a/b/", "a/b/c/"], "capture.exclude[1]", "a/b/"),
+            (["a/b/c/", "a/b/"], "capture.exclude[0]", "a/b/"),
+            (["a/", "a"], "capture.exclude[1]", "a/"),
+        ] {
+            let grant = capture(&["a/"], &excludes);
+            let warnings: Vec<_> = grant
+                .useless_narrowing()
+                .into_iter()
+                .filter(|warning| {
+                    matches!(
+                        warning.kind(),
+                        CaptureWarningKind::ExcludeCoveredByExclude { .. }
+                    )
+                })
+                .collect();
+            assert_eq!(warnings.len(), 1, "{excludes:?}");
+            assert_eq!(warnings[0].location(), location, "{excludes:?}");
+            let CaptureWarningKind::ExcludeCoveredByExclude { covered_by, .. } = warnings[0].kind()
+            else {
+                unreachable!("filtered above")
+            };
+            assert_eq!(&covered_by.to_authored(), coverer, "{excludes:?}");
+        }
+    }
+
+    /// `include_entirely_excluded` survives the flip verbatim: it is about an
+    /// include some exclude empties, which the allowlist does not change.
+    #[test]
+    fn an_include_some_exclude_empties_still_warns_with_the_same_message() {
+        let grant = capture(&["src/", "README.md"], &["README.md"]);
+        let warnings: Vec<_> = grant
+            .useless_narrowing()
+            .into_iter()
+            .filter(|warning| {
+                matches!(
+                    warning.kind(),
+                    CaptureWarningKind::IncludeEntirelyExcluded { .. }
+                )
+            })
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].location(), "capture.include[1]");
+        assert_eq!(
+            warnings[0].kind().to_string(),
+            "include 'README.md' is entirely excluded by 'README.md' and captures nothing"
+        );
+    }
+
+    /// A tracked document beneath an engine-reserved first segment could never
+    /// be captured, so a manifest that binds one is refused by the same name
+    /// rule that stops a boundary entry from spelling it.
+    #[test]
+    fn a_tracked_document_under_an_engine_reserved_directory_is_refused() {
+        for entry in [".giwri/ritual.toml", ".git/ritual.toml"] {
+            let error = ProjectConfig::parse(&manifest(&format!(
+                "[capture]\ninclude = []\n[{}.x]\npath = \"{entry}\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n",
+                ritual_binding::TABLE
+            )))
+            .expect_err("a binding beneath an engine-reserved directory is unusable");
+            assert_eq!(error.location(), "ritual.x.path");
+            assert!(matches!(
+                error.kind(),
+                DefinitionErrorKind::InvalidCapturePattern(CapturePatternError::EngineReserved(_))
+            ));
+        }
     }
 
     /// The identity the fixture manifests declare. A project identity is a
@@ -474,6 +894,7 @@ exclude = [
                 &[
                     (capture::INCLUDE, "[\"src/\"]"),
                     (capture::EXCLUDE, "[\"src/generated/\"]"),
+                    (capture::UNMAPPED, "\"warn\""),
                 ],
             ),
             ritual_binding::TABLE,
@@ -497,7 +918,8 @@ exclude = [
             .expect("every key the grammar declares is one the parser claims");
         assert_eq!(config.project.name, "demo");
         assert_eq!(config.project.id.to_string(), FIXTURE_PROJECT);
-        assert_eq!(config.capture.include, Some(vec![pattern("src/")]));
+        assert_eq!(config.capture.include, vec![pattern("src/")]);
+        assert_eq!(config.capture.unmapped, UnmappedPolicy::Warn);
         assert_eq!(config.rituals.len(), 1);
     }
 
@@ -566,7 +988,7 @@ exclude = [
 
     fn bound(bindings: &str) -> String {
         format!(
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{bindings}"
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n\n{bindings}"
         )
     }
 
@@ -757,7 +1179,7 @@ exclude = [
     #[test]
     fn the_binding_table_must_be_a_table_of_tables() {
         assert!(matches!(
-            ProjectConfig::parse("giwri_schema = \"0.4.0\"\nritual = 3\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n")
+            ProjectConfig::parse("giwri_schema = \"0.5.0\"\nritual = 3\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = []\n")
                 .unwrap_err()
                 .kind(),
             DefinitionErrorKind::UnexpectedType { .. }
@@ -774,10 +1196,10 @@ exclude = [
     fn the_documented_project_configuration_parses() {
         let config = ProjectConfig::parse(EXAMPLE).unwrap();
         assert_eq!(config.schema_version.to_string(), SCHEMA_VERSION);
-        // The `0.2.0` row moves the project surface, and it is the surface's
-        // first breaking move: `[project].id` is required, so a manifest
+        // The `0.3.0` row moves the project surface, and it is the surface's
+        // second breaking move: `[capture] include` is required, so a manifest
         // accepted before it is refused after it.
-        assert_eq!(config.schemas.project.to_string(), "0.2.0");
+        assert_eq!(config.schemas.project.to_string(), "0.3.0");
         assert_eq!(
             config.project,
             Project {
@@ -788,11 +1210,12 @@ exclude = [
         assert_eq!(
             config.capture,
             Capture {
-                include: Some(vec![pattern("src/"), pattern("Cargo.toml")]),
+                include: vec![pattern("src/"), pattern("Cargo.toml")],
                 exclude: vec![pattern("target/"), pattern("src/generated/")],
+                unmapped: UnmappedPolicy::Warn,
             }
         );
-        let include = config.capture.include.as_ref().unwrap();
+        let include = &config.capture.include;
         assert_eq!(include[0].path().as_str(), "src");
         assert_eq!(include[1].path().as_str(), "Cargo.toml");
 
@@ -801,65 +1224,34 @@ exclude = [
         assert!(format!("{config:?}").contains("example-service"));
     }
 
-    #[test]
-    fn omission_and_explicit_empty_capture_are_distinct() {
-        let omitted =
-            ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n").unwrap();
-        assert!(omitted.capture.uses_default_whole_root());
-        assert!(omitted.capture.exclude.is_empty());
-
-        let capture_without_include = ProjectConfig::parse(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\nexclude = [\"target/\"]\n",
-        )
-        .unwrap();
-        assert!(capture_without_include.capture.uses_default_whole_root());
-        assert_eq!(
-            capture_without_include.capture.exclude,
-            vec![pattern("target/")]
-        );
-
-        let empty = ProjectConfig::parse(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = []\n",
-        )
-        .unwrap();
-        assert_eq!(empty.capture.include, Some(Vec::new()));
-        assert!(empty.capture.exclude.is_empty());
-        assert!(!empty.capture.uses_default_whole_root());
-    }
-
-    fn capture(include: Option<&[&str]>, exclude: &[&str]) -> Capture {
+    fn capture(include: &[&str], exclude: &[&str]) -> Capture {
         Capture {
-            include: include.map(|entries| entries.iter().copied().map(pattern).collect()),
+            include: include.iter().copied().map(pattern).collect(),
             exclude: exclude.iter().copied().map(pattern).collect(),
+            unmapped: UnmappedPolicy::Warn,
         }
     }
 
     #[test]
     fn an_effective_narrowing_is_never_warned_about() {
         assert!(
-            capture(None, &["target/", "docs/"])
-                .useless_narrowing()
-                .is_empty(),
-            "every valid exclude refines the whole-root default"
-        );
-        assert!(
-            capture(Some(&["src/", "Cargo.toml"]), &["src/generated/"])
+            capture(&["src/", "Cargo.toml"], &["src/generated/"])
                 .useless_narrowing()
                 .is_empty()
         );
         assert!(
-            capture(Some(&["src/"]), &[]).useless_narrowing().is_empty(),
+            capture(&["src/"], &[]).useless_narrowing().is_empty(),
             "an empty exclude list has no entry to locate"
         );
         assert!(
-            capture(Some(&[]), &[]).useless_narrowing().is_empty(),
+            capture(&[], &[]).useless_narrowing().is_empty(),
             "an intentionally empty capture is not itself a warning"
         );
     }
 
     #[test]
     fn an_exclude_over_an_intentionally_empty_capture_is_warned_about() {
-        let warnings = capture(Some(&[]), &["target/"]).useless_narrowing();
+        let warnings = capture(&[], &["target/"]).useless_narrowing();
         assert_eq!(
             warnings,
             vec![CaptureWarning::new(
@@ -877,23 +1269,8 @@ exclude = [
     }
 
     #[test]
-    fn an_exclude_disjoint_from_every_include_is_warned_about_at_its_own_index() {
-        let warnings = capture(Some(&["src/"]), &["src/generated/", "docs/"]).useless_narrowing();
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].location(), "capture.exclude[1]");
-        assert_eq!(
-            warnings[0].kind(),
-            &CaptureWarningKind::ExcludeRefinesNoInclude(pattern("docs/"))
-        );
-        assert_eq!(
-            warnings[0].to_string(),
-            "capture.exclude[1]: exclude 'docs/' refines no include pattern and narrows nothing"
-        );
-    }
-
-    #[test]
     fn an_include_some_exclude_empties_is_warned_about_at_its_own_index() {
-        let swallowed = capture(Some(&["src/lib.rs"]), &["src/"]).useless_narrowing();
+        let swallowed = capture(&["src/lib.rs"], &["src/"]).useless_narrowing();
         assert_eq!(
             swallowed,
             vec![CaptureWarning::new(
@@ -913,7 +1290,7 @@ exclude = [
             )
         );
 
-        let equal = capture(Some(&["src/"]), &["src/"]).useless_narrowing();
+        let equal = capture(&["src/"], &["src/"]).useless_narrowing();
         assert_eq!(
             equal[0].kind(),
             &CaptureWarningKind::IncludeEntirelyExcluded {
@@ -924,7 +1301,7 @@ exclude = [
         );
 
         let alongside =
-            capture(Some(&["docs/", "src/lib.rs"]), &["docs/keep.md", "src/"]).useless_narrowing();
+            capture(&["docs/", "src/lib.rs"], &["docs/keep.md", "src/"]).useless_narrowing();
         assert_eq!(
             alongside,
             vec![CaptureWarning::new(
@@ -948,8 +1325,7 @@ exclude = [
     /// swallowed include is what captures nothing.
     #[test]
     fn an_exclude_that_refines_one_include_and_empties_another_is_never_itself_warned_about() {
-        let warnings =
-            capture(Some(&["src/", "src/vendored/"]), &["src/vendored/"]).useless_narrowing();
+        let warnings = capture(&["src/", "src/vendored/"], &["src/vendored/"]).useless_narrowing();
         assert_eq!(
             warnings,
             vec![CaptureWarning::new(
@@ -971,10 +1347,19 @@ exclude = [
 
     /// Two excludes cover one include. The warning names the **first** in
     /// authored order, which is the position the relation's `ExcludeIndex`
-    /// carries and the one `swallowing_exclude` found before it.
+    /// carries, and it is read from the relation rather than decided again.
     #[test]
     fn an_include_two_excludes_both_cover_names_the_first_authored_one() {
-        let warnings = capture(Some(&["src/lib.rs"]), &["src/", "src/lib.rs"]).useless_narrowing();
+        let warnings: Vec<_> = capture(&["src/lib.rs"], &["src/", "src/lib.rs"])
+            .useless_narrowing()
+            .into_iter()
+            .filter(|warning| {
+                matches!(
+                    warning.kind(),
+                    CaptureWarningKind::IncludeEntirelyExcluded { .. }
+                )
+            })
+            .collect();
         assert_eq!(
             warnings,
             vec![CaptureWarning::new(
@@ -998,7 +1383,7 @@ exclude = [
     fn the_engine_reserved_directories_are_not_configurable() {
         for entry in [".giwri/", ".git/", ".giwri", ".git/config"] {
             let text = format!(
-                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\nexclude = [\"{entry}\"]\n"
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\nexclude = [\"{entry}\"]\n"
             );
             let kind = ProjectConfig::parse(&text).err().unwrap().kind().clone();
             let reserved = if entry.starts_with(".giwri") {
@@ -1022,7 +1407,7 @@ exclude = [
     fn capture_entries_must_be_portable_relative_scopes() {
         fn capture(entry: &str) -> DefinitionErrorKind {
             let text = format!(
-                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [{entry}]\n"
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [{entry}]\n"
             );
             ProjectConfig::parse(&text).err().unwrap().kind().clone()
         }
@@ -1068,7 +1453,7 @@ exclude = [
             &DefinitionErrorKind::UnsupportedSchemaVersion("0.7.0".to_owned())
         );
 
-        let project = ProjectConfig::parse("giwri_schema = \"0.4.0\"\n")
+        let project = ProjectConfig::parse("giwri_schema = \"0.5.0\"\n")
             .err()
             .unwrap();
         assert_eq!(project.location(), "project");
@@ -1077,14 +1462,14 @@ exclude = [
         // Both required keys are required, and each is missing at its own
         // location: an empty `[project]` names the identity first, and a table
         // that declares only the identity names the label.
-        let unidentified = ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\n")
+        let unidentified = ProjectConfig::parse("giwri_schema = \"0.5.0\"\n[project]\n")
             .err()
             .unwrap();
         assert_eq!(unidentified.location(), "project.id");
         assert_eq!(unidentified.kind(), &DefinitionErrorKind::MissingKey);
 
         let named = ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\n"
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\n"
         ))
         .err()
         .unwrap();
@@ -1094,7 +1479,7 @@ exclude = [
         // `owner` stands in for the plausible-looking key nothing declares.
         // The sample used to be `id`, which the surface now admits.
         let extra_project = ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\nname = \"p\"\nowner = 1\n"
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\nname = \"p\"\nowner = 1\n"
         ))
         .err()
         .unwrap();
@@ -1105,7 +1490,7 @@ exclude = [
         );
 
         let extra_capture = ProjectConfig::parse(concat!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\nignore = [\"x\"]\n"
         ))
         .err()
@@ -1119,8 +1504,8 @@ exclude = [
         // holds Ritual definitions: an authored Ritual fragment reaches the
         // binding reader, which requires the keys a binding declares.
         let definition_fragment = ProjectConfig::parse(concat!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-            "[ritual.summon.build]\ncommand = [\"make\"]\n"
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "[capture]\ninclude = []\n[ritual.summon.build]\ncommand = [\"make\"]\n"
         ))
         .err()
         .unwrap();
@@ -1131,7 +1516,7 @@ exclude = [
             "giwri.toml never contains Ritual definitions"
         );
 
-        let mistyped = ProjectConfig::parse("giwri_schema = \"0.4.0\"\nproject = 1\n")
+        let mistyped = ProjectConfig::parse("giwri_schema = \"0.5.0\"\nproject = 1\n")
             .err()
             .unwrap();
         assert_eq!(
@@ -1143,7 +1528,7 @@ exclude = [
         );
 
         let capture_type = ProjectConfig::parse(
-            "giwri_schema = \"0.4.0\"\ncapture = 1\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\ncapture = 1\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         )
         .err()
         .unwrap();
@@ -1156,7 +1541,7 @@ exclude = [
         );
 
         let include_type = ProjectConfig::parse(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = 1\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = 1\n",
         )
         .err()
         .unwrap();
@@ -1181,7 +1566,7 @@ exclude = [
             ),
         ] {
             let error = ProjectConfig::parse(&format!(
-                "giwri_schema = \"0.4.0\"\n[project]\nid = {value}\nname = \"p\"\n"
+                "giwri_schema = \"0.5.0\"\n[project]\nid = {value}\nname = \"p\"\n"
             ))
             .expect_err("a project identity is a version 7 UUID");
             assert_eq!(error.location(), "project.id");
@@ -1195,14 +1580,14 @@ exclude = [
         // And it must be a string at all, rather than whatever TOML scalar the
         // author reached for.
         let mistyped =
-            ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = 1\nname = \"p\"\n")
+            ProjectConfig::parse("giwri_schema = \"0.5.0\"\n[project]\nid = 1\nname = \"p\"\n")
                 .expect_err("an integer is not a project identity");
         assert_eq!(mistyped.location(), "project.id");
     }
 
     #[test]
     fn the_project_label_must_be_a_string() {
-        let error = ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = 1\n")
+        let error = ProjectConfig::parse("giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = 1\n")
             .err()
             .unwrap();
         assert_eq!(error.location(), "project.name");

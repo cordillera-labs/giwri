@@ -1248,7 +1248,7 @@ mod tests {
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         ValidatedRitual::validate(document(&text))
     }
@@ -1265,7 +1265,7 @@ mod tests {
     /// select it explicitly or receive it as the Ritual default.
     fn effectful(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              runtime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\n\
              name = \"r\"\n{body}"
         );
@@ -1298,7 +1298,7 @@ mod tests {
         );
 
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.net.capabilities = [\"network\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.net.capabilities = [\"network\"]\n",
             "default-runtime = \"net\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\nreuse = \"exact\"\n",
         );

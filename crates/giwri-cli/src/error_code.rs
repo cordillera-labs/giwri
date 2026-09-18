@@ -35,7 +35,7 @@ pub fn code(error: &GiwriError) -> &'static str {
 pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
     match kind {
         CaptureWarningKind::ExcludeRefinesEmptyCapture(_) => "exclude_refines_empty_capture",
-        CaptureWarningKind::ExcludeRefinesNoInclude(_) => "exclude_refines_no_include",
+        CaptureWarningKind::ExcludeCoveredByExclude { .. } => "exclude_covered_by_exclude",
         CaptureWarningKind::IncludeEntirelyExcluded { .. } => "include_entirely_excluded",
     }
 }
@@ -61,6 +61,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidSlotReference(_) => "invalid_slot_reference",
         DefinitionErrorKind::InvalidViewPath(_) => "invalid_view_path",
         DefinitionErrorKind::InvalidCapturePattern(_) => "invalid_capture_pattern",
+        DefinitionErrorKind::CaptureIncludeRequired => "capture_include_required",
+        DefinitionErrorKind::ExcludeCoversReserved { .. } => "exclude_covers_reserved",
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
@@ -178,6 +180,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnknownSummon(_) => "unknown_summon",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
         CliErrorKind::ProjectRootMissing => "project_root_missing",
+        CliErrorKind::ProjectRootUnreadable(_) => "project_root_unreadable",
         CliErrorKind::PathOutsideProject => "path_outside_project",
         CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
@@ -364,6 +367,17 @@ mod tests {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (DefinitionErrorKind::Syntax(String::new()), "syntax"),
             (DefinitionErrorKind::MissingKey, "missing_key"),
+            (
+                DefinitionErrorKind::CaptureIncludeRequired,
+                "capture_include_required",
+            ),
+            (
+                DefinitionErrorKind::ExcludeCoversReserved {
+                    exclude: String::new(),
+                    reserved: String::new(),
+                },
+                "exclude_covers_reserved",
+            ),
             (
                 DefinitionErrorKind::UnknownKey(String::new()),
                 "unknown_key",
@@ -830,7 +844,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -874,6 +888,10 @@ mod tests {
             (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),
+            (
+                CliErrorKind::ProjectRootUnreadable(String::new()),
+                "project_root_unreadable",
+            ),
             (CliErrorKind::PathOutsideProject, "path_outside_project"),
             (
                 CliErrorKind::MalformedTrackedPath(giwri_domain::LogicalPath::new("").unwrap_err()),
@@ -1263,8 +1281,11 @@ mod tests {
                 "exclude_refines_empty_capture",
             ),
             (
-                CaptureWarningKind::ExcludeRefinesNoInclude(pattern.clone()),
-                "exclude_refines_no_include",
+                CaptureWarningKind::ExcludeCoveredByExclude {
+                    exclude: pattern.clone(),
+                    covered_by: pattern.clone(),
+                },
+                "exclude_covered_by_exclude",
             ),
             (
                 CaptureWarningKind::IncludeEntirelyExcluded {

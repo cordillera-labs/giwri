@@ -543,7 +543,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -812,7 +812,7 @@ mod tests {
         // declaration is read straight off one that names a producer this
         // fixture's single Summon has no reason to declare.
         let summon = giwri_grammar::RitualDocument::parse(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n\
              diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n",

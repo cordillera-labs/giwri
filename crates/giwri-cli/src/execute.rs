@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.4.0\"\n");
+        let broken_project = fixture("giwri_schema = \"0.5.0\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -795,7 +795,7 @@ mod tests {
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
         let project = fixture(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         );
         let (stdout, stderr) = run_args(&[
             "giwri",
@@ -808,11 +808,11 @@ mod tests {
         assert!(stderr.is_empty());
     }
 
-    /// A `giwri.toml` whose `exclude` entry refines none of its `include`
-    /// entries: valid path-scope algebra that narrows nothing.
+    /// A `giwri.toml` whose first `exclude` entry is already covered by its
+    /// second: valid path-scope algebra that removes nothing further.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-        "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+        "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
     );
 
     fn run_with_project(project: &str, json: bool) -> (String, String, ExitCode) {
@@ -832,8 +832,8 @@ mod tests {
         assert_eq!(
             stderr,
             concat!(
-                "warning: capture.exclude[0]: exclude 'docs/' refines no include pattern ",
-                "and narrows nothing\n"
+                "warning: capture.exclude[0]: exclude 'docs/api/' is already covered by ",
+                "exclude 'docs/' and removes nothing further\n"
             )
         );
         assert!(stdout.starts_with("valid: 12 summon(s)"));
@@ -856,11 +856,11 @@ mod tests {
 
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["payload"]["summon_count"], 12);
-        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["code"], "exclude_covered_by_exclude");
         assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
         assert_eq!(
             value["warnings"][0]["message"],
-            "exclude 'docs/' refines no include pattern and narrows nothing"
+            "exclude 'docs/api/' is already covered by exclude 'docs/' and removes nothing further"
         );
     }
 
@@ -899,14 +899,14 @@ mod tests {
         );
         let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
         assert_eq!(value["error"]["code"], "syntax");
-        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["code"], "exclude_covered_by_exclude");
         assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
     }
 
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -917,7 +917,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -1122,11 +1122,11 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -1298,11 +1298,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -1582,7 +1582,7 @@ mod tests {
             run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
         assert!(json_stderr.is_empty(), "--json reports on stdout only");
         let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
-        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["code"], "exclude_covered_by_exclude");
         assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
         assert!(
             value["payload"]["tree"]
@@ -1636,7 +1636,7 @@ mod tests {
         ]);
         assert!(json_stderr.is_empty(), "--json reports on stdout only");
         let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
-        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["code"], "exclude_covered_by_exclude");
         assert_eq!(value["payload"]["visits"][0]["disposition"], "resolved");
         assert_eq!(
             format!("{json_status:?}"),
@@ -1645,21 +1645,22 @@ mod tests {
     }
 
     /// A configuration that narrows nothing warns of nothing: an initialized
-    /// root whose `giwri.toml` carries no `[capture]` section runs `awaken`
-    /// with an empty warning channel. (A root with no `giwri.toml` at all is
+    /// root whose `giwri.toml` carries a plain grant and no exclude at all
+    /// runs `awaken` with an empty warning channel. (A root with no
+    /// `giwri.toml` at all is
     /// not a quieter case of this — it is an uninitialized project, refused
     /// as `project_not_initialized` and pinned by
     /// [`project_commands_refuse_an_uninitialized_explicit_root`].)
     #[test]
-    fn awaken_without_capture_narrowing_runs_with_no_warnings() {
+    fn awaken_with_no_capture_narrowing_runs_with_no_warnings() {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );

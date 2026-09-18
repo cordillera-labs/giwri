@@ -1101,7 +1101,7 @@ mod tests {
 
     fn document(secrets: &str) -> RitualDocument {
         let text = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.only]\ncommand = [\"true\"]\n"
         );
@@ -1257,7 +1257,7 @@ mod tests {
         // And the parse boundary is why: two requirements cannot name one
         // destination in the first place.
         let text = format!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{}\
              [ritual.summon.only]\ncommand = [\"true\"]\n",
             concat!(
@@ -1267,9 +1267,15 @@ mod tests {
                 "]\n"
             )
         );
-        assert!(
-            RitualDocument::parse(&text).is_err(),
-            "one destination cannot serve two requirements"
+        // Asserted specifically, not merely `is_err`: the fixture declared a
+        // stale schema version for years and passed on *that* refusal rather
+        // than the one it names.
+        let refusal = RitualDocument::parse(&text)
+            .expect_err("one destination cannot serve two requirements");
+        assert_eq!(
+            refusal.kind(),
+            &giwri_grammar::DefinitionErrorKind::DuplicateSecretDeliveryTarget("KEY".to_owned()),
+            "the refusal is the duplicate destination, not the schema version"
         );
     }
 

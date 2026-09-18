@@ -14,10 +14,136 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_domain::ProjectId;
-use giwri_grammar::SCHEMA_VERSION;
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::vocabulary::reserved::ENGINE_RESERVED_CAPTURE_SEGMENTS;
+use giwri_grammar::{CapturePattern, SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// Directories this repository ships as build output rather than authored
+/// content, excluded from a generated mapping when they are present.
+///
+/// This is shipped policy, not a runtime choice: an author who wants one
+/// captured moves it from `exclude` to `include`, in a file they can see.
+const INIT_EXCLUDED_BUILD_DIRS: [&str; 6] = [
+    "target",
+    "node_modules",
+    "build",
+    "dist",
+    "vendor",
+    "__pycache__",
+];
+
+/// The `[capture]` block a mapping of `root`'s top level implies.
+///
+/// Under the allowlist a constant template would initialize a populated
+/// directory into a project that captures nothing, so `init` states a real
+/// mapping of what it found. It is one listing, top level only: no descent,
+/// no `.gitignore`, no content inspection. The names are sorted, because
+/// `read_dir` order is not stable and two inits over one root must produce
+/// one block.
+///
+/// An entry with no [`CapturePattern`] spelling — a backslash, a control
+/// character, or a name that is not UTF-8 at all — is omitted from both lists
+/// and counted in a comment. Refusing to establish a project because one
+/// filename is unspellable is worse than a visible incomplete mapping, and
+/// omitting keeps this module's own invariant: what `init` writes, the
+/// current schema accepts.
+///
+/// # Errors
+///
+/// Returns the [`std::io::Error`] the listing failed with. `init` never
+/// writes a `[capture]` block it could not derive.
+fn capture_block(root: &Path) -> Result<String, std::io::Error> {
+    let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(root)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()?;
+    names.sort();
+
+    let mut include = Vec::new();
+    let mut exclude = Vec::new();
+    let mut omitted = 0_usize;
+    for name in &names {
+        let Some(name) = name.to_str() else {
+            omitted += 1;
+            continue;
+        };
+        // The manifest is project-reserved and captured without being listed;
+        // the engine-reserved directories are never captured and may not be
+        // named at all.
+        if name == PROJECT_MANIFEST || ENGINE_RESERVED_CAPTURE_SEGMENTS.contains(&name) {
+            continue;
+        }
+        if CapturePattern::new(name).is_err() {
+            omitted += 1;
+            continue;
+        }
+        if name.starts_with('.') || INIT_EXCLUDED_BUILD_DIRS.contains(&name) {
+            exclude.push(name);
+        } else {
+            include.push(name);
+        }
+    }
+
+    let mut block = String::from(concat!(
+        "# --- Capture ----------------------------------------------------------------\n",
+        "# `giwri capture` preserves the mutable project root as one immutable,\n",
+        "# durably recorded observation. What participates is exactly what `include`\n",
+        "# grants: a path no entry covers is not captured, and there is no whole-root\n",
+        "# default — `include = []` is how a project says it captures nothing. This\n",
+        "# file and every tracked Ritual document are always captured and cannot be\n",
+        "# excluded. GIWRI's own engine state under .giwri/ is always excluded,\n",
+        "# unconditionally, and Git's .git/ administrative state is never captured as\n",
+        "# project content.\n",
+        "#\n",
+        "# The lists below map this root as it was when the project was established.\n",
+        "# They are ordinary configuration: edit them.\n",
+    ));
+    if omitted > 0 {
+        use std::fmt::Write as _;
+        writeln!(
+            block,
+            "#\n# {omitted} entr{} omitted: no portable Capture spelling exists for {} name.",
+            if omitted == 1 { "y was" } else { "ies were" },
+            if omitted == 1 { "that" } else { "those" },
+        )
+        .expect("a String accepts every write");
+    }
+    if include.is_empty() && exclude.is_empty() {
+        block.push_str(concat!(
+            "#\n",
+            "# This root held nothing to map. An empty grant captures no project\n",
+            "# content at all, and reports nothing unmapped, however the root fills\n",
+            "# up later: add what participates here.\n",
+        ));
+    }
+    block.push_str("[capture]\n");
+    {
+        use std::fmt::Write as _;
+        writeln!(block, "include = {}", toml_array(&include))
+            .expect("a String accepts every write");
+        if !exclude.is_empty() {
+            writeln!(block, "exclude = {}", toml_array(&exclude))
+                .expect("a String accepts every write");
+        }
+    }
+    block.push_str(concat!(
+        "# What to do about a path under this root that no entry above maps:\n",
+        "# \"warn\" (the default) or \"refuse\". The key is accepted now; the\n",
+        "# reporting it governs arrives in a later release.\n",
+        "# unmapped = \"warn\"\n",
+    ));
+    Ok(block)
+}
+
+/// A TOML array of basic strings.
+fn toml_array(entries: &[&str]) -> String {
+    let rendered: Vec<String> = entries
+        .iter()
+        .map(|entry| format!("\"{}\"", escape_toml_basic_string(entry)))
+        .collect();
+    format!("[{}]", rendered.join(", "))
+}
 
 /// The `--json` payload of a successful `init`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,13 +154,16 @@ pub struct InitPayload {
     pub configuration: String,
 }
 
-/// The starter `giwri.toml` for a project named `name`.
+/// The starter `giwri.toml` for a project named `name`, carrying `capture`
+/// as its generated Capture mapping.
 ///
-/// Everything beyond the two required declarations is present as commentary:
-/// the file teaches its own surface, and every commented option is real —
+/// Everything beyond the required declarations is present as commentary: the
+/// file teaches its own surface, and every commented option is real —
 /// uncommenting it (with real values) must always yield a configuration the
-/// current schema accepts.
-fn starter_configuration(name: &str) -> String {
+/// current schema accepts. The `[capture]` block is the exception, and it is
+/// generated rather than commented: `include` is required, so a project
+/// cannot be established with a commented-out one.
+fn starter_configuration(name: &str, capture: &str) -> String {
     let name = escape_toml_basic_string(name);
     // Minted here and nowhere else. A project's identity is established once,
     // when the project is; every copy of the directory preserves it, and a
@@ -61,19 +190,7 @@ giwri_schema = "{SCHEMA_VERSION}"
 id = "{id}"
 name = "{name}"
 
-# --- Capture ----------------------------------------------------------------
-# `giwri capture` preserves the mutable project root as one immutable,
-# durably recorded observation. With no [capture] table the whole project
-# root participates. GIWRI's own engine state under .giwri/ is always
-# excluded, unconditionally, and Git's .git/ administrative state is never
-# captured as project content.
-#
-# [capture]
-# # Narrow what participates; omission means the whole project root.
-# include = ["src/", "docs/"]
-# # Refine the effective boundary: excluded from whatever include selects.
-# exclude = ["target/", "node_modules/"]
-
+{capture}
 # --- Tracked Rituals --------------------------------------------------------
 # Project-facing aliases for tracked Ritual definition histories. Establish
 # one with `giwri ritual track <path>`: the operation records the history and
@@ -172,6 +289,14 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
     }
     let configuration = project_root.join(PROJECT_MANIFEST);
     let name = implied_name(project_root);
+    // Derived before anything is written, so a root that cannot be listed is
+    // a refusal rather than a project established with a mapping of nothing.
+    let capture = capture_block(project_root).map_err(|source| {
+        GiwriError::from(CliError::new(
+            project_root.display().to_string(),
+            CliErrorKind::ProjectRootUnreadable(source.to_string()),
+        ))
+    })?;
 
     // Create the file atomically: `create_new` fails with `AlreadyExists`
     // when anything is already at that path — including a dangling symlink,
@@ -185,7 +310,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
         .create_new(true)
         .open(&configuration)
         .and_then(|mut file| {
-            std::io::Write::write_all(&mut file, starter_configuration(&name).as_bytes())
+            std::io::Write::write_all(&mut file, starter_configuration(&name, &capture).as_bytes())
         })
         .map_err(|source| match source.kind() {
             std::io::ErrorKind::AlreadyExists => GiwriError::from(CliError::new(
@@ -218,17 +343,114 @@ mod tests {
     /// The starter must parse as-written: a generated configuration the
     /// current schema refuses would teach the surface wrongly from the first
     /// minute of a project's life.
+    /// A root holding the entries `names` implies.
+    fn populated(names: &[&str]) -> TempDir {
+        let root = TempDir::new().unwrap();
+        for name in names {
+            fs::write(root.path().join(name), b"x").unwrap();
+        }
+        root
+    }
+
     #[test]
     fn the_starter_configuration_parses_at_the_current_schema() {
-        let config = ProjectConfig::parse(&starter_configuration("fresh")).unwrap();
+        let root = populated(&["src"]);
+        let config = ProjectConfig::parse(&starter_configuration(
+            "fresh",
+            &capture_block(root.path()).unwrap(),
+        ))
+        .unwrap();
         assert_eq!(config.project.name, "fresh");
         assert!(
             config.rituals.is_empty(),
             "the tracked-Ritual stanzas are commentary until `ritual track` supplies real ones"
         );
+        assert_eq!(
+            config.capture.include.len(),
+            1,
+            "the generated grant maps the root init listed"
+        );
+    }
+
+    /// `init` states a real mapping of the root it found, because under the
+    /// allowlist a constant template would establish a populated directory as
+    /// a project that captures nothing.
+    #[test]
+    fn init_maps_the_root_it_listed_into_an_include_and_an_exclude() {
+        let root = populated(&["src", "docs", "target", ".env", "node_modules", "README.md"]);
+        let block = capture_block(root.path()).unwrap();
         assert!(
-            config.capture.include.is_none() && config.capture.exclude.is_empty(),
-            "the Capture boundary defaults to the whole root until authored"
+            block.contains("include = [\"README.md\", \"docs\", \"src\"]"),
+            "{block}"
+        );
+        assert!(
+            block.contains("exclude = [\".env\", \"node_modules\", \"target\"]"),
+            "{block}"
+        );
+        assert_eq!(
+            block,
+            capture_block(root.path()).unwrap(),
+            "two inits over one root produce one block, so the listing is sorted"
+        );
+    }
+
+    /// The engine-reserved directories are never listed, and the manifest is
+    /// project-reserved and captured without being named.
+    #[test]
+    fn the_reserved_names_are_named_in_neither_list() {
+        let root = TempDir::new().unwrap();
+        fs::create_dir(root.path().join(".giwri")).unwrap();
+        fs::create_dir(root.path().join(".git")).unwrap();
+        fs::write(root.path().join("giwri.toml"), b"x").unwrap();
+        fs::write(root.path().join("src"), b"x").unwrap();
+        let block = capture_block(root.path()).unwrap();
+        assert!(block.contains("include = [\"src\"]"), "{block}");
+        assert!(!block.contains(".giwri\""), "{block}");
+        assert!(!block.contains(".git\""), "{block}");
+        assert!(!block.contains("giwri.toml"), "{block}");
+    }
+
+    /// An empty root gets an empty grant and the consequence stated in the
+    /// file, because an empty grant captures nothing however the root fills up
+    /// later.
+    #[test]
+    fn an_empty_root_gets_an_empty_grant_and_says_what_that_means() {
+        let root = TempDir::new().unwrap();
+        let block = capture_block(root.path()).unwrap();
+        assert!(block.contains("include = []"), "{block}");
+        assert!(!block.contains("exclude ="), "{block}");
+        assert!(block.contains("captures no project"), "{block}");
+        ProjectConfig::parse(&starter_configuration("empty", &block))
+            .expect("what init writes, the schema accepts");
+    }
+
+    /// A filename with no portable Capture spelling is omitted from both
+    /// lists and counted, rather than refusing to establish the project or
+    /// writing a manifest the schema would refuse.
+    #[test]
+    fn an_unspellable_entry_is_omitted_and_counted() {
+        let root = populated(&["src", "od\\d"]);
+        let block = capture_block(root.path()).unwrap();
+        assert!(block.contains("include = [\"src\"]"), "{block}");
+        assert!(block.contains("1 entry was omitted"), "{block}");
+        ProjectConfig::parse(&starter_configuration("odd", &block))
+            .expect("what init writes, the schema accepts");
+    }
+
+    /// A root that cannot be listed is a located refusal, and it fires before
+    /// the write, so no manifest is left behind.
+    #[test]
+    fn an_unlistable_root_is_a_located_refusal_that_writes_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o000)).unwrap();
+        let error = run(false, root.path()).unwrap_err();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(crate::error_code::code(&error), "project_root_unreadable");
+        assert_eq!(error.location(), root.path().display().to_string());
+        assert!(
+            !root.path().join("giwri.toml").exists(),
+            "no manifest is written when the mapping could not be derived"
         );
     }
 
@@ -285,11 +507,13 @@ mod tests {
     /// naming a `[rituals.build]` table the parser reads as `[ritual.<alias>]`.
     #[test]
     fn every_commented_stanza_uncomments_into_a_valid_configuration() {
-        let template = starter_configuration("fresh");
+        let root = populated(&["src"]);
+        let template = starter_configuration("fresh", &capture_block(root.path()).unwrap());
         let stanzas = uncommented_stanzas(&template);
         assert!(
-            stanzas.contains(&format!("[{}]", capture::TABLE)),
-            "the Capture stanza was not recognized"
+            !stanzas.contains(&format!("[{}]", capture::TABLE)),
+            "the Capture block is generated, not commented: a second [capture] table \
+             would make the concatenation below a duplicate-key refusal"
         );
         assert!(
             stanzas.contains(&format!("[{}.build]", ritual_binding::TABLE)),
@@ -298,12 +522,6 @@ mod tests {
 
         let config = ProjectConfig::parse(&format!("{template}\n{stanzas}"))
             .expect("what the template offers, the current schema accepts");
-        assert_eq!(
-            config.capture.include.as_ref().map(Vec::len),
-            Some(2),
-            "the example include patterns are accepted as authored"
-        );
-        assert_eq!(config.capture.exclude.len(), 2);
         let binding = config
             .rituals
             .get("build")
@@ -447,7 +665,7 @@ mod tests {
     fn every_control_escape_form_round_trips() {
         let name = "a\u{8}b\tc\u{c}d\re\u{1}f";
         assert_eq!(escape_toml_basic_string(name), "a\\bb\\tc\\fd\\re\\u0001f");
-        let configuration = starter_configuration(name);
+        let configuration = starter_configuration(name, "[capture]\ninclude = []\n");
         let parsed = giwri_grammar::ProjectConfig::parse(&configuration)
             .expect("every escaped control character parses back");
         assert_eq!(parsed.project.name, name);
@@ -459,7 +677,11 @@ mod tests {
         assert_eq!(escape_toml_basic_string("a\\b\"c"), "a\\\\b\\\"c");
         assert_eq!(escape_toml_basic_string("a\u{1}b"), "a\\u0001b");
 
-        let config = ProjectConfig::parse(&starter_configuration("line\nbreak")).unwrap();
+        let config = ProjectConfig::parse(&starter_configuration(
+            "line\nbreak",
+            "[capture]\ninclude = []\n",
+        ))
+        .unwrap();
         assert_eq!(config.project.name, "line\nbreak");
     }
 }

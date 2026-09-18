@@ -162,7 +162,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocked.txt\", \"src.txt\"]\n",
         )
         .unwrap();
         fs::write(directory.path().join("src.txt"), "hello\n").unwrap();
@@ -397,8 +397,8 @@ mod tests {
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
             ),
         )
         .unwrap();
@@ -417,7 +417,7 @@ mod tests {
             "unwritable_engine_substrate"
         );
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].code, "exclude_refines_no_include");
+        assert_eq!(warnings[0].code, "exclude_covered_by_exclude");
     }
 
     #[test]

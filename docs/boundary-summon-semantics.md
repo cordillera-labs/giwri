@@ -90,6 +90,15 @@ A command Summon may be an entry whether or not it consumes `project.capture`. A
 
 `giwri.toml` remains the single authority for the project's Capture boundary. Its `[capture]` include/exclude path-scope algebra defines the maximum mutable project state GIWRI may import for Ritual execution.
 
+**The grant is the explicit `include` set.** `include` is required: a manifest that states none states no boundary, and is refused rather than admitting the whole root. Two additions to the grant are the project's own and are not authored:
+
+- **Project-reserved paths always participate.** `giwri.toml` itself, and every `[ritual.<alias>].path` the project binds, are captured whatever `include` says, and their proper ancestors are traversed to reach them. Without that, an admission Capture could not be read back against the grant that produced it — the manifest stating the grant would not be in the observation the grant produced. A directory-valued binding path reserves its whole subtree. An `exclude` that reaches any of them does not parse, so the rule is an invariant of every parsed configuration rather than an exception the boundary applies.
+- **The resolved reserved set travels with the observation.** It is recorded on the Capture record's source evidence, so a reader re-derives the boundary from the record alone.
+
+A Summon reserves nothing of its own. It observes a project-reserved path **only when its selection names one**, and such a selection validates — the grant reaches every reserved path by construction, so naming one is a refinement rather than a widening. Refinement validation is otherwise exactly as it was: every refusal a grant `exclude` produces today it still produces, with no exception, because a grant `exclude` reaching a reserved path never parses in the first place.
+
+**A `tree` slot and a Publish destination pre-state are not project Captures.** Both take their whole subtree through the engine's `WholeRoot` boundary: the binding algebra already decided what is in a `tree` slot's view, and the project's `[capture]` grant has no authority to make an unrelated Publish destination unrecoverable. Neither reads the grant, and neither may be narrowed by it.
+
 An explicit Capture Summon is a later causal observation inside that grant. It may select a narrower source subtree and may further narrow it with the same path-scope include/exclude vocabulary. It may not:
 
 - capture outside the project root;

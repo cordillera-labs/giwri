@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n",
+        "giwri_schema = \"0.5.0\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n",
+        "giwri_schema = \"0.5.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -354,24 +354,26 @@ mod tests {
     /// decision.
     ///
     /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, `0.2.4`,
-    /// `0.3.0`, `0.3.1`, and `0.4.0` bumps were such decisions, and
+    /// `0.3.0`, `0.3.1`, `0.4.0` and `0.5.0` bumps were such decisions, and
     /// their shape is visible here: the definition text changed each time (the
     /// document declares a new constant), while the overlay and metadata
     /// digests below are byte-for-byte the ones taken under `0.0.1`. Every bump
-    /// but the last also moved the normalized Ritual, because its row moved the
-    /// `ritual` domain version, which is inside the digested bytes. `0.4.0`
-    /// moved only the `giwri.toml` surface, so it is the first bump whose
-    /// normalized-Ritual digest below is unchanged as well — the same
-    /// domain-isolation property the overlay has enjoyed all along, now
-    /// exercised on the domain that had never yet stood still. That is the domain-isolation
-    /// property, recorded rather than argued: a bump that does not move a
-    /// domain does not disturb its stored identities.
+    /// up to `0.3.1` also moved the normalized Ritual, because its row moved
+    /// the `ritual` domain version, which is inside the digested bytes.
+    /// `0.4.0` — the project's own durable identity — and `0.5.0` — Capture as
+    /// an explicit allowlist — moved only the `giwri.toml` surface, so they
+    /// are the two bumps whose normalized-Ritual digest below is unchanged as
+    /// well, the same domain-isolation property the overlay has enjoyed all
+    /// along, now exercised on the domain that had never stood still before
+    /// them. That is the domain-isolation property, recorded rather than
+    /// argued: a bump that does not move a domain does not disturb its stored
+    /// identities.
     #[test]
     fn the_worked_example_pins_the_canonical_record_layout() {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:15ed7624f6839d3d151f1be74af982648c95ad8eec6a4972dd1576afbc179f92"
+            "definition-text:b3:a3b89b54234e94850b35fb095168b978c5354c3a0e9054dfce7aa3193f7f033f"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
