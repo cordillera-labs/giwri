@@ -19,7 +19,7 @@
 //! # The policy is read, never recomputed
 //!
 //! The effective policy is the one **recorded on the Waking**. S13 derives it
-//! once, through [`giwri_definition::Summon::effective_ambiguous_retry`] — the
+//! once, through [`giwri_grammar::Summon::effective_ambiguous_retry`] — the
 //! single place AR-INV-05 and AR-INV-06 live — and writes it into the record
 //! that authorized the attempt. Recovery reads that member back and obeys it.
 //!
@@ -64,7 +64,7 @@
 
 use crate::activation::AttemptCoordinates;
 use crate::exec_records::Waking;
-use giwri_definition::AmbiguousRetry;
+use giwri_grammar::AmbiguousRetry;
 use giwri_domain::{ActivationId, ExecutionContinuationId, WakingId};
 use std::fmt;
 
@@ -254,9 +254,8 @@ mod tests {
     use crate::resource_ceilings::EffectiveResourceCeilings;
     use crate::runtime_fixture::any_obtained_runtime;
     use crate::view_assembly::{BoundScope, ViewSpec};
-    use giwri_definition::{
-        BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ValidatedRitual, ViewPath,
-    };
+    use giwri_grammar::{BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
+    use giwri_ritual::ValidatedRitual;
     use giwri_domain::{
         ActivationId, ClockQuality, ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
     };

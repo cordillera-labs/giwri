@@ -8,7 +8,7 @@
 //! project — which is exactly what the operating-system boundary crate must
 //! not know.
 
-use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
+use giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 
 /// At which depths a walk refuses the engine-reserved names.
 ///
@@ -18,7 +18,7 @@ use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 ///
 /// - [`Self::FirstSegment`] is the project-anchored reading, and matches the
 ///   authored Capture vocabulary exactly: a project-relative node whose first
-///   segment is reserved has no [`giwri_definition::CapturePattern`] spelling
+///   segment is reserved has no [`giwri_grammar::CapturePattern`] spelling
 ///   at all, so configuration cannot name it and the walk never enters it —
 ///   while a nested `sub/.git` is ordinary content, captured exactly as a
 ///   whole-project Capture captures it.
@@ -77,9 +77,9 @@ mod tests {
     /// notes the classifier's narrower scope rather than asserting equality.
     #[test]
     fn the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary() {
-        use giwri_definition::{CapturePattern, CapturePatternError};
+        use giwri_grammar::{CapturePattern, CapturePatternError};
 
-        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+        for name in giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS {
             assert_eq!(
                 CapturePattern::new(name).expect_err("a reserved name has no authored spelling"),
                 CapturePatternError::EngineReserved(name),
@@ -98,10 +98,10 @@ mod tests {
         let engine = giwri_domain::EnginePrivateRoot::giwri_state();
         assert_eq!(
             engine.location().as_str(),
-            giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS[0]
+            giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS[0]
         );
         assert!(
-            giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS.len() > 1,
+            giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS.len() > 1,
             "the capture vocabulary is a strict superset of the classifier's"
         );
 
@@ -115,7 +115,7 @@ mod tests {
     /// answer `false` rather than panic on bytes no `str` could represent.
     #[test]
     fn the_byte_slice_reserved_name_check_agrees_with_the_str_one_and_never_panics() {
-        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+        for name in giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS {
             assert_eq!(
                 ReservedNamePolicy::EveryDepth.refuses_nested(name),
                 ReservedNamePolicy::EveryDepth.refuses_nested_bytes(name.as_bytes()),

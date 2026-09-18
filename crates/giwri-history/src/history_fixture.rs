@@ -15,7 +15,7 @@ use crate::record_body::{
 };
 use crate::ritual_revision::{Ancestry, NormalizedDomains, ParentSet, RitualRevision};
 use crate::tether::TetherResolution;
-use giwri_definition::SchemaVersion;
+use giwri_grammar::SchemaVersion;
 use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ContentDigest, DigestDomain,
     ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,

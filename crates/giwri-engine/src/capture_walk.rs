@@ -87,9 +87,7 @@
 //! walk from entering one. There is no second reserved-name list in this file.
 
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_definition::{
-    Capture, CapturePattern, CapturePatternError, Containment, capture_containment,
-};
+use giwri_grammar::{Capture, CapturePattern, CapturePatternError, Containment, capture_containment};
 use giwri_domain::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{Directory, NodeState};
@@ -807,7 +805,7 @@ fn sorted_names(host: &Directory, at: &Path) -> Result<Vec<String>, CaptureError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_definition::ProjectConfig;
+    use giwri_grammar::ProjectConfig;
     use giwri_store::AssumedDurable;
     use giwri_store::MemoryObjectStore;
     use std::fs;

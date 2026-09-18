@@ -24,7 +24,7 @@
 //! # Two layers, and only one of them is open
 //!
 //! The top layer is [`Disposition`], the closed six-class vocabulary
-//! `giwri-definition` already owns. Beneath it,
+//! `giwri-ritual` already owns. Beneath it,
 //! `docs/gather-population-record-encoding.md` freezes a **registry** of detail
 //! codes, each with a fixed evidence shape:
 //!
@@ -80,7 +80,8 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::PlacementError;
 use crate::secret_resolution::{DeliveryFailure, SecretUnresolved};
 use crate::slot_observation::{SlotFailure, SlotObservation};
-use giwri_definition::{CanonicalJson, Disposition, Name};
+use giwri_domain::CanonicalJson;
+use giwri_grammar::{Disposition, Name};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
 use std::fmt;
 
@@ -1185,7 +1186,7 @@ fn unsatisfied_detail(slot: &Name, failure: &SlotFailure) -> DispositionDetail {
 mod tests {
     use super::*;
     use crate::slot_observation::SlotCandidate;
-    use giwri_definition::SlotKind;
+    use giwri_grammar::SlotKind;
     use giwri_domain::{ContentDigest, DigestDomain};
     use giwri_sandbox::{Unavailability, UnavailableReason};
     use std::time::Duration;

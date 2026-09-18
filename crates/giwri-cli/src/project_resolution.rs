@@ -24,8 +24,8 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::exec_error::{ExecError, ExecErrorKind};
-use giwri_definition::ProjectConfig;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
+use giwri_grammar::ProjectConfig;
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_engine::{CaptureFailure, ProjectAnchor};
 use std::path::{Path, PathBuf};
 

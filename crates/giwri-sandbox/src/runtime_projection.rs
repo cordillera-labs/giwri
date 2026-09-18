@@ -448,7 +448,7 @@ fn classify(source: &Path, target: &Path) -> Result<ProjectedEntry, ProjectionFa
 mod tests {
     use super::*;
     use crate::spec::{RuntimeProjection, ScopeGrant, SecretDelivery, Writability};
-    use giwri_definition::ViewPath;
+    use giwri_grammar::ViewPath;
     use std::os::unix::fs::symlink;
     use std::time::Duration;
 

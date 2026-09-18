@@ -18,9 +18,8 @@ use crate::runtime_realization::{
     EnvironmentContribution, EnvironmentText, ProviderAuthority, ProviderFacts, ProviderRefusal,
     ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
 };
-use giwri_definition::{
-    EffectiveRuntime, Name, RitualDocument, ValidatedRitual, effective_runtime,
-};
+use giwri_grammar::{Name, RitualDocument};
+use giwri_ritual::{EffectiveRuntime, ValidatedRitual, effective_runtime};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;

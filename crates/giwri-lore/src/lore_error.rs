@@ -13,12 +13,12 @@
 //! identity to compare, whether an author meant to record identical content,
 //! and what a named selection expectation resolved to.
 //!
-//! The house style matches [`giwri_definition::DefinitionError`]: location and
+//! The house style matches [`giwri_grammar::DefinitionError`]: location and
 //! kind are carried separately and rendered as `"{location}: {kind}"`.
 
-use giwri_definition::IdentityError;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
-use giwri_definition::grammar::project_config::ritual_binding::TABLE as RITUAL_BINDING;
+use giwri_ritual::IdentityError;
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::vocabulary::project_config::ritual_binding::TABLE as RITUAL_BINDING;
 use giwri_history::HistoryError;
 use giwri_store::StoreError;
 use std::fmt;
@@ -200,7 +200,7 @@ pub type LoreResult<T> = Result<T, LoreError>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_definition::DocumentIdentity;
+    use giwri_ritual::DocumentIdentity;
     use giwri_history::{HistoryErrorKind, HistoryOperationError};
     use giwri_store::StoreErrorKind;
 

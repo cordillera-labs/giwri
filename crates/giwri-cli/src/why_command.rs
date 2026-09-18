@@ -6,14 +6,13 @@
 //! dispositions of each disposition-routed predecessor, or, for an expansion
 //! template, the expansion site its activation structurally depends on. Every
 //! answer is derived from facts
-//! [`giwri_definition::ValidatedRitual::validate`] and
-//! [`giwri_definition::StaticPlan::compute`] already settled; nothing here
+//! [`giwri_ritual::ValidatedRitual::validate`] and
+//! [`giwri_ritual::StaticPlan::compute`] already settled; nothing here
 //! re-derives graph semantics.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{
-    Disposition, Name, ProducerKind, RelationKind, StaticPlan, ValidatedRitual,
-};
+use giwri_grammar::{Disposition, Name};
+use giwri_ritual::{ProducerKind, RelationKind, StaticPlan, ValidatedRitual};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -476,7 +475,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
 mod tests {
     use super::*;
     use crate::document_loading::load;
-    use giwri_definition::WORKED_EXAMPLE;
+    use giwri_grammar::WORKED_EXAMPLE;
     use std::io::Write as _;
 
     fn graph_and_plan(text: &str) -> (ValidatedRitual, StaticPlan) {

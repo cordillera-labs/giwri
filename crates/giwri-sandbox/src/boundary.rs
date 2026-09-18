@@ -42,7 +42,7 @@ use crate::spec::{CaptureMode, StreamCapture};
 #[cfg(target_os = "linux")]
 use crate::supervision::{Reader, RunOutcome, StreamDrain, Supervised};
 #[cfg(target_os = "linux")]
-use giwri_definition::StreamName;
+use giwri_grammar::StreamName;
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 #[cfg(target_os = "linux")]

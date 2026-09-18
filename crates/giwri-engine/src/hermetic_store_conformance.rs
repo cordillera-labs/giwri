@@ -51,7 +51,8 @@ use crate::secret_resolution::{
 };
 use crate::view_assembly::ViewSpec;
 use crate::waking::{runtime_projections, sandbox_spec};
-use giwri_definition::{Name, ValidatedRitual, effective_runtime};
+use giwri_grammar::Name;
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     RecordId, RecordKind,
@@ -1194,8 +1195,8 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 
     let held = tempfile::tempdir().expect("a temporary view");
     let out = ResolvedScope::new(
-        giwri_definition::ViewPath::new("/out").expect("an authored view path"),
-        giwri_definition::BindingKind::Create,
+        giwri_grammar::ViewPath::new("/out").expect("an authored view path"),
+        giwri_grammar::BindingKind::Create,
         held.path().join("out"),
     );
     let view = ExecutionView::new(

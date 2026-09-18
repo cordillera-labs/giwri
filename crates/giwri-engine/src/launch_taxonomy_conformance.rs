@@ -43,7 +43,7 @@ use crate::instance_recovery::{FrontierState, recorded_family};
 use crate::terminal::{AttemptOutcome, DetailCode};
 use crate::view_assembly::{BoundScope, ViewSpec};
 use crate::waking::ExecutionFailure;
-use giwri_definition::{BindingKind, ViewPath};
+use giwri_grammar::{BindingKind, ViewPath};
 use giwri_domain::{ActivationId, ExecutionContinuationId, RecordId, RecordKind, WakingId};
 use std::collections::BTreeSet;
 

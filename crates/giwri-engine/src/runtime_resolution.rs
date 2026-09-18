@@ -84,7 +84,9 @@ use crate::record_encoding::{
 use crate::runtime_realization::{
     ProviderAuthority, ProviderRefusal, RealizationFacts, RuntimeProvider, RuntimeRealization,
 };
-use giwri_definition::{CanonicalJson, EffectiveRuntime, Name};
+use giwri_domain::CanonicalJson;
+use giwri_grammar::Name;
+use giwri_ritual::EffectiveRuntime;
 use giwri_domain::{
     ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationTimestamp, RecordId, RecordKind,
@@ -1228,7 +1230,8 @@ mod tests {
         QueuedProvider, ScatteredPathsRuntime, WholeTreeRuntime, name, refusal, text as stated,
     };
     use crate::runtime_realization::{RealizationIdentity, RealizationStrength};
-    use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_domain::{ClockQuality, DigestDomain, RecordKind};
     use giwri_store::AssumedDurable;
     use giwri_store::{

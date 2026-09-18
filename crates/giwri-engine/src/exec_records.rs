@@ -68,9 +68,8 @@ use crate::reuse_key::ReuseKey;
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
-use giwri_definition::{
-    AmbiguousRetry, BindingKind, CanonicalJson, Disposition, Name, ReusePolicy, ViewPath,
-};
+use giwri_domain::CanonicalJson;
+use giwri_grammar::{AmbiguousRetry, BindingKind, Disposition, Name, ReusePolicy, ViewPath};
 use giwri_domain::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationDuration, ObservationTimestamp, RecordId, RecordKind, TreeEntryKind, WakingId,
@@ -1881,7 +1880,7 @@ pub enum RecordedSlot {
         /// The declared slot.
         slot: Name,
         /// The declared kind its adapter observed it through.
-        kind: giwri_definition::SlotKind,
+        kind: giwri_grammar::SlotKind,
         /// The immutable value observed for it.
         value: ContentDigest,
     },
@@ -1914,7 +1913,7 @@ impl RecordedSlot {
                 }),
                 None => Ok(Self::Satisfied {
                     slot,
-                    kind: reader.named("kind", giwri_definition::SlotKind::of_keyword)?,
+                    kind: reader.named("kind", giwri_grammar::SlotKind::of_keyword)?,
                     value: reader.named("value", |value| value.parse().ok())?,
                 }),
             }
@@ -2063,7 +2062,7 @@ impl WakingResultEvidence {
 /// The frontier asks a resolution two questions — which Activation is resolved,
 /// and by which attempt — and this answers both. It is not a whole-record
 /// decoder because the recorded `slot` map states each slot's immutable value
-/// and not its declared [`giwri_definition::SlotKind`]: the kind is a property
+/// and not its declared [`giwri_grammar::SlotKind`]: the kind is a property
 /// of the Summon's declared contract, which the pinned definition already
 /// carries, so reconstructing a [`SlotCandidate`] from the body alone would
 /// mean choosing a kind the body never stated.
@@ -2250,7 +2249,7 @@ impl ActivationResolution {
     ///
     /// `slots` is built by the caller rather than read whole off the source,
     /// because a recorded resolution states each slot's *value* and not its
-    /// declared [`giwri_definition::SlotKind`] — see
+    /// declared [`giwri_grammar::SlotKind`] — see
     /// [`ActivationResolutionFacts`]. The kinds come from the current
     /// Activation's own declared contract, which key equality has already
     /// established is the source's contract too: the declared slot names and
@@ -2917,7 +2916,8 @@ mod tests {
     use crate::slot_observation::SlotFailure;
     use crate::terminal::{DispositionDetail, TerminalClassification};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
-    use giwri_definition::{RitualDocument, RuntimeDefinition, Summon, ValidatedRitual};
+    use giwri_grammar::{RitualDocument, RuntimeDefinition, Summon};
+    use giwri_ritual::ValidatedRitual;
     use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
     use giwri_sandbox::TerminalOutcome;
     use giwri_store::AssumedDurable;
@@ -3288,7 +3288,7 @@ mod tests {
     fn candidate(slot: &str, bytes: &[u8]) -> SlotObservation {
         SlotObservation::satisfied(SlotCandidate::new(
             name(slot),
-            giwri_definition::SlotKind::File,
+            giwri_grammar::SlotKind::File,
             digest(bytes),
         ))
     }
@@ -3421,7 +3421,7 @@ mod tests {
         assert_eq!(waking.continuation(), plan.continuation());
         assert_eq!(
             waking.ambiguous_retry(),
-            giwri_definition::AmbiguousRetry::Safe
+            giwri_grammar::AmbiguousRetry::Safe
         );
         assert_eq!(waking.sandbox(), SandboxKind::Unsandboxed);
         assert_eq!(waking.coordinates(), AttemptCoordinates::first());
@@ -3546,7 +3546,7 @@ mod tests {
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
         );
         assert_eq!(waking.reuse_key(), Some(key));
-        assert_eq!(waking.policy(), giwri_definition::ReusePolicy::Never);
+        assert_eq!(waking.policy(), giwri_grammar::ReusePolicy::Never);
         let rendered = encoded(waking.to_canonical_bytes());
         assert!(rendered.contains(&format!(r#""reuse_key":"{key}""#)));
         assert_eq!(
@@ -4758,7 +4758,7 @@ mod tests {
             Basis::Waking(waking_id),
             vec![SlotCandidate::new(
                 name("workspace"),
-                giwri_definition::SlotKind::File,
+                giwri_grammar::SlotKind::File,
                 digest(b"never preserved"),
             )],
         ));
@@ -5322,8 +5322,8 @@ mod tests {
     #[test]
     fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
         let plan = planned();
-        let graph = giwri_definition::ValidatedRitual::validate(
-            giwri_definition::RitualDocument::parse(
+        let graph = giwri_ritual::ValidatedRitual::validate(
+            giwri_grammar::RitualDocument::parse(
                 "giwri_schema = \"0.4.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
@@ -5772,14 +5772,14 @@ mod tests {
         let rendered = String::from_utf8(envelope.to_canonical_value().to_canonical_bytes())
             .expect("canonical bytes");
         let parsed_body =
-            giwri_definition::CanonicalJson::parse(rendered.as_bytes()).expect("it parses");
+            giwri_domain::CanonicalJson::parse(rendered.as_bytes()).expect("it parses");
         let read = BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode)
             .expect("what was written reads back");
         assert_eq!(read, envelope);
 
         let foreign = rendered.replace("\"uncaptured\"", "\"maybe\"");
         let parsed_body =
-            giwri_definition::CanonicalJson::parse(foreign.as_bytes()).expect("it parses");
+            giwri_domain::CanonicalJson::parse(foreign.as_bytes()).expect("it parses");
         assert!(matches!(
             BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode).unwrap_err(),
             RecordDecodeError::Malformed(_)
@@ -5793,7 +5793,7 @@ mod tests {
             r#""stdout":{"mode":"uncaptured"}"#,
         );
         let parsed_body =
-            giwri_definition::CanonicalJson::parse(disagreeing.as_bytes()).expect("it parses");
+            giwri_domain::CanonicalJson::parse(disagreeing.as_bytes()).expect("it parses");
         let refused = BodyReader::item("envelope", &parsed_body, EnvelopeSummary::decode)
             .expect_err("the two spellings must agree");
         assert!(format!("{refused}").contains("stdout is recorded uncaptured"));

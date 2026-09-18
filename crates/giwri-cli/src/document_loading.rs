@@ -6,7 +6,8 @@
 //! only adds what it reports on top of an already-[`Loaded`] document.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{DocumentIdentity, ProjectConfig, StaticPlan, ValidatedRitual};
+use giwri_grammar::ProjectConfig;
+use giwri_ritual::{DocumentIdentity, StaticPlan, ValidatedRitual};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -322,7 +323,7 @@ mod tests {
                 configuration.display()
             );
             assert!(text.is_ok(), "{shipped}");
-            let parsed = giwri_definition::ProjectConfig::parse(text.as_deref().expect(&shipped));
+            let parsed = giwri_grammar::ProjectConfig::parse(text.as_deref().expect(&shipped));
             let described = format!(
                 "{} must parse at the current schema: {parsed:?}",
                 configuration.display()

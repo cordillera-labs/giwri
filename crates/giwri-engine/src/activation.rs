@@ -41,10 +41,7 @@ use crate::reuse_decision::{MissReason, ReuseAnswer};
 use crate::reuse_key::ReuseKey;
 use crate::terminal::AttemptAuthority;
 use crate::view_assembly::ViewSpec;
-use giwri_definition::{
-    AmbiguousRetry, AuthoredDuration, Capability, DiagnosticCapture, Name, ReusePolicy,
-    RuntimeDefinition, SecretRequirement, SlotRef, StreamName, Summon, SummonSlot,
-};
+use giwri_grammar::{AmbiguousRetry, AuthoredDuration, Capability, DiagnosticCapture, Name, ReusePolicy, RuntimeDefinition, SecretRequirement, SlotRef, StreamName, Summon, SummonSlot};
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
@@ -538,9 +535,8 @@ impl ActivationPlan {
 mod tests {
     use super::*;
     use crate::view_assembly::BoundScope;
-    use giwri_definition::{
-        BindingKind, RitualDocument, RuntimeDefinition, ValidatedRitual, ViewPath,
-    };
+    use giwri_grammar::{BindingKind, RitualDocument, RuntimeDefinition, ViewPath};
+    use giwri_ritual::ValidatedRitual;
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
@@ -812,7 +808,7 @@ mod tests {
         // The plan is built from the Summon rather than from a graph, so the
         // declaration is read straight off one that names a producer this
         // fixture's single Summon has no reason to declare.
-        let summon = giwri_definition::RitualDocument::parse(
+        let summon = giwri_grammar::RitualDocument::parse(
             "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n\

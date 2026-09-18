@@ -2,7 +2,7 @@
 //!
 //! Three record families are written here — `ResolvedInputSet`,
 //! `InputConflict`, and `TerminalDisposition` — and all three are ordinary
-//! canonical CAS values under [`giwri_definition::CanonicalJson`], the one JCS
+//! canonical CAS values under [`giwri_domain::CanonicalJson`], the one JCS
 //! encoder in the workspace. This module adds nothing to that encoder: it
 //! supplies the two shapes every body in this crate needs — a named member, and
 //! a top-level object already carrying the layout schema marker — so the three
@@ -27,16 +27,14 @@
 //! frame's read half: it opens a canonical body, refuses one whose layout
 //! schema it does not recognize, and hands each owning module its own members
 //! by name. It is not a second JSON scanner —
-//! [`giwri_definition::CanonicalJson::parse`] remains the one place bytes
+//! [`giwri_domain::CanonicalJson::parse`] remains the one place bytes
 //! become a value, and the accessors below only ask that value what it holds.
 //!
 //! What a body *means* is still written where that meaning lives: every
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
-use giwri_definition::{
-    CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader,
-};
+use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader};
 use giwri_domain::{
     ClockQuality, ContentDigest, DigestDomain, ObservationTimestamp, RecordId, RecordKind,
 };
@@ -477,7 +475,7 @@ impl<'body> BodyReader<'body> {
 
 /// This reader, as the one canonical authority-envelope reader sees it.
 ///
-/// The envelope's members and vocabularies belong to `giwri-definition`, beside
+/// The envelope's members and vocabularies belong to `giwri-domain`, beside
 /// the encoder that writes them; what belongs here is only how this crate's
 /// parsed-value reader answers for them. The alternative would be a second
 /// reading of one envelope inside this crate, which is exactly what the

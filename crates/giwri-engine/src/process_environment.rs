@@ -20,7 +20,7 @@
 //!   supplies as part of realizing executable userspace (a seam here; R2/R3
 //!   supply providers and therefore real contributions);
 //! - the **Runtime-authored `env`** declared on the selected Runtime
-//!   definition (`giwri-definition`'s [`RuntimeDefinition::env`]).
+//!   definition (`giwri-grammar`'s [`RuntimeDefinition::env`]).
 //!
 //! # The conflict rule
 //!
@@ -74,10 +74,10 @@
 use std::collections::BTreeMap;
 
 // The companion variable's name is one rule, stated once. It lives in
-// `giwri-definition` because the authored surface is what refuses a Runtime
+// `giwri-grammar` because the authored surface is what refuses a Runtime
 // whose file-delivered secrets collide under it, and a second spelling here
 // would be a second opinion about which destinations a payload receives.
-pub use giwri_definition::secret_path_variable;
+pub use giwri_grammar::secret_path_variable;
 
 /// Where one effective process-environment variable's value came from.
 ///
@@ -598,7 +598,7 @@ mod tests {
     /// authored, and carries a path rather than a credential.
     #[test]
     fn a_file_delivered_secret_is_named_to_the_payload_by_a_companion_variable() {
-        // The naming itself is `giwri-definition`'s one statement of the rule
+        // The naming itself is `giwri-grammar`'s one statement of the rule
         // and is tested there; what this asserts is the delivery through it.
         let composed = EffectiveEnvironment::compose(
             &BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]),

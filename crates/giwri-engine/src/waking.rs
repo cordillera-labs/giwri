@@ -138,7 +138,8 @@ use crate::terminal::{
     classify,
 };
 use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
-use giwri_definition::{Disposition, EffectiveRuntime, Name, StreamName};
+use giwri_grammar::{Disposition, Name, StreamName};
+use giwri_ritual::EffectiveRuntime;
 use giwri_domain::{
     ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
     RecordId, RecordKind, WakingId,
@@ -2134,10 +2135,8 @@ mod tests {
     use crate::scheduler::{ActivationDecider, traverse};
     use crate::terminal::{AttemptAuthority, DetailCode, DispositionDetail};
     use crate::view_assembly::{BoundScope, ViewSpec};
-    use giwri_definition::{
-        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon,
-        ValidatedRitual, ViewPath,
-    };
+    use giwri_grammar::{AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
+    use giwri_ritual::ValidatedRitual;
     use giwri_domain::{
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
@@ -2623,7 +2622,7 @@ mod tests {
             .expect("the document parses")
             .ritual;
         let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
-        let runtime = giwri_definition::effective_runtime(&graph, &name("only"))
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("only"))
             .expect("the fixture declares this Summon");
 
         let plan = shell("printf ran > /dev/null", "");
@@ -3738,7 +3737,7 @@ mod tests {
         assert!(!waking.sandbox().is_kernel_enforced());
         assert_eq!(
             waking.ambiguous_retry(),
-            giwri_definition::AmbiguousRetry::Unsafe,
+            giwri_grammar::AmbiguousRetry::Unsafe,
             "a network capability makes replay of an unreported attempt unsafe by default"
         );
         assert_eq!(
@@ -3982,7 +3981,7 @@ mod tests {
                 RecordId::generate(RecordKind::ResolvedInputSet),
                 ViewSpec::new(scopes),
             );
-            let runtime = giwri_definition::effective_runtime(self.graph, summon)
+            let runtime = giwri_ritual::effective_runtime(self.graph, summon)
                 .expect("every declared Summon resolves to one Runtime");
             let attempt = self
                 .executor
@@ -4404,7 +4403,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4493,7 +4492,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4559,7 +4558,7 @@ mod tests {
             "exit 0",
         );
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         // Another attempt is authorized: the failure records alone and leaves
         // the Activation open, exactly as any other known failure would.
@@ -4627,7 +4626,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4797,7 +4796,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4808,7 +4807,7 @@ mod tests {
         assert_eq!(
             spec.secrets()
                 .facility()
-                .map(giwri_definition::ViewPath::as_node),
+                .map(giwri_grammar::ViewPath::as_node),
             Some("/run/giwri-secrets")
         );
         assert_eq!(
@@ -4867,7 +4866,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4911,7 +4910,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5041,7 +5040,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5236,7 +5235,7 @@ mod tests {
         );
         let plan = secret_plan(&graph);
         let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+            giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
         let attempt = executor
             .execute(&plan, runtime)
             .expect("a known outcome")
@@ -6113,7 +6112,7 @@ mod tests {
             crate::exec_records::Basis::Waking(waking.waking()),
             vec![SlotCandidate::new(
                 name("report"),
-                giwri_definition::SlotKind::File,
+                giwri_grammar::SlotKind::File,
                 held,
             )],
         );
@@ -6156,7 +6155,7 @@ mod tests {
             &registry,
             "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n",
         );
-        assert_eq!(plan.reuse(), giwri_definition::ReusePolicy::Never);
+        assert_eq!(plan.reuse(), giwri_grammar::ReusePolicy::Never);
 
         let attempt = executor
             .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
@@ -6168,7 +6167,7 @@ mod tests {
         );
         assert_eq!(
             attempt.waking().policy(),
-            giwri_definition::ReusePolicy::Never
+            giwri_grammar::ReusePolicy::Never
         );
         assert_eq!(attempt.waking().reuse(), ReuseOutcome::Miss);
         assert!(
@@ -6232,7 +6231,7 @@ mod tests {
         assert_eq!(attempt.waking().reuse_key(), None);
         assert_eq!(
             attempt.waking().policy(),
-            giwri_definition::ReusePolicy::Exact
+            giwri_grammar::ReusePolicy::Exact
         );
 
         let recorded = decisions(&engine.store, &registry);

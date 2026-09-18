@@ -97,7 +97,7 @@
 //! authority over the Runtime — exactly what R4 already rejects.
 
 use crate::hermetic_blob_cache::BlobCache;
-use giwri_definition::{OciDigest, OciReference};
+use giwri_grammar::{OciDigest, OciReference};
 use oci_client::client::Config;
 use oci_client::config::{Architecture, ConfigFile, Os};
 use oci_client::errors::OciDistributionError;

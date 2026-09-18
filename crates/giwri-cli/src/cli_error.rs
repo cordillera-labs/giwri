@@ -1,14 +1,15 @@
 //! Located rejections the `giwri` binary itself detects, beyond what
-//! `giwri-definition` already rejects while parsing and validating.
+//! `giwri-grammar` already rejects while parsing and validating.
 //!
 //! Every variant here follows the same house style as
-//! [`giwri_definition::DefinitionError`] and [`giwri_definition::GraphError`]:
+//! [`giwri_grammar::DefinitionError`] and [`giwri_ritual::GraphError`]:
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
 use crate::exec_error::ExecError;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
-use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::{DefinitionError, NameError};
+use giwri_ritual::{GraphError, IdentityError, NormalizationError};
 use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_lore::LoreError;
 use std::fmt;
@@ -291,7 +292,7 @@ mod tests {
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
-        giwri_definition::DocumentIdentity::compute(text)
+        giwri_ritual::DocumentIdentity::compute(text)
             .unwrap_err()
             .into()
     }
@@ -410,7 +411,7 @@ mod tests {
     fn giwri_errors_delegate_location_and_display_to_every_layer() {
         let definition = GiwriError::from(DefinitionError::new(
             "ritual.name",
-            giwri_definition::DefinitionErrorKind::MissingKey,
+            giwri_grammar::DefinitionErrorKind::MissingKey,
         ));
         assert_eq!(definition.location(), "ritual.name");
         assert_eq!(
@@ -420,7 +421,7 @@ mod tests {
 
         let graph = GiwriError::from(GraphError::new(
             "ritual",
-            giwri_definition::GraphErrorKind::ChantCircle(vec![]),
+            giwri_ritual::GraphErrorKind::ChantCircle(vec![]),
         ));
         assert_eq!(graph.location(), "ritual");
         assert!(graph.to_string().contains("chant circle"));

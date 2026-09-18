@@ -3,12 +3,12 @@
 //! A useless narrowing never fails a command and never touches a digest: it
 //! leaves the exit code at success and the reported identities untouched, and
 //! only says loudly that an authored exclude entry has no effect. This module
-//! is the one place that turns [`giwri_definition::CaptureWarning`] into the
+//! is the one place that turns [`giwri_grammar::CaptureWarning`] into the
 //! two shapes the binary reports: a `warning:` line on stderr, and a
 //! [`MachineWarning`] in the `--json` envelope's `warnings` array.
 
 use crate::error_code::warning_code;
-use giwri_definition::ProjectConfig;
+use giwri_grammar::ProjectConfig;
 use giwri_protocol::MachineWarning;
 
 /// Every useless Capture narrowing of `config`, as machine warnings carrying

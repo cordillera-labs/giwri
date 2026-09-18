@@ -31,7 +31,8 @@
 
 #![cfg(target_os = "linux")]
 
-use giwri_definition::{Name, RitualDocument, ValidatedRitual};
+use giwri_grammar::{Name, RitualDocument};
+use giwri_ritual::ValidatedRitual;
 use giwri_domain::{
     ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
@@ -107,7 +108,7 @@ fn resolved(source: &str) -> Vec<ProviderOperation> {
     // recorded by the time this returns.
     drop(executor.execute(
         &plan,
-        giwri_definition::effective_runtime(&graph, &summon).expect("declared Summon"),
+        giwri_ritual::effective_runtime(&graph, &summon).expect("declared Summon"),
     ));
     provider_operations(&content, &records).expect("recorded provider history reads")
 }

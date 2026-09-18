@@ -3,7 +3,7 @@
 
 use crate::document_loading::Loaded;
 use crate::identity_payload::{IdentityPayload, identity_payload};
-use giwri_definition::Name;
+use giwri_grammar::Name;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -105,7 +105,7 @@ pub struct InspectPayload {
     pub gathers: Vec<GatherPayload>,
 }
 
-fn slot_kind(kind: giwri_definition::SlotKind) -> String {
+fn slot_kind(kind: giwri_grammar::SlotKind) -> String {
     kind.to_string()
 }
 
@@ -371,7 +371,7 @@ pub fn render_table(payload: &InspectPayload) -> String {
 mod tests {
     use super::*;
     use crate::document_loading::load;
-    use giwri_definition::WORKED_EXAMPLE;
+    use giwri_grammar::WORKED_EXAMPLE;
     use std::io::Write as _;
 
     fn loaded(text: &str) -> Loaded {

@@ -86,9 +86,7 @@ use crate::runtime_realization::{
     ProviderRefusal, ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization,
     UserspaceProjection,
 };
-use giwri_definition::{
-    Name, NixRuntimeSource, OciDigest, OciReference, RuntimeDefinition, RuntimeSource,
-};
+use giwri_grammar::{Name, NixRuntimeSource, OciDigest, OciReference, RuntimeDefinition, RuntimeSource};
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
@@ -883,7 +881,8 @@ pub(crate) mod tests {
     use crate::runtime_fixture::name as fixture_name;
     use crate::runtime_realization::RealizationStrength;
     use crate::runtime_resolution::{ResolutionRequest, record_runtime_resolution};
-    use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     };
@@ -1183,7 +1182,7 @@ pub(crate) mod tests {
         assert_eq!(
             definition.source.as_ref(),
             Some(&RuntimeSource::Oci(
-                giwri_definition::OciRuntimeSource::new(source.clone())
+                giwri_grammar::OciRuntimeSource::new(source.clone())
             )),
             "the fixture declares exactly this OCI source"
         );

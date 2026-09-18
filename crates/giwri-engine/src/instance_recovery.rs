@@ -110,7 +110,7 @@ use crate::capture::CaptureRecord;
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::record_encoding::RecordDecodeError;
-use giwri_definition::Disposition;
+use giwri_grammar::Disposition;
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
@@ -979,7 +979,7 @@ mod tests {
     use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
     use crate::view_assembly::{BoundScope, ViewSpec};
     use crate::waking::ExecutionFailure;
-    use giwri_definition::{AmbiguousRetry, BindingKind, ViewPath};
+    use giwri_grammar::{AmbiguousRetry, BindingKind, ViewPath};
     use giwri_domain::{
         ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
         WakingId,
@@ -1112,7 +1112,7 @@ mod tests {
         let observation = project.with(|open| {
             std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
             std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
-            let config = giwri_definition::ProjectConfig::parse(
+            let config = giwri_grammar::ProjectConfig::parse(
                 "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             )
             .expect("the fixture configuration parses");
@@ -1176,7 +1176,7 @@ mod tests {
         project.with(|open| {
             std::fs::create_dir_all(&root).expect("the fixture directory");
             std::fs::write(root.join("note.txt"), b"note\n").expect("written");
-            let config = giwri_definition::ProjectConfig::parse(
+            let config = giwri_grammar::ProjectConfig::parse(
                 "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             )
             .expect("the fixture configuration parses");

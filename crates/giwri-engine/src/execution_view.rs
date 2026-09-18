@@ -28,7 +28,7 @@
 //! simultaneously keeps a nested `read` subpath from being re-preserved as
 //! though the Waking had produced it.
 
-use giwri_definition::{BindingKind, ViewPath};
+use giwri_grammar::{BindingKind, ViewPath};
 use giwri_domain::{ContentDigest, DigestDomain, TreeEntryKind};
 use std::collections::BTreeMap;
 use std::fmt;

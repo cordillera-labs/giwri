@@ -33,7 +33,7 @@ use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations, record_runtime_resolution, resolve_runtime,
 };
-use giwri_definition::{ValidatedRitual, effective_runtime};
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
 };
@@ -635,7 +635,7 @@ fn a_response_this_provider_cannot_realize_is_refused() {
     //
     // Length is no longer one of these cases: a component over the
     // specification's 255 characters is refused where it is authored, by
-    // `giwri_definition::runtime_source`'s
+    // `giwri_grammar::runtime_source`'s
     // `a_reference_longer_than_a_registry_accepts_is_refused_at_its_boundary`.
     assert_eq!(
         realize(&provider, &sourced_graph("example.test/-base"))

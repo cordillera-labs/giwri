@@ -44,9 +44,8 @@
 //! bookkeeping. The executor-backed decider that runs actual Wakings composes
 //! the two; it is not a third place where either rule lives.
 
-use giwri_definition::{
-    DerivedEdge, Disposition, EffectivePolicy, Name, ProducerKind, ValidatedRitual,
-};
+use giwri_grammar::{Disposition, Name};
+use giwri_ritual::{DerivedEdge, EffectivePolicy, ProducerKind, ValidatedRitual};
 use giwri_domain::ActivationId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -537,7 +536,8 @@ fn order_of<'graph, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_definition::{EdgeBinding, RitualDocument};
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::EdgeBinding;
     use std::io;
 
     fn name(value: &str) -> Name {

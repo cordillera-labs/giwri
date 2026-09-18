@@ -6,7 +6,7 @@
 //! still shared code so `validate` and `inspect` cannot drift into two
 //! different spellings of the same four digests.
 
-use giwri_definition::{DocumentIdentity, ValidatedRitual, elaborated_graph_digest};
+use giwri_ritual::{DocumentIdentity, ValidatedRitual, elaborated_graph_digest};
 use serde::{Deserialize, Serialize};
 
 /// The four content identities of one Ritual root document, rendered as

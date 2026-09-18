@@ -46,7 +46,7 @@
 // justification: a payload's captured stdout/stderr is read best-effort;
 // an unreadable capture is an empty observation, not a failure to propagate.
 
-use giwri_definition::ViewPath;
+use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, DeliveredSecret, LinuxNamespaceSandbox, RuntimeProjection, Sandbox, SandboxSpec,
     ScopeGrant, ScratchBound, SecretDelivery, TerminalOutcome, UnavailableReason, Writability,

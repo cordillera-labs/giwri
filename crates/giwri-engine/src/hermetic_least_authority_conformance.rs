@@ -65,7 +65,8 @@ use crate::secret_resolution::{
 };
 use crate::view_assembly::ViewSpec;
 use crate::waking::{runtime_projections, sandbox_spec};
-use giwri_definition::{Name, RitualDocument, ValidatedRitual, effective_runtime};
+use giwri_grammar::{Name, RitualDocument};
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };

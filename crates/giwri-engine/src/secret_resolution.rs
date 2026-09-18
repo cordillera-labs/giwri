@@ -61,9 +61,9 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::{
     EphemeralSecretDirectory, sandbox_facility_root, sandbox_secret_path,
 };
-use giwri_definition::{
-    CanonicalJson, EffectiveRuntime, Name, SecretDelivery, SecretRequirement, ViewPath,
-};
+use giwri_domain::CanonicalJson;
+use giwri_grammar::{Name, SecretDelivery, SecretRequirement, ViewPath};
+use giwri_ritual::EffectiveRuntime;
 use giwri_domain::RecordId;
 use giwri_sandbox::{DeliveredSecret, SecretDelivery as SandboxSecretDelivery};
 use giwri_store::Finalized;
@@ -948,7 +948,7 @@ impl SecretDeliveryProvenance {
 ///
 /// Deliberately distinct from [`SecretProvenance`] rather than reused for
 /// reading: a live resolution's `delivery`/`source` are always `&'static str`
-/// literals an in-process [`SecretSource`]/[`giwri_definition::SecretDelivery`]
+/// literals an in-process [`SecretSource`]/[`giwri_grammar::SecretDelivery`]
 /// supplied, and a recorded body can only ever state what those literals
 /// *were*, as owned text read back from storage — the same reason
 /// [`crate::RecordedSlot`] is not a [`crate::SlotObservation`].
@@ -1061,10 +1061,8 @@ mod tests {
     use super::*;
     use crate::exec_records::Waking;
     use crate::secret_placement::{EphemeralSecretDirectory, PlacementBoundary};
-    use giwri_definition::{
-        RitualDocument, ValidatedRitual, effective_runtime, normalized_ritual_record,
-        runtime_definition_identity,
-    };
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime, normalized_ritual_record, runtime_definition_identity};
     use giwri_domain::{DigestDomain, RecordKind};
     use giwri_store::AssumedDurable;
     use giwri_store::{
@@ -1636,7 +1634,7 @@ mod tests {
         let requirement = SecretRequirement {
             reference: name("agent-api"),
             delivery: SecretDelivery::Environment(
-                giwri_definition::EnvironmentVariableName::new("AGENT_API_KEY").unwrap(),
+                giwri_grammar::EnvironmentVariableName::new("AGENT_API_KEY").unwrap(),
             ),
         };
         let provenance = SecretDeliveryProvenance::of(vec![SecretProvenance::of(

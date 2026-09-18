@@ -119,7 +119,8 @@ use crate::secret_resolution::{
     SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
     resolve_runtime_secrets,
 };
-use giwri_definition::{Name, ValidatedRitual, effective_runtime};
+use giwri_grammar::Name;
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{

@@ -41,9 +41,10 @@ use crate::cli::RitualCommand;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::error_code;
 use crate::execute::render_success;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
-use giwri_definition::grammar::project_config::ritual_binding;
-use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::vocabulary::project_config::ritual_binding;
+use giwri_grammar::{Name, ProjectConfig, RitualBinding};
+use giwri_ritual::{DocumentIdentity, ValidatedRitual};
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
     ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, ProjectId, SelectionSource,
@@ -946,9 +947,9 @@ fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriErro
 mod tests {
     use super::*;
     use crate::execute::execute;
-    use giwri_definition::SCHEMA_VERSION;
-    use giwri_definition::grammar::documents::SCHEMA_KEY;
-    use giwri_definition::grammar::project_config::project as project_grammar;
+    use giwri_grammar::SCHEMA_VERSION;
+    use giwri_grammar::vocabulary::documents::SCHEMA_KEY;
+    use giwri_grammar::vocabulary::project_config::project as project_grammar;
     use serde_json::Value;
     use tempfile::TempDir;
 
@@ -1693,7 +1694,7 @@ mod tests {
             grimoire: giwri_history::GrimoireId::generate(),
             bloodline: giwri_history::BloodlineId::generate(),
         };
-        let digest = giwri_definition::DocumentIdentity::compute(BASE)
+        let digest = giwri_ritual::DocumentIdentity::compute(BASE)
             .unwrap()
             .0
             .definition_text();
@@ -1788,7 +1789,7 @@ mod tests {
     #[test]
     fn a_ritual_with_every_optional_domain_reports_every_identity() {
         let project = Project::new();
-        project.edit(giwri_definition::WORKED_EXAMPLE);
+        project.edit(giwri_grammar::WORKED_EXAMPLE);
         let file = project.file();
         let identity =
             project.ritual_json(&["track", &file, "--name", "ci"])["payload"]["identity"].clone();

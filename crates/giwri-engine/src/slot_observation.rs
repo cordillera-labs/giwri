@@ -44,7 +44,8 @@
 
 use crate::execution_view::ExecutionView;
 use crate::record_encoding::member;
-use giwri_definition::{Adapter, CanonicalJson, Capture, Name, SlotKind, SummonSlot};
+use giwri_domain::CanonicalJson;
+use giwri_grammar::{Adapter, Capture, Name, SlotKind, SummonSlot};
 use giwri_domain::{ContentDigest, DigestDomain};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use std::collections::BTreeMap;
@@ -521,7 +522,7 @@ fn adapter_refused(name: &Name, detail: String) -> SlotObservation {
 mod tests {
     use super::*;
     use crate::execution_view::ResolvedScope;
-    use giwri_definition::{BindingKind, ViewPath};
+    use giwri_grammar::{BindingKind, ViewPath};
     use giwri_store::AssumedDurable;
     use giwri_store::MemoryObjectStore;
     use std::fs;
@@ -562,7 +563,7 @@ mod tests {
                 (
                     name(slot),
                     SummonSlot {
-                        adapter: Some(giwri_definition::Adapter::Path(view_path(path))),
+                        adapter: Some(giwri_grammar::Adapter::Path(view_path(path))),
                         kind: *kind,
                     },
                 )
@@ -1027,8 +1028,8 @@ mod tests {
         slots.insert(
             name("said"),
             SummonSlot {
-                adapter: Some(Adapter::Stream(giwri_definition::StreamSlot {
-                    stream: giwri_definition::StreamName::Stdout,
+                adapter: Some(Adapter::Stream(giwri_grammar::StreamSlot {
+                    stream: giwri_grammar::StreamName::Stdout,
                     limit: None,
                 })),
                 kind: SlotKind::File,

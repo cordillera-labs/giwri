@@ -51,7 +51,8 @@
 
 use crate::divergence::{BoundRitual, Divergence, RitualStatus};
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
-use giwri_definition::{DocumentIdentity, Name, RitualBinding, SchemaVersion};
+use giwri_grammar::{Name, RitualBinding, SchemaVersion};
+use giwri_ritual::DocumentIdentity;
 use giwri_domain::{AuthorityContext, ContentDigest, DigestDomain, EnginePrivateRoot, RecordId};
 use giwri_history::{
     Ancestry, Bloodline, BloodlineAdvance, BloodlineAdvanceId, BloodlineId, Grimoire, GrimoireId,
@@ -1076,7 +1077,7 @@ fn normalized_domains(id: RitualRevisionId, identity: &DocumentIdentity) -> Norm
 
 /// The authored-surface version this build normalizes under.
 fn schema_version() -> SchemaVersion {
-    SchemaVersion::new(giwri_definition::SCHEMA_VERSION)
+    SchemaVersion::new(giwri_grammar::SCHEMA_VERSION)
         .expect("the build's own schema constant is well-formed")
 }
 

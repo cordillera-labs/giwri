@@ -266,7 +266,7 @@ fn wall_clock_on_the_group_backend_does_not_reach_a_session_escapee() {
 /// says so rather than passing quietly.
 #[test]
 fn wall_clock_on_the_namespace_backend_reaches_a_session_escapee() {
-    use giwri_definition::ViewPath;
+    use giwri_grammar::ViewPath;
     use giwri_sandbox::{
         LinuxNamespaceSandbox, OutputRouting, Sandbox, SandboxSpec, ScopeGrant, TerminalOutcome,
         Writability, probe,
