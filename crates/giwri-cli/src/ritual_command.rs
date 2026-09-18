@@ -1503,7 +1503,7 @@ mod tests {
     fn corrupt_one_object(project_root: &Path, original: &[u8]) {
         let mut pending = vec![
             project_root
-                .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+                .join(giwri_domain::ENGINE_STATE_DIRECTORY)
                 .join("store")
                 .join("objects"),
         ];

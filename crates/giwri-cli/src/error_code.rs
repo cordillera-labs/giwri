@@ -930,7 +930,7 @@ mod tests {
         let storage = {
             let directory = tempfile::TempDir::new().unwrap();
             std::fs::write(
-                directory.path().join(giwri_lore::ENGINE_STATE_DIRECTORY),
+                directory.path().join(giwri_domain::ENGINE_STATE_DIRECTORY),
                 b"x",
             )
             .unwrap();

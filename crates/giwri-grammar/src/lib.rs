@@ -23,6 +23,7 @@
 
 mod authored_duration;
 mod byte_limit;
+mod capture_disposition;
 mod capture_refinement;
 mod document;
 mod error;
@@ -40,6 +41,7 @@ mod worked_example;
 
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
+pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 pub use capture_refinement::{RefinementError, validate_refinement};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,

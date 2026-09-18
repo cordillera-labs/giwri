@@ -34,6 +34,7 @@
 pub mod documents;
 pub mod fault_overlay;
 pub mod project_config;
+pub mod reserved;
 pub mod ritual_document;
 
 pub use crate::name::{RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT};

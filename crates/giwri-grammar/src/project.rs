@@ -17,11 +17,14 @@
 //! A boundary entry that is algebraically valid but has no effect is a
 //! warning, not a rejection: [`Capture::useless_narrowing`] names each inert
 //! exclude entry and each include some exclude empties, and callers report
-//! them without failing the parse.
+//! them without failing the parse. It reads the emptied include from
+//! [`crate::capture_disposition::disposition`] rather than deciding coverage
+//! again for itself.
 
+use crate::capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::path_overlap::{Containment, capture_containment};
+use crate::path_overlap::capture_containment;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
 use crate::vocabulary::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
@@ -125,12 +128,21 @@ impl Capture {
             }
         }
         for (index, entry) in include.iter().enumerate() {
-            if let Some(exclude) = swallowing_exclude(&self.exclude, entry) {
+            // An include entry covers itself, so the relation answers either
+            // `Included` or `Excluded` here: an empty grant cannot arise inside
+            // a loop over a non-empty include set, and neither can `Traverse`
+            // or `Unmapped`. The warning carries the pattern rather than the
+            // index, so the authored position is resolved to the entry it
+            // names — the first exclude in authored order that covers it.
+            if let NodeDisposition::Excluded {
+                by: ExcludeIndex::Authored(by),
+            } = disposition(self, entry)
+            {
                 warnings.push(CaptureWarning::new(
                     format!("capture.include[{index}]"),
                     CaptureWarningKind::IncludeEntirelyExcluded {
                         include: entry.clone(),
-                        exclude: exclude.clone(),
+                        exclude: self.exclude[by].clone(),
                     },
                 ));
             }
@@ -158,20 +170,6 @@ fn inert_exclude(
         return None;
     }
     Some(CaptureWarningKind::ExcludeRefinesNoInclude(exclude.clone()))
-}
-
-/// The first exclude entry that empties `include` rather than refining it, or
-/// `None` when the include still captures something.
-fn swallowing_exclude<'a>(
-    exclude: &'a [CapturePattern],
-    include: &CapturePattern,
-) -> Option<&'a CapturePattern> {
-    exclude.iter().find(|entry| {
-        matches!(
-            capture_containment(entry, include),
-            Some(Containment::Equal | Containment::Contains)
-        )
-    })
 }
 
 /// What is uselessly narrow about one authored Capture entry.
@@ -967,6 +965,31 @@ exclude = [
             concat!(
                 "capture.include[1]: include 'src/vendored/' is entirely excluded by ",
                 "'src/vendored/' and captures nothing"
+            )
+        );
+    }
+
+    /// Two excludes cover one include. The warning names the **first** in
+    /// authored order, which is the position the relation's `ExcludeIndex`
+    /// carries and the one `swallowing_exclude` found before it.
+    #[test]
+    fn an_include_two_excludes_both_cover_names_the_first_authored_one() {
+        let warnings = capture(Some(&["src/lib.rs"]), &["src/", "src/lib.rs"]).useless_narrowing();
+        assert_eq!(
+            warnings,
+            vec![CaptureWarning::new(
+                "capture.include[0]",
+                CaptureWarningKind::IncludeEntirelyExcluded {
+                    include: pattern("src/lib.rs"),
+                    exclude: pattern("src/"),
+                }
+            )]
+        );
+        assert_eq!(
+            warnings[0].to_string(),
+            concat!(
+                "capture.include[0]: include 'src/lib.rs' is entirely excluded by 'src/' ",
+                "and captures nothing"
             )
         );
     }

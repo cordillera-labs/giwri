@@ -102,6 +102,18 @@ The effective explicit Capture boundary is therefore a refinement of the project
 
 Capture include/exclude entries are path scopes, not glob patterns. A trailing slash is insignificant under the existing Capture grammar; wildcard strings such as `*.o` do not acquire glob meaning merely because Capture becomes a Summon kind.
 
+### 3.1 Where the boundary relation is stated
+
+The Capture boundary relation — what an authored `[capture]` table says about one project-relative node — is **stated once, in the authored-grammar crate**, as `crates/giwri-grammar/src/capture_disposition.rs`. It is a pure function of the authored table and the node: `disposition(capture, node)` answers `Included`, `Traverse`, `Excluded` (naming the authored entry that removed the node), or `Unmapped` — a node the grant neither includes nor excludes nor is an ancestor of an include of.
+
+The relation is stated there because `giwri.toml` is the single authority for the boundary (§0), so the boundary's meaning belongs beside the table that carries it rather than beside any one consumer of it. Three consumers ask it and none restates it:
+
+- **validation** — `capture_refinement.rs` decides whether an explicit Capture Summon refines the project grant or widens past it;
+- **traversal** — `giwri-engine`'s admission walk composes the relation with its own descent policy, and composes two boundaries (grant and selection) by conjoining their answers;
+- **authoring feedback** — `Capture::useless_narrowing` reports an authored include some exclude empties.
+
+What the executor owns is *descent*, not algebra: whether a directory is entered, whether a subtree is listed, and what is preserved from it are questions only a walk has, and the walk answers them from the relation's answer rather than from a second reading of the authored table. A later reporting surface distinguishes `Unmapped` from `Excluded`; the admission walk treats both as "nothing here participates", because an unmapped node is one the author has not spoken for and admission does not look inside it.
+
 ---
 
 ## 4. Explicit Capture Summons

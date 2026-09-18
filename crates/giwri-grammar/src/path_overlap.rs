@@ -69,6 +69,18 @@ pub fn capture_containment(first: &CapturePattern, second: &CapturePattern) -> O
     related(first.path().as_str(), second.path().as_str())
 }
 
+/// Whether `scope` covers `pattern` — equals it, or sits above it.
+///
+/// This is the asymmetric half of [`capture_containment`], and the direction is
+/// the whole content of it: a scope covers what it equals and what sits beneath
+/// it, and nothing above it.
+pub(crate) fn covers(scope: &CapturePattern, pattern: &CapturePattern) -> bool {
+    matches!(
+        capture_containment(scope, pattern),
+        Some(Containment::Equal | Containment::Contains)
+    )
+}
+
 /// The effective binding kind when two declarations name exactly one scope.
 ///
 /// Equal-scope `read` plus `edit` is not precedence: the inherited content

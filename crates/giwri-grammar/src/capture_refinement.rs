@@ -11,6 +11,7 @@
 //! Capture treats it.
 //!
 //! What is left for this module is therefore pure algebra over
+//! [`crate::capture_disposition::disposition`] and
 //! [`crate::path_overlap::capture_containment`], with no filesystem anywhere in
 //! it and no pattern synthesized from another. It answers one question:
 //!
@@ -46,13 +47,16 @@
 //!
 //! # What this module deliberately does not do
 //!
-//! It does not evaluate the boundary. The one canonical predicate over a
-//! Capture boundary lives with the walk that asks it, and the effective
-//! selection is that predicate composed with itself — the grant's answer and
-//! the selection's answer conjoined — never a third implementation of the
-//! include/exclude algebra written here.
+//! It does not state the boundary. The one statement of the Capture boundary
+//! relation is [`crate::capture_disposition`], in this crate, and both
+//! predicates below are that relation read on the domain the pre-checks
+//! establish. The effective selection is the relation composed with itself —
+//! the grant's answer and the selection's answer conjoined by the walk that
+//! traverses them — never a third implementation of the include/exclude
+//! algebra written here.
 
-use crate::path_overlap::{Containment, capture_containment};
+use crate::capture_disposition::{NodeDisposition, disposition};
+use crate::path_overlap::{capture_containment, covers};
 use crate::project::Capture;
 use crate::scope::CapturePattern;
 use std::fmt;
@@ -137,14 +141,6 @@ impl fmt::Display for RefinementError {
 
 impl std::error::Error for RefinementError {}
 
-/// Whether `scope` covers `pattern` — equals it, or sits above it.
-fn covers(scope: &CapturePattern, pattern: &CapturePattern) -> bool {
-    matches!(
-        capture_containment(scope, pattern),
-        Some(Containment::Equal | Containment::Contains)
-    )
-}
-
 /// Whether `pattern` is reachable from `source` — equals it, or sits beneath it.
 fn reachable_from(source: &CapturePattern, pattern: &CapturePattern) -> bool {
     covers(source, pattern)
@@ -163,12 +159,21 @@ fn reachable_from(source: &CapturePattern, pattern: &CapturePattern) -> bool {
 ///
 /// An omitted `include` is the preservation-first whole-root default and leaves
 /// everything observable; an explicit empty one leaves nothing.
+///
+/// # Domain
+///
+/// This is [`disposition`] answering `Included` or `Traverse`, and the two
+/// agree **for a source no grant `exclude` covers** — which is exactly the
+/// domain [`validate_refinement`] establishes, since its `SourceExcluded`
+/// pre-check refuses a covered source before this predicate is consulted. The
+/// excludes are deliberately not folded in here: the caller has just scanned
+/// them, and a predicate that answered "reachable" by also weighing exclusions
+/// would stop being the traversal half of the relation.
 fn grant_reaches(grant: &Capture, source: &CapturePattern) -> bool {
-    grant.include.as_ref().is_none_or(|include| {
-        include
-            .iter()
-            .any(|scope| capture_containment(scope, source).is_some())
-    })
+    matches!(
+        disposition(grant, source),
+        NodeDisposition::Included | NodeDisposition::Traverse
+    )
 }
 
 /// Whether the project grant's `include` set *authorizes* `pattern` — the grant
@@ -190,11 +195,15 @@ fn grant_reaches(grant: &Capture, source: &CapturePattern) -> bool {
 ///
 /// An omitted `include` is the whole-root default and authorizes everything; an
 /// explicit empty one authorizes nothing.
+///
+/// # Domain
+///
+/// This is [`disposition`] answering `Included`, and the two agree **for an
+/// entry no grant `exclude` covers** — the domain [`validate_refinement`]
+/// establishes with its `IncludeExcluded` pre-check, which refuses a covered
+/// selection include before this predicate is consulted.
 fn grant_authorizes(grant: &Capture, pattern: &CapturePattern) -> bool {
-    grant
-        .include
-        .as_ref()
-        .is_none_or(|include| include.iter().any(|scope| covers(scope, pattern)))
+    disposition(grant, pattern) == NodeDisposition::Included
 }
 
 /// Checks that an explicit Capture selection refines `grant` rather than
@@ -257,7 +266,10 @@ pub fn validate_refinement(
 
 #[cfg(test)]
 mod tests {
-    use crate::capture_refinement::{RefinementError, validate_refinement};
+    use crate::capture_disposition::{ExcludeIndex, NodeDisposition, cases, disposition};
+    use crate::capture_refinement::{
+        RefinementError, grant_authorizes, grant_reaches, validate_refinement,
+    };
     use crate::project::Capture;
     use crate::scope::CapturePattern;
 
@@ -493,5 +505,88 @@ mod tests {
             assert!(std::error::Error::source(&refusal).is_none());
             assert!(!format!("{refusal:?}").is_empty());
         }
+    }
+
+    /// The proper ancestors of `node`, nearest first, as authored patterns.
+    fn ancestors(node: &CapturePattern) -> Vec<CapturePattern> {
+        let body = node.path().as_str().to_owned();
+        let mut out = Vec::new();
+        let mut remaining = body.as_str();
+        while let Some((head, _)) = remaining.rsplit_once('/') {
+            out.push(pattern(head));
+            remaining = head;
+        }
+        out
+    }
+
+    /// The two private predicates are the relation, read on the domain the
+    /// `SourceExcluded`/`IncludeExcluded` pre-checks establish before either is
+    /// consulted: a node no grant `exclude` covers.
+    ///
+    /// Off that domain the predicates are simply not asked — the pre-checks
+    /// refuse first — which is why the excludes are not folded into them.
+    #[test]
+    fn the_predicates_are_the_relation_on_the_domain_the_pre_checks_establish() {
+        for (grant, node, expected) in cases() {
+            if let NodeDisposition::Excluded {
+                by: ExcludeIndex::Authored(index),
+            } = expected
+            {
+                let removed = grant.exclude[index].clone();
+                assert_eq!(
+                    validate_refinement(&grant, &node, &[], &[]),
+                    Err(RefinementError::SourceExcluded {
+                        source: node.clone(),
+                        exclude: removed.clone(),
+                    }),
+                    "a covered source is refused before grant_reaches is asked"
+                );
+                for ancestor in ancestors(&node) {
+                    if !matches!(
+                        disposition(&grant, &ancestor),
+                        NodeDisposition::Included | NodeDisposition::Traverse
+                    ) {
+                        continue;
+                    }
+                    assert_eq!(
+                        validate_refinement(&grant, &ancestor, std::slice::from_ref(&node), &[]),
+                        Err(RefinementError::IncludeExcluded {
+                            include: node.clone(),
+                            exclude: removed,
+                        }),
+                        "a covered selection include is refused before grant_authorizes \
+is asked: {node} beneath {ancestor}"
+                    );
+                    break;
+                }
+                continue;
+            }
+
+            assert_eq!(
+                grant_reaches(&grant, &node),
+                matches!(
+                    expected,
+                    NodeDisposition::Included | NodeDisposition::Traverse
+                ),
+                "grant_reaches is the traversal half of the relation: {node}"
+            );
+            assert_eq!(
+                grant_authorizes(&grant, &node),
+                expected == NodeDisposition::Included,
+                "grant_authorizes is the authorization half of the relation: {node}"
+            );
+        }
+    }
+
+    /// An exclude that refines an include rather than emptying it leaves the
+    /// selection valid and is enforced by the walk, not by the validator.
+    #[test]
+    fn a_selection_equal_to_a_grant_include_with_a_narrower_exclude_validates() {
+        let grant = grant(Some(&["src/"]), &["src/generated/"]);
+        assert_eq!(
+            validate_refinement(&grant, &pattern("src"), &patterns(&["src/"]), &[]),
+            Ok(()),
+            "the selection asks for exactly what the grant grants"
+        );
     }
 }

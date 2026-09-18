@@ -103,6 +103,7 @@ use crate::record_encoding::{
     paths, record_identity,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
+use giwri_domain::ENGINE_STATE_DIRECTORY;
 use giwri_domain::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
@@ -1986,7 +1987,7 @@ fn reach<P: PhysicalObjectStore>(
         steps,
         chain,
     } = approach(destination, &[])?;
-    refuse_engine_root(destination, &project_root.join(ENGINE_ROOT))
+    refuse_engine_root(destination, &project_root.join(ENGINE_STATE_DIRECTORY))
         .map_err(PublishFailure::Destination)?;
 
     // The ancestor chain is reached create-only, exactly as safe Publish
@@ -2236,9 +2237,6 @@ fn acquire(
         .map(|_| ())
         .map_err(PublishFailure::Destination)
 }
-
-/// The engine-private directory a project's own state lives in.
-const ENGINE_ROOT: &str = ".giwri";
 
 /// Reports staging-shaped occupants from an earlier publish without removing
 /// them. A name cannot prove GIWRI ownership, so cleanup belongs to the
@@ -7754,7 +7752,7 @@ mod tests {
         );
         refuse_engine_root(
             Path::new("relative-out"),
-            &bench.project().join(ENGINE_ROOT),
+            &bench.project().join(ENGINE_STATE_DIRECTORY),
         )
         .expect("an ordinary relative destination is not engine state");
 

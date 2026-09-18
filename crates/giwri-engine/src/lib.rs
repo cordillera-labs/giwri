@@ -348,8 +348,8 @@ pub use capture::{
     SourceRootEvidence, capture, capture_at, capture_within, capture_within_at,
 };
 pub use capture_walk::{
-    Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_anchored,
-    preserve_root, preserve_subtree, preserve_subtree_at,
+    Boundary, CaptureBoundary, CaptureError, RefinedBoundary, preserve_anchored, preserve_root,
+    preserve_subtree, preserve_subtree_at,
 };
 pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{

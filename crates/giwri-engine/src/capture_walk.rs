@@ -84,12 +84,21 @@
 //! directories are excluded here by *consuming* that type: a project-relative
 //! node whose first segment is `.giwri` or `.git` has no `CapturePattern` at
 //! all, so the same rejection that stops an author from listing one stops the
-//! walk from entering one. There is no second reserved-name list in this file.
+//! walk from entering one. There is no second reserved-name list in this file:
+//! the two names live in `giwri_domain::reserved` and reach the authored
+//! surface through `giwri_grammar::vocabulary::reserved`.
+//!
+//! What the boundary *says* about a node is not decided here either. The
+//! Capture boundary relation is stated once, in
+//! `giwri_grammar::capture_disposition`, and this walk reads it
+//! ([`giwri_grammar::disposition`], through [`Boundary`]) and composes it with
+//! a descent policy of its own — which is the only part of the question a walk
+//! has. `docs/boundary-summon-semantics.md` §3.1 records why.
 
 use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_domain::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
 use giwri_grammar::{
-    Capture, CapturePattern, CapturePatternError, Containment, capture_containment,
+    Capture, CapturePattern, CapturePatternError, ExcludeIndex, NodeDisposition, disposition,
 };
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{Directory, NodeState};
@@ -212,38 +221,23 @@ impl From<StoreError> for CaptureError {
     }
 }
 
-/// What the authored boundary says about one project-relative node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Participation {
-    /// The node itself participates, along with everything beneath it that a
-    /// narrower exclude does not remove.
-    Take,
-    /// The node itself does not participate, but an include sits beneath it, so
-    /// a directory here must still be entered. A directory reached only this way
-    /// appears in its parent only if something under it participates: it was
-    /// traversed to reach an include, not selected.
-    Traverse,
-    /// Nothing at or beneath this node participates.
-    Skip,
-}
-
 /// The one question the walk asks of a boundary about one project-relative
 /// node.
 ///
-/// It exists so that a *composed* boundary is a composition rather than a
-/// second implementation: [`RefinedBoundary`] answers by asking the very
-/// predicate [`CaptureBoundary`] already owns, twice, and conjoining the two
-/// answers.
+/// The answer is [`NodeDisposition`], which `giwri-grammar` states once over
+/// the authored table (`docs/boundary-summon-semantics.md` §3.1). No boundary
+/// here restates it: [`CaptureBoundary`] reads it, and [`RefinedBoundary`]
+/// answers by asking it twice and conjoining the two answers.
 pub trait Boundary {
     /// What this boundary says about the node `pattern` names.
-    fn participation(&self, pattern: &CapturePattern) -> Participation;
+    fn participation(&self, pattern: &CapturePattern) -> NodeDisposition;
 }
 
 /// The effective Capture boundary, as the walk asks it.
 ///
 /// It holds the authored [`Capture`] and nothing derived: the include/exclude
-/// algebra is [`capture_containment`]'s, applied per node, so an exclude refines
-/// every level of the walk rather than only the level it was written against.
+/// algebra is [`disposition`]'s, applied per node, so an exclude refines every
+/// level of the walk rather than only the level it was written against.
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureBoundary<'a> {
     capture: &'a Capture,
@@ -258,37 +252,10 @@ impl<'a> CaptureBoundary<'a> {
 }
 
 impl Boundary for CaptureBoundary<'_> {
-    /// What the boundary says about the node `pattern` names.
-    ///
-    /// Excludes are consulted first and win outright, which is what makes a
-    /// narrower exclude refine a broader include. With no explicit `include`,
-    /// everything that survives the excludes participates — the
-    /// preservation-first whole-root default. With one, a node participates when
-    /// an include equals or contains it, and is merely traversed when it is
-    /// itself an ancestor of one.
-    fn participation(&self, pattern: &CapturePattern) -> Participation {
-        let covers = |scope: &CapturePattern| {
-            matches!(
-                capture_containment(scope, pattern),
-                Some(Containment::Equal | Containment::Contains)
-            )
-        };
-        if self.capture.exclude.iter().any(covers) {
-            return Participation::Skip;
-        }
-        let Some(include) = self.capture.include.as_ref() else {
-            return Participation::Take;
-        };
-        if include.iter().any(covers) {
-            return Participation::Take;
-        }
-        if include
-            .iter()
-            .any(|scope| capture_containment(scope, pattern) == Some(Containment::ContainedBy))
-        {
-            return Participation::Traverse;
-        }
-        Participation::Skip
+    /// What the boundary says about the node `pattern` names, read from the one
+    /// statement of the relation and decided nowhere here.
+    fn participation(&self, pattern: &CapturePattern) -> NodeDisposition {
+        disposition(self.capture, pattern)
     }
 }
 
@@ -323,7 +290,7 @@ impl<'a> RefinedBoundary<'a> {
 }
 
 impl Boundary for RefinedBoundary<'_> {
-    fn participation(&self, pattern: &CapturePattern) -> Participation {
+    fn participation(&self, pattern: &CapturePattern) -> NodeDisposition {
         conjoin(
             self.grant.participation(pattern),
             self.selection.participation(pattern),
@@ -332,11 +299,27 @@ impl Boundary for RefinedBoundary<'_> {
 }
 
 /// Two boundaries' answers about one node, as one answer.
-const fn conjoin(grant: Participation, selection: Participation) -> Participation {
+///
+/// A node either side removes is removed, and a node either side does not map
+/// at all is removed too — a composition cannot authorize what neither of its
+/// halves does. That is why a [`RefinedBoundary`] never answers `Unmapped`: the
+/// state exists to be *reported*, and there is no single authored table a
+/// composed answer could report it against.
+///
+/// The `Excluded` answer carries the grant's authored reason when the grant
+/// supplied one, then the selection's; when neither did, no authored entry is
+/// responsible, which is what [`ExcludeIndex::EmptyGrant`] says.
+const fn conjoin(grant: NodeDisposition, selection: NodeDisposition) -> NodeDisposition {
     match (grant, selection) {
-        (Participation::Skip, _) | (_, Participation::Skip) => Participation::Skip,
-        (Participation::Take, Participation::Take) => Participation::Take,
-        _ => Participation::Traverse,
+        (removed @ NodeDisposition::Excluded { .. }, _)
+        | (_, removed @ NodeDisposition::Excluded { .. }) => removed,
+        (NodeDisposition::Unmapped, _) | (_, NodeDisposition::Unmapped) => {
+            NodeDisposition::Excluded {
+                by: ExcludeIndex::EmptyGrant,
+            }
+        }
+        (NodeDisposition::Included, NodeDisposition::Included) => NodeDisposition::Included,
+        _ => NodeDisposition::Traverse,
     }
 }
 
@@ -636,7 +619,14 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
             continue;
         }
         let participation = boundary.participation(&pattern);
-        if participation == Participation::Skip {
+        // `Unmapped` is handled exactly as `Excluded` is, because nothing
+        // reports the distinction yet: a node the grant does not map is a node
+        // this walk neither preserves nor descends, which is what the walk has
+        // always done with it.
+        if matches!(
+            participation,
+            NodeDisposition::Excluded { .. } | NodeDisposition::Unmapped
+        ) {
             continue;
         }
 
@@ -687,7 +677,7 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
     at: &Path,
     name: &str,
     relative: &str,
-    participation: Participation,
+    participation: NodeDisposition,
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Option<Observed>, CaptureError> {
@@ -707,7 +697,7 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
             let subtree = preserve_directory(store, &held, at, relative, boundary, policy)?;
             // A directory reached only because an include sits beneath it is not
             // itself selected, so it appears only if something under it does.
-            if participation == Participation::Traverse && !subtree.populated {
+            if participation == NodeDisposition::Traverse && !subtree.populated {
                 return Ok(None);
             }
             let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
@@ -772,19 +762,23 @@ fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
 ///
 /// Nothing sits beneath a file or a link, so a node reached only on the way to
 /// an include has nothing there to reach: `Traverse` contributes no leaf, and
-/// the bytes are never read. `Skip` reaches here too — a file-valued Capture
-/// source hands its own participation straight over — and it is answered
-/// identically, because a leaf that selects nothing and a leaf that is excluded
-/// contribute the same nothing.
+/// the bytes are never read. `Excluded` and `Unmapped` reach here too — a
+/// file-valued Capture source hands its own disposition straight over — and all
+/// three are answered identically, because a leaf that selects nothing, a leaf
+/// that is excluded, and a leaf the grant never mapped contribute the same
+/// nothing.
 fn leaf(
-    participation: Participation,
+    participation: NodeDisposition,
     observe: impl FnOnce() -> Result<Observed, CaptureError>,
 ) -> Result<Option<Observed>, CaptureError> {
     match participation {
-        Participation::Take => observe().map(Some),
-        // Neither selects this leaf: `Traverse` is a way past a node that is
-        // not one, and `Skip` is an exclusion. Nothing beneath either is read.
-        Participation::Traverse | Participation::Skip => Ok(None),
+        NodeDisposition::Included => observe().map(Some),
+        // None of the three selects this leaf: `Traverse` is a way past a node
+        // that is not one, `Excluded` is a removal, and `Unmapped` is a node
+        // the grant never spoke for. Nothing beneath any of them is read.
+        NodeDisposition::Traverse
+        | NodeDisposition::Excluded { .. }
+        | NodeDisposition::Unmapped => Ok(None),
     }
 }
 
@@ -1157,25 +1151,68 @@ mod tests {
     /// The conjunction, asked directly at every pairing, because a composed
     /// predicate that is right in one walk and wrong in another is not a
     /// composition.
+    ///
+    /// Four states, sixteen pairings. An `Excluded` or `Unmapped` answer on
+    /// either side removes the node; only two `Included` answers take it; and
+    /// the composed `Excluded` carries the grant's authored reason when the
+    /// grant had one, then the selection's.
     #[test]
     fn the_conjunction_answers_every_pairing_of_two_boundaries() {
-        use Participation::{Skip, Take, Traverse};
+        use ExcludeIndex::{Authored, EmptyGrant};
+        use NodeDisposition::{Excluded, Included, Traverse, Unmapped};
+        let by_grant = Excluded { by: Authored(0) };
+        let by_selection = Excluded { by: Authored(1) };
+        let unauthored = Excluded { by: EmptyGrant };
         for (grant, selection, composed) in [
-            (Take, Take, Take),
-            (Take, Traverse, Traverse),
-            (Take, Skip, Skip),
-            (Traverse, Take, Traverse),
+            (Included, Included, Included),
+            (Included, Traverse, Traverse),
+            (Included, by_selection, by_selection),
+            (Included, Unmapped, unauthored),
+            (Traverse, Included, Traverse),
             (Traverse, Traverse, Traverse),
-            (Traverse, Skip, Skip),
-            (Skip, Take, Skip),
-            (Skip, Traverse, Skip),
-            (Skip, Skip, Skip),
+            (Traverse, by_selection, by_selection),
+            (Traverse, Unmapped, unauthored),
+            (by_grant, Included, by_grant),
+            (by_grant, Traverse, by_grant),
+            (by_grant, by_selection, by_grant),
+            (by_grant, Unmapped, by_grant),
+            (Unmapped, Included, unauthored),
+            (Unmapped, Traverse, unauthored),
+            (Unmapped, by_selection, by_selection),
+            (Unmapped, Unmapped, unauthored),
         ] {
             assert_eq!(
                 conjoin(grant, selection),
                 composed,
                 "{grant:?}/{selection:?}"
             );
+        }
+    }
+
+    /// A composed boundary never answers `Unmapped`: an unmapped node on
+    /// either side is excluded by the composition, which is a property of
+    /// [`conjoin`] rather than of any particular grant.
+    #[test]
+    fn a_refined_boundary_never_answers_unmapped() {
+        use NodeDisposition::{Excluded, Included, Traverse, Unmapped};
+        for grant in [
+            Included,
+            Traverse,
+            Excluded {
+                by: ExcludeIndex::Authored(0),
+            },
+            Unmapped,
+        ] {
+            for selection in [
+                Included,
+                Traverse,
+                Excluded {
+                    by: ExcludeIndex::Authored(0),
+                },
+                Unmapped,
+            ] {
+                assert_ne!(conjoin(grant, selection), Unmapped);
+            }
         }
     }
 
@@ -1862,5 +1899,637 @@ mod tests {
         assert_eq!(refusal(&refused), ("unreadable", true));
         assert!(refused.to_string().contains("README.md"));
         fs::set_permissions(&sealed, fs::Permissions::from_mode(0o644)).expect("restored");
+    }
+
+    /// Decision 8's no-behaviour-change pin: an exclude that refines an include
+    /// rather than emptying it leaves the selection a valid refinement, and it
+    /// is the walk — not the validator — that removes the excluded subtree.
+    #[test]
+    fn a_selection_equal_to_the_grant_still_has_the_grant_exclude_pruned_beneath_it() {
+        let store = store();
+        let root = project();
+        let grant = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n");
+        let selection = Capture {
+            include: Some(vec![pattern("src/")]),
+            exclude: Vec::new(),
+        };
+        assert_eq!(
+            giwri_grammar::validate_refinement(
+                &grant.capture,
+                &pattern("src"),
+                std::slice::from_ref(&pattern("src/")),
+                &[],
+            ),
+            Ok(()),
+            "a selection asking for exactly what the grant grants is a refinement"
+        );
+        let digest = subtree_digest(
+            &store,
+            root.path(),
+            "src",
+            RefinedBoundary::new(&grant.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        );
+        assert_eq!(
+            names(&store, &digest),
+            ["lib.rs"],
+            "the grant exclude prunes src/generated even though the selection names all of src"
+        );
+    }
+}
+
+#[cfg(test)]
+mod golden_boundary_table {
+    use super::{Boundary, CaptureBoundary, RefinedBoundary};
+    use giwri_grammar::{Capture, CapturePattern, NodeDisposition};
+
+    /// What the boundaries answered about one node on the `0.4.0` tree,
+    /// recorded as a literal before the relation replaced `Participation` and
+    /// surviving its retirement as the walk's contract.
+    ///
+    /// The mapping the relation must reproduce is `Take` to `Included`,
+    /// `Traverse` to `Traverse`, and `Skip` to either `Excluded` or `Unmapped`:
+    /// the split between those two is new vocabulary, not new behaviour, and
+    /// nothing here may tell them apart.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Recorded {
+        Take,
+        Traverse,
+        Skip,
+    }
+
+    /// One recorded answer: a grant `include`/`exclude`, an optional narrowing
+    /// selection `include`, the node asked about, and what came back.
+    type GoldenRow = (
+        Option<&'static [&'static str]>,
+        &'static [&'static str],
+        Option<&'static [&'static str]>,
+        &'static str,
+        Recorded,
+    );
+
+    /// Every grant shape the boundary relation distinguishes — whole-root,
+    /// intentionally empty, includes only, excludes only, both, and an exclude
+    /// nested inside an include — crossed with no selection and, for every
+    /// shape but the empty grant, which nothing can narrow, one narrowing
+    /// selection.
+    const GOLDEN: &[GoldenRow] = &[
+        // whole-root, selection None
+        (None, &[], None, "src", Recorded::Take),
+        (None, &[], None, "src/lib.rs", Recorded::Take),
+        (None, &[], None, "src/generated", Recorded::Take),
+        (None, &[], None, "src/generated/table.rs", Recorded::Take),
+        (None, &[], None, "docs", Recorded::Take),
+        (None, &[], None, "docs/build", Recorded::Take),
+        (None, &[], None, "target", Recorded::Take),
+        (None, &[], None, "target/debris.o", Recorded::Take),
+        (None, &[], None, "other", Recorded::Take),
+        // whole-root, selection Some(&["src/generated"])
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "src",
+            Recorded::Traverse,
+        ),
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "src/lib.rs",
+            Recorded::Skip,
+        ),
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "src/generated",
+            Recorded::Take,
+        ),
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (None, &[], Some(&["src/generated"]), "docs", Recorded::Skip),
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            None,
+            &[],
+            Some(&["src/generated"]),
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (None, &[], Some(&["src/generated"]), "other", Recorded::Skip),
+        // empty grant, selection None
+        (Some(&[]), &[], None, "src", Recorded::Skip),
+        (Some(&[]), &[], None, "src/lib.rs", Recorded::Skip),
+        (Some(&[]), &[], None, "src/generated", Recorded::Skip),
+        (
+            Some(&[]),
+            &[],
+            None,
+            "src/generated/table.rs",
+            Recorded::Skip,
+        ),
+        (Some(&[]), &[], None, "docs", Recorded::Skip),
+        (Some(&[]), &[], None, "docs/build", Recorded::Skip),
+        (Some(&[]), &[], None, "target", Recorded::Skip),
+        (Some(&[]), &[], None, "target/debris.o", Recorded::Skip),
+        (Some(&[]), &[], None, "other", Recorded::Skip),
+        // includes only, selection None
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "src",
+            Recorded::Traverse,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "src/lib.rs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "src/generated",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "docs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "docs/build",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            None,
+            "other",
+            Recorded::Skip,
+        ),
+        // includes only, selection Some(&["src"])
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "src",
+            Recorded::Traverse,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "src/lib.rs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "src/generated",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "docs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src/generated", "docs"]),
+            &[],
+            Some(&["src"]),
+            "other",
+            Recorded::Skip,
+        ),
+        // excludes only, selection None
+        (None, &["target"], None, "src", Recorded::Take),
+        (None, &["target"], None, "src/lib.rs", Recorded::Take),
+        (None, &["target"], None, "src/generated", Recorded::Take),
+        (
+            None,
+            &["target"],
+            None,
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (None, &["target"], None, "docs", Recorded::Take),
+        (None, &["target"], None, "docs/build", Recorded::Take),
+        (None, &["target"], None, "target", Recorded::Skip),
+        (None, &["target"], None, "target/debris.o", Recorded::Skip),
+        (None, &["target"], None, "other", Recorded::Take),
+        // excludes only, selection Some(&["src"])
+        (None, &["target"], Some(&["src"]), "src", Recorded::Take),
+        (
+            None,
+            &["target"],
+            Some(&["src"]),
+            "src/lib.rs",
+            Recorded::Take,
+        ),
+        (
+            None,
+            &["target"],
+            Some(&["src"]),
+            "src/generated",
+            Recorded::Take,
+        ),
+        (
+            None,
+            &["target"],
+            Some(&["src"]),
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (None, &["target"], Some(&["src"]), "docs", Recorded::Skip),
+        (
+            None,
+            &["target"],
+            Some(&["src"]),
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (None, &["target"], Some(&["src"]), "target", Recorded::Skip),
+        (
+            None,
+            &["target"],
+            Some(&["src"]),
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (None, &["target"], Some(&["src"]), "other", Recorded::Skip),
+        // both, selection None
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "src",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "src/lib.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "src/generated",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "docs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            None,
+            "other",
+            Recorded::Skip,
+        ),
+        // both, selection Some(&["src"])
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "src",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "src/lib.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "src/generated",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "src/generated/table.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "docs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src", "docs"]),
+            &["docs/build"],
+            Some(&["src"]),
+            "other",
+            Recorded::Skip,
+        ),
+        // nested exclude, selection None
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "src",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "src/lib.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "src/generated",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "src/generated/table.rs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "docs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            None,
+            "other",
+            Recorded::Skip,
+        ),
+        // nested exclude, selection Some(&["src"])
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "src",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "src/lib.rs",
+            Recorded::Take,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "src/generated",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "src/generated/table.rs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "docs",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "docs/build",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "target",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "target/debris.o",
+            Recorded::Skip,
+        ),
+        (
+            Some(&["src"]),
+            &["src/generated"],
+            Some(&["src"]),
+            "other",
+            Recorded::Skip,
+        ),
+    ];
+
+    fn pattern(value: &str) -> CapturePattern {
+        CapturePattern::new(value).expect("the fixture pattern is a portable scope")
+    }
+
+    fn capture(include: Option<&[&str]>, exclude: &[&str]) -> Capture {
+        Capture {
+            include: include.map(|entries| entries.iter().map(|e| pattern(e)).collect()),
+            exclude: exclude.iter().map(|e| pattern(e)).collect(),
+        }
+    }
+
+    const fn recorded(answer: NodeDisposition) -> Recorded {
+        match answer {
+            NodeDisposition::Included => Recorded::Take,
+            NodeDisposition::Traverse => Recorded::Traverse,
+            NodeDisposition::Excluded { .. } | NodeDisposition::Unmapped => Recorded::Skip,
+        }
+    }
+
+    #[test]
+    fn the_boundaries_answer_the_golden_table() {
+        for (include, exclude, selection, node, expected) in GOLDEN {
+            let grant = capture(*include, exclude);
+            let node = pattern(node);
+            let answer = match selection {
+                None => CaptureBoundary::new(&grant).participation(&node),
+                Some(entries) => {
+                    let selection = capture(Some(entries), &[]);
+                    RefinedBoundary::new(&grant, &selection).participation(&node)
+                }
+            };
+            assert_eq!(
+                recorded(answer),
+                *expected,
+                "grant include {include:?} exclude {exclude:?}, selection {selection:?}, node {node}"
+            );
+        }
     }
 }
