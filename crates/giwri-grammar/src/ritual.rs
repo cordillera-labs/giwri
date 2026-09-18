@@ -15,7 +15,7 @@
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
-use crate::grammar::ritual_document::{
+use crate::vocabulary::ritual_document::{
     binding, capture_summon, expansion, gather, gather_slot, input, item_binding, publish_summon,
     ritual, runtime, runtime_source as source_tag, secret, stdin, summon, summon_slot,
 };

@@ -4,7 +4,7 @@
 /// The document's own top level: the three independently normalized domains,
 /// plus the shared surface-version key.
 pub mod document {
-    use crate::grammar::documents::SCHEMA_KEY;
+    use crate::vocabulary::documents::SCHEMA_KEY;
 
     /// `[ritual]` — the functional domain.
     pub const RITUAL: &str = "ritual";

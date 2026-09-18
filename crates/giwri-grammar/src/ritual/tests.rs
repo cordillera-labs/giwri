@@ -2446,8 +2446,8 @@ fn the_stdio_vocabularies_round_trip_their_recorded_spellings() {
 fn document_kind(body: &str) -> Option<DefinitionErrorKind> {
     let text = format!(
         "{} = \"{}\"\n{body}",
-        crate::grammar::documents::SCHEMA_KEY,
-        crate::grammar::documents::SCHEMA_VERSION,
+        crate::vocabulary::documents::SCHEMA_KEY,
+        crate::vocabulary::documents::SCHEMA_VERSION,
     );
     RitualDocument::parse(&text)
         .err()

@@ -12,8 +12,8 @@
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
-use crate::grammar::documents::SCHEMA_KEY;
-use crate::grammar::ritual_document::document;
+use crate::vocabulary::documents::SCHEMA_KEY;
+use crate::vocabulary::ritual_document::document;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::ritual::Ritual;
 use std::fmt;
@@ -21,10 +21,10 @@ use std::fmt;
 /// The only authored `giwri_schema` this build accepts.
 ///
 /// Defined once, with the rest of the authored grammar, in
-/// [`crate::grammar::documents`]; re-exported here because the surface
+/// [`crate::vocabulary::documents`]; re-exported here because the surface
 /// version is a fact about this module's schema table as much as about the
 /// grammar, and every existing caller reads it at this path.
-pub use crate::grammar::documents::SCHEMA_VERSION;
+pub use crate::vocabulary::documents::SCHEMA_VERSION;
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.

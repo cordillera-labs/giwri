@@ -1,6 +1,6 @@
 //! The `[fault_overlay]` grammar. The table's own name is a Ritual root
 //! document top-level table and lives in
-//! [`crate::grammar::ritual_document::document`].
+//! [`crate::vocabulary::ritual_document::document`].
 
 /// The `[fault_overlay]` table body.
 pub mod overlay {

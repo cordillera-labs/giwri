@@ -2,7 +2,7 @@
 
 /// The document's own top level.
 pub mod document {
-    use crate::grammar::documents::SCHEMA_KEY;
+    use crate::vocabulary::documents::SCHEMA_KEY;
 
     /// Every key `giwri.toml` admits at its top level.
     pub const KEYS: &[&str] = &[

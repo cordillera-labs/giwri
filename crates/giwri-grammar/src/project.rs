@@ -21,8 +21,8 @@
 
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::grammar::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
-use crate::grammar::project_config::{capture, project, ritual_binding};
+use crate::vocabulary::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
+use crate::vocabulary::project_config::{capture, project, ritual_binding};
 use crate::path_overlap::{Containment, capture_containment};
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
@@ -455,7 +455,7 @@ exclude = [
         ];
         assert_eq!(
             top_level.as_slice(),
-            crate::grammar::project_config::document::KEYS,
+            crate::vocabulary::project_config::document::KEYS,
             "the exercised top-level keys are not the declared grammar"
         );
         format!(

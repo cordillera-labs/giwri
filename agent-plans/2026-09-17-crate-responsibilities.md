@@ -146,9 +146,9 @@ The measured import graph (What is established) is what makes the table a partit
 
 ### 3. `giwri-definition` becomes `giwri-grammar`
 
-- [ ] `git mv crates/giwri-definition crates/giwri-grammar`; package name, workspace members entry, and `lib.rs` doc (the parser half) follow; `Cargo.toml` depends on `giwri-domain`, `toml`, `unicode-normalization`, and `serde`/`serde_json` only if a grammar module still names either once the encoder has left (the executor greps; on the `0.4.0` tree both are named only by the two encoder modules); `tests/` stays where it is; the D4 ritual modules and the two encoder modules leave in phases 2 and 4
-- [ ] `src/grammar/` becomes `src/vocabulary/`; every `crate::grammar::` path inside the crate and every `giwri_definition::grammar::` path outside it follows; `vocabulary/mod.rs`'s doc (`grammar/mod.rs:12-16,20-27` today) rewrites its rule path and its links to the record vocabulary as `giwri_ritual::…` code spans, since intra-doc links cannot cross downward; the `worked_example.rs` fidelity test still passes at the unchanged `include_str!` depth
-- [ ] `lib.rs` re-exports only the grammar items under their existing names (the list is `giwri-definition/src/lib.rs:47-99` filtered by the D4 table)
+- [x] `git mv crates/giwri-definition crates/giwri-grammar`; package name, workspace members entry, and `lib.rs` doc (the parser half) follow; `Cargo.toml` depends on `giwri-domain`, `toml`, `unicode-normalization`, and `serde`/`serde_json` only if a grammar module still names either once the encoder has left (the executor greps; on the `0.4.0` tree both are named only by the two encoder modules); `tests/` stays where it is; the D4 ritual modules and the two encoder modules leave in phases 2 and 4
+- [x] `src/grammar/` becomes `src/vocabulary/`; every `crate::grammar::` path inside the crate and every `giwri_definition::grammar::` path outside it follows; `vocabulary/mod.rs`'s doc (`grammar/mod.rs:12-16,20-27` today) rewrites its rule path and its links to the record vocabulary as `giwri_ritual::…` code spans, since intra-doc links cannot cross downward; the `worked_example.rs` fidelity test still passes at the unchanged `include_str!` depth
+- [x] `lib.rs` re-exports only the grammar items under their existing names (the list is `giwri-definition/src/lib.rs:47-99` filtered by the D4 table)
 
 ### 4. `giwri-ritual` is carved out
 
