@@ -123,7 +123,7 @@ Items marked *(guard)* pass on the `0.4.0` tree this slice starts from and exist
 - [x] `scripts/dylint.sh`, `scripts/portable-check.sh`, `scripts/complexity.sh`
 - [x] every edited doc passes `scripts/rules-check.sh`
 - [x] confirm no constructed pre-`0.5.0` `CaptureRecord` fixture's bytes changed (the `reserved` and `include` members are absent on each)
-- [ ] `cargo clean` in the worktree after the gate
+- [x] `cargo clean` in the worktree after the gate
 
 ## Non-goals
 
