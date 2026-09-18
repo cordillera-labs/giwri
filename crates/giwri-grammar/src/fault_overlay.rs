@@ -15,10 +15,10 @@
 //! and an implied precedence order is a rule GIWRI never states.
 
 use crate::error::DefinitionErrorKind;
-use crate::vocabulary::fault_overlay::{overlay, rule};
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
 use crate::ritual::Ritual;
+use crate::vocabulary::fault_overlay::{overlay, rule};
 
 /// One authored fault rule.
 #[derive(Debug, Clone, PartialEq)]

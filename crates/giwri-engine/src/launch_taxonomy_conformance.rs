@@ -43,8 +43,8 @@ use crate::instance_recovery::{FrontierState, recorded_family};
 use crate::terminal::{AttemptOutcome, DetailCode};
 use crate::view_assembly::{BoundScope, ViewSpec};
 use crate::waking::ExecutionFailure;
-use giwri_grammar::{BindingKind, ViewPath};
 use giwri_domain::{ActivationId, ExecutionContinuationId, RecordId, RecordKind, WakingId};
+use giwri_grammar::{BindingKind, ViewPath};
 use std::collections::BTreeSet;
 
 /// What one launch-phase case left on disk, read back after a restart.

@@ -13,9 +13,9 @@
 //! reinitializes.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use giwri_domain::ProjectId;
 use giwri_grammar::SCHEMA_VERSION;
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
-use giwri_domain::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -211,7 +211,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
 mod tests {
     use super::*;
     use giwri_grammar::ProjectConfig;
-    use giwri_grammar::{vocabulary::project_config::{capture, ritual_binding}};
+    use giwri_grammar::vocabulary::project_config::{capture, ritual_binding};
     use std::fs;
     use tempfile::TempDir;
 

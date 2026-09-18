@@ -51,8 +51,8 @@ use crate::execution_view::{
     Alias, ExecutionView, HarvestRoot, ResolvedScope, discard_tree, host_path, specificity,
 };
 use crate::materialization_cache::{CacheError, MaterializationCache};
-use giwri_grammar::{BindingKind, Containment, ViewPath, containment, equal_scope_join, refines};
 use giwri_domain::{ContentDigest, TreeEntryKind};
+use giwri_grammar::{BindingKind, Containment, ViewPath, containment, equal_scope_join, refines};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;

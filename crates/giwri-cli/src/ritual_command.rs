@@ -41,20 +41,20 @@ use crate::cli::RitualCommand;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::error_code;
 use crate::execute::render_success;
-use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
-use giwri_grammar::vocabulary::project_config::ritual_binding;
-use giwri_grammar::{Name, ProjectConfig, RitualBinding};
-use giwri_ritual::{DocumentIdentity, ValidatedRitual};
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
     ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, ProjectId, SelectionSource,
 };
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::vocabulary::project_config::ritual_binding;
+use giwri_grammar::{Name, ProjectConfig, RitualBinding};
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
     AdvanceOutcome, BoundRitual, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
     ImportPlan, LoreError, LoreErrorKind, LoreStore, RecordIntent, RitualRegistration,
     RitualStatus, RivalPolicy, StoreAudit,
 };
+use giwri_ritual::{DocumentIdentity, ValidatedRitual};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::fs;

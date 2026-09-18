@@ -54,11 +54,11 @@ use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations,
 };
-use giwri_grammar::Name;
-use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId,
 };
+use giwri_grammar::Name;
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};

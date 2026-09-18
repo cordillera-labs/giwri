@@ -68,9 +68,9 @@
 
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use giwri_domain::CanonicalJson;
+use giwri_domain::RecordId;
 use giwri_grammar::Name;
 use giwri_ritual::EffectiveRuntime;
-use giwri_domain::RecordId;
 use giwri_store::Finalized;
 use std::collections::BTreeMap;
 use std::fmt;

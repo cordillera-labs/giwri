@@ -11,13 +11,13 @@
 //! lexicographic by name so no hash iteration order can reach an output.
 
 use crate::graph_error::{GraphError, GraphErrorKind};
-use giwri_grammar::{Name, RESERVED_PROJECT_SLOT, SlotRef};
-use giwri_grammar::{Containment, containment, equal_scope_join, refines};
+use giwri_grammar::ViewPath;
 use giwri_grammar::{
     AccessMode, BindingKind, BoundarySummon, Disposition, InputEntry, InputSource, ReusePolicy,
     Ritual, RuntimeDefinition, SlotKind, Summon,
 };
-use giwri_grammar::ViewPath;
+use giwri_grammar::{Containment, containment, equal_scope_join, refines};
+use giwri_grammar::{Name, RESERVED_PROJECT_SLOT, SlotRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Which declared construct stands at the producer end of a derived edge.

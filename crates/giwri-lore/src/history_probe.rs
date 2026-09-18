@@ -6,15 +6,15 @@
 //! so a fixture can never establish a history the engine itself could not.
 
 use crate::lore_store::{IdenticalContentPolicy, LoreStore, RecordIntent, RivalPolicy};
-use giwri_grammar::{Name, RitualBinding};
-use giwri_ritual::DocumentIdentity;
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, ObservationTimestamp,
     PrincipalRef, PrincipalUse, SelectionSource,
 };
+use giwri_grammar::{Name, RitualBinding};
 use giwri_history::{
     BloodlineId, GrimoireId, HistoryIdentity, RitualRevision, RitualRevisionId, scion,
 };
+use giwri_ritual::DocumentIdentity;
 use tempfile::TempDir;
 
 /// The identity of one working document, which every divergence comparison is

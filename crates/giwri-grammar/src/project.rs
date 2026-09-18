@@ -21,11 +21,11 @@
 
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::vocabulary::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
-use crate::vocabulary::project_config::{capture, project, ritual_binding};
 use crate::path_overlap::{Containment, capture_containment};
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
+use crate::vocabulary::documents::{PROJECT_MANIFEST, SCHEMA_KEY};
+use crate::vocabulary::project_config::{capture, project, ritual_binding};
 use giwri_domain::{LogicalPath, ProjectId, RecordId, RecordKind};
 use std::collections::BTreeMap;
 use std::fmt;

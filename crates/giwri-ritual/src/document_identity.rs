@@ -22,14 +22,14 @@
 //! A domain that is absent from the document has no record and therefore no
 //! identity in its domain — absence is not an empty record.
 
-use giwri_domain::CanonicalJson;
-use giwri_grammar::RitualDocument;
 use crate::document_normalization::{
     NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,
     normalized_run_metadata_record,
 };
-use giwri_grammar::DefinitionError;
+use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
+use giwri_grammar::DefinitionError;
+use giwri_grammar::RitualDocument;
 use std::fmt;
 
 /// Why one authored text has no identity.
@@ -168,9 +168,9 @@ fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_grammar::{FaultOverlay, FaultRule};
     use giwri_grammar::Name;
     use giwri_grammar::WORKED_EXAMPLE;
+    use giwri_grammar::{FaultOverlay, FaultRule};
 
     fn identity(text: &str) -> DocumentIdentity {
         DocumentIdentity::compute(text).unwrap().0

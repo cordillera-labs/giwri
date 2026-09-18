@@ -34,8 +34,8 @@ use crate::record_body::{
     canonical_order, read_authority, read_authorship, read_digest, read_identity,
     read_schema_version, read_source, strictly_ascending, write_authorship, write_source,
 };
-use giwri_grammar::SchemaVersion;
 use giwri_domain::{AuthorityContext, ContentDigest, DigestDomain};
+use giwri_grammar::SchemaVersion;
 
 /// The asserted parents of one revision, in their one canonical spelling.
 ///

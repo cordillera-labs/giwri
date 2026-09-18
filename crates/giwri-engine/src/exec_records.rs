@@ -69,11 +69,11 @@ use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
 use giwri_domain::CanonicalJson;
-use giwri_grammar::{AmbiguousRetry, BindingKind, Disposition, Name, ReusePolicy, ViewPath};
 use giwri_domain::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationDuration, ObservationTimestamp, RecordId, RecordKind, TreeEntryKind, WakingId,
 };
+use giwri_grammar::{AmbiguousRetry, BindingKind, Disposition, Name, ReusePolicy, ViewPath};
 use giwri_sandbox::{NetworkAuthority, SandboxKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -2916,9 +2916,9 @@ mod tests {
     use crate::slot_observation::SlotFailure;
     use crate::terminal::{DispositionDetail, TerminalClassification};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
+    use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
     use giwri_grammar::{RitualDocument, RuntimeDefinition, Summon};
     use giwri_ritual::ValidatedRitual;
-    use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
     use giwri_sandbox::TerminalOutcome;
     use giwri_store::AssumedDurable;
     use giwri_store::{

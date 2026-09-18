@@ -44,8 +44,6 @@ use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
-use giwri_grammar::{BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind, SlotRef};
-use giwri_ritual::{ValidatedRitual, ValueSource};
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
@@ -57,7 +55,12 @@ use giwri_engine::{
     record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
     safe_publish_disposition, traverse,
 };
+use giwri_grammar::{
+    BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
+    SlotRef,
+};
 use giwri_protocol::{EventEnvelope, MachineWarning};
+use giwri_ritual::{ValidatedRitual, ValueSource};
 use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,

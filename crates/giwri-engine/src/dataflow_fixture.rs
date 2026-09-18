@@ -6,12 +6,12 @@
 //! A fixture that fabricated a `ResolvedInputSet` directly would let a test pass
 //! without the algebra ever having agreed to it.
 
-use giwri_grammar::{AccessMode, Name, ViewPath};
-use giwri_ritual::{EdgeBinding, ValueSource};
 use giwri_domain::{
     ActivationId, ContentDigest, DigestDomain, RecordId, RecordKind, TreeEntry, TreeEntryKind,
     TreeRecord,
 };
+use giwri_grammar::{AccessMode, Name, ViewPath};
+use giwri_ritual::{EdgeBinding, ValueSource};
 use giwri_store::{
     AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, PhysicalObjectStore,
 };

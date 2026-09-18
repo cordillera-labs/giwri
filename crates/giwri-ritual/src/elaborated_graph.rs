@@ -87,7 +87,6 @@
 //! already canonical (it does not depend on authored declaration order), so
 //! re-sorting here would only duplicate work already done.
 
-use giwri_domain::CanonicalJson;
 use crate::document_normalization::{
     PathSpelling, binding_record, canonical_set, capture_summon_record, expansion_record,
     gather_record, input_record, member, names, publish_summon_record, push_keyed_constructs,
@@ -96,10 +95,11 @@ use crate::document_normalization::{
 use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
-use giwri_grammar::Name;
 use crate::record_members;
-use giwri_grammar::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
+use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
+use giwri_grammar::Name;
+use giwri_grammar::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
 
 /// The canonical record of the elaborated graph `graph` describes, digested
 /// under [`DigestDomain::ElaboratedGraph`] by [`elaborated_graph_digest`].
@@ -336,8 +336,8 @@ fn elaborated_relation_record(relation: &StructuralRelation) -> CanonicalJson {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_grammar::RitualDocument;
     use crate::graph::ValidatedRitual;
+    use giwri_grammar::RitualDocument;
 
     fn graph(text: &str) -> ValidatedRitual {
         let document = RitualDocument::parse(text).expect("fixture must parse");

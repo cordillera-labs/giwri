@@ -12,10 +12,10 @@
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
-use crate::vocabulary::documents::SCHEMA_KEY;
-use crate::vocabulary::ritual_document::document;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::ritual::Ritual;
+use crate::vocabulary::documents::SCHEMA_KEY;
+use crate::vocabulary::ritual_document::document;
 use std::fmt;
 
 /// The only authored `giwri_schema` this build accepts.

@@ -536,8 +536,8 @@ mod tests {
     use super::*;
     use crate::exec_records::Basis;
     use crate::slot_observation::SlotCandidate;
-    use giwri_grammar::{Name, SlotKind};
     use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_grammar::{Name, SlotKind};
     use giwri_store::{LocalObjectStore, MemoryRecordRegistry};
     use tempfile::TempDir;
 

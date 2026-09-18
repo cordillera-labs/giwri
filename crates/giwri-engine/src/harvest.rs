@@ -191,8 +191,8 @@ mod tests {
     use super::*;
     use crate::materialization_cache::{CopyMechanism, MaterializationCache};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
-    use giwri_grammar::BindingKind;
     use giwri_domain::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
+    use giwri_grammar::BindingKind;
     use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, Preserved};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;

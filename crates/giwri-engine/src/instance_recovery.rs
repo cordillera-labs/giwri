@@ -110,10 +110,10 @@ use crate::capture::CaptureRecord;
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::record_encoding::RecordDecodeError;
-use giwri_grammar::Disposition;
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
+use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, EnumeratesContent, IntegrityFailureKind, PhysicalObjectStore, Promised,
     RecordRegistry, RecoveryState, RegisteredRecord, StoreError, StoreResult, verify,
@@ -979,11 +979,11 @@ mod tests {
     use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
     use crate::view_assembly::{BoundScope, ViewSpec};
     use crate::waking::ExecutionFailure;
-    use giwri_grammar::{AmbiguousRetry, BindingKind, ViewPath};
     use giwri_domain::{
         ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
         WakingId,
     };
+    use giwri_grammar::{AmbiguousRetry, BindingKind, ViewPath};
     use giwri_sandbox::TerminalOutcome;
     use giwri_store::{DurabilityPoint, FailPoint, RegistryFailPoint, physical_identity};
 

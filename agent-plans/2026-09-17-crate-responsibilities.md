@@ -173,10 +173,10 @@ The measured import graph (What is established) is what makes the table a partit
 
 ### 7. Validation
 
-- [ ] the D8 counts: workspace `#[test]` total unchanged; `giwri-domain` + `giwri-grammar` + `giwri-ritual` tests = 75 + 354; every canonical-bytes fixture identical
+- [x] the D8 counts: workspace `#[test]` total unchanged; `giwri-domain` + `giwri-grammar` + `giwri-ritual` tests = 75 + 354; every canonical-bytes fixture identical
 - [ ] `scripts/check.sh` (rules, alias, duplication ratchet, fmt, pedantic clippy `-D warnings`, workspace tests, coverage gate: 100% function coverage, zero uncovered lines in the LCOV export, the documented ≥99% region threshold)
 - [ ] `scripts/dylint.sh`, `scripts/portable-check.sh`, `scripts/complexity.sh`, `scripts/rules-check.test.sh`
-- [ ] `grep -rn 'giwri.definition' crates scripts docs CLAUDE.md DEFERRED.md .github` → only the `DEFERRED.md` entry above, the dated revision notes in the two revised docs, and the historical record at `docs/engineering-rules.md:799`
+- [x] `grep -rn 'giwri.definition' crates scripts docs CLAUDE.md DEFERRED.md .github` → only the `DEFERRED.md` entry above, the dated revision notes in the two revised docs, and the historical record at `docs/engineering-rules.md:799`
 - [ ] `cargo clean` in the worktree after the gate
 
 ## Risks

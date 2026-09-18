@@ -64,8 +64,8 @@
 
 use crate::activation::AttemptCoordinates;
 use crate::exec_records::Waking;
-use giwri_grammar::AmbiguousRetry;
 use giwri_domain::{ActivationId, ExecutionContinuationId, WakingId};
+use giwri_grammar::AmbiguousRetry;
 use std::fmt;
 
 /// One recorded Waking that never reported.
@@ -254,11 +254,11 @@ mod tests {
     use crate::resource_ceilings::EffectiveResourceCeilings;
     use crate::runtime_fixture::any_obtained_runtime;
     use crate::view_assembly::{BoundScope, ViewSpec};
-    use giwri_grammar::{BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
-    use giwri_ritual::ValidatedRitual;
     use giwri_domain::{
         ActivationId, ClockQuality, ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
     };
+    use giwri_grammar::{BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
+    use giwri_ritual::ValidatedRitual;
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use std::time::Duration;
 

@@ -16,10 +16,10 @@
 //! The house style matches [`giwri_grammar::DefinitionError`]: location and
 //! kind are carried separately and rendered as `"{location}: {kind}"`.
 
-use giwri_ritual::IdentityError;
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_grammar::vocabulary::project_config::ritual_binding::TABLE as RITUAL_BINDING;
 use giwri_history::HistoryError;
+use giwri_ritual::IdentityError;
 use giwri_store::StoreError;
 use std::fmt;
 
@@ -200,8 +200,8 @@ pub type LoreResult<T> = Result<T, LoreError>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_ritual::DocumentIdentity;
     use giwri_history::{HistoryErrorKind, HistoryOperationError};
+    use giwri_ritual::DocumentIdentity;
     use giwri_store::StoreErrorKind;
 
     fn unidentifiable() -> IdentityError {

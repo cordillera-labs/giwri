@@ -7,11 +7,11 @@
 //! never a byte offset.
 
 use crate::exec_error::ExecError;
+use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_grammar::{DefinitionError, NameError};
-use giwri_ritual::{GraphError, IdentityError, NormalizationError};
-use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_lore::LoreError;
+use giwri_ritual::{GraphError, IdentityError, NormalizationError};
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one

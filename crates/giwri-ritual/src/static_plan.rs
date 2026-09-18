@@ -140,8 +140,8 @@ impl StaticPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_grammar::RitualDocument;
     use crate::graph::ValidatedRitual;
+    use giwri_grammar::RitualDocument;
     use giwri_grammar::WORKED_EXAMPLE;
 
     fn name(value: &str) -> Name {

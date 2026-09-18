@@ -41,9 +41,9 @@
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
-use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_domain::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_domain::{AuthorityContext, InvocationCause};
+use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
     ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
@@ -1648,8 +1648,7 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
 const fn boundary_failure_disposition(disposition: giwri_grammar::Disposition) -> bool {
     matches!(
         disposition,
-        giwri_grammar::Disposition::ExecutionFailed
-            | giwri_grammar::Disposition::PublishAmbiguous
+        giwri_grammar::Disposition::ExecutionFailed | giwri_grammar::Disposition::PublishAmbiguous
     )
 }
 

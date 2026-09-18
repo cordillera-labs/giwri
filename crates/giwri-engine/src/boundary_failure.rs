@@ -39,11 +39,13 @@
 //! belong here, because a full decoder that tolerates unclaimed members is a
 //! decoder that answers confidently about a record it only partly understands.
 
-use giwri_domain::{AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope};
-use giwri_grammar::Disposition;
 use giwri_domain::{
     ActivationId, AuthorityContext, DigestDomain, InvocationCause, RecordId, RecordKind,
 };
+use giwri_domain::{
+    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+};
+use giwri_grammar::Disposition;
 use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::fmt;
 use std::path::PathBuf;

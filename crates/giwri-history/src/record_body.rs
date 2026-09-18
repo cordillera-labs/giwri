@@ -38,11 +38,14 @@
 //! other escape is corruption rather than content.
 
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
-use giwri_domain::{ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, authority_envelope, principal_ref_value, read_authority_envelope, read_principal_reference};
-use giwri_grammar::SchemaVersion;
+use giwri_domain::{
+    ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, authority_envelope,
+    principal_ref_value, read_authority_envelope, read_principal_reference,
+};
 use giwri_domain::{
     Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalRef, RecordId, RecordKind,
 };
+use giwri_grammar::SchemaVersion;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -939,8 +942,8 @@ pub(crate) fn read_schema_version(
 mod tests {
     use super::*;
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
-    use giwri_domain::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
     use giwri_domain::RecordId;
+    use giwri_domain::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
     use giwri_domain::{ClockQuality, ObservationTimestamp, PrincipalKind};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {

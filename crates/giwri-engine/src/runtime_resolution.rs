@@ -85,12 +85,12 @@ use crate::runtime_realization::{
     ProviderAuthority, ProviderRefusal, RealizationFacts, RuntimeProvider, RuntimeRealization,
 };
 use giwri_domain::CanonicalJson;
-use giwri_grammar::Name;
-use giwri_ritual::EffectiveRuntime;
 use giwri_domain::{
     ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationTimestamp, RecordId, RecordKind,
 };
+use giwri_grammar::Name;
+use giwri_ritual::EffectiveRuntime;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreResult,
@@ -1230,9 +1230,9 @@ mod tests {
         QueuedProvider, ScatteredPathsRuntime, WholeTreeRuntime, name, refusal, text as stated,
     };
     use crate::runtime_realization::{RealizationIdentity, RealizationStrength};
+    use giwri_domain::{ClockQuality, DigestDomain, RecordKind};
     use giwri_grammar::RitualDocument;
     use giwri_ritual::{ValidatedRitual, effective_runtime};
-    use giwri_domain::{ClockQuality, DigestDomain, RecordKind};
     use giwri_store::AssumedDurable;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, FailPoint, MemoryObjectStore,

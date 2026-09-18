@@ -51,9 +51,8 @@
 
 use crate::divergence::{BoundRitual, Divergence, RitualStatus};
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
-use giwri_grammar::{Name, RitualBinding, SchemaVersion};
-use giwri_ritual::DocumentIdentity;
 use giwri_domain::{AuthorityContext, ContentDigest, DigestDomain, EnginePrivateRoot, RecordId};
+use giwri_grammar::{Name, RitualBinding, SchemaVersion};
 use giwri_history::{
     Ancestry, Bloodline, BloodlineAdvance, BloodlineAdvanceId, BloodlineId, Grimoire, GrimoireId,
     HistoryClosure, HistoryError, HistoryErrorKind, HistoryIdentity, HistoryName, HistoryRecord,
@@ -61,6 +60,7 @@ use giwri_history::{
     SourceEvidence, advance_frontier, establish_grimoire, load_history, record_observation, scion,
     verify_history,
 };
+use giwri_ritual::DocumentIdentity;
 use giwri_store::{
     CONTENT_INDEX_LOCATION, ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex,
     DurableRecordRegistry, LocalObjectStore, recover_local_content_index,

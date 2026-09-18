@@ -13,8 +13,8 @@ use crate::cli_error::{CliErrorKind, GiwriError};
 use crate::exec_error::ExecErrorKind;
 use giwri_domain::CanonicalJsonError;
 use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
-use giwri_ritual::{GraphErrorKind, NormalizationErrorKind};
 use giwri_lore::LoreErrorKind;
+use giwri_ritual::{GraphErrorKind, NormalizationErrorKind};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
@@ -515,9 +515,7 @@ mod tests {
     fn every_runtime_source_error_kind_has_a_stable_code() {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (
-                DefinitionErrorKind::InvalidOciReference(
-                    giwri_grammar::OciReferenceError::Empty,
-                ),
+                DefinitionErrorKind::InvalidOciReference(giwri_grammar::OciReferenceError::Empty),
                 "invalid_oci_reference",
             ),
             (

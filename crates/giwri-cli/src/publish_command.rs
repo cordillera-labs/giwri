@@ -458,9 +458,9 @@ pub(crate) fn run_anchored(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_grammar::ProjectConfig;
     use giwri_domain::{ContentDigest, DigestDomain};
     use giwri_engine::capture;
+    use giwri_grammar::ProjectConfig;
     use giwri_store::{ContentStore, LocalObjectStore, render_content_id};
     use std::fs;
     use std::sync::Arc;

@@ -42,8 +42,8 @@
 //! answer a user has already been given.
 
 use giwri_domain::CanonicalJson;
-use giwri_grammar::{AccessMode, Containment, ViewPath, containment};
 use giwri_domain::{ContentDigest, LogicalPath, TreeEntry, TreeEntryKind};
+use giwri_grammar::{AccessMode, Containment, ViewPath, containment};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreResult};
 use std::fmt;
 

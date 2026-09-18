@@ -45,8 +45,8 @@
 use crate::execution_view::ExecutionView;
 use crate::record_encoding::member;
 use giwri_domain::CanonicalJson;
-use giwri_grammar::{Adapter, Capture, Name, SlotKind, SummonSlot};
 use giwri_domain::{ContentDigest, DigestDomain};
+use giwri_grammar::{Adapter, Capture, Name, SlotKind, SummonSlot};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;

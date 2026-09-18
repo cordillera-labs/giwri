@@ -1186,8 +1186,8 @@ fn unsatisfied_detail(slot: &Name, failure: &SlotFailure) -> DispositionDetail {
 mod tests {
     use super::*;
     use crate::slot_observation::SlotCandidate;
-    use giwri_grammar::SlotKind;
     use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_grammar::SlotKind;
     use giwri_sandbox::{Unavailability, UnavailableReason};
     use std::time::Duration;
 

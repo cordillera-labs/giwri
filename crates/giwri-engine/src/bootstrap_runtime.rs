@@ -230,11 +230,11 @@ mod tests {
     use crate::runtime_fixture::{name as fixture_name, text};
     use crate::runtime_realization::RealizationStrength;
     use crate::runtime_resolution::{ResolutionRequest, record_runtime_resolution};
-    use giwri_grammar::RitualDocument;
-    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     };
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
     use std::cell::Cell;

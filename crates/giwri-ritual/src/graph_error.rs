@@ -6,9 +6,9 @@
 //! entry list, the Summon that can never activate — because a graph-level
 //! failure is only actionable when the author knows which line to edit.
 
-use giwri_grammar::{Name, SlotRef};
-use giwri_grammar::{BindingKind, Disposition, SlotKind};
 use giwri_grammar::ViewPath;
+use giwri_grammar::{BindingKind, Disposition, SlotKind};
+use giwri_grammar::{Name, SlotRef};
 use std::fmt;
 
 /// Renders a chant-circle witness as `a -> b -> a`.

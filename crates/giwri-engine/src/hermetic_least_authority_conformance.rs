@@ -65,11 +65,11 @@ use crate::secret_resolution::{
 };
 use crate::view_assembly::ViewSpec;
 use crate::waking::{runtime_projections, sandbox_spec};
-use giwri_grammar::{Name, RitualDocument};
-use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
+use giwri_grammar::{Name, RitualDocument};
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_sandbox::{
     NetworkAuthority, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxKind, SandboxSpec,
 };

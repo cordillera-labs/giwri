@@ -59,8 +59,8 @@
 use crate::exec_records::EnvelopeSummary;
 use crate::record_encoding::member;
 use giwri_domain::CanonicalJson;
-use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
 use giwri_domain::{ContentDigest, DigestDomain};
+use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -302,7 +302,10 @@ mod tests {
     use super::*;
     use crate::exec_records::EnvelopeScope;
     use crate::resource_ceilings::EffectiveResourceCeilings;
-    use giwri_grammar::{BindingKind, ByteLimit, SecretDelivery, SecretFileName, SlotKind, StreamName, StreamSlot, ViewPath};
+    use giwri_grammar::{
+        BindingKind, ByteLimit, SecretDelivery, SecretFileName, SlotKind, StreamName, StreamSlot,
+        ViewPath,
+    };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use std::time::Duration;
 

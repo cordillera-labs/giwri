@@ -52,9 +52,9 @@
 //! values is a different Activation.
 
 use giwri_domain::CanonicalJson;
+use giwri_domain::{ActivationId, RecordId, RecordKind};
 use giwri_grammar::{AccessMode, Name, ViewPath};
 use giwri_ritual::{EdgeBinding, ValueSource};
-use giwri_domain::{ActivationId, RecordId, RecordKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };

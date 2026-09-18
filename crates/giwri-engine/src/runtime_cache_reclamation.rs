@@ -122,8 +122,8 @@ use crate::instance_recovery::{RecoveryFailure, tolerantly_recorded_family, unre
 use crate::name_acquisition::{HostMutations, Mutations, acquire, release, vacate};
 use crate::runtime_realization::{RealizationFacts, RealizationIdentity};
 use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_operations};
-use giwri_grammar::{OciImmutability, OciReference};
 use giwri_domain::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
+use giwri_grammar::{OciImmutability, OciReference};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
 use giwri_threshold::anchored_walk::{AnchoredDirectory, Directory, NodeIdentity, NodeState};
 use posix::fcntl::Flock;

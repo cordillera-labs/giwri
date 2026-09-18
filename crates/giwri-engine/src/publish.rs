@@ -103,12 +103,14 @@ use crate::record_encoding::{
     paths, record_identity,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_domain::{AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope};
-use giwri_grammar::Disposition;
 use giwri_domain::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
 };
+use giwri_domain::{
+    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+};
+use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
@@ -2829,11 +2831,11 @@ mod tests {
     use crate::capture_walk::{CaptureBoundary, preserve_root};
     use crate::execution_view::aliases_beneath;
     use crate::publish_mutation::{PUBLISHER, Publisher, REFUSED_GROUP};
-    use giwri_grammar::ProjectConfig;
     use giwri_domain::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
         TreeEntry, TreeRecord,
     };
+    use giwri_grammar::ProjectConfig;
     use giwri_store::AssumedDurable;
     use giwri_store::{
         DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,

@@ -15,13 +15,13 @@ use crate::record_body::{
 };
 use crate::ritual_revision::{Ancestry, NormalizedDomains, ParentSet, RitualRevision};
 use crate::tether::TetherResolution;
-use giwri_grammar::SchemaVersion;
 use giwri_domain::{
     ActivationId, Assurance, AuthorityContext, ClockQuality, ContentDigest, DigestDomain,
     ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
     OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, ProjectId, RecordId,
     SelectionSource, WakingId,
 };
+use giwri_grammar::SchemaVersion;
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use uuid::Uuid;
 

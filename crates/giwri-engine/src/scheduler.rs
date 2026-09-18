@@ -44,9 +44,9 @@
 //! bookkeeping. The executor-backed decider that runs actual Wakings composes
 //! the two; it is not a third place where either rule lives.
 
+use giwri_domain::ActivationId;
 use giwri_grammar::{Disposition, Name};
 use giwri_ritual::{DerivedEdge, EffectivePolicy, ProducerKind, ValidatedRitual};
-use giwri_domain::ActivationId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

@@ -33,10 +33,10 @@ use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations, record_runtime_resolution, resolve_runtime,
 };
-use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
 };
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
 use std::collections::{BTreeMap, BTreeSet, HashSet};

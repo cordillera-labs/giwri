@@ -15,10 +15,6 @@
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
-use crate::vocabulary::ritual_document::{
-    binding, capture_summon, expansion, gather, gather_slot, input, item_binding, publish_summon,
-    ritual, runtime, runtime_source as source_tag, secret, stdin, summon, summon_slot,
-};
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
@@ -26,6 +22,10 @@ use crate::scope::{CapturePattern, ViewPath};
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
     secret_path_variable,
+};
+use crate::vocabulary::ritual_document::{
+    binding, capture_summon, expansion, gather, gather_slot, input, item_binding, publish_summon,
+    ritual, runtime, runtime_source as source_tag, secret, stdin, summon, summon_slot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

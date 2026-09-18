@@ -88,17 +88,17 @@
 //! than given an invented spelling; integers outside ±(2^53 − 1) and non-finite
 //! floats are refused for the reasons RFC 8785 gives.
 
+use crate::record_members;
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
-use giwri_grammar::{DomainSchemas, RitualDocument};
 use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
 use giwri_grammar::SlotRef;
-use crate::record_members;
+use giwri_grammar::ViewPath;
 use giwri_grammar::{
     Adapter, Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
     OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
 };
-use giwri_grammar::ViewPath;
+use giwri_grammar::{DomainSchemas, RitualDocument};
 use std::fmt;
 
 /// What could not be normalized into a canonical value.

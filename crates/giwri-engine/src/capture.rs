@@ -68,10 +68,14 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_domain::{AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope};
-use giwri_grammar::{Capture, CaptureSummon, CaptureWarning, ProjectConfig, RefinementError, validate_refinement};
 use giwri_domain::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
+};
+use giwri_domain::{
+    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+};
+use giwri_grammar::{
+    Capture, CaptureSummon, CaptureWarning, ProjectConfig, RefinementError, validate_refinement,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,

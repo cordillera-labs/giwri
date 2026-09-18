@@ -27,9 +27,9 @@
 //! neither is squeezed into a `Divergence` — [`RitualStatus`] reports them as
 //! what they are.
 
-use giwri_ritual::DocumentIdentity;
 use giwri_domain::ContentDigest;
 use giwri_history::{BloodlineId, GrimoireId, RitualRevision, RitualRevisionId};
+use giwri_ritual::DocumentIdentity;
 use std::fmt;
 
 /// One independently normalized semantic domain of a Ritual root document.

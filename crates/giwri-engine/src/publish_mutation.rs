@@ -61,8 +61,8 @@ use crate::materialization_cache::MaterializationCache;
 use crate::name_acquisition::{Acquired, Mutations, acquire, release, substituted, vacate};
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_grammar::Capture;
 use giwri_domain::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
+use giwri_grammar::Capture;
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{
     AccessState, Directory, NodeCreation, NodeIdentity, NodeState,
