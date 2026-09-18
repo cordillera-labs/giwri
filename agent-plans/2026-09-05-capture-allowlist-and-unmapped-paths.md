@@ -52,7 +52,7 @@ unmapped = "warn"                                  # optional; "warn" (default) 
 
 ### Explicit Capture Summon selections (grant-exclude refusals unchanged, decision 8)
 
-- Refinement validation keeps every refusal a grant exclude produces today, and removes one that is not a grant exclude's. The grant-exclude refusals (`SourceExcluded`, `IncludeExcluded`) already exist and keep their variants, ordering, and messages; a selection narrowing within the included set, including one wider than a nested grant exclude, still validates. `validate_refinement` gains a `&ReservedPaths` parameter so the grant side answers the same relation the walk uses (decision 2); a selection may name a reserved path, since the grant authorizes it — which is the one answer that moves, validating where it is `SourceOutsideGrant` today.
+- Refinement validation keeps every refusal a grant exclude produces today, and removes two that are not a grant exclude's. The grant-exclude refusals (`SourceExcluded`, `IncludeExcluded`) already exist and keep their variants, ordering, and messages; a selection narrowing within the included set, including one wider than a nested grant exclude, still validates. `validate_refinement` gains a `&ReservedPaths` parameter so the grant side answers the same relation the walk uses (decision 2); a selection may name a reserved path, since the grant authorizes it — which is the one *case* that moves, and it moves two answers: as a source it validates where it is `SourceOutsideGrant` today, and as a selection include it validates where it is `IncludeOutsideGrant` today.
 
 ### Whole-root boundaries that are not the project grant
 
