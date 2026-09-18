@@ -458,9 +458,9 @@ pub(crate) fn run_anchored(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_definition::ProjectConfig;
     use giwri_domain::{ContentDigest, DigestDomain};
     use giwri_engine::capture;
+    use giwri_grammar::ProjectConfig;
     use giwri_store::{ContentStore, LocalObjectStore, render_content_id};
     use std::fs;
     use std::sync::Arc;
@@ -516,7 +516,7 @@ mod tests {
         ));
 
         let encoding = PublishFailure::Encoding(
-            giwri_definition::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
+            giwri_domain::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
         );
         let error = publish_failure("dest", encoding);
         assert!(matches!(

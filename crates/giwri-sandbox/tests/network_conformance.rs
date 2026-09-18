@@ -91,7 +91,7 @@
 // /etc, a payload's captured stdout/stderr) where a missing or unreadable
 // file is a valid empty observation rather than a failure to propagate.
 
-use giwri_definition::Capability;
+use giwri_grammar::Capability;
 use giwri_sandbox::{
     Availability, GIWRI_FACILITIES, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
     ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, ScratchBound,

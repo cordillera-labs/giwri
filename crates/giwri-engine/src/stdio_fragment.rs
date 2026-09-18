@@ -45,7 +45,7 @@
 //! the ordinary case: the readers died with the engine, and there is nothing
 //! left to write with. That absence is likewise not evidence of anything.
 
-use giwri_definition::CanonicalJson;
+use giwri_domain::CanonicalJson;
 use giwri_domain::{DigestDomain, RecordId, RecordKind, WakingId};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction as _,

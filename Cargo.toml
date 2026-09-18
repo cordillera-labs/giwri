@@ -1,7 +1,8 @@
 [workspace]
 members = [
     "crates/giwri-domain",
-    "crates/giwri-definition",
+    "crates/giwri-grammar",
+    "crates/giwri-ritual",
     "crates/giwri-store",
     "crates/giwri-history",
     "crates/giwri-engine",

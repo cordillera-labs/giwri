@@ -1,0 +1,277 @@
+//! The Ritual root document grammar: its top-level tables, and every
+//! `[ritual]` construct key, grouped by the construct that admits it.
+
+/// The document's own top level: the three independently normalized domains,
+/// plus the shared surface-version key.
+pub mod document {
+    use crate::vocabulary::documents::SCHEMA_KEY;
+
+    /// `[ritual]` — the functional domain.
+    pub const RITUAL: &str = "ritual";
+    /// `[fault_overlay]` — the execution-overlay domain.
+    pub const FAULT_OVERLAY: &str = "fault_overlay";
+    /// `[metadata]` — the descriptive domain, deliberately unconstrained.
+    pub const METADATA: &str = "metadata";
+
+    /// Every key a Ritual root document admits at its top level.
+    pub const KEYS: &[&str] = &[SCHEMA_KEY, RITUAL, FAULT_OVERLAY, METADATA];
+}
+
+/// The `[ritual]` table itself.
+pub mod ritual {
+    /// `[ritual].name`.
+    pub const NAME: &str = "name";
+    /// `[ritual].entries` — the declared roots.
+    pub const ENTRIES: &str = "entries";
+    /// `[ritual].default-runtime`.
+    pub const DEFAULT_RUNTIME: &str = "default-runtime";
+    /// `[ritual].diagnostic_capture` — the Ritual-wide setting.
+    pub const DIAGNOSTIC_CAPTURE: &str = "diagnostic_capture";
+    /// `[ritual.runtime.<name>]` — the Runtime namespace.
+    pub const RUNTIME: &str = "runtime";
+    /// `[ritual.summon.<name>]` — the Summon construct namespace.
+    pub const SUMMON: &str = "summon";
+    /// `[ritual.expansion.<name>]` — the expansion-site namespace.
+    pub const EXPANSION: &str = "expansion";
+    /// `[ritual.gather.<name>]` — the gather namespace.
+    pub const GATHER: &str = "gather";
+
+    /// Every key `[ritual]` admits.
+    pub const KEYS: &[&str] = &[
+        NAME,
+        ENTRIES,
+        DEFAULT_RUNTIME,
+        DIAGNOSTIC_CAPTURE,
+        RUNTIME,
+        SUMMON,
+        EXPANSION,
+        GATHER,
+    ];
+}
+
+/// One `[ritual.runtime.<name>]` definition.
+pub mod runtime {
+    /// The authority the Runtime grants.
+    pub const CAPABILITIES: &str = "capabilities";
+    /// The Runtime's environment variables. The table is open: its keys are
+    /// authored variable names, not grammar.
+    pub const ENV: &str = "env";
+    /// The credentials the Runtime requires.
+    pub const SECRETS: &str = "secrets";
+    /// The provider-tagged realization of the Runtime.
+    pub const SOURCE: &str = "source";
+
+    /// Every key one Runtime definition admits.
+    pub const KEYS: &[&str] = &[CAPABILITIES, ENV, SECRETS, SOURCE];
+}
+
+/// One entry of a Runtime's `secrets` list.
+pub mod secret {
+    /// The credential's reference name.
+    pub const REFERENCE: &str = "ref";
+    /// Environment-variable delivery.
+    pub const ENV: &str = "env";
+    /// Secret-file delivery.
+    pub const FILE: &str = "file";
+
+    /// Every key one secret requirement admits.
+    pub const KEYS: &[&str] = &[REFERENCE, ENV, FILE];
+}
+
+/// A Runtime's `source` tagged table: exactly one provider tag.
+pub mod runtime_source {
+    /// An OCI reference.
+    pub const OCI: &str = "oci";
+    /// A Nix installable.
+    pub const NIX: &str = "nix";
+
+    /// Every key a Runtime source admits.
+    pub const KEYS: &[&str] = &[OCI, NIX];
+}
+
+/// One `[ritual.summon.<name>]` construct.
+pub mod summon {
+    /// The payload argv. Exclusive with [`CAPTURE`] and [`PUBLISH`].
+    pub const COMMAND: &str = "command";
+    /// A Capture boundary Summon body.
+    pub const CAPTURE: &str = "capture";
+    /// A Publish boundary Summon body.
+    pub const PUBLISH: &str = "publish";
+    /// The exact-reuse policy.
+    pub const REUSE: &str = "reuse";
+    /// The ambiguous-Waking retry policy.
+    pub const AMBIGUOUS_RETRY: &str = "ambiguous_retry";
+    /// The named Runtime this Summon selects.
+    pub const RUNTIME: &str = "runtime";
+    /// The bounded-work timeout.
+    pub const TIMEOUT: &str = "timeout";
+    /// The standard-input declaration.
+    pub const STDIN: &str = "stdin";
+    /// The per-Summon diagnostic-capture setting: the same reserved word the
+    /// Ritual-wide setting uses, admitted here as the per-Summon override.
+    pub const DIAGNOSTIC_CAPTURE: &str = super::ritual::DIAGNOSTIC_CAPTURE;
+    /// Claimed and refused: authority lives on the Runtime, never here.
+    pub const CAPABILITIES: &str = "capabilities";
+    /// The consumer-side input list.
+    pub const INPUT: &str = "input";
+    /// The consumer-side binding list.
+    pub const BINDING: &str = "binding";
+    /// The declared output slots. The table is open: its keys are authored
+    /// slot names, not grammar.
+    pub const SLOTS: &str = "slots";
+    /// The producer-side output policy. Its keys are the closed disposition
+    /// vocabulary, which lives on `Disposition` rather than here.
+    pub const POLICY: &str = "policy";
+    /// The declared ordering predecessors.
+    pub const AFTER: &str = "after";
+
+    /// Every key one Summon admits, including the ones it claims in order to
+    /// refuse them with something better than "unknown key".
+    pub const KEYS: &[&str] = &[
+        COMMAND,
+        CAPTURE,
+        PUBLISH,
+        REUSE,
+        AMBIGUOUS_RETRY,
+        RUNTIME,
+        TIMEOUT,
+        STDIN,
+        DIAGNOSTIC_CAPTURE,
+        CAPABILITIES,
+        INPUT,
+        BINDING,
+        SLOTS,
+        POLICY,
+        AFTER,
+    ];
+}
+
+/// One entry of a Summon's `binding` list.
+pub mod binding {
+    /// Which durable value class the binding names.
+    pub const KIND: &str = "kind";
+    /// Where the value appears in the payload's view.
+    pub const PATH: &str = "path";
+
+    /// Every key one binding entry admits.
+    pub const KEYS: &[&str] = &[KIND, PATH];
+}
+
+/// One entry of a Summon's `input` list.
+pub mod input {
+    /// The producer slot whose recorded resolution supplies the value.
+    pub const FROM: &str = "from";
+    /// The retained candidate evidence of a triggering Waking.
+    pub const EVIDENCE_FROM: &str = "evidence-from";
+    /// Where the value appears in the consumer's view.
+    pub const TARGET: &str = "target";
+    /// How the view exposes it.
+    pub const ACCESS: &str = "access";
+
+    /// Every key one input entry admits.
+    pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ACCESS];
+}
+
+/// A Summon's `stdin` declaration.
+pub mod stdin {
+    /// The producer slot piped to standard input.
+    pub const FROM: &str = "from";
+    /// Claimed and refused: retained failure evidence has no stdin form.
+    pub const EVIDENCE_FROM: &str = "evidence-from";
+
+    /// Every key a `stdin` declaration admits, including the one it claims in
+    /// order to refuse it with something better than "unknown key".
+    pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM];
+}
+
+/// One named slot of a Summon.
+pub mod summon_slot {
+    /// The filesystem path adapter. Exclusive with [`STREAM`].
+    pub const PATH: &str = "path";
+    /// The standard-stream adapter.
+    pub const STREAM: &str = "stream";
+    /// The stream adapter's byte ceiling.
+    pub const LIMIT: &str = "limit";
+    /// The slot's value class.
+    pub const KIND: &str = "kind";
+
+    /// Every key one Summon slot admits.
+    pub const KEYS: &[&str] = &[PATH, STREAM, LIMIT, KIND];
+}
+
+/// One named slot of a gather. Its value is engine-produced, so it has no
+/// filesystem adapter — `path` is claimed here only to refuse it.
+pub mod gather_slot {
+    /// Claimed and refused: a gather slot has no filesystem adapter.
+    pub const PATH: &str = super::summon_slot::PATH;
+    /// The slot's value class.
+    pub const KIND: &str = "kind";
+
+    /// Every key one gather slot admits, including the one it claims in order
+    /// to refuse it with something better than "unknown key".
+    pub const KEYS: &[&str] = &[PATH, KIND];
+}
+
+/// A Capture Summon's body.
+pub mod capture_summon {
+    /// The mutable scope observed.
+    pub const SOURCE: &str = "source";
+    /// Refinement: what participates within the source.
+    pub const INCLUDE: &str = "include";
+    /// Refinement: what is withheld from it.
+    pub const EXCLUDE: &str = "exclude";
+
+    /// Every key a Capture Summon admits.
+    pub const KEYS: &[&str] = &[SOURCE, INCLUDE, EXCLUDE];
+}
+
+/// A Publish Summon's body.
+pub mod publish_summon {
+    /// The immutable slot published.
+    pub const FROM: &str = "from";
+    /// The project-relative destination.
+    pub const DESTINATION: &str = "destination";
+
+    /// Every key a Publish Summon admits.
+    pub const KEYS: &[&str] = &[FROM, DESTINATION];
+}
+
+/// One `[ritual.expansion.<name>]` site.
+pub mod expansion {
+    /// The template producer multiplied over the collection.
+    pub const TEMPLATE: &str = "template";
+    /// The collection slot whose members drive the expansion.
+    pub const COLLECTION: &str = "collection";
+    /// The member key.
+    pub const KEY: &str = "key";
+    /// The per-item binding.
+    pub const ITEM: &str = "item";
+
+    /// Every key one expansion site admits.
+    pub const KEYS: &[&str] = &[TEMPLATE, COLLECTION, KEY, ITEM];
+}
+
+/// An expansion site's `item` binding.
+pub mod item_binding {
+    /// Where the item appears in the template's view.
+    pub const TARGET: &str = "target";
+    /// How the view exposes it.
+    pub const ACCESS: &str = "access";
+
+    /// Every key an item binding admits.
+    pub const KEYS: &[&str] = &[TARGET, ACCESS];
+}
+
+/// One `[ritual.gather.<name>]` construct.
+pub mod gather {
+    /// The expansion site whose membership is gathered.
+    pub const EXPANSION: &str = "expansion";
+    /// The template slot each member contributes.
+    pub const MEMBER_SLOT: &str = "member-slot";
+    /// The engine-produced population slots. The table is open: its keys are
+    /// authored slot names, not grammar.
+    pub const SLOTS: &str = "slots";
+
+    /// Every key one gather admits.
+    pub const KEYS: &[&str] = &[EXPANSION, MEMBER_SLOT, SLOTS];
+}

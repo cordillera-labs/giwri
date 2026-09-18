@@ -44,10 +44,6 @@ use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
-use giwri_definition::{
-    BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
-    SlotRef, ValidatedRitual, ValueSource,
-};
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
@@ -59,7 +55,12 @@ use giwri_engine::{
     record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
     safe_publish_disposition, traverse,
 };
+use giwri_grammar::{
+    BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
+    SlotRef,
+};
 use giwri_protocol::{EventEnvelope, MachineWarning};
+use giwri_ritual::{ValidatedRitual, ValueSource};
 use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
@@ -689,7 +690,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn routed_inputs(
         &self,
         name: &Name,
-        summon: &giwri_definition::Summon,
+        summon: &giwri_grammar::Summon,
     ) -> Result<Vec<RoutedInput>, ExecError> {
         summon
             .inputs
@@ -706,7 +707,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn routed_stdin(
         &self,
         name: &Name,
-        summon: &giwri_definition::Summon,
+        summon: &giwri_grammar::Summon,
     ) -> Result<Option<ResolvedStdin>, ExecError> {
         let Some(reference) = &summon.stdin else {
             return Ok(None);
@@ -731,7 +732,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn route_one_input(
         &self,
         name: &Name,
-        input: &giwri_definition::InputEntry,
+        input: &giwri_grammar::InputEntry,
     ) -> Result<RoutedInput, ExecError> {
         if input.source.is_evidence() {
             return Err(ExecError::new(
@@ -745,7 +746,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let reference = input.source.slot_ref();
         let supplied = self.produced_value(name, reference)?;
-        let binding = giwri_definition::EdgeBinding {
+        let binding = giwri_ritual::EdgeBinding {
             slot: reference.slot.clone(),
             source: supplied.source,
             target: input.target.clone(),
@@ -877,7 +878,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     }
 
     fn view_spec(
-        summon: &giwri_definition::Summon,
+        summon: &giwri_grammar::Summon,
         resolved: &giwri_engine::ResolvedInputSet,
     ) -> ViewSpec {
         let mut scopes = Vec::new();
@@ -897,7 +898,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 }
             };
             scopes.push(BoundScope::inheriting(
-                giwri_definition::BindingKind::Read,
+                giwri_grammar::BindingKind::Read,
                 input.target().clone(),
                 source,
             ));
@@ -963,7 +964,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             }
         };
 
-        let runtime = giwri_definition::effective_runtime(self.graph, name)
+        let runtime = giwri_ritual::effective_runtime(self.graph, name)
             .expect("every declared Summon resolves to one Runtime");
         let view = Self::view_spec(summon, &resolved_set);
         let plan = ActivationPlan::of_summon(
@@ -1576,7 +1577,7 @@ fn parse_secret_selection(
     value: &str,
 ) -> Result<
     (
-        giwri_definition::Name,
+        giwri_grammar::Name,
         giwri_engine::InvocationEnvironmentSelection,
     ),
     GiwriError,
@@ -1597,13 +1598,13 @@ fn parse_secret_selection(
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
         )));
     }
-    let reference = giwri_definition::Name::new(reference).map_err(|_| {
+    let reference = giwri_grammar::Name::new(reference).map_err(|_| {
         GiwriError::from(ExecError::new(
             "--secret",
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
         ))
     })?;
-    giwri_definition::EnvironmentVariableName::new(variable).map_err(|_| {
+    giwri_grammar::EnvironmentVariableName::new(variable).map_err(|_| {
         GiwriError::from(ExecError::new(
             "--secret",
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
@@ -1703,7 +1704,7 @@ fn run_observed(
 
     let mut selected = std::collections::BTreeSet::new();
     for name in entry {
-        let parsed = giwri_definition::Name::new(name).map_err(|error| {
+        let parsed = giwri_grammar::Name::new(name).map_err(|error| {
             GiwriError::from(ExecError::new(
                 "--entry",
                 ExecErrorKind::InvalidEntryName(error.to_string()),
@@ -2232,8 +2233,8 @@ mod tests {
 
     /// A variable name using only the portable set — ASCII letters, digits,
     /// and `_`, not starting with a digit — is accepted at `--secret`
-    /// parsing, the same shape `giwri-definition`'s
-    /// [`giwri_definition::EnvironmentVariableName`] already requires for an
+    /// parsing, the same shape `giwri-grammar`'s
+    /// [`giwri_grammar::EnvironmentVariableName`] already requires for an
     /// authored secret delivery. `a_declared_secret_resolves_through_the_secret_flag`
     /// already exercises this end to end with `CARGO_PKG_NAME`; this asserts
     /// the same acceptance for an underscore-bearing name that is not itself
@@ -3406,13 +3407,13 @@ mod tests {
         let first_project = project();
         let path = write_ritual(first_project.path(), LINEAR);
         let document = fs::read_to_string(&path).unwrap();
-        let ritual = giwri_definition::RitualDocument::parse(&document)
+        let ritual = giwri_grammar::RitualDocument::parse(&document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(first_project.path()).unwrap();
@@ -3437,8 +3438,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let executor = Executor::new(
@@ -3493,8 +3494,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let failure = second_executor
@@ -3532,13 +3533,13 @@ mod tests {
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(document)
+        let ritual = giwri_grammar::RitualDocument::parse(document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(project.path()).unwrap();
@@ -3556,8 +3557,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let executor = Executor::new(
@@ -3618,13 +3619,13 @@ mod tests {
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(document)
+        let ritual = giwri_grammar::RitualDocument::parse(document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(project.path()).unwrap();
@@ -3642,8 +3643,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let executor = Executor::new(
@@ -3695,13 +3696,13 @@ mod tests {
             "[ritual.summon.build]\n",
             "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(document)
+        let ritual = giwri_grammar::RitualDocument::parse(document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(project.path()).unwrap();
@@ -4109,7 +4110,7 @@ mod tests {
     #[test]
     fn traversal_errors_the_engine_itself_cannot_reach_still_map_to_stable_codes() {
         let undecidable = traversal_error_to_giwri(TraversalError::UndecidableProducer(
-            giwri_definition::Name::new("gather").unwrap(),
+            giwri_grammar::Name::new("gather").unwrap(),
         ));
         assert_eq!(
             crate::error_code::code(&undecidable),
@@ -4117,14 +4118,14 @@ mod tests {
         );
 
         let unorderable = traversal_error_to_giwri(TraversalError::Unorderable(
-            [giwri_definition::Name::new("a").unwrap()].into(),
+            [giwri_grammar::Name::new("a").unwrap()].into(),
         ));
         assert_eq!(crate::error_code::code(&unorderable), "graph_unorderable");
     }
 
     #[test]
     fn input_resolution_and_conflict_infrastructure_failures_map_to_stable_codes() {
-        let name = giwri_definition::Name::new("build").unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
 
         let resolution_error = map_input_resolution_error(
             &name,
@@ -4173,32 +4174,32 @@ mod tests {
             giwri_domain::RecordId::generate(giwri_domain::RecordKind::ActivationResolution);
 
         let broad = RoutedInput::new(
-            giwri_definition::EdgeBinding {
-                slot: giwri_definition::Name::new("out").unwrap(),
-                source: giwri_definition::ValueSource::Resolution,
-                target: giwri_definition::ViewPath::new("/a/").unwrap(),
-                access: giwri_definition::AccessMode::Read,
+            giwri_ritual::EdgeBinding {
+                slot: giwri_grammar::Name::new("out").unwrap(),
+                source: giwri_ritual::ValueSource::Resolution,
+                target: giwri_grammar::ViewPath::new("/a/").unwrap(),
+                access: giwri_grammar::AccessMode::Read,
             },
             PredecessorValue::new(
-                giwri_definition::ValueSource::Resolution,
+                giwri_ritual::ValueSource::Resolution,
                 provenance,
-                giwri_definition::Name::new("out").unwrap(),
+                giwri_grammar::Name::new("out").unwrap(),
                 broad_value,
             )
             .unwrap(),
         )
         .unwrap();
         let narrow = RoutedInput::new(
-            giwri_definition::EdgeBinding {
-                slot: giwri_definition::Name::new("out").unwrap(),
-                source: giwri_definition::ValueSource::Resolution,
-                target: giwri_definition::ViewPath::new("/a/b").unwrap(),
-                access: giwri_definition::AccessMode::Read,
+            giwri_ritual::EdgeBinding {
+                slot: giwri_grammar::Name::new("out").unwrap(),
+                source: giwri_ritual::ValueSource::Resolution,
+                target: giwri_grammar::ViewPath::new("/a/b").unwrap(),
+                access: giwri_grammar::AccessMode::Read,
             },
             PredecessorValue::new(
-                giwri_definition::ValueSource::Resolution,
+                giwri_ritual::ValueSource::Resolution,
                 provenance,
-                giwri_definition::Name::new("out").unwrap(),
+                giwri_grammar::Name::new("out").unwrap(),
                 narrow_value,
             )
             .unwrap(),
@@ -4208,7 +4209,7 @@ mod tests {
         let error = resolve_inputs(&content, ActivationId::generate(), &[broad, narrow], None)
             .expect_err("the broader tree was never preserved in this content store");
         let mapped =
-            map_input_resolution_error(&giwri_definition::Name::new("consume").unwrap(), &error);
+            map_input_resolution_error(&giwri_grammar::Name::new("consume").unwrap(), &error);
         assert_eq!(
             crate::error_code::code(&GiwriError::from(mapped)),
             "input_resolution_failed"
@@ -4683,10 +4684,10 @@ mod boundary_tests {
             "[ritual.summon.package]\ncommand = [\"pack\"]\n",
             "input = [{ from = \"build.out\", target = \"/dist\", access = \"read\" }]\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(forked)
+        let ritual = giwri_grammar::RitualDocument::parse(forked)
             .expect("the fixture parses")
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).expect("it validates");
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).expect("it validates");
         let entry = |value: &str| {
             std::collections::BTreeSet::from([Name::new(value).expect("a canonical name")])
         };
@@ -5319,14 +5320,14 @@ mod boundary_tests {
     /// rather than paraphrasing it.
     #[test]
     fn every_execution_failure_is_located_at_the_summon_it_happened_at() {
-        let name = giwri_definition::Name::new("build").expect("a canonical name");
+        let name = giwri_grammar::Name::new("build").expect("a canonical name");
         // The one refusal this surface cannot construct directly is the
         // staging one, whose error type is the assembler's own; it is reached
         // through the assembler, which is where it is honest anyway.
         let staged = giwri_engine::assemble(
             &giwri_engine::ViewSpec::new([giwri_engine::BoundScope::inheriting(
-                giwri_definition::BindingKind::Read,
-                giwri_definition::ViewPath::new("/app").expect("an absolute view path"),
+                giwri_grammar::BindingKind::Read,
+                giwri_grammar::ViewPath::new("/app").expect("an absolute view path"),
                 giwri_engine::MaterializationSource::File {
                     content: giwri_domain::ContentDigest::compute(
                         giwri_domain::DigestDomain::FileContent,

@@ -235,8 +235,8 @@ mod tests {
     #[test]
     fn every_capture_failure_kind_maps_to_a_stable_exec_error_kind() {
         let refinement =
-            CaptureFailure::Refinement(giwri_definition::RefinementError::SourceOutsideGrant {
-                source: giwri_definition::CapturePattern::new("elsewhere").unwrap(),
+            CaptureFailure::Refinement(giwri_grammar::RefinementError::SourceOutsideGrant {
+                source: giwri_grammar::CapturePattern::new("elsewhere").unwrap(),
             });
         assert_eq!(
             crate::error_code::code(&failure(Path::new("/root"), refinement)),
@@ -253,7 +253,7 @@ mod tests {
         );
 
         let encoding = CaptureFailure::Encoding(
-            giwri_definition::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
+            giwri_domain::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
         );
         assert_eq!(
             crate::error_code::code(&failure(Path::new("/root"), encoding)),

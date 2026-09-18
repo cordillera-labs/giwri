@@ -103,13 +103,14 @@ use crate::record_encoding::{
     paths, record_identity,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
-};
 use giwri_domain::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
 };
+use giwri_domain::{
+    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+};
+use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
@@ -2386,7 +2387,7 @@ fn require_available<P: PhysicalObjectStore>(
 /// beside the point, which is why this is answered from the spelling: an
 /// absent `.giwri` would otherwise be synthesized on the way to a leaf.
 ///
-/// The names are [`giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the
+/// The names are [`giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the
 /// one authored vocabulary the Capture walk also consumes, via
 /// [`ReservedNamePolicy::EveryDepth`] — matched as whole segments, so an
 /// ordinary `.gitignore` stays ordinary. The component-level decision is
@@ -2830,11 +2831,11 @@ mod tests {
     use crate::capture_walk::{CaptureBoundary, preserve_root};
     use crate::execution_view::aliases_beneath;
     use crate::publish_mutation::{PUBLISHER, Publisher, REFUSED_GROUP};
-    use giwri_definition::ProjectConfig;
     use giwri_domain::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
         TreeEntry, TreeRecord,
     };
+    use giwri_grammar::ProjectConfig;
     use giwri_store::AssumedDurable;
     use giwri_store::{
         DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,

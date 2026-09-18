@@ -152,8 +152,8 @@ mod tests {
     use crate::spec::{
         CaptureMode, CapturedBytes, NetworkAuthority, ScopeGrant, StreamCapture, Writability,
     };
-    use giwri_definition::StreamName;
-    use giwri_definition::ViewPath;
+    use giwri_grammar::StreamName;
+    use giwri_grammar::ViewPath;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::time::Duration;

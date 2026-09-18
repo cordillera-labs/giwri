@@ -10,7 +10,7 @@
 //! something a hermetic test may reach for; every boundary rule this exercises
 //! is the engine's, not the Runtime's.
 //!
-//! `crates/giwri-definition/tests/boundary_summon_example.rs` stays parse-only:
+//! `crates/giwri-grammar/tests/boundary_summon_example.rs` stays parse-only:
 //! the definition layer cannot depend on the CLI, so the executable half lives
 //! here.
 

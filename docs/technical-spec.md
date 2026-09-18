@@ -28,6 +28,39 @@ Its runtime boundary is:
 
 Mapped runtime multiplicity is therefore part of the architecture. Dynamic dependency discovery and arbitrary runtime topology construction are separate mechanisms and remain outside the current design center.
 
+## Crates
+
+A crate's name is its responsibility, and the responsibility is one sentence. Three crates sit beneath the engine and carry written charters:
+
+| crate | charter | may depend on |
+|---|---|---|
+| `giwri-domain` | The recorded nouns of GIWRI history, the invariants that hold them true, and the canonical bytes they are identified by. | nothing in the workspace |
+| `giwri-grammar` | The two authored files as text: parsed one key at a time, rejected where the surface does not define them; the relations between their tables that hold before any Ritual is elaborated (a Capture selection refining a grant); and the reserved vocabulary those files may and may not name. | `giwri-domain` |
+| `giwri-ritual` | What a parsed Ritual means: its elaborated graph, its static plan, its Capture boundary, and the identity of the documents that define it. | `giwri-grammar`, `giwri-domain` |
+
+`giwri-threshold` carries a fourth charter of its own — the operating-system boundary, beside `giwri-domain` rather than beneath it — and names no GIWRI crate at all. All four rows are enforced by `scripts/crate-dependency-check.py`, which reads every dependency table of each manifest and resolves what a renamed or workspace-inherited key actually names. The rule is a manifest check rather than a compile-time one because all four crates are pure: `scripts/portable-check.sh` refuses a pure crate that depends on an impure one by cross-compiling it, but `giwri-domain` depending on `giwri-grammar` would cross-compile cleanly.
+
+### Where a new type belongs
+
+The test is **"would this exist if no file were ever authored?"**, not "does it appear in a record".
+
+- `giwri-domain` holds what is true of records regardless of what any authored file says: identity primitives, record structure, the bytes a record is identified by, and the facts about a project root that the engine states on its own authority.
+- `giwri-grammar` holds what the authored files can say — their keys, their closed vocabularies, their schema versions, and the relations over the authored tables — **even when a record stores a value of one of those types**. A record that stores a `Disposition`, a `BindingKind`, or the `SchemaVersion` its digests were taken under stores a value whose *type* is grammar's; the record's own layout belongs to the encoder that writes that family, and the number versioning every layout belongs to domain.
+- `giwri-ritual` holds what is derived from a parsed Ritual.
+
+A string that two crates both state as a fact is defined in the lowest crate that states it and re-exported upward.
+
+Four cases are worked, because each of them was placed wrongly at least once:
+
+| item | home | why |
+|---|---|---|
+| `SchemaVersion`, `DomainSchemas` | `giwri-grammar` | the authored surface's own version history; history reads it back as provenance, which does not make it history's |
+| `ViewPath` | `giwri-grammar` | the authored spelling of a path inside a Waking's view, constructed from parsed TOML |
+| `ENGINE_RESERVED_CAPTURE_SEGMENTS` | `giwri-domain` | a fact about every project root whether or not a `giwri.toml` exists; grammar re-exports it as vocabulary the files must respect |
+| `CANONICAL_RECORD_SCHEMA` | `giwri-domain` | it versions every record body every crate writes, not any one family's members, so it lives beside the encoder |
+
+Record member names are a separate home again: they are spelled by the encoder that writes the family — `giwri_ritual::record_members` for the Ritual-document records — and versioned independently of the authored surface, so an authored-key rename can never silently alter recorded bytes.
+
 ## Boring execution kernel, rich immutable evidence
 
 > **Boring execution kernel, rich immutable evidence.**

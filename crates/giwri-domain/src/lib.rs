@@ -1,11 +1,14 @@
-//! GIWRI's recorded domain nouns and the invariants that hold them true:
-//! identities, digests, content refs, logical paths, principals, authority,
-//! observations, time, tree, and record.
+//! GIWRI's recorded domain nouns, the invariants that hold them true, and the
+//! canonical bytes they are identified by: identities, digests, content refs,
+//! logical paths, principals, authority, observations, time, tree, record, and
+//! the workspace's single JCS encoder.
 
 #[macro_use]
 mod serde_string;
 
 mod authority;
+mod authority_envelope;
+mod canonical_json;
 mod content_ref;
 mod digest;
 mod digest_lookup;
@@ -15,12 +18,20 @@ mod observation;
 mod path;
 mod principal;
 mod record;
+mod reserved;
 mod time;
 mod tree;
 
 pub use authority::{
     AuthorityClass, AuthorityTarget, EnginePrivateRoot, ReservedNamespace, WorkflowBinding,
 };
+pub use authority_envelope::{
+    ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, EnvelopeReader, INTERFACES,
+    PRINCIPAL_KINDS, SELECTION_SOURCES, assurance_keyword, authority_envelope,
+    clock_quality_keyword, interface_keyword, principal_kind_keyword, principal_ref_value,
+    read_authority_envelope, read_principal_reference, selection_source_keyword,
+};
+pub use canonical_json::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
 pub use content_ref::ContentRef;
 pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError, render_bare_hex};
 pub use error::{BindingError, ErrorCode};
@@ -40,5 +51,6 @@ pub use principal::{
     PrincipalUse, SelectionSource,
 };
 pub use record::{RecordId, RecordIdError, RecordKind};
+pub use reserved::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 pub use time::{ClockQuality, ObservationDuration, ObservationTimestamp};
 pub use tree::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};

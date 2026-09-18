@@ -13,9 +13,9 @@
 //! reinitializes.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::SCHEMA_VERSION;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
 use giwri_domain::ProjectId;
+use giwri_grammar::SCHEMA_VERSION;
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -113,7 +113,7 @@ fn implied_name(project_root: &Path) -> String {
 /// included).
 ///
 /// The project label is a free-form human description (see [`Project::name`]
-/// in `giwri-definition`), not a constrained identity, so any string is
+/// in `giwri-grammar`), not a constrained identity, so any string is
 /// representable — the starter configuration only needs to spell it back as
 /// valid TOML rather than splicing it in raw. Backslashes and double quotes
 /// are escaped, and control characters (including newlines and tabs) are
@@ -210,8 +210,8 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_definition::ProjectConfig;
-    use giwri_definition::grammar::project_config::{capture, ritual_binding};
+    use giwri_grammar::ProjectConfig;
+    use giwri_grammar::vocabulary::project_config::{capture, ritual_binding};
     use std::fs;
     use tempfile::TempDir;
 
@@ -448,7 +448,7 @@ mod tests {
         let name = "a\u{8}b\tc\u{c}d\re\u{1}f";
         assert_eq!(escape_toml_basic_string(name), "a\\bb\\tc\\fd\\re\\u0001f");
         let configuration = starter_configuration(name);
-        let parsed = giwri_definition::ProjectConfig::parse(&configuration)
+        let parsed = giwri_grammar::ProjectConfig::parse(&configuration)
             .expect("every escaped control character parses back");
         assert_eq!(parsed.project.name, name);
     }

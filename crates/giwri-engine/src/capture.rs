@@ -68,12 +68,14 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
-    RefinementError, authority_envelope, read_authority_envelope, validate_refinement,
-};
 use giwri_domain::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
+};
+use giwri_domain::{
+    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+};
+use giwri_grammar::{
+    Capture, CaptureSummon, CaptureWarning, ProjectConfig, RefinementError, validate_refinement,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -108,14 +110,14 @@ impl SourceRootEvidence {
             include: config.capture.include.as_ref().map(|patterns| {
                 patterns
                     .iter()
-                    .map(giwri_definition::CapturePattern::to_authored)
+                    .map(giwri_grammar::CapturePattern::to_authored)
                     .collect()
             }),
             exclude: config
                 .capture
                 .exclude
                 .iter()
-                .map(giwri_definition::CapturePattern::to_authored)
+                .map(giwri_grammar::CapturePattern::to_authored)
                 .collect(),
         }
     }
@@ -236,12 +238,12 @@ impl SelectionEvidence {
             include: summon
                 .include
                 .iter()
-                .map(giwri_definition::CapturePattern::to_authored)
+                .map(giwri_grammar::CapturePattern::to_authored)
                 .collect(),
             exclude: summon
                 .exclude
                 .iter()
-                .map(giwri_definition::CapturePattern::to_authored)
+                .map(giwri_grammar::CapturePattern::to_authored)
                 .collect(),
         }
     }
@@ -1316,8 +1318,8 @@ mod tests {
         assert!(verify(&store, &registry).is_clean());
     }
 
-    fn pattern(value: &str) -> giwri_definition::CapturePattern {
-        giwri_definition::CapturePattern::new(value).expect("a portable scope")
+    fn pattern(value: &str) -> giwri_grammar::CapturePattern {
+        giwri_grammar::CapturePattern::new(value).expect("a portable scope")
     }
 
     /// A Capture refusal names the entry the way the definition spells it, not
@@ -1577,7 +1579,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let root = project();
         let config = config("");
-        let selection = giwri_definition::Capture {
+        let selection = giwri_grammar::Capture {
             include: Some(vec![pattern("src")]),
             exclude: Vec::new(),
         };

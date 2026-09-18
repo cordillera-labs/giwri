@@ -28,7 +28,7 @@
 // the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
 // it to nothing rather than failing on the Linux-only sandbox API it uses.
 
-use giwri_definition::ViewPath;
+use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, HelperOrigin, InstalledHelper, LinuxNamespaceSandbox, OutputRouting,
     PACKAGED_HELPER_PATH, Sandbox, SandboxHandle, SandboxSpec, ScopeGrant, ScratchBound,

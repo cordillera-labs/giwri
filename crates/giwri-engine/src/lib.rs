@@ -170,7 +170,7 @@
 //! happen off the record:
 //!
 //! ```text
-//! pinned Runtime definition        (giwri-definition)
+//! pinned Runtime definition        (giwri-ritual)
 //!         |
 //! Preserve + Record RuntimeResolution   <- provider authority
 //!         |

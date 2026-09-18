@@ -50,31 +50,39 @@ while IFS= read -r -d '' path; do
     fi
 done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
 
-# `giwri-threshold` depends on no other GIWRI crate, in any dependency table.
-# That is what its own documentation claims — "beside `giwri-domain`, not
-# beneath it" — and what lets `scripts/portable-check.sh` reach it cheaply
-# through `giwri-sandbox`. It is also the property its position invites an
-# author to spend: the crate sits beneath every consumer, so a GIWRI type is
-# always within one manifest line of it, and the crate becomes the dumping
-# ground its documentation says it must not be. A `dev-dependencies` edge is
-# no weaker: a test that needs GIWRI vocabulary is a test whose subject belongs
-# in the crate that owns the vocabulary.
+# Four crates carry a written charter, and each may name only the GIWRI crates
+# that charter allows. `giwri-domain` and `giwri-threshold` may name none;
+# `giwri-grammar` may name `giwri-domain`; `giwri-ritual` may name both crates
+# beneath it. Whether any other crate should carry a row is a later question:
+# a layering rule over a crate whose responsibility nobody has written down
+# would be a guess enforced as a law.
 #
-# Scoped to `giwri-threshold` alone, deliberately. `giwri-domain` has a
-# comparable property — no I/O at all — but that one is already enforced, by
-# `scripts/portable-check.sh` compiling for a foreign target. Whether any other
-# crate should carry a dependency ban is a later question and not this rule's.
+# `giwri-threshold` is the oldest row. Its whole position depends on depending
+# on no GIWRI crate at all — "beside `giwri-domain`, not beneath it" — which is
+# also what lets `scripts/portable-check.sh` reach it cheaply through
+# `giwri-sandbox`. It is also the property its position invites an author to
+# spend: the crate sits beneath every consumer, so a GIWRI type is always
+# within one manifest line of it, and the crate becomes the dumping ground its
+# documentation says it must not be. A `dev-dependencies` edge is no weaker: a
+# test that needs GIWRI vocabulary is a test whose subject belongs in the crate
+# that owns the vocabulary.
 #
-# Parsed with a real TOML reader for `alias-check.py`'s reason: this manifest
-# names `giwri-sandbox` and `giwri-domain` in its prose, and a line-oriented
-# scan would either fail on the comments or be written narrowly enough to miss
-# the declaration it exists to catch.
+# The other three rows cannot be caught the way `giwri-domain`'s purity is.
+# `portable-check.sh` refuses a pure crate that depends on an impure one by
+# compiling it for a foreign target — but all three of these are pure, so
+# `giwri-domain` depending on `giwri-grammar` would cross-compile perfectly
+# cleanly. Only a manifest check can refuse it.
 #
-# scripts/threshold-dependency-check.py owns the actual parsing — including
+# Parsed with a real TOML reader for `alias-check.py`'s reason: these manifests
+# name GIWRI crates in their prose, and a line-oriented scan would either fail
+# on the comments or be written narrowly enough to miss the declaration it
+# exists to catch.
+#
+# scripts/crate-dependency-check.py owns the actual parsing — including
 # resolving a `workspace = true` dependency through the workspace root
 # manifest's own `[workspace.dependencies]` table, the indirection a purely
-# member-local reading of the manifest would miss. That script always exits 0
-# and prints one line per violation, including a violation line when the
+# member-local reading of a manifest would miss. That script always exits 0
+# and prints one line per violation, including a violation line when a
 # manifest it was given cannot be read or parsed, so that "no output" and
 # "the invariant was actually evaluated and found clean" are never
 # indistinguishable here. Its exit status is still checked explicitly, rather
@@ -83,22 +91,22 @@ done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/Cargo.toml')
 # abort the script, so only an explicit check turns an unexpected crash in
 # the checker itself into a failure of this script, instead of silently
 # passing with the invariant unevaluated.
-threshold_manifest="${repo_root}/crates/giwri-threshold/Cargo.toml"
-if [[ -f "${threshold_manifest}" ]]; then
+crates_directory="${repo_root}/crates"
+if [[ -d "${crates_directory}" ]]; then
     set +e
-    threshold_output="$(python3 "${script_dir}/threshold-dependency-check.py" \
-        "${threshold_manifest}" "${repo_root}/Cargo.toml")"
-    threshold_status=$?
+    layering_output="$(python3 "${script_dir}/crate-dependency-check.py" \
+        "${crates_directory}" "${repo_root}/Cargo.toml")"
+    layering_status=$?
     set -e
-    if (( threshold_status != 0 )); then
-        printf 'rules-check.sh: threshold-dependency-check.py exited %d unexpectedly:\n%s\n' \
-            "${threshold_status}" "${threshold_output}" >&2
+    if (( layering_status != 0 )); then
+        printf 'rules-check.sh: crate-dependency-check.py exited %d unexpectedly:\n%s\n' \
+            "${layering_status}" "${layering_output}" >&2
         exit 1
     fi
     while IFS= read -r violation; do
         [[ -z "${violation}" ]] && continue
         violations+=("${violation}")
-    done <<< "${threshold_output}"
+    done <<< "${layering_output}"
 fi
 
 while IFS= read -r -d '' path; do
@@ -191,7 +199,7 @@ production_region() {
     awk 'index($0, "#[cfg(test)]") == 1 { exit } { print NR ":" $0 }' "$1"
 }
 
-# The authored grammar has one home, `crates/giwri-definition/src/grammar/`.
+# The authored grammar has one home, `crates/giwri-grammar/src/vocabulary/`.
 # A parser that spells an authored key at the read site is a second definition
 # of that key, and the one nobody thinks to update when the surface moves —
 # which is how the `giwri init` template came to offer a `[rituals.build]`
@@ -199,11 +207,11 @@ production_region() {
 # `required` therefore take a named constant, never a string literal,
 # everywhere outside the grammar module itself. The manifest's own file name
 # is the same kind of fact with the same kind of home,
-# `grammar::documents::PROJECT_MANIFEST`: project resolution finds a root by
+# `vocabulary::documents::PROJECT_MANIFEST`: project resolution finds a root by
 # it, `init` writes it, and refusals name it.
 #
 # Both rules scan the same file set the same way — every tracked crate source
-# outside the grammar module, production region only — and differ solely in
+# outside the vocabulary module, production region only — and differ solely in
 # the content filter they apply and the violation they report, so the walk
 # lives here once. A filter reads `line:text` records on standard input and
 # prints the records that violate its rule.
@@ -213,7 +221,7 @@ scan_production_region() {
 
     while IFS= read -r -d '' path; do
         case "${path}" in
-            crates/giwri-definition/src/grammar/*) continue ;;
+            crates/giwri-grammar/src/vocabulary/*) continue ;;
         esac
         "${path_filter}" "${path}" || continue
         is_production_file "${path}" || continue
@@ -226,11 +234,11 @@ scan_production_region() {
     done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/src/**')
 }
 
-# Authored keys are read through `TableReader`, which only the definition
-# crate holds, so that rule's file set is that crate's own sources.
-definition_crate_source() {
+# Authored keys are read through `TableReader`, which only the grammar crate
+# holds, so that rule's file set is that crate's own sources.
+grammar_crate_source() {
     case "$1" in
-        crates/giwri-definition/src/*.rs | crates/giwri-definition/src/*/*.rs) return 0 ;;
+        crates/giwri-grammar/src/*.rs | crates/giwri-grammar/src/*/*.rs) return 0 ;;
     esac
     return 1
 }
@@ -362,11 +370,11 @@ attribution_consulted_as_a_decision() {
 scan_production_region any_crate_source attribution_consulted_as_a_decision \
     'the project attribution is consulted to decide something; attribution is not authorization'
 
-scan_production_region definition_crate_source authored_key_literals \
-    'authored key spelled at the read site; import it from giwri_definition::grammar'
+scan_production_region grammar_crate_source authored_key_literals \
+    'authored key spelled at the read site; import it from giwri_grammar::vocabulary'
 
 scan_production_region any_crate_source code_outside_comments_naming \
-    'the project manifest name is spelled in code; import giwri_definition::grammar::documents::PROJECT_MANIFEST'
+    'the project manifest name is spelled in code; import giwri_grammar::vocabulary::documents::PROJECT_MANIFEST'
 
 # The platform crate is declared twice in the workspace manifest on purpose:
 # `giwri-engine` is the generic executor and its vocabulary rule keeps its

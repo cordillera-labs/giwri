@@ -87,14 +87,12 @@ use crate::secret_resolution::{SecretAuthority, SecretSource, SecretUnresolved, 
 use crate::terminal::AttemptAuthority;
 use crate::view_assembly::{BoundScope, ViewSpec};
 use crate::waking::{Attempt, Executor};
-use giwri_definition::{
-    Disposition, Name, RitualDocument, ValidatedRitual, effective_runtime,
-    runtime_definition_identity,
-};
 use giwri_domain::{
     ActivationId, ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId,
     ObservationTimestamp, RecordId, RecordKind,
 };
+use giwri_grammar::{Disposition, Name, RitualDocument};
+use giwri_ritual::{ValidatedRitual, effective_runtime, runtime_definition_identity};
 use giwri_sandbox::{
     NetworkAuthority, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed,
 };
@@ -846,7 +844,7 @@ fn a_sandboxed_launch_would_carry_the_same_separation_into_its_private_facility(
         specs[2]
             .secrets()
             .facility()
-            .map(giwri_definition::ViewPath::as_node),
+            .map(giwri_grammar::ViewPath::as_node),
         Some("/run/giwri-secrets")
     );
 }

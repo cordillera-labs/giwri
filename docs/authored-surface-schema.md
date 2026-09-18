@@ -6,7 +6,7 @@ The shapes below were validated by a naive-author reconstruction exercise: indep
 
 ## Where the grammar lives
 
-Every name this document settles — the manifest's file name, the `giwri_schema` key, and every table and key of both authored files — is defined once in `crates/giwri-definition/src/grammar/`, and imported by every parser, emitter, and refusal message that names it. `scripts/rules-check.sh` refuses a re-spelling at a read site. Canonical *record member* names deliberately do not import from there: record layout is versioned separately from the authored surface, so an authored-key rename must never alter recorded bytes. They have their own one home, `crates/giwri-definition/src/record_members.rs`, shared by both record encoders and pinned there against the grammar constants they coincide with today. See [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
+Every name this document settles — the manifest's file name, the `giwri_schema` key, and every table and key of both authored files — is defined once in `crates/giwri-grammar/src/vocabulary/`, and imported by every parser, emitter, and refusal message that names it. `scripts/rules-check.sh` refuses a re-spelling at a read site. Canonical *record member* names deliberately do not import from there: record layout is versioned separately from the authored surface, so an authored-key rename must never alter recorded bytes. They have their own one home, `crates/giwri-ritual/src/record_members.rs`, shared by both record encoders and pinned there against the vocabulary constants they coincide with today. See [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
 
 ## Two authored files
 

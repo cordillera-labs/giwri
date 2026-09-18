@@ -54,10 +54,11 @@ use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations,
 };
-use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId,
 };
+use giwri_grammar::Name;
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
@@ -519,7 +520,7 @@ fn the_two_providers_differ_in_exactly_the_provider_native_facts() {
 /// - the *definition*, where §3's non-goal "infer cross-provider equality"
 ///   starts: the same authored Runtime re-sourced from one ecosystem to the
 ///   other is a different pinned identity, so nothing downstream is even asked
-///   the question. `giwri-definition`'s
+///   the question. `giwri-ritual`'s
 ///   `runtime_definitions_differing_only_in_source_have_different_identities`
 ///   already fixes this for the authored surface; what is added here is that
 ///   the durable execution records really do follow it apart.

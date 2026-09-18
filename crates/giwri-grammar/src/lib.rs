@@ -1,0 +1,73 @@
+//! GIWRI's authored surface as text: parsed one key at a time, and the
+//! vocabulary those files may name.
+//!
+//! Two files are authored: `giwri.toml` project configuration, and Ritual root
+//! documents carrying the three independently normalized semantic domains. This
+//! crate turns their text into typed values and rejects everything the surface
+//! does not define — unknown keys, unknown vocabulary, non-canonical names, and
+//! non-portable paths — locating each rejection at the authored key that failed.
+//!
+//! The surface is not the semantics. Parsing is strictly local: one authored
+//! key at a time, one construct at a time. Cross-construct meaning is a second
+//! stage and a second crate's: `giwri-ritual` elaborates a parsed Ritual into
+//! its graph and its plan.
+//!
+//! What this crate does settle beyond a single key is the relations that hold
+//! between the authored tables before any Ritual is elaborated — whether one
+//! Capture selection refines another's grant ([`validate_refinement`]), and
+//! whether a well-formed, algebraically valid construct has no effect at all:
+//! [`Capture::useless_narrowing`] reports that as a located [`CaptureWarning`]
+//! the caller surfaces without failing.
+//!
+//! [`vocabulary`] is where every name an author may write is defined, once.
+
+mod authored_duration;
+mod byte_limit;
+mod capture_refinement;
+mod document;
+mod error;
+mod fault_overlay;
+mod name;
+mod path_overlap;
+mod project;
+mod reader;
+mod ritual;
+mod runtime_source;
+mod scope;
+mod secret_requirement;
+pub mod vocabulary;
+mod worked_example;
+
+pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
+pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
+pub use capture_refinement::{RefinementError, validate_refinement};
+pub use document::{
+    DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
+};
+pub use error::{DefinitionError, DefinitionErrorKind};
+pub use fault_overlay::{FaultOverlay, FaultRule};
+pub use name::{
+    Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
+};
+pub use path_overlap::{Containment, capture_containment, containment, equal_scope_join, refines};
+pub use project::{
+    Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
+};
+pub use ritual::{
+    AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
+    CapabilityClass, CaptureSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot,
+    InputEntry, InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual,
+    RuntimeDefinition, SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
+};
+pub use runtime_source::{
+    NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
+    OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
+};
+pub use scope::{
+    CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,
+};
+pub use secret_requirement::{
+    EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
+    SecretFileNameError, SecretRequirement, secret_path_variable,
+};
+pub use worked_example::WORKED_EXAMPLE;

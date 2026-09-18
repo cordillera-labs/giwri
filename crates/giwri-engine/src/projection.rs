@@ -33,7 +33,7 @@
 //! # Borrowed algebras
 //!
 //! Two decisions this module needs are already settled elsewhere and are called
-//! rather than restated. `giwri-definition`'s [`containment`] decides whether
+//! rather than restated. `giwri-grammar`'s [`containment`] decides whether
 //! two declared targets overlap and which sits above the other, on the same
 //! segment boundaries authoring-time diagnostics used. `giwri-store`'s
 //! [`ContentStore::resolve_path`] walks a broad tree down to the node a narrow
@@ -41,8 +41,9 @@
 //! of that walk inherits. A second copy of either could disagree with the
 //! answer a user has already been given.
 
-use giwri_definition::{AccessMode, CanonicalJson, Containment, ViewPath, containment};
+use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, LogicalPath, TreeEntry, TreeEntryKind};
+use giwri_grammar::{AccessMode, Containment, ViewPath, containment};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreResult};
 use std::fmt;
 

@@ -396,7 +396,7 @@ impl NixSearch {
     /// present, then ordered candidates, then a refusal naming everything
     /// probed — is `giwri_sandbox`'s `HelperSearch::resolve`'s shape, spelled
     /// again here rather than shared. That repetition is deliberate, on the
-    /// same trade `giwri_definition`'s `MAXIMUM_INSTALLABLE` states across the
+    /// same trade `giwri_grammar`'s `MAXIMUM_INSTALLABLE` states across the
     /// same kind of edge. The two searches agree only up to the located file
     /// and then part: a helper is judged on confinability and can shadow a
     /// build-layout binary, while a `nix` is half an installation until its
