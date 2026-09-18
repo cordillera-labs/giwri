@@ -1,6 +1,6 @@
 //! The canonical record member names the record encoders
 //! ([`crate::document_normalization`] and [`crate::elaborated_graph`]) write
-//! that coincide, today, with an authored key of [`crate::vocabulary`].
+//! that coincide, today, with an authored key of `giwri_grammar::vocabulary`.
 //!
 //! They are deliberately **not** imported from there. A record's layout is
 //! versioned by [`CANONICAL_RECORD_SCHEMA`](giwri_domain::CANONICAL_RECORD_SCHEMA)
@@ -31,7 +31,7 @@ mod tests {
     /// decision to record.
     #[test]
     fn every_record_member_name_equals_its_authored_key_today() {
-        use crate::vocabulary::ritual_document::{capture_summon, ritual, summon};
+        use giwri_grammar::vocabulary::ritual_document::{capture_summon, ritual, summon};
 
         assert_eq!(super::RUNTIME, ritual::RUNTIME);
         assert_eq!(super::RUNTIME, summon::RUNTIME);

@@ -40,8 +40,8 @@
 
 use crate::document_normalization::runtime_definition_record;
 use crate::graph::ValidatedRitual;
-use crate::name::Name;
-use crate::ritual::RuntimeDefinition;
+use giwri_grammar::Name;
+use giwri_grammar::RuntimeDefinition;
 use giwri_domain::{ContentDigest, DigestDomain};
 
 /// The exact Runtime definition one Summon of a pinned graph executes under:
@@ -157,7 +157,7 @@ pub fn effective_runtime<'graph>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
+    use giwri_grammar::RitualDocument;
     use giwri_domain::DigestDomain;
 
     fn graph(text: &str) -> ValidatedRitual {

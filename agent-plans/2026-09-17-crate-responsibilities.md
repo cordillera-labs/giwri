@@ -152,8 +152,8 @@ The measured import graph (What is established) is what makes the table a partit
 
 ### 4. `giwri-ritual` is carved out
 
-- [ ] create `crates/giwri-ritual` with `Cargo.toml` (depends on `giwri-grammar`, `giwri-domain`, and what the elaboration modules need), `src/lib.rs` carrying the elaboration half of the old crate doc, and the nine D4 ritual modules moved by `git mv` (`graph_structural.rs` travels with `graph.rs`, which `#[path]`-includes it); the workspace `Cargo.toml` members list gains the crate in dependency order
-- [ ] the moved modules' `crate::` imports of grammar and encoder items become `giwri_grammar::` and `giwri_domain::` imports; `record_members.rs:1-3`'s link to `crate::grammar` becomes a `giwri_grammar::vocabulary` code span; `lib.rs` re-exports the ritual items under their existing names
+- [x] create `crates/giwri-ritual` with `Cargo.toml` (depends on `giwri-grammar`, `giwri-domain`, and what the elaboration modules need), `src/lib.rs` carrying the elaboration half of the old crate doc, and the nine D4 ritual modules moved by `git mv` (`graph_structural.rs` travels with `graph.rs`, which `#[path]`-includes it); the workspace `Cargo.toml` members list gains the crate in dependency order
+- [x] the moved modules' `crate::` imports of grammar and encoder items become `giwri_grammar::` and `giwri_domain::` imports; `record_members.rs:1-3`'s link to `crate::grammar` becomes a `giwri_grammar::vocabulary` code span; `lib.rs` re-exports the ritual items under their existing names
 
 ### 5. Consumers re-point
 

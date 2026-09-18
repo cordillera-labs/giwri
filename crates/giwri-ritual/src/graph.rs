@@ -15,8 +15,8 @@ pub use structural::{
 };
 
 use crate::graph_error::{GraphError, GraphErrorKind};
-use crate::name::Name;
-use crate::ritual::{Disposition, InputSource, Ritual, RuntimeDefinition};
+use giwri_grammar::Name;
+use giwri_grammar::{Disposition, InputSource, Ritual, RuntimeDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A Ritual whose references, graph shape, scopes, and input-routing
@@ -234,8 +234,8 @@ fn routed_dispositions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
-    use crate::name::SlotRef;
+    use giwri_grammar::RitualDocument;
+    use giwri_grammar::SlotRef;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()

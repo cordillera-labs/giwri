@@ -89,16 +89,16 @@
 //! floats are refused for the reasons RFC 8785 gives.
 
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
-use crate::document::{DomainSchemas, RitualDocument};
-use crate::fault_overlay::FaultOverlay;
-use crate::name::Name;
-use crate::name::SlotRef;
+use giwri_grammar::{DomainSchemas, RitualDocument};
+use giwri_grammar::FaultOverlay;
+use giwri_grammar::Name;
+use giwri_grammar::SlotRef;
 use crate::record_members;
-use crate::ritual::{
+use giwri_grammar::{
     Adapter, Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
     OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
 };
-use crate::scope::ViewPath;
+use giwri_grammar::ViewPath;
 use std::fmt;
 
 /// What could not be normalized into a canonical value.
@@ -507,15 +507,15 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
 /// the record never states a shape both providers share, because they share
 /// none. An OCI reference decomposes into the components this crate parsed it
 /// into; a Nix installable is one preserved string, because that is the whole
-/// of what the authored surface holds (`crate::runtime_source`, module doc).
+/// of what the authored surface holds (`giwri_grammar`, module doc).
 /// The tag is therefore load-bearing rather than decorative — two Runtimes
 /// whose sources differ only in which tag they were authored under record
 /// different bytes and so have different identities, which is the answer
 /// Milestone 2.3 needs: an OCI userspace and a Nix closure are two execution
 /// environments, never two spellings of one.
-fn runtime_source_record(source: &crate::runtime_source::RuntimeSource) -> CanonicalJson {
+fn runtime_source_record(source: &giwri_grammar::RuntimeSource) -> CanonicalJson {
     match source {
-        crate::runtime_source::RuntimeSource::Oci(oci) => {
+        giwri_grammar::RuntimeSource::Oci(oci) => {
             let reference = oci.reference();
             let mut members = vec![member(
                 "repository",
@@ -532,7 +532,7 @@ fn runtime_source_record(source: &crate::runtime_source::RuntimeSource) -> Canon
                 CanonicalJson::object_of_distinct_members(members),
             )])
         }
-        crate::runtime_source::RuntimeSource::Nix(nix) => {
+        giwri_grammar::RuntimeSource::Nix(nix) => {
             CanonicalJson::object_of_distinct_members(vec![member(
                 "nix",
                 CanonicalJson::string(nix.installable()),
@@ -736,7 +736,7 @@ fn metadata_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fault_overlay::{FaultOverlay, FaultRule};
+    use giwri_grammar::{FaultOverlay, FaultRule};
 
     fn document(text: &str) -> RitualDocument {
         RitualDocument::parse(text).unwrap()
@@ -1080,7 +1080,7 @@ mod tests {
     /// surface, unedited across all four.
     #[test]
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
-        use crate::document::SCHEMA_VERSION;
+        use giwri_grammar::SCHEMA_VERSION;
 
         assert_eq!(SCHEMA_VERSION, "0.4.0");
         let schemas = document(MINIMAL).schemas;

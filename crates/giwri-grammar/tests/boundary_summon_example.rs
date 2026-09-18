@@ -1,4 +1,4 @@
-use giwri_definition::{BoundarySummon, InputSource, Name, RitualDocument, SlotKind};
+use giwri_grammar::{BoundarySummon, InputSource, Name, RitualDocument, SlotKind};
 
 fn name(value: &str) -> Name {
     Name::new(value).expect("example names are canonical")

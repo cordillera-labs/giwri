@@ -803,26 +803,18 @@ version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
- "giwri-definition",
  "giwri-domain",
  "giwri-engine",
+ "giwri-grammar",
  "giwri-history",
  "giwri-lore",
  "giwri-protocol",
+ "giwri-ritual",
  "giwri-sandbox",
  "giwri-store",
  "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "giwri-definition"
-version = "0.1.0"
-dependencies = [
- "giwri-domain",
- "toml",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -839,8 +831,9 @@ dependencies = [
 name = "giwri-engine"
 version = "0.1.0"
 dependencies = [
- "giwri-definition",
  "giwri-domain",
+ "giwri-grammar",
+ "giwri-ritual",
  "giwri-sandbox",
  "giwri-store",
  "giwri-threshold",
@@ -860,11 +853,20 @@ name = "giwri-fault"
 version = "0.1.0"
 
 [[package]]
+name = "giwri-grammar"
+version = "0.1.0"
+dependencies = [
+ "giwri-domain",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "giwri-history"
 version = "0.1.0"
 dependencies = [
- "giwri-definition",
  "giwri-domain",
+ "giwri-grammar",
  "giwri-store",
  "serde",
  "serde_json",
@@ -875,9 +877,10 @@ dependencies = [
 name = "giwri-lore"
 version = "0.1.0"
 dependencies = [
- "giwri-definition",
  "giwri-domain",
+ "giwri-grammar",
  "giwri-history",
+ "giwri-ritual",
  "giwri-store",
  "tempfile",
  "uuid",
@@ -892,11 +895,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "giwri-ritual"
+version = "0.1.0"
+dependencies = [
+ "giwri-domain",
+ "giwri-grammar",
+ "toml",
+]
+
+[[package]]
 name = "giwri-sandbox"
 version = "0.1.0"
 dependencies = [
  "caps",
- "giwri-definition",
+ "giwri-grammar",
  "giwri-threshold",
  "landlock",
  "nix",

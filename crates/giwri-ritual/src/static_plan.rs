@@ -46,7 +46,7 @@
 //! [`StaticPlan::order`] is the concatenation of every rank, in rank order.
 
 use crate::graph::ValidatedRitual;
-use crate::name::Name;
+use giwri_grammar::Name;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A deterministic execution-planning order and parallel-wave grouping over
@@ -140,9 +140,9 @@ impl StaticPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
+    use giwri_grammar::RitualDocument;
     use crate::graph::ValidatedRitual;
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_grammar::WORKED_EXAMPLE;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()

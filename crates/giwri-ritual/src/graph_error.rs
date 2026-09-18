@@ -6,9 +6,9 @@
 //! entry list, the Summon that can never activate — because a graph-level
 //! failure is only actionable when the author knows which line to edit.
 
-use crate::name::{Name, SlotRef};
-use crate::ritual::{BindingKind, Disposition, SlotKind};
-use crate::scope::ViewPath;
+use giwri_grammar::{Name, SlotRef};
+use giwri_grammar::{BindingKind, Disposition, SlotKind};
+use giwri_grammar::ViewPath;
 use std::fmt;
 
 /// Renders a chant-circle witness as `a -> b -> a`.
@@ -365,7 +365,7 @@ impl std::error::Error for GraphError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scope::ViewPath;
+    use giwri_grammar::ViewPath;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()

@@ -23,12 +23,12 @@
 //! identity in its domain — absence is not an empty record.
 
 use giwri_domain::CanonicalJson;
-use crate::document::RitualDocument;
+use giwri_grammar::RitualDocument;
 use crate::document_normalization::{
     NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,
     normalized_run_metadata_record,
 };
-use crate::error::DefinitionError;
+use giwri_grammar::DefinitionError;
 use giwri_domain::{ContentDigest, DigestDomain};
 use std::fmt;
 
@@ -168,9 +168,9 @@ fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fault_overlay::{FaultOverlay, FaultRule};
-    use crate::name::Name;
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_grammar::{FaultOverlay, FaultRule};
+    use giwri_grammar::Name;
+    use giwri_grammar::WORKED_EXAMPLE;
 
     fn identity(text: &str) -> DocumentIdentity {
         DocumentIdentity::compute(text).unwrap().0

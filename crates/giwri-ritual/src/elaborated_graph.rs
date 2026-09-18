@@ -96,9 +96,9 @@ use crate::document_normalization::{
 use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
-use crate::name::Name;
+use giwri_grammar::Name;
 use crate::record_members;
-use crate::ritual::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
+use giwri_grammar::{BoundarySummon, DiagnosticCapture, Disposition, RuntimeDefinition, Summon};
 use giwri_domain::{ContentDigest, DigestDomain};
 
 /// The canonical record of the elaborated graph `graph` describes, digested
@@ -336,7 +336,7 @@ fn elaborated_relation_record(relation: &StructuralRelation) -> CanonicalJson {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
+    use giwri_grammar::RitualDocument;
     use crate::graph::ValidatedRitual;
 
     fn graph(text: &str) -> ValidatedRitual {
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn every_summon_resolves_to_exactly_one_declared_runtime() {
         use crate::graph_error::GraphErrorKind;
-        use crate::name::Name;
+        use giwri_grammar::Name;
 
         let ritual = |body: &str| {
             let text = format!(
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn the_worked_example_records_expansion_and_gather_wiring() {
-        let record = rendered(&graph(crate::worked_example::WORKED_EXAMPLE));
+        let record = rendered(&graph(giwri_grammar::WORKED_EXAMPLE));
         assert!(
             record.contains(r#""expansion":{"scenario-runs""#),
             "{record}"

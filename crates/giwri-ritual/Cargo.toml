@@ -1,0 +1,17 @@
+[package]
+name = "giwri-ritual"
+description = "What a parsed GIWRI Ritual means: its elaborated graph, static plan, and document identity"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+giwri-domain = { path = "../giwri-domain" }
+giwri-grammar = { path = "../giwri-grammar" }
+toml.workspace = true
+
+[lints]
+workspace = true

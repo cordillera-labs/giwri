@@ -11,13 +11,13 @@
 //! lexicographic by name so no hash iteration order can reach an output.
 
 use crate::graph_error::{GraphError, GraphErrorKind};
-use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
-use crate::path_overlap::{Containment, containment, equal_scope_join, refines};
-use crate::ritual::{
+use giwri_grammar::{Name, RESERVED_PROJECT_SLOT, SlotRef};
+use giwri_grammar::{Containment, containment, equal_scope_join, refines};
+use giwri_grammar::{
     AccessMode, BindingKind, BoundarySummon, Disposition, InputEntry, InputSource, ReusePolicy,
     Ritual, RuntimeDefinition, SlotKind, Summon,
 };
-use crate::scope::ViewPath;
+use giwri_grammar::ViewPath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Which declared construct stands at the producer end of a derived edge.
@@ -1182,8 +1182,8 @@ fn effective_policy(summon: &Summon, derived: &BTreeSet<Name>) -> EffectivePolic
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_grammar::RitualDocument;
+    use giwri_grammar::WORKED_EXAMPLE;
 
     /// A producer whose slot a consumer wires from. Both Summons declare a
     /// slot so that fixtures may wire from either side.
