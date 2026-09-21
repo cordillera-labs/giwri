@@ -13,6 +13,9 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  # The job retires the screenshot artifacts its own upload supersedes, and
+  # deleting an artifact is an Actions write.
+  actions: write
 
 concurrency:
   group: desktop-screenshot-${{ github.event.pull_request.number }}
@@ -326,3 +329,20 @@ jobs:
             echo 'One or more native screenshot captures failed; successful frames were preserved in the workflow artifact.' >&2
             exit 1
           fi
+
+      - name: Retire superseded screenshot artifacts
+        # The same rolling rule the native-attachment comment already follows,
+        # applied to the artifact. This name is a slot: every push to the pull
+        # request re-uploads it, and only the newest copy is worth keeping.
+        #
+        # `retention-days: 14` on the upload above bounds how long a copy lives
+        # but not how many exist, and 123 copies of this artifact reached 128 MB.
+        # Together with the benchmark reports and the packages they exhausted the
+        # account-wide Actions storage quota, which then failed the upload step
+        # of every workflow in every repository on the account.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}"

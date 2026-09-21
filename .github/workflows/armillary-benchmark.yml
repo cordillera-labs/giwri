@@ -10,6 +10,9 @@ on:
 
 permissions:
   contents: read
+  # The benchmark retires the reports its own upload supersedes, and deleting
+  # an artifact is an Actions write.
+  actions: write
 
 # Benchmark work is deliberately disposable on pull requests: a newer push to
 # the same PR supersedes the old render and should release the self-hosted
@@ -180,5 +183,22 @@ jobs:
             artifacts/armillary-benchmark-${{ matrix.renderer }}/benchmark.json
             artifacts/armillary-benchmark-${{ matrix.renderer }}/summary.md
             artifacts/armillary-benchmark-${{ matrix.renderer }}/*.mp4
+      - name: Retire superseded benchmark reports
+        # This artifact name is a rolling slot, which is what the concurrency
+        # comment above already says of the work that produces it: a newer push
+        # to the same pull request supersedes the old render. The upload does not
+        # replace the previous artifact though — it adds one — so 108 reports
+        # reached 245 MB and helped exhaust the account-wide Actions storage
+        # quota, which then failed the upload step of every workflow in every
+        # repository on the account.
+        #
+        # The prefix is this leg's exact artifact name, so one renderer does not
+        # sweep the other's reports.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"
           retention-days: 14
           if-no-files-found: error
