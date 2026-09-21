@@ -455,6 +455,12 @@ jobs:
         (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))))
     needs: [quality, test, coverage]
     runs-on: [self-hosted, linux]
+    # `contents: read` is the workflow default. This job also retires the
+    # development packages its own upload supersedes, and deleting an artifact
+    # is an Actions write.
+    permissions:
+      contents: read
+      actions: write
     env:
       GIWRI_TARGET: x86_64-unknown-linux-gnu
     steps:
@@ -489,3 +495,16 @@ jobs:
           name: giwri-deb-${{ env.GIWRI_TARGET }}
           path: target/${{ env.GIWRI_TARGET }}/debian/*.deb
           if-no-files-found: error
+      - name: Retire superseded packages
+        # The .deb is a rolling slot: each build replaces what the artifact name
+        # means, so only the newest stays. A `release/<version>` build is the
+        # exception and keeps its package; `release/latest` is the rolling
+        # channel and is not one.
+        #
+        # The rule lives in a script because the desktop-screenshot and
+        # armillary-benchmark workflows upload rolling artifacts too, and three
+        # copies of this shell would drift.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./scripts/retire-superseded-artifacts.sh "giwri-deb-"
