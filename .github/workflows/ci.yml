@@ -495,68 +495,16 @@ jobs:
           name: giwri-deb-${{ env.GIWRI_TARGET }}
           path: target/${{ env.GIWRI_TARGET }}/debian/*.deb
           if-no-files-found: error
-      - name: Retire superseded development packages
-        # A versioned release keeps its package; a development build does not.
+      - name: Retire superseded packages
+        # The .deb is a rolling slot: each build replaces what the artifact name
+        # means, so only the newest stays. A `release/<version>` build is the
+        # exception and keeps its package; `release/latest` is the rolling
+        # channel and is not one.
         #
-        # `release/latest` is the rolling channel, so its package is superseded
-        # by the next build on the same channel and nobody fetches the old one.
-        # A dispatch on a feature branch produces a package for one person to
-        # try once. Both are development builds. A `release/<version>` branch
-        # names a version that stays referenceable, so its package stays.
-        #
-        # The rule reads each artifact's OWN source branch rather than this
-        # run's, so a release build does not sweep away another release's
-        # package, and a development build started from any branch still clears
-        # the development backlog.
-        #
-        # This exists because the packages accumulated: 118 of them reached
-        # 458 MB and exhausted the account-wide Actions storage quota, which
-        # then failed the upload step of every workflow in every repository on
-        # the account, whatever that workflow's own result was. Retention alone
-        # would not hold it — the default is 90 days and the quota filled in
-        # three weeks.
+        # The rule lives in a script because the desktop-screenshot and
+        # armillary-benchmark workflows upload rolling artifacts too, and three
+        # copies of this shell would drift.
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_NAME: giwri-deb-${{ env.GIWRI_TARGET }}
-        run: |
-          set -euo pipefail
-
-          # Written to a file rather than piped, so the counters below stay in
-          # this shell rather than in a subshell the pipeline would create.
-          candidates="$(mktemp)"
-          trap 'rm -f "$candidates"' EXIT
-          gh api --paginate \
-            "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq ".artifacts[]
-                  | select(.expired == false)
-                  | select(.name == \"${PACKAGE_NAME}\")
-                  | select(.workflow_run.id != ${GITHUB_RUN_ID})
-                  | \"\(.id) \(.workflow_run.head_branch)\"" > "$candidates"
-
-          retired=0
-          kept=0
-          while read -r artifact_id branch; do
-            [ -n "${artifact_id:-}" ] || continue
-            case "$branch" in
-              # The rolling channel is a development channel, so it is listed
-              # before the versioned pattern that would otherwise match it.
-              release/latest) ;;
-              release/*)
-                kept=$((kept + 1))
-                continue
-                ;;
-            esac
-            # A delete that fails does not fail the job. The package is built
-            # and uploaded; a stale artifact costs storage rather than
-            # correctness, and failing here would report a packaging fault that
-            # did not happen.
-            if gh api -X DELETE \
-                "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}" >/dev/null 2>&1; then
-              retired=$((retired + 1))
-            else
-              echo "::warning title=Package not retired::Could not delete artifact ${artifact_id} built from ${branch}."
-            fi
-          done < "$candidates"
-
-          echo "Retired ${retired} superseded development package(s); kept ${kept} versioned release package(s)."
+        run: bash ./scripts/retire-superseded-artifacts.sh "giwri-deb-"
