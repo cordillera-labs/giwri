@@ -6,7 +6,14 @@
 #       --git-revision <full 40-hex sha> [--project-capture <tree:...>]
 #
 # A reviewer produces a candidate body: schema/process, reviewer metadata,
-# verdict, transitions, findings, questions, optional notes. This trusted
+# verdict, transitions, findings, questions, optional notes (and, under
+# plan-review-round/2, assessment and reviewer.tier). A candidate may omit
+# schema and process: add-round then attaches plan-review-round/2 and
+# plan-review/1. A candidate that states plan-review-round/1 is honoured on a
+# new line or on a line whose latest round is /1, and refused on a line
+# already on /2, before anything is created: a line moves from /1 to /2 and
+# never back. The plan hash is re-derived under the review-content
+# definition the round's schema names. This trusted
 # operator-side tooling owns the facts a reviewer cannot truthfully
 # manufacture — the round number, previous_round_hash from the prior file's
 # exact bytes, reviewed_snapshot, and the plan hashes re-derived from the
@@ -63,7 +70,7 @@ while (($# > 0)); do
       shift
       ;;
     -h | --help)
-      sed -n '2,29p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+      sed -n '2,37p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown argument $1" ;;
@@ -102,8 +109,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Bound and inspect the candidate. It is parsed once here, for the
-#    ownership check; the completed body is validated by the verifier.
+# The contract a candidate that omits schema/process is finalized under.
+readonly DEFAULT_ROUND_SCHEMA='plan-review-round/2'
+readonly DEFAULT_ROUND_PROCESS='plan-review/1'
+
+# 1. Bound and inspect the candidate. It is parsed here for the ownership
+#    check and once more to read its schema; the completed body is
+#    validated by the verifier.
 plan_review_check_file_limits "${candidate}" "plan-review-add-round: candidate ${candidate}" || exit 1
 owned="$(jq -r '
   if type != "object" then "candidate body is not a JSON object"
@@ -115,6 +127,11 @@ owned="$(jq -r '
   end' "${candidate}" 2> "${work}/candidate.err")" \
   || die "candidate ${candidate} does not parse as JSON ($(head -n 1 "${work}/candidate.err"))"
 [[ -z "${owned}" ]] || die "${owned}"
+round_schema="$(jq -r --arg default "${DEFAULT_ROUND_SCHEMA}" '.schema // $default | tostring' "${candidate}")"
+# An unknown schema has no review-content definition here; the verifier's
+# refusal after creation names every supported pair, so the plan hash is
+# derived under review-content/1 only to let that refusal be reached.
+review_definition="$(plan_review_content_definition "${round_schema}" || printf 'review-content/1')"
 
 # 2. Read and verify the existing review line; the next round number and
 #    the predecessor hash come from verified stored bytes.
@@ -127,6 +144,10 @@ if [[ -d "${review_dir}" ]] && [[ -n "$(find "${review_dir}" -mindepth 1 -maxdep
   last_name="$(basename "${last}")"
   round=$((10#${last_name:0:4} + 1))
   previous_hash="\"sha256:$(plan_review_sha256 < "${last}")\""
+  last_schema="$(jq -r '.schema' "${last}")"
+  if [[ "${last_schema}" == plan-review-round/2 && "${round_schema}" == plan-review-round/1 ]]; then
+    die "${review_rel}: the latest round $((round - 1)) is ${last_schema}; a ${round_schema} candidate cannot follow it, because a review line moves from plan-review-round/1 to plan-review-round/2 and never back; nothing was added"
+  fi
 fi
 
 # 3. Prove a proposed Git correspondence for a captured tree by pristine
@@ -157,7 +178,7 @@ plan_blob="${work}/plan.blob"
 git -C "${repo_root}" cat-file blob "${git_revision}:${plan}" > "${plan_blob}" 2> /dev/null \
   || die "${plan} does not exist at revision ${git_revision}"
 content_hash="sha256:$(plan_review_content_hash "${plan_blob}")"
-review_hash="sha256:$(plan_review_review_content_hash "${plan_blob}")"
+review_hash="sha256:$(plan_review_review_content_hash_under "${review_definition}" "${plan_blob}")"
 
 # 5. Serialize once under the frozen convention, hash the exact bytes, and
 #    create the round file without ever overwriting.
@@ -172,7 +193,9 @@ jq -S --indent 2 \
   --arg plan "${plan}" \
   --arg content "${content_hash}" \
   --arg review "${review_hash}" \
-  '. + {
+  --arg default_schema "${DEFAULT_ROUND_SCHEMA}" \
+  --arg default_process "${DEFAULT_ROUND_PROCESS}" \
+  '{ schema: $default_schema, process: $default_process } + . + {
     round: $round,
     previous_round_hash: $prev,
     reviewed_snapshot: { project_capture: $capture, git_revision: $rev },

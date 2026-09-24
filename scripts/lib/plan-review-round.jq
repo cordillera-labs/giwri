@@ -1,12 +1,15 @@
 # The one parse of a plan-review round file (scripts/verify-plan-review.sh
-# runs this program exactly once per round). It validates the body against
-# workflows/plan-review/round.schema.json, applies the per-round record-count
+# runs this program exactly once per round). It selects the one supported
+# schema whose schema/process constants equal the body's pair
+# (workflows/plan-review/round.schema.json for plan-review-round/1,
+# round.v2.schema.json for plan-review-round/2), validates the body against
+# it, applies the per-round record-count
 # limits, checks the cross-field rules a schema cannot express, and emits the
 # flat records the shell reconstructs finding state and checks citations
 # from, so no later stage has to parse the file again.
 #
 # Inputs:
-#   $schema  -- --slurpfile: [round.schema.json]
+#   $schemas -- --slurpfile: every supported round schema, in version order
 #   $limits  -- --argjson: {findings, transitions, questions, evidence}
 #
 # Output: one record per line, fields joined by U+001F, each field escaped
@@ -14,7 +17,8 @@
 # decodes with printf %b). Record shapes:
 #   meta <round> <previous_round_hash> <project_capture> <git_revision>
 #        <plan.path> <plan.content_hash> <plan.review_content_hash>
-#        <verdict> <reviewer.kind>
+#        <verdict> <reviewer.kind> <schema> <assessment> <reviewer.tier>
+#        (assessment and reviewer.tier are empty for plan-review-round/1)
 #   finding <id> <severity> <recommendation>
 #   transition <finding> <state>
 #   evidence <owner> <kind> <path> <line|section|artifact> <quote>
@@ -29,12 +33,13 @@
 # translated to Oniguruma's \A and \z here because jq's ^ and $ are line
 # anchors, and a multi-line string must not satisfy a single-line pattern.
 
-def root: $schema[0];
-
-def resolve:
+# $root is the schema selected for the body; a $ref resolves only within it.
+def resolve($root):
   if type == "object" and has("$ref")
-  then root["$defs"][(.["$ref"] | ltrimstr("#/$defs/"))]
+  then $root["$defs"][(.["$ref"] | ltrimstr("#/$defs/"))]
   else . end;
+
+def pair: [.properties.schema.const, .properties.process.const];
 
 def anchored: sub("^\\^"; "\\A") | sub("\\$$"; "\\z");
 
@@ -45,9 +50,9 @@ def type_ok($types):
   | (($types | index([$t])) != null)
     or (is_integer and (($types | index(["integer"])) != null));
 
-def errors(schema; path):
+def errors($root; schema; path):
   . as $v
-  | (schema | resolve) as $s
+  | (schema | resolve($root)) as $s
   | [
       ( if ($s | has("type")) then
           ([$s.type] | flatten) as $types
@@ -76,25 +81,25 @@ def errors(schema; path):
               else "\(path): missing required field \($k)" end ),
           ( ($v | keys_unsorted)[] as $k
             | if (($s.properties // {}) | has($k)) then
-                ($v[$k] | errors($s.properties[$k]; "\(path).\($k)"))
+                ($v[$k] | errors($root; $s.properties[$k]; "\(path).\($k)"))
               elif ($s.additionalProperties == false) then
                 "\(path): unexpected field \($k)"
               else empty end )
         else empty end ),
       ( if ($v | type) == "array" and ($s | has("items")) then
-          ( ($v | to_entries)[] | .key as $i | .value | errors($s.items; "\(path)[\($i)]") )
+          ( ($v | to_entries)[] | .key as $i | .value | errors($root; $s.items; "\(path)[\($i)]") )
         else empty end ),
       ( if ($s | has("oneOf")) then
-          ( [ $s.oneOf[] as $alt | ([$v | errors($alt; path)] | length) ]
+          ( [ $s.oneOf[] as $alt | ([$v | errors($root; $alt; path)] | length) ]
             | map(select(. == 0)) | length ) as $n
           | if $n == 1 then empty
             else
               # An object discriminated by a `kind` const reports the errors
               # of the alternative it names, instead of an opaque count.
-              ( [ $s.oneOf[] | resolve
+              ( [ $s.oneOf[] | resolve($root)
                   | select(($v | type) == "object" and (.properties.kind.const? // null) != null
                            and .properties.kind.const == $v.kind) ] ) as $named
-              | if ($named | length) == 1 then ($v | errors($named[0]; path))
+              | if ($named | length) == 1 then ($v | errors($root; $named[0]; path))
                 else "\(path): \($v | tojson) matches \($n) of the \($s.oneOf | length) alternatives" end
             end
         else empty end )
@@ -130,9 +135,11 @@ def evidence_records($owner):
 
 . as $v
 | if ($v | type) != "object" then refuse("round body is not a JSON object") else . end
-| if $v.schema != root.properties.schema.const or $v.process != root.properties.process.const then
-    refuse("unsupported schema/process contract: schema=\($v.schema | tojson) process=\($v.process | tojson); this verifier supports schema \(root.properties.schema.const) under process \(root.properties.process.const)")
+| ( [ $schemas[] | select(pair == [$v.schema, $v.process]) ] ) as $selected
+| if ($selected | length) != 1 then
+    refuse("unsupported schema/process contract: schema=\($v.schema | tojson) process=\($v.process | tojson); this verifier supports " + ([ $schemas[] | pair | "\(.[0]) under \(.[1])" ] | join(", ")))
   else . end
+| $selected[0] as $root
 # Record-count limits, read once and compared before anything else looks at
 # the findings, so reconstruction never iterates an attacker-chosen number
 # of records.
@@ -151,7 +158,7 @@ def evidence_records($owner):
 | if ($over | length) > 0 then
     refuse("limit evidence-per-finding (\($limits.evidence)) exceeded by \($over[0] | tojson)")
   else . end
-| ([ $v | errors(root; "round") ]) as $errors
+| ([ $v | errors($root; $root; "round") ]) as $errors
 | if ($errors | length) > 0 then refuse($errors | join("\n")) else . end
 | if ($v.round == 1) != ($v.previous_round_hash == null) then
     refuse("previous_round_hash must be null for round 1 and a sha256: hash for every later round (round \($v.round))")
@@ -174,7 +181,8 @@ def evidence_records($owner):
 | (
     ( ["meta", $v.round, $v.previous_round_hash, $v.reviewed_snapshot.project_capture,
        $v.reviewed_snapshot.git_revision, $v.plan.path, $v.plan.content_hash,
-       $v.plan.review_content_hash, $v.verdict, $v.reviewer.kind] | record ),
+       $v.plan.review_content_hash, $v.verdict, $v.reviewer.kind,
+       $v.schema, $v.assessment, $v.reviewer.tier] | record ),
     ( $v.transitions[] | .finding as $f | (["transition", $f, .state] | record), (.evidence | evidence_records("transition \($f)")) ),
     ( $v.findings[] | .id as $id | (["finding", $id, .severity, .recommendation] | record), (.evidence | evidence_records("finding \($id)")) ),
     ( $v.questions[] | ["question", .id] | record )

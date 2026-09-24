@@ -240,34 +240,34 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 
 ### Step 2 — the content library
 
-- [ ] Move the review-history heading expression into `scripts/lib/plan-review-content.sh` as the one definition; the verifier's layout check calls it.
-- [ ] Add `review-content/2` beside `review-content/1`, and a single entry point that takes the definition as an argument; keep the existing function names as the `/1` path so no caller changes meaning silently.
+- [x] Move the review-history heading expression into `scripts/lib/plan-review-content.sh` as the one definition; the verifier's layout check calls it.
+- [x] Add `review-content/2` beside `review-content/1`, and a single entry point that takes the definition as an argument; keep the existing function names as the `/1` path so no caller changes meaning silently.
 
 ### Step 3 — the schema
 
-- [ ] Add `workflows/plan-review/round.v2.schema.json`: `/1`'s definitions plus `assessment`, `reviewer.tier`, and the widened `repository_path`, using only the keywords the jq subset validator supports.
-- [ ] Leave `workflows/plan-review/round.schema.json` byte-identical.
+- [x] Add `workflows/plan-review/round.v2.schema.json`: `/1`'s definitions plus `assessment`, `reviewer.tier`, and the widened `repository_path`, using only the keywords the jq subset validator supports.
+- [x] Leave `workflows/plan-review/round.schema.json` byte-identical.
 
 ### Step 4 — the one parse
 
-- [ ] `scripts/lib/plan-review-round.jq` selects the schema by the body's pair from the slurped set, refuses an unsupported pair listing the supported ones, and emits `schema`, `assessment`, and `tier` in the `meta` record.
+- [x] `scripts/lib/plan-review-round.jq` selects the schema by the body's pair from the slurped set, refuses an unsupported pair listing the supported ones, and emits `schema`, `assessment`, and `tier` in the `meta` record.
 
 ### Step 5 — the verifier
 
-- [ ] Pass both schemas to the jq program; read the widened `meta` record.
-- [ ] Stage 6 re-derives the plan hash under the round's own definition.
-- [ ] Add the no-move-back line rule.
-- [ ] Apply the §2.1 freshness rule in `--require-current-plan`.
-- [ ] Widen `is_repository_relative`'s first character class; keep the `.` and `..` segment refusals.
-- [ ] Add the assessment column to `--assess`.
-- [ ] Update the usage header.
+- [x] Pass both schemas to the jq program; read the widened `meta` record.
+- [x] Stage 6 re-derives the plan hash under the round's own definition.
+- [x] Add the no-move-back line rule.
+- [x] Apply the §2.1 freshness rule in `--require-current-plan`.
+- [x] Widen `is_repository_relative`'s first character class; keep the `.` and `..` segment refusals.
+- [x] Add the assessment column to `--assess`.
+- [x] Update the usage header.
 
 ### Step 6 — add-round
 
-- [ ] Default an omitted `schema`/`process` to `plan-review-round/2` + `plan-review/1`.
-- [ ] Derive the plan hash under the definition of the round's schema.
-- [ ] Refuse a `/1` candidate on a line whose latest round is `/2`, before anything is created.
-- [ ] Update the usage header.
+- [x] Default an omitted `schema`/`process` to `plan-review-round/2` + `plan-review/1`.
+- [x] Derive the plan hash under the definition of the round's schema.
+- [x] Refuse a `/1` candidate on a line whose latest round is `/2`, before anything is created.
+- [x] Update the usage header.
 
 ### Step 7 — documentation
 

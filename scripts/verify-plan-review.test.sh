@@ -288,8 +288,10 @@ run_verifier "${repo}" --require-current-plan "${plan_rel}"
 expect_fail_with '--require-current-plan' 'a prose change invalidates current-plan freshness'
 run_verifier "${repo}" "${plan_rel}"
 expect_pass 'without --require-current-plan the history itself still verifies'
+# The item goes into the checklist itself: an item below the review-history
+# heading is history text, which the executor never reads.
 write_plan "${repo}"
-printf -- '- [ ] third item\n' >> "${repo}/${plan_rel}"
+sed -i 's/^- \[ \] second item$/- [ ] second item\n- [ ] third item/' "${repo}/${plan_rel}"
 run_verifier "${repo}" --require-current-plan "${plan_rel}"
 expect_fail_with '--require-current-plan' 'a new checklist item invalidates current-plan freshness'
 write_plan "${repo}"
