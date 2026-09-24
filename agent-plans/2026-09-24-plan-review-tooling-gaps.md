@@ -200,43 +200,43 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 
 `scripts/verify-plan-review.test.sh` — the freshness fingerprint:
 
-- [ ] A `/1` line converged at a Git revision; afterwards the Status value changes and a `### ` entry is appended under the review-history heading. `--require-current-plan` passes. (Red today: reproduces §1.1.)
-- [ ] The same line, plus one changed sentence above the review-history heading. `--require-current-plan` fails with the freshness diagnostic.
-- [ ] The same line, plus changed text inside one checklist item. It fails.
-- [ ] The same line, plus added or removed blank lines immediately above the review-history heading. It passes.
-- [ ] The same line, plus an H2 added after the review-history section. It fails with the layout diagnostic, not the freshness one: content cannot escape the fingerprint by moving below the cut as a new section.
-- [ ] Both pairs of the above repeated on a `/2` line.
-- [ ] A `/1` round whose recorded `review_content_hash` is the `review-content/2` value is refused at stage 6, naming `review-content/1`; a `/2` round carrying the `review-content/1` value is refused, naming `review-content/2`.
-- [ ] A capture-only converged `/1` round keeps today's freshness behaviour: an unchanged plan passes, a history append fails (there is no revision to re-derive from).
-- [ ] A mixed line whose latest converged round is `/1` and whose later rounds are `/2` `findings` rounds uses the `/1` round's revision for the comparison.
-- [ ] Content-library unit cases: `review-content/2` of a plan equals that of the same plan with a longer history section; the heading expression accepts trailing spaces on the heading line exactly as the layout check does; a line that carries the heading text inside a paragraph, rather than as the whole line, is not a cut.
+- [x] A `/1` line converged at a Git revision; afterwards the Status value changes and a `### ` entry is appended under the review-history heading. `--require-current-plan` passes. (Red today: reproduces §1.1.)
+- [x] The same line, plus one changed sentence above the review-history heading. `--require-current-plan` fails with the freshness diagnostic.
+- [x] The same line, plus changed text inside one checklist item. It fails.
+- [x] The same line, plus added or removed blank lines immediately above the review-history heading. It passes.
+- [x] The same line, plus an H2 added after the review-history section. It fails with the layout diagnostic, not the freshness one: content cannot escape the fingerprint by moving below the cut as a new section.
+- [x] Both pairs of the above repeated on a `/2` line.
+- [x] A `/1` round whose recorded `review_content_hash` is the `review-content/2` value is refused at stage 6, naming `review-content/1`; a `/2` round carrying the `review-content/1` value is refused, naming `review-content/2`.
+- [x] A capture-only converged `/1` round keeps today's freshness behaviour: an unchanged plan passes, a history append fails (there is no revision to re-derive from).
+- [x] A mixed line whose latest converged round is `/1` and whose later rounds are `/2` `findings` rounds uses the `/1` round's revision for the comparison.
+- [x] Content-library unit cases: `review-content/2` of a plan equals that of the same plan with a longer history section; the heading expression accepts trailing spaces on the heading line exactly as the layout check does; a line that carries the heading text inside a paragraph, rather than as the whole line, is not a cut.
 
 `scripts/verify-plan-review.test.sh` — dot-leading paths:
 
-- [ ] A `/2` round with `source` evidence at `.github/workflows/ci.yml` (the fixture repository carries that file) verifies, including the quote check at the revision.
-- [ ] A `/2` round with `doc` evidence at a dot-leading path and a `command` artifact at a dot-leading path verifies.
-- [ ] A `/2` round is refused with the pattern diagnostic for each of `..`, `../x`, `a/../b`, `a/..`, `.`, `./a`, `a/./b`, `/abs`, `a//b`, `a/`, the empty string, and `-x`, one row per member.
-- [ ] A `/2` round accepts `...` and `.-x` as a first segment.
-- [ ] A `/1` round citing `.github/workflows/ci.yml` is still refused with the `/1` pattern diagnostic.
+- [x] A `/2` round with `source` evidence at `.github/workflows/ci.yml` (the fixture repository carries that file) verifies, including the quote check at the revision.
+- [x] A `/2` round with `doc` evidence at a dot-leading path and a `command` artifact at a dot-leading path verifies.
+- [x] A `/2` round is refused with the pattern diagnostic for each of `..`, `../x`, `a/../b`, `a/..`, `.`, `./a`, `a/./b`, `/abs`, `a//b`, `a/`, the empty string, and `-x`, one row per member.
+- [x] A `/2` round accepts `...` and `.-x` as a first segment.
+- [x] A `/1` round citing `.github/workflows/ci.yml` is still refused with the `/1` pattern diagnostic.
 
 `scripts/verify-plan-review.test.sh` — `plan-review-round/2`:
 
-- [ ] A multi-round `/2` line converges; `--assess` prints the assessment of each round in a new column.
-- [ ] A `/2` round is refused for a missing `assessment`, an `assessment` outside the enum, a missing `reviewer.tier`, a `reviewer.tier` outside the enum, and an unknown extra field, one diagnostic per case.
-- [ ] The pairs `(plan-review-round/2, plan-review/2)` and `(plan-review-round/3, plan-review/1)` are refused with a diagnostic listing both supported pairs.
-- [ ] A line `/1`, `/1`, `/2`, `/2` verifies; a finding introduced in a `/1` round is resolved in a `/2` round.
-- [ ] A line `/1`, `/2`, `/1` is refused, naming both rounds; a line `/2`, `/1` is refused.
-- [ ] `--candidate` verifies an unlinked `/2` round.
-- [ ] `--all` over a tree holding one `/1` line and one mixed line reports both correctly.
+- [x] A multi-round `/2` line converges; `--assess` prints the assessment of each round in a new column.
+- [x] A `/2` round is refused for a missing `assessment`, an `assessment` outside the enum, a missing `reviewer.tier`, a `reviewer.tier` outside the enum, and an unknown extra field, one diagnostic per case.
+- [x] The pairs `(plan-review-round/2, plan-review/2)` and `(plan-review-round/3, plan-review/1)` are refused with a diagnostic listing both supported pairs.
+- [x] A line `/1`, `/1`, `/2`, `/2` verifies; a finding introduced in a `/1` round is resolved in a `/2` round.
+- [x] A line `/1`, `/2`, `/1` is refused, naming both rounds; a line `/2`, `/1` is refused.
+- [x] `--candidate` verifies an unlinked `/2` round.
+- [x] `--all` over a tree holding one `/1` line and one mixed line reports both correctly.
 - [ ] Every existing case still passes unchanged.
 
 `scripts/plan-review-add-round.test.sh`:
 
-- [ ] A candidate without `schema`/`process` becomes a `/2` round with `process` `plan-review/1` and a `review-content/2` hash.
-- [ ] A `/2` candidate becomes a `/2` round; a `/1` candidate on a new line becomes a `/1` round with a `review-content/1` hash.
-- [ ] A `/1` candidate on a line whose latest round is `/1` is accepted; on a line whose latest round is `/2` it is refused and no file is created.
-- [ ] A candidate stating `/2` but missing `assessment` is refused by the re-verification, and no file is kept.
-- [ ] `reviewer.tier` in a candidate is accepted and is not an owned field.
+- [x] A candidate without `schema`/`process` becomes a `/2` round with `process` `plan-review/1` and a `review-content/2` hash.
+- [x] A `/2` candidate becomes a `/2` round; a `/1` candidate on a new line becomes a `/1` round with a `review-content/1` hash.
+- [x] A `/1` candidate on a line whose latest round is `/1` is accepted; on a line whose latest round is `/2` it is refused and no file is created.
+- [x] A candidate stating `/2` but missing `assessment` is refused by the re-verification, and no file is kept.
+- [x] `reviewer.tier` in a candidate is accepted and is not an owned field.
 
 ### Step 2 — the content library
 
