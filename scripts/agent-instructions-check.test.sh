@@ -31,10 +31,13 @@ fail() {
 # (scripts/rules-check.sh).
 vcs_record="com""mit"
 
+# The identity is passed per call because a clone of the fixture does not
+# inherit the fixture's local user config, and a CI runner has no global one.
 record_all() {
   local dir="$1" message="$2"
   git -C "${dir}" add -A
-  git -C "${dir}" -c "${vcs_record}.gpgsign=false" "${vcs_record}" -q -m "${message}"
+  git -C "${dir}" -c user.email=test@example.invalid -c user.name=test \
+    -c "${vcs_record}.gpgsign=false" "${vcs_record}" -q -m "${message}"
 }
 
 # A minimal repository in the compliant shape.
