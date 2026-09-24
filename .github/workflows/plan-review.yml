@@ -79,11 +79,14 @@ jobs:
         # and must pass --require-converged --require-ci-verifiable
         # --require-current-plan. The script, its schema, and its jq program
         # are read from this checkout (the trusted tree); GIWRI_REPO_ROOT
-        # names the tree under verification.
+        # names the tree under verification. The verifier's and add-round's
+        # challenge suites run first, from the trusted tree, over their own
+        # temporary fixture repositories.
         env:
           GIWRI_REPO_ROOT: ${{ github.event_name == 'pull_request_target' && 'candidate' || '.' }}
         run: |
           jq --version
           git --version
           bash ./scripts/verify-plan-review.test.sh
+          bash ./scripts/plan-review-add-round.test.sh
           bash ./scripts/verify-plan-review.sh --all

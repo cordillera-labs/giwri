@@ -985,7 +985,7 @@ Git correspondence needs nothing further: §3.3's pristine-checkout re-capture p
 - **No automated budget enforcement before Vigils exist.** The tentative 10-round ceiling is a Vigil handoff and therefore depends on M8; until then the operator's loop simply stops and the operator is the Vigil.
 - **No spike-approval Vigil, and no spike execution, inside this plan.** §2's spike branch is recorded so that M8's Vigil has an optional-branch use case; today a spike is authorized by the maintainer in words, runs as ordinary bounded work on its own branch, and its measured output enters the next round as `command` evidence.
 - **No convergence gate.** The §2 assessment signals are reporting to a human; the verifier never fails a history because a count moved the wrong way. Convergence remains "no open findings and nothing new", and splitting a plan remains a maintainer decision.
-- **No `plan-review-round/2` schema here.** The response-options reasoning, second-order attribution, and spike resolution fields are recorded as recommended directions with reasons; the schema is revised only after the process has been run with those requirements in prose.
+- **No `plan-review-round/2` schema here.** The response-options reasoning, second-order attribution, and spike resolution fields are recorded as recommended directions with reasons; the schema is revised only after the process has been run with those requirements in prose. `plan-review-round/2` was later defined by `agent-plans/2026-09-24-plan-review-tooling-gaps.md`, for the convergence assessment and a reviewer tier only; these three fields remain candidates for `plan-review-round/3`.
 
 ---
 

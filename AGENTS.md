@@ -83,7 +83,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `DEFERRED.md` — explicitly deferred work with context and prerequisites
 - `FUTURE_SCALING_CONCERNS.md` — deliberate current-scale tradeoffs, measurable migration triggers, and invariant-preserving migration paths; consult before scale-driven redesign
 - `agent-plans/` — dated implementation plans (see Planning section below)
-- `workflows/plan-review/` — the plan-review process (`PROCESS.md`, `plan-review/1`), the round record schema (`round.schema.json`, `plan-review-round/1`), and the workflow README covering the verifier, add-round, the trusted-verifier rule for CI, and directions recorded for later milestones (see Plan review section below)
+- `workflows/plan-review/` — the plan-review process (`PROCESS.md`, `plan-review/1`), the round record schemas (`round.schema.json`, `plan-review-round/1`, frozen; `round.v2.schema.json`, `plan-review-round/2`, the default), and the workflow README covering the verifier, add-round, the trusted-verifier rule for CI, and directions recorded for later milestones (see Plan review section below)
 - `CLAUDE.md` — a tool-compatibility symlink to this file; `scripts/agent-instructions-check.sh` keeps it one
 
 ## Planning

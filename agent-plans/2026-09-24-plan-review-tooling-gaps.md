@@ -271,14 +271,14 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 
 ### Step 7 — documentation
 
-- [ ] `PROCESS.md`: fold the parent plan's 2026-09-20 vocabulary (§2.5); versions table; line rules (§2.4); assessment and tier recorded in `/2`; tier asserted and cappable; the "not carried" table.
-- [ ] `README.md`: files table, `/2` fields, both review-content definitions and the freshness rule, candidate defaults, candidates renamed to `plan-review-round/3` with the verification-round per-claim shape added.
-- [ ] `AGENTS.md` index line and `CONTRIBUTING.md` name both schema files.
-- [ ] The parent plan's §12 `/2` non-goal points at this plan.
+- [x] `PROCESS.md`: fold the parent plan's 2026-09-20 vocabulary (§2.5); versions table; line rules (§2.4); assessment and tier recorded in `/2`; tier asserted and cappable; the "not carried" table.
+- [x] `README.md`: files table, `/2` fields, both review-content definitions and the freshness rule, candidate defaults, candidates renamed to `plan-review-round/3` with the verification-round per-claim shape added.
+- [x] `AGENTS.md` index line and `CONTRIBUTING.md` name both schema files.
+- [x] The parent plan's §12 `/2` non-goal points at this plan.
 
 ### Step 8 — CI
 
-- [ ] Add `scripts/plan-review-add-round.test.sh` beside the verifier's suite in `.github/workflows/plan-review.yml`; today no gate runs it.
+- [x] Add `scripts/plan-review-add-round.test.sh` beside the verifier's suite in `.github/workflows/plan-review.yml`; today no gate runs it.
 
 ### Step 9 — validation
 
