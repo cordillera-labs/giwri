@@ -20,7 +20,7 @@ shift
 if [ "${1:-}" = "--paginate" ]; then
   endpoint="${2:-}"
   case "$endpoint" in
-    repos/*/actions/artifacts?per_page=100)
+    "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100")
       # id, name, size, created_at, head_branch. Deliberately not pre-sorted.
       cat <<'ROWS'
 1	giwri-deb-x86_64-unknown-linux-gnu	400	2026-09-10T00:00:00Z	feature/old
@@ -38,7 +38,7 @@ if [ "${1:-}" = "--paginate" ]; then
 13	unrelated-report	300	2026-09-12T00:00:00Z	main
 ROWS
       ;;
-    repos/*/pulls?state=all&per_page=100)
+    "repos/${GITHUB_REPOSITORY}/pulls?state=all&per_page=100")
       printf '101\topen\n102\tclosed\n'
       ;;
     *)
