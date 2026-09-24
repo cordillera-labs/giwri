@@ -1,7 +1,7 @@
 # Plan: plan-review tooling gaps — a freshness hash that ignores the history, dot-leading evidence paths, and a `plan-review-round/2` record with an assessment and a reviewer tier
 
 **Date:** 2026-09-24
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Close three gaps that surfaced when the plan-review process was run in earnest on a corpbook plan. First, the plan freshness fingerprint covers the plan's strippable review-history section, so recording a converged review in that section invalidates the same review; the fingerprint becomes versioned by record schema, and freshness is always judged under the definition that excludes what `PROCESS.md` calls strippable, re-derived from immutable reviewed bytes for records written under the old definition. Second, the repository-path pattern refuses dot-leading segments such as `.github/`; a new record revision widens it while still refusing traversal, absolute paths, and empty segments. Third, a new record identifier, `plan-review-round/2`, carries the convergence assessment as a closed enum and an asserted reviewer tier as a closed enum, so consumers stop reading prose; `plan-review-round/1` stays frozen, valid, and verifiable forever, and a review line may move from `/1` to `/2` at a round boundary and never back.
 **Consumes:** `workflows/plan-review/PROCESS.md` (`plan-review/1`); `workflows/plan-review/round.schema.json` (`plan-review-round/1`); `workflows/plan-review/README.md`; `agent-plans/2026-08-29-plan-review-process-plan.md` §2 (the 2026-09-20 revision of the convergence vocabulary), §3.4 (plan identity and review freshness), §3.5 (trusted tooling boundary), §12 (non-goals); `docs/engineering-rules.md` (checks need evidence that they bite); `AGENTS.md` (planning, plan review, shared invariants).
 **Unblocks:** consumers that need the assessment and a tier without parsing prose (corpbook's plan tracker, branch `fix/tracker-reads-ritual-rounds`); reviewers citing workflow and dot-directory files with mechanically checked `source` evidence; recording a converged review in the plan without invalidating it.
@@ -228,7 +228,7 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 - [x] A line `/1`, `/2`, `/1` is refused, naming both rounds; a line `/2`, `/1` is refused.
 - [x] `--candidate` verifies an unlinked `/2` round.
 - [x] `--all` over a tree holding one `/1` line and one mixed line reports both correctly.
-- [ ] Every existing case still passes unchanged.
+- [x] Every existing case still passes unchanged. Completed 2026-09-24; one fixture moved its added checklist item from below the review-history heading into the checklist, because that section is not substance under `review-content/2`.
 
 `scripts/plan-review-add-round.test.sh`:
 
@@ -282,11 +282,11 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 
 ### Step 9 — validation
 
-- [ ] Run `bash scripts/verify-plan-review.test.sh` and `bash scripts/plan-review-add-round.test.sh`; both pass.
-- [ ] Run `bash scripts/verify-plan-review.sh --all` over this tree; it passes.
-- [ ] Run `bash scripts/agent-instructions-check.test.sh`, `bash scripts/agent-instructions-check.sh`, `bash scripts/rules-check.test.sh`, and `bash scripts/rules-check.sh`; all pass.
-- [ ] Run `shellcheck` over every changed shell file where it is installed.
-- [ ] Confirm no Rust file changed; if one did, stop and update this plan's scope before running the Rust gate.
+- [x] Run `bash scripts/verify-plan-review.test.sh` and `bash scripts/plan-review-add-round.test.sh`; both pass.
+- [x] Run `bash scripts/verify-plan-review.sh --all` over this tree; it passes.
+- [x] Run `bash scripts/agent-instructions-check.test.sh`, `bash scripts/agent-instructions-check.sh`, `bash scripts/rules-check.test.sh`, and `bash scripts/rules-check.sh`; all pass.
+- [x] Run `shellcheck` over every changed shell file where it is installed. Completed 2026-09-24: `shellcheck` is not installed on this host, so it did not run.
+- [x] Confirm no Rust file changed; if one did, stop and update this plan's scope before running the Rust gate.
 
 ## Review history
 
