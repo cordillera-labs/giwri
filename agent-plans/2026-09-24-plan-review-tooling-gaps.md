@@ -1,7 +1,7 @@
 # Plan: plan-review tooling gaps — a freshness hash that ignores the history, dot-leading evidence paths, and a `plan-review-round/2` record with an assessment and a reviewer tier
 
 **Date:** 2026-09-24
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Close three gaps that surfaced when the plan-review process was run in earnest on a corpbook plan. First, the plan freshness fingerprint covers the plan's strippable review-history section, so recording a converged review in that section invalidates the same review; the fingerprint becomes versioned by record schema, and freshness is always judged under the definition that excludes what `PROCESS.md` calls strippable, re-derived from immutable reviewed bytes for records written under the old definition. Second, the repository-path pattern refuses dot-leading segments such as `.github/`; a new record revision widens it while still refusing traversal, absolute paths, and empty segments. Third, a new record identifier, `plan-review-round/2`, carries the convergence assessment as a closed enum and an asserted reviewer tier as a closed enum, so consumers stop reading prose; `plan-review-round/1` stays frozen, valid, and verifiable forever, and a review line may move from `/1` to `/2` at a round boundary and never back.
 **Consumes:** `workflows/plan-review/PROCESS.md` (`plan-review/1`); `workflows/plan-review/round.schema.json` (`plan-review-round/1`); `workflows/plan-review/README.md`; `agent-plans/2026-08-29-plan-review-process-plan.md` §2 (the 2026-09-20 revision of the convergence vocabulary), §3.4 (plan identity and review freshness), §3.5 (trusted tooling boundary), §12 (non-goals); `docs/engineering-rules.md` (checks need evidence that they bite); `AGENTS.md` (planning, plan review, shared invariants).
 **Unblocks:** consumers that need the assessment and a tier without parsing prose (corpbook's plan tracker, branch `fix/tracker-reads-ritual-rounds`); reviewers citing workflow and dot-directory files with mechanically checked `source` evidence; recording a converged review in the plan without invalidating it.
@@ -109,7 +109,7 @@ schema          "plan-review-round/2"
 process         "plan-review/1"
 assessment      another-round | question-the-decision | simplify | close-the-class | split-the-plan
                 | spike-first | verify | freeze-and-execute | stop
-reviewer.tier   high | mid | low
+reviewer.tier   high | mid
 (every other field exactly as plan-review-round/1)
 ```
 
@@ -120,12 +120,11 @@ reviewer.tier   high | mid | low
 **`reviewer.tier` (required).** An asserted attribute of the reviewer, recorded beside `reported_agent` and `reported_model` and exactly as weak as they are: the reviewer, or whoever writes the candidate, states it; nothing verifies it. The values are relative to the project's own dispatch policy:
 
 - `high` — the reviewer class the project uses when a plan needs its strongest review;
-- `mid` — the project's ordinary reviewer;
-- `low` — a light or mechanical pass.
+- `mid` — the project's ordinary reviewer.
 
-A consumer may cap the asserted value with its own trust configuration; the documented rule is that the effective tier is the lower of the asserted tier and the tier the consumer's configuration grants that reviewer identity, and that a consumer with fewer levels maps the values it lacks downward. It sits inside `reviewer` rather than at top level because it describes the reviewer, not the round, and a consumer that already reads `reviewer` finds it there.
+A consumer may cap the asserted value with its own trust configuration; the documented rule is that the effective tier is the lower of the asserted tier and the tier the consumer's configuration grants that reviewer identity. It sits inside `reviewer` rather than at top level because it describes the reviewer, not the round, and a consumer that already reads `reviewer` finds it there.
 
-Options for the tier vocabulary: `high | mid` mirrors the one consumer today; `high | mid | low` (recommended) costs nothing for that consumer (it maps `low` to its floor) and avoids a `/3` the first time a project records a cheap mechanical pass, which is already a dispatch practice. A free string was rejected because the brief and the consumer both need a closed set.
+The tier vocabulary is `high | mid`, the maintainer's decision (§6). It mirrors the one consumer today, so that consumer reads the value with no mapping. A third level for a light or mechanical pass was considered and not adopted; a project that needs one later adds it in a new record revision. A free string was rejected because the brief and the consumer both need a closed set.
 
 ### 2.4 Line rules across the schema boundary
 
@@ -171,9 +170,9 @@ For corpbook: its tracker must read `/2` (§4) before any corpbook line moves to
 Stated for corpbook's `plan-tracker/src/review-line.ts` and `review-tier.ts`; any consumer with the same shape makes the same changes.
 
 1. **Accept exactly two pairs**: `(plan-review-round/1, plan-review/1)` and `(plan-review-round/2, plan-review/1)`. Dispatch on `schema` to a per-version validator. Every other pair stays a fault, and unknown fields stay a fault (`.strict()` on both validators).
-2. **A `/2` validator** equal to the `/1` validator plus: top-level `assessment: z.enum(['another-round','question-the-decision','simplify','close-the-class','split-the-plan','spike-first','verify','freeze-and-execute','stop'])`, required; `reviewer.tier: z.enum(['high','mid','low'])`, required; and the `/2` repository-path regex `^(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.-]+)*$` for `source.path`, `doc.path`, `command.artifact`, and `plan.path`. The `/1` validator keeps the `/1` regex unchanged.
+2. **A `/2` validator** equal to the `/1` validator plus: top-level `assessment: z.enum(['another-round','question-the-decision','simplify','close-the-class','split-the-plan','spike-first','verify','freeze-and-execute','stop'])`, required; `reviewer.tier: z.enum(['high','mid'])`, required; and the `/2` repository-path regex `^(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.-]+)*$` for `source.path`, `doc.path`, `command.artifact`, and `plan.path`. The `/1` validator keeps the `/1` regex unchanged.
 3. **The no-move-back line rule**: a `/1` round after a `/2` round in one line is a fault. Chain hashing, numbering, and lifecycle reconstruction are unchanged and run across the boundary as before.
-4. **Tier**: for a `/2` round, the effective tier is the lower of the asserted `reviewer.tier` and the tier the operator map grants that reviewer identity; `low` maps to the tracker's floor (`mid`) because the tracker has no lower level, and an unmapped identity stays at the floor, so a missing map still fails closed. For a `/1` round the map alone decides, as today.
+4. **Tier**: for a `/2` round, the effective tier is the lower of the asserted `reviewer.tier` and the tier the operator map grants that reviewer identity. The record and the tracker share the same two values, so no mapping is needed. An unmapped identity stays at the floor (`mid`), so a missing map still fails closed. For a `/1` round the map alone decides, as today.
 5. **Assessment** (optional use): the latest round's `assessment` may replace the header fallback in `resolveLineState`, for example `stop` reading as `Blocked`. The mapping is the consumer's decision; the record only supplies the value.
 6. **No hash change** for the tracker, which does not re-derive plan fingerprints. A consumer that does re-derive `plan.review_content_hash` selects `review-content/1` or `review-content/2` by the round's `schema`, and judges freshness under `review-content/2` (§2.1).
 
@@ -188,10 +187,10 @@ Stated for corpbook's `plan-tracker/src/review-line.ts` and `review-tier.ts`; an
 
 ## 6. Decisions requested from the maintainer
 
-1. Authorization to execute this plan.
-2. §2.5: fold the parent plan's 2026-09-20 vocabulary into `PROCESS.md` and freeze nine assessment values (recommended), or freeze the seven `PROCESS.md` lists today. **Decided 2026-09-24:** the maintainer chose nine. `PROCESS.md` now carries `simplify`, `verify`, the `mechanism added per fold` signal and the verification-round section. The construction-first wording of close-the-class and the one-clean-pass stopping rule are not folded yet.
-3. §2.3: tier values `high | mid | low` (recommended) or `high | mid`.
-4. §2.5: keep `process` at `plan-review/1` for `/2` records (recommended), or introduce `plan-review/2`.
+1. Authorization to execute this plan. **Decided 2026-09-24:** the maintainer authorized this plan.
+2. §2.5: fold the parent plan's 2026-09-20 vocabulary into `PROCESS.md` and freeze nine assessment values (recommended), or freeze the seven `PROCESS.md` lists today. **Decided 2026-09-24:** the maintainer chose nine. `PROCESS.md` already carries `simplify`, `verify`, the `mechanism added per fold` signal and the verification-round section. This plan's documentation step folds the remaining two parts of the revision: the construction-first wording of close-the-class and the one-clean-pass stopping rule.
+3. §2.3: a three-level tier enum with a level for a light pass, or `high | mid`. **Decided 2026-09-24:** the maintainer chose `high | mid`, with no third level. §2.3 and §4 state the two-value enum.
+4. §2.5: keep `process` at `plan-review/1` for `/2` records (recommended), or introduce `plan-review/2`. **Decided 2026-09-24:** the maintainer stated no preference, so the plan's recommendation applies. `/2` records keep `process: plan-review/1`. This default was accepted with the authorization.
 
 ## 7. Implementation checklist
 
