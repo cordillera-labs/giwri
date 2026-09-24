@@ -109,6 +109,7 @@ Convergence is a property of the review line, not of one round, and "the blockin
 | **Premise failures** | Findings whose premise the fold disproved (`rejected` transitions). A rising count means the reviewer is not reading the snapshot; a count of zero for several rounds means it is. |
 | **Findings per decision** | Findings, across rounds, whose evidence anchors on one design decision. Three or more against one decision is the signal that the decision, not its implementation, is under review — see "What a reviewer must not do". |
 | **Same-class findings across rounds** | New findings whose evidence names another member of a class a prior finding already named. Two consecutive rounds is the signal that folds are closing instances, not the class. Second-order share does not catch it (the fold did not introduce the text), and findings per decision does not either (the decision is sound; its coverage is incomplete). |
+| **Mechanism added per fold** | Count the mechanisms a fold adds to make a *prior* fold safe: a guard, a re-route, an exemption, a marker, an accepted residual. Two consecutive folds that add rather than remove say the design is accreting machinery to defend a shape, and the next round will review the machinery. This is not `findings per decision`: no single decision need be accreting for the design as a whole to be. |
 | **Unmeasured premises carried forward** | Findings or questions that keep reopening because they turn on something nobody has measured. Any non-zero count is the spike-branch trigger below. |
 
 From these signals the assessment recommends exactly one of:
@@ -118,6 +119,8 @@ From these signals the assessment recommends exactly one of:
 - **close the class** — same-class findings for two rounds; the next fold enumerates the class as a table with one test row per member and closes all of it, and the next round reviews the enumeration for completeness rather than probing for the next member;
 - **split the plan** — item count growing; each slice then gets its own review line and the parent keeps only the design decisions the slices consume (slices of roughly thirty items have worked);
 - **spike first** — an unmeasured premise blocks the fold;
+- **verify** — a finding turns on a claim about the tree that the plan text cannot settle; the next round is a verification round, below;
+- **simplify** — mechanism added per fold for two folds; the next round's brief asks the maintainer for the simplest answer that fails closed, and names what that answer would delete, rather than asking for another guard;
 - **freeze and execute** — converged, or the remaining findings are `minor` and the plan is small enough that execution is the cheaper reviewer;
 - **stop / Vigil** — budget exhausted, or a disagreement the loop cannot resolve.
 
@@ -126,6 +129,18 @@ The recommendation is the responder's; the maintainer decides.
 The scope of a review line is fixed at its first round. A component that joins the reviewed plan after the first round starts its own review line with its own first round. The signals above read a line as one object, and a component added mid-line puts first-review findings into a round the table reads as non-convergence.
 
 **What the tooling derives, and what it does not.** The verifier's `--assess` mode prints, per round, the new-finding count, the blocking count, the premise-failure count (`rejected` transitions), and the open count after the round, as reporting only — a rising number is a signal to a person, never a verification failure. Second-order share needs an attribution the record does not carry (which fold introduced the cited text), and the checklist-count trend is a property of the plan at each snapshot rather than of the round; both are read by the reviewer by hand until a record revision adds the `introduced_by` candidate noted in the README.
+
+## Verification round: settling a claim about the tree
+
+A plan describes code. The review reads the plan, so a finding whose premise is a claim about behaviour three files away from anything the plan contains cannot be settled by reading either of them.
+
+This is a different failure from the `premise failures` signal. There the reviewer has not read the snapshot. Here the reviewer has read it correctly and reasoned about a tree it was never shown.
+
+A **verification round** is a round whose brief is a list of claims rather than an invitation to find things. The brief names each claim and says which claims are load-bearing. It states what prior rounds settled, so the round does not re-derive them. The response states **how** each claim was checked: the file and line, the command, or the probe.
+
+The output is a verdict per claim: held, did not hold, or could not determine. A claim that did not hold reopens every finding that rested on it, as a `reopened` transition. A claim that nobody could determine becomes a spike, below.
+
+The round record has no field for per-claim results. A verification round is recorded as an ordinary round. A claim that did not hold becomes a `reopened` transition or a finding, and the per-claim results go in the round's `notes`.
 
 ## Spike branch: settling a premise by measurement
 

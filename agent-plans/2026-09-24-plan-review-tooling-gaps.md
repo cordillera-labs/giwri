@@ -189,7 +189,7 @@ Stated for corpbook's `plan-tracker/src/review-line.ts` and `review-tier.ts`; an
 ## 6. Decisions requested from the maintainer
 
 1. Authorization to execute this plan.
-2. §2.5: fold the parent plan's 2026-09-20 vocabulary into `PROCESS.md` and freeze nine assessment values (recommended), or freeze the seven `PROCESS.md` lists today.
+2. §2.5: fold the parent plan's 2026-09-20 vocabulary into `PROCESS.md` and freeze nine assessment values (recommended), or freeze the seven `PROCESS.md` lists today. **Decided 2026-09-24:** the maintainer chose nine. `PROCESS.md` now carries `simplify`, `verify`, the `mechanism added per fold` signal and the verification-round section. The construction-first wording of close-the-class and the one-clean-pass stopping rule are not folded yet.
 3. §2.3: tier values `high | mid | low` (recommended) or `high | mid`.
 4. §2.5: keep `process` at `plan-review/1` for `/2` records (recommended), or introduce `plan-review/2`.
 
