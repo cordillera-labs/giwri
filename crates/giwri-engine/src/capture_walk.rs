@@ -340,9 +340,120 @@ const fn conjoin(grant: Participation, selection: Participation) -> Participatio
     }
 }
 
-/// One preserved subtree and whether anything actually participates in it.
-struct Subtree {
-    preserved: Preserved,
+/// The trial seam between traversal decisions and what a reader retains.
+///
+/// The second reader is deliberately absent from this spike. The trait names
+/// everything it would need to supply before measuring the storing reader.
+trait Sink {
+    type Directory;
+    type Node;
+    type Accumulator;
+
+    fn accumulator(&mut self) -> &mut Self::Accumulator;
+    fn skipped(&mut self, relative: &str);
+    fn entered(&mut self, relative: &str);
+    fn left(&mut self, relative: &str);
+    fn symlink(&mut self, name: &str, bytes: &[u8], at: &Path) -> Result<Self::Node, CaptureError>;
+    fn file(
+        &mut self,
+        name: &str,
+        kind: TreeEntryKind,
+        bytes: &[u8],
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError>;
+    fn directory(
+        &mut self,
+        name: &str,
+        subtree: Self::Directory,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError>;
+    fn finish_directory(
+        &mut self,
+        nodes: Vec<Self::Node>,
+        at: &Path,
+    ) -> Result<Self::Directory, CaptureError>;
+}
+
+struct StoringSink<'store, P: PhysicalObjectStore> {
+    store: &'store ContentStore<P>,
+    accumulator: (),
+}
+
+impl<'store, P: PhysicalObjectStore> StoringSink<'store, P> {
+    const fn new(store: &'store ContentStore<P>) -> Self {
+        Self {
+            store,
+            accumulator: (),
+        }
+    }
+}
+
+impl<P: PhysicalObjectStore> Sink for StoringSink<'_, P> {
+    type Directory = Preserved;
+    type Node = Observed;
+    type Accumulator = ();
+
+    fn accumulator(&mut self) -> &mut Self::Accumulator {
+        &mut self.accumulator
+    }
+
+    fn skipped(&mut self, _relative: &str) {}
+
+    fn entered(&mut self, _relative: &str) {}
+
+    fn left(&mut self, _relative: &str) {}
+
+    fn symlink(&mut self, name: &str, bytes: &[u8], at: &Path) -> Result<Self::Node, CaptureError> {
+        let child = self
+            .store
+            .preserve(TreeEntryKind::Symlink.child_domain(), bytes)?;
+        let entry = TreeEntry::symlink(name, bytes).map_err(unnameable(at))?;
+        Ok(Observed { entry, child })
+    }
+
+    fn file(
+        &mut self,
+        name: &str,
+        kind: TreeEntryKind,
+        bytes: &[u8],
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        let child = self.store.preserve(kind.child_domain(), bytes)?;
+        let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
+        Ok(Observed { entry, child })
+    }
+
+    fn directory(
+        &mut self,
+        name: &str,
+        subtree: Self::Directory,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.digest())
+            .map_err(unnameable(at))?;
+        Ok(Observed {
+            entry,
+            child: subtree,
+        })
+    }
+
+    fn finish_directory(
+        &mut self,
+        nodes: Vec<Self::Node>,
+        at: &Path,
+    ) -> Result<Self::Directory, CaptureError> {
+        let (entries, children): (Vec<_>, Vec<_>) = nodes
+            .into_iter()
+            .map(|node| (node.entry, node.child))
+            .unzip();
+        let record = TreeRecord::new(entries).map_err(unnameable(at))?;
+        Ok(self.store.preserve_tree(&record, &children)?)
+    }
+}
+
+/// One directory result and whether anything actually participates in it.
+struct Subtree<D> {
+    directory: D,
     populated: bool,
 }
 
@@ -420,7 +531,8 @@ pub fn preserve_anchored_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
-    preserve_directory(store, anchor, at, "", boundary, policy).map(|subtree| subtree.preserved)
+    let mut sink = StoringSink::new(store);
+    preserve_directory(&mut sink, anchor, at, "", boundary, policy).map(|subtree| subtree.directory)
 }
 
 /// [`preserve_root`] against an anchor the caller already holds.
@@ -516,6 +628,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
+    let mut sink = StoringSink::new(store);
     let root = at;
     let node = prefix.path().as_str();
     // The source's own final component is held back from the descent. Every
@@ -552,8 +665,8 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     match source {
         NodeState::Directory => {
             let within = held.descend(entry_name).map_err(unreadable(&at))?;
-            preserve_directory(store, &within, &at, node, boundary, policy)
-                .map(|subtree| subtree.preserved)
+            preserve_directory(&mut sink, &within, &at, node, boundary, policy)
+                .map(|subtree| subtree.directory)
         }
         // A file-valued source preserves the single-entry tree it selects. The
         // observation is the walk's own — same kind vocabulary, same execute
@@ -562,7 +675,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
         // tree names it differs.
         NodeState::File => {
             let observed = observe(
-                store,
+                &mut sink,
                 held,
                 &at,
                 name,
@@ -571,11 +684,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
                 boundary,
                 policy,
             )?;
-            let (entries, children) = observed
-                .map(|observed| (vec![observed.entry], vec![observed.child]))
-                .unwrap_or_default();
-            let record = TreeRecord::new(entries).map_err(unnameable(&at))?;
-            Ok(store.preserve_tree(&record, &children)?)
+            sink.finish_directory(observed.into_iter().collect(), &at)
         }
         // A link, a socket, a fifo, a device node: none of them is a value this
         // boundary can hand over. §4 of the boundary semantics has a Capture
@@ -595,16 +704,16 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
 /// Preserves the directory `host` holds open, whose project-relative node is
 /// `prefix` (empty for the root itself). `at` names it for diagnostics only and
 /// is never resolved.
-fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
-    store: &ContentStore<P>,
+fn preserve_directory<S: Sink, B: Boundary + Copy>(
+    sink: &mut S,
     host: &Directory,
     at: &Path,
     prefix: &str,
     boundary: B,
     policy: ReservedNamePolicy,
-) -> Result<Subtree, CaptureError> {
-    let mut entries = Vec::new();
-    let mut children = Vec::new();
+) -> Result<Subtree<S::Directory>, CaptureError> {
+    let _ = sink.accumulator();
+    let mut nodes = Vec::new();
 
     for name in sorted_names(host, at)? {
         let child = at.join(&name);
@@ -637,11 +746,12 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
         }
         let participation = boundary.participation(&pattern);
         if participation == Participation::Skip {
+            sink.skipped(&relative);
             continue;
         }
 
         if let Some(entry) = observe(
-            store,
+            sink,
             host,
             &child,
             &name,
@@ -650,17 +760,15 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
             boundary,
             policy,
         )? {
-            children.push(entry.child);
-            entries.push(entry.entry);
+            nodes.push(entry);
         }
     }
 
-    let populated = !entries.is_empty();
+    let populated = !nodes.is_empty();
     // Names were sorted before anything was opened, and every entry that
     // survived kept its name, so the record is already in canonical order.
-    let record = TreeRecord::new(entries).map_err(unnameable(at))?;
     Ok(Subtree {
-        preserved: store.preserve_tree(&record, &children)?,
+        directory: sink.finish_directory(nodes, at)?,
         populated,
     })
 }
@@ -675,14 +783,14 @@ struct Observed {
 /// names, or reports that a merely-traversed node contributes nothing.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the walk's whole state — store, held descriptor, diagnostic path, \
+    reason = "the walk's whole state — sink, held descriptor, diagnostic path, \
               entry name, project-relative node, this node's participation, the \
               boundary, and the reserved-name policy — is what one observation \
               needs; bundling it into a context struct would hide the fact that \
               only the first three change between an entry and its parent"
 )]
-fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
-    store: &ContentStore<P>,
+fn observe<S: Sink, B: Boundary + Copy>(
+    sink: &mut S,
     host: &Directory,
     at: &Path,
     name: &str,
@@ -690,7 +798,7 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
     participation: Participation,
     boundary: B,
     policy: ReservedNamePolicy,
-) -> Result<Option<Observed>, CaptureError> {
+) -> Result<Option<S::Node>, CaptureError> {
     let entry_name = OsStr::new(name);
     let node = host.inspect(entry_name).map_err(unreadable(at))?;
 
@@ -698,24 +806,20 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
         NodeState::Symlink => leaf(participation, || {
             let target = host.read_symlink(entry_name).map_err(unreadable(at))?;
             let bytes = target.into_vec();
-            let child = store.preserve(TreeEntryKind::Symlink.child_domain(), &bytes)?;
-            let entry = TreeEntry::symlink(name, &bytes).map_err(unnameable(at))?;
-            Ok(Observed { entry, child })
+            sink.symlink(name, &bytes, at)
         }),
         NodeState::Directory => {
             let held = host.descend(entry_name).map_err(unreadable(at))?;
-            let subtree = preserve_directory(store, &held, at, relative, boundary, policy)?;
+            sink.entered(relative);
+            let subtree = preserve_directory(sink, &held, at, relative, boundary, policy);
+            sink.left(relative);
+            let subtree = subtree?;
             // A directory reached only because an include sits beneath it is not
             // itself selected, so it appears only if something under it does.
             if participation == Participation::Traverse && !subtree.populated {
                 return Ok(None);
             }
-            let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
-                .map_err(unnameable(at))?;
-            Ok(Some(Observed {
-                entry,
-                child: subtree.preserved,
-            }))
+            sink.directory(name, subtree.directory, at).map(Some)
         }
         // The kind `inspect` answered chooses the arm; it does not decide the
         // record. `read_file` resolves the name once and answers with the
@@ -731,9 +835,7 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
             } else {
                 TreeEntryKind::File
             };
-            let child = store.preserve(kind.child_domain(), &bytes)?;
-            let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
-            Ok(Observed { entry, child })
+            sink.file(name, kind, &bytes, at)
         }),
         // `Absent` cannot arrive: `inspect` refuses an entry that is no longer
         // there rather than answering, because a listing that named it and a
@@ -776,10 +878,10 @@ fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
 /// source hands its own participation straight over — and it is answered
 /// identically, because a leaf that selects nothing and a leaf that is excluded
 /// contribute the same nothing.
-fn leaf(
+fn leaf<T>(
     participation: Participation,
-    observe: impl FnOnce() -> Result<Observed, CaptureError>,
-) -> Result<Option<Observed>, CaptureError> {
+    observe: impl FnOnce() -> Result<T, CaptureError>,
+) -> Result<Option<T>, CaptureError> {
     match participation {
         Participation::Take => observe().map(Some),
         // Neither selects this leaf: `Traverse` is a way past a node that is
