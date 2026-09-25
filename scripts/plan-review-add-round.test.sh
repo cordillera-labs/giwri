@@ -80,8 +80,9 @@ candidate() {
   jq -n --arg verdict "$1" --argjson findings "$2" --argjson transitions "$3" '{
     schema: "plan-review-round/1",
     process: "plan-review/1",
-    reviewer: { kind: "agent", reported_agent: "fake-reviewer", reported_model: "fake-model", waking: null },
+    reviewer: { kind: "agent", reported_agent: "fake-reviewer", reported_model: "fake-model", tier: "high", waking: null },
     verdict: $verdict,
+    assessment: "another-round",
     transitions: $transitions,
     findings: $findings,
     questions: []
@@ -334,93 +335,63 @@ run_add_round "${repo}" --plan "${plan_rel}" --candidate "${cand}" --project-cap
 expect_fail_with 'git-revision' 'a capture-only round without a revision to prove'
 
 # ---------------------------------------------------------------------------
-# plan-review-round/2 (agent-plans/2026-09-24-plan-review-tooling-gaps.md
-# §2.4): the default for a candidate that omits schema/process, the
-# review-content definition per schema, and the no-move-back rule.
+# The one record format (agent-plans/2026-09-24-plan-review-tooling-gaps.md
+# §2.3): the pair attached for a candidate that omits it, the one
+# review-content hash, and the fields only the reviewer states.
 # ---------------------------------------------------------------------------
 
-# A reviewer candidate with no schema or process: add-round attaches them.
-# $1 verdict, $2 findings JSON, $3 transitions JSON.
-candidate_v2() {
-  candidate "$1" "$2" "$3" | jq 'del(.schema, .process) | .assessment = "another-round" | .reviewer.tier = "mid"'
-}
-
-blob_hash_under() {
-  local definition="$1" repo="$2" rev="$3"
+blob_review_hash() {
+  local repo="$1" rev="$2"
   git -C "${repo}" cat-file blob "${rev}:${plan_rel}" > "${tmp_dir}/blob.md"
-  plan_review_review_content_hash_under "${definition}" "${tmp_dir}/blob.md"
+  plan_review_review_content_hash "${tmp_dir}/blob.md"
 }
 
-repo="${tmp_dir}/v2-default"
+repo="${tmp_dir}/default-pair"
 new_repo "${repo}"
 rev="$(sha_of "${repo}")"
-candidate_v2 findings "[$(finding r1-f1 blocking "${doc_evidence}")]" '[]' > "${tmp_dir}/v2-default.json"
-run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/v2-default.json" --git-revision "${rev}"
+candidate findings "[$(finding r1-f1 blocking "${doc_evidence}")]" '[]' \
+  | jq 'del(.schema, .process) | .reviewer.tier = "mid" | .assessment = "verify"' > "${tmp_dir}/no-pair.json"
+run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/no-pair.json" --git-revision "${rev}"
 expect_pass 'a candidate without schema/process'
 first="$(round_files "${repo}" | head -n 1)"
 if [[ -z "${first}" ]]; then
   fail 'no round file was created for a candidate without schema/process'
 else
-  if [[ "$(jq -r '.schema + " " + .process' "${first}")" != 'plan-review-round/2 plan-review/1' ]]; then
-    fail "an omitted schema/process did not become plan-review-round/2 + plan-review/1: $(jq -c '[.schema, .process]' "${first}")"
+  if [[ "$(jq -r '.schema + " " + .process' "${first}")" != 'plan-review-round/1 plan-review/1' ]]; then
+    fail "an omitted schema/process did not become plan-review-round/1 + plan-review/1: $(jq -c '[.schema, .process]' "${first}")"
   fi
-  if [[ "$(jq -r '.plan.review_content_hash' "${first}")" != "sha256:$(blob_hash_under review-content/2 "${repo}" "${rev}")" ]]; then
-    fail 'a /2 round does not carry the review-content/2 hash of the reviewed bytes'
+  if [[ "$(jq -r '.plan.review_content_hash' "${first}")" != "sha256:$(blob_review_hash "${repo}" "${rev}")" ]]; then
+    fail 'the round does not carry the review-content hash of the reviewed bytes'
   fi
-  if [[ "$(jq -r '.reviewer.tier + " " + .assessment' "${first}")" != 'mid another-round' ]]; then
+  if [[ "$(jq -r '.reviewer.tier + " " + .assessment' "${first}")" != 'mid verify' ]]; then
     fail 'reviewer.tier and assessment were not carried from the candidate'
   fi
 fi
 
-# An explicit /2 candidate stays /2.
-candidate_v2 converged '[]' "[{\"finding\":\"r1-f1\",\"state\":\"resolved\",\"evidence\":${doc_evidence}}]" \
-  | jq '.schema = "plan-review-round/2" | .process = "plan-review/1"' > "${tmp_dir}/v2-explicit.json"
-run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/v2-explicit.json" --git-revision "${rev}"
-expect_pass 'an explicit /2 candidate'
-second="$(round_files "${repo}" | sed -n '2p')"
-if [[ -z "${second}" || "$(jq -r '.schema' "${second}")" != plan-review-round/2 ]]; then
-  fail 'an explicit /2 candidate did not become a /2 round'
+# A history entry recorded after the round does not make the plan stale.
+printf '\n### Round 1\n\nEntry for round 1.\n' >> "${repo}/${plan_rel}"
+record_line="$(git -C "${repo}" add -A && git -C "${repo}" "${vcs_record}" -q -m 'history entry' && sha_of "${repo}")"
+candidate converged '[]' "[{\"finding\":\"r1-f1\",\"state\":\"resolved\",\"evidence\":${doc_evidence}}]" > "${tmp_dir}/converge.json"
+run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/converge.json" --git-revision "${record_line}"
+expect_pass 'a converging round over the plan with a history entry'
+if [[ "$(jq -r '.plan.review_content_hash' "$(round_files "${repo}" | sed -n '2p')")" != "sha256:$(blob_review_hash "${repo}" "${rev}")" ]]; then
+  fail 'a history entry changed the review-content hash between two revisions'
 fi
 
-# A /1 candidate on a line whose latest round is /2 is refused before any
-# file is created.
+# Candidates the one format refuses leave nothing behind.
 before="$(round_files "${repo}")"
-candidate findings "[$(finding r3-f1 minor "${doc_evidence}")]" '[]' > "${tmp_dir}/v1-after-v2.json"
-run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/v1-after-v2.json" --git-revision "${rev}"
-expect_fail_with 'never back' 'a /1 candidate on a /2 line'
-if [[ "$(round_files "${repo}")" != "${before}" ]]; then
-  fail 'a refused /1-after-/2 candidate left a round file behind'
-fi
-
-# A /2 candidate missing its assessment is refused by the re-verification,
-# and the file is removed again.
-candidate_v2 findings "[$(finding r3-f1 minor "${doc_evidence}")]" '[]' | jq 'del(.assessment)' > "${tmp_dir}/v2-no-assessment.json"
-run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/v2-no-assessment.json" --git-revision "${rev}"
-expect_fail_with 'missing required field assessment' 'a /2 candidate without an assessment'
-if [[ "$(round_files "${repo}")" != "${before}" ]]; then
-  fail 'a /2 candidate refused at re-verification left a round file behind'
-fi
-
-# A /1 candidate on a new line is a /1 round with a review-content/1 hash,
-# and a further /1 candidate on that /1 line is accepted.
-repo="${tmp_dir}/v1-explicit"
-new_repo "${repo}"
-rev="$(sha_of "${repo}")"
-candidate findings "[$(finding r1-f1 blocking "${doc_evidence}")]" '[]' > "${tmp_dir}/v1-new.json"
-run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/v1-new.json" --git-revision "${rev}"
-expect_pass 'a /1 candidate on a new line'
-first="$(round_files "${repo}" | head -n 1)"
-if [[ -z "${first}" || "$(jq -r '.schema' "${first}")" != plan-review-round/1 ]]; then
-  fail 'a /1 candidate on a new line did not become a /1 round'
-elif [[ "$(jq -r '.plan.review_content_hash' "${first}")" != "sha256:$(blob_hash_under review-content/1 "${repo}" "${rev}")" ]]; then
-  fail 'a /1 round does not carry the review-content/1 hash'
-fi
-candidate converged '[]' "[{\"finding\":\"r1-f1\",\"state\":\"resolved\",\"evidence\":${doc_evidence}}]" > "${tmp_dir}/v1-next.json"
-run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/v1-next.json" --git-revision "${rev}"
-expect_pass 'a /1 candidate on a line whose latest round is /1'
-if [[ "$(round_files "${repo}" | wc -l)" != 2 ]]; then
-  fail 'the second /1 round was not created'
-fi
+for edit in '.schema = "plan-review-round/2"' 'del(.assessment)' 'del(.reviewer.tier)'; do
+  candidate findings "[$(finding r3-f1 minor "${doc_evidence}")]" '[]' | jq "${edit}" > "${tmp_dir}/refused.json"
+  run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/refused.json" --git-revision "${rev}"
+  case "${edit}" in
+    .schema*) expect_fail_with 'unsupported schema/process contract' "a candidate with ${edit}" ;;
+    *assessment*) expect_fail_with 'missing required field assessment' "a candidate with ${edit}" ;;
+    *) expect_fail_with 'missing required field tier' "a candidate with ${edit}" ;;
+  esac
+  if [[ "$(round_files "${repo}")" != "${before}" ]]; then
+    fail "a candidate with ${edit} left a round file behind"
+  fi
+done
 
 if (( failures > 0 )); then
   printf 'plan-review-add-round tests: %d failure(s).\n' "${failures}" >&2
