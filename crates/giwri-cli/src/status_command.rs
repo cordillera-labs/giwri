@@ -11,6 +11,7 @@ use giwri_engine::{
     AdmissionCaptureFailure, CaptureFailure, Classification, ExcludedRoot, ExclusionReason,
     IncludedRoot, PatternOrigin, ProjectAnchor, UnmatchedPattern, classify_project_at,
 };
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_grammar::{ExcludeIndex, UnmappedPolicy};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -132,7 +133,7 @@ fn status_payload(
         policy: PolicyStatus {
             effective: policy_name(effective).to_owned(),
             project: policy_name(provenance.project).to_owned(),
-            project_source: "giwri.toml".to_owned(),
+            project_source: PROJECT_MANIFEST.to_owned(),
             local: policy_name(provenance.local).to_owned(),
             local_source: provenance
                 .source
