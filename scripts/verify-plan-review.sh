@@ -20,10 +20,12 @@
 #   --require-converged      the latest round's verdict must be converged
 #   --require-ci-verifiable  every round must name a reviewed git_revision
 #   --require-current-plan   the plan as it stands must still be the plan the
-#                            latest converged round reviewed (review-content
-#                            hash), and must itself pass the layout check
+#                            latest converged round reviewed (its review-
+#                            content hash: the plan above its review
+#                            history), and must itself pass the layout check
 #   --candidate <file>       verify one unlinked finalized round on its own
-#   --assess                 print a per-round trend table (reporting only)
+#   --assess                 print a per-round trend table with each round's
+#                            recorded assessment (reporting only)
 #   --all                    the CI entry point: verify every
 #                            agent-plans/*.review/ line under the repository
 #                            root; a line whose latest verdict is converged
@@ -52,8 +54,9 @@ schema_file="${script_dir}/../workflows/plan-review/round.schema.json"
 round_program="${script_dir}/lib/plan-review-round.jq"
 
 # Plan layout (§6): one strippable history section, and no review residue
-# above it or in any checklist item.
-readonly REVIEW_HISTORY_HEADING='## Review history'
+# above it or in any checklist item. The heading itself and the expression
+# that finds it live in scripts/lib/plan-review-content.sh, shared with the
+# review-content cut.
 readonly REVIEW_RESIDUE_LEXICON='\br[0-9]+-f[0-9]+\b|\bq[0-9]+\b|[Rr]ound [0-9]+|round-[0-9]+|\.review/|scratchpad/|Review history'
 
 # The revision peel suffix, spelled from fragments because the traditional
@@ -64,7 +67,7 @@ peel_kind="com""mit"
 unit_sep=$'\x1f'
 
 usage() {
-  sed -n '2,31p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+  sed -n '2,33p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
 }
 
 die() {
@@ -184,10 +187,13 @@ fi
 limits_json="$(plan_review_limits_json)"
 
 # Repository-relative path law, re-applied in the shell on every path that
-# reaches git so the schema pattern is not the only guard.
+# reaches git so the schema pattern is not the only guard. A segment may
+# begin with a dot, as the schema pattern allows, while the `.` and `..`
+# segments stay refused, because git resolves `<rev>:./a` against the
+# working directory rather than the tree root.
 is_repository_relative() {
   local p="$1"
-  [[ "${p}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$ ]] || return 1
+  [[ "${p}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$ ]] || return 1
   case "/${p}/" in
     */../* | */./*) return 1 ;;
   esac
@@ -267,21 +273,21 @@ doc_section() {
 check_plan_layout() {
   local file="$1" label="$2"
   local history_lines count last_h2 offending
-  history_lines="$(grep -nxE "${REVIEW_HISTORY_HEADING}[[:space:]]*" "${file}" | cut -d: -f1 || true)"
+  history_lines="$(plan_review_history_heading_lines "${file}")"
   count="$(printf '%s' "${history_lines}" | grep -c . || true)"
   if [[ "${count}" -eq 0 ]]; then
-    die "${label}: plan layout: no '${REVIEW_HISTORY_HEADING}' section; the review history must be one final H2 section"
+    die "${label}: plan layout: no '${PLAN_REVIEW_HISTORY_HEADING}' section; the review history must be one final H2 section"
   fi
   if [[ "${count}" -gt 1 ]]; then
-    die "${label}: plan layout: '${REVIEW_HISTORY_HEADING}' appears ${count} times; it must be exactly one section"
+    die "${label}: plan layout: '${PLAN_REVIEW_HISTORY_HEADING}' appears ${count} times; it must be exactly one section"
   fi
   last_h2="$(grep -nE '^## ' "${file}" | tail -n 1 | cut -d: -f1)"
   if [[ "${last_h2}" != "${history_lines}" ]]; then
-    die "${label}: plan layout: '${REVIEW_HISTORY_HEADING}' (line ${history_lines}) must be the last H2 section, but an H2 follows it at line ${last_h2}"
+    die "${label}: plan layout: '${PLAN_REVIEW_HISTORY_HEADING}' (line ${history_lines}) must be the last H2 section, but an H2 follows it at line ${last_h2}"
   fi
   offending="$(head -n "$((history_lines - 1))" "${file}" | grep -nE "${REVIEW_RESIDUE_LEXICON}" | head -n 1 || true)"
   if [[ -n "${offending}" ]]; then
-    die "${label}: plan layout: review residue above '${REVIEW_HISTORY_HEADING}' at line ${offending%%:*}: ${offending#*:}"
+    die "${label}: plan layout: review residue above '${PLAN_REVIEW_HISTORY_HEADING}' at line ${offending%%:*}: ${offending#*:}"
   fi
   offending="$(grep -nE '^[[:space:]]*- \[[ xX]\] ' "${file}" | grep -E "${REVIEW_RESIDUE_LEXICON}" | head -n 1 || true)"
   if [[ -n "${offending}" ]]; then
@@ -307,7 +313,7 @@ check_reviewed_content() {
     || die "${label}: plan.content_hash ${content_hash} is not the hash of ${plan_path} at ${rev} (${actual})"
   actual="sha256:$(plan_review_review_content_hash "${plan_blob}")"
   [[ "${actual}" == "${review_hash}" ]] \
-    || die "${label}: plan.review_content_hash ${review_hash} is not the normalized hash of ${plan_path} at ${rev} (${actual})"
+    || die "${label}: plan.review_content_hash ${review_hash} is not the review-content hash of ${plan_path} at ${rev} (${actual})"
   check_plan_layout "${plan_blob}" "${label}: ${plan_path} at ${rev}"
 
   local kind owner ekind path locator quote
@@ -360,7 +366,8 @@ read_meta() {
   local line
   line="$(head -n 1 "${records}")"
   local kind
-  IFS="${unit_sep}" read -r kind meta_round meta_prev meta_capture meta_rev meta_plan meta_content meta_review meta_verdict meta_reviewer <<< "${line}"
+  IFS="${unit_sep}" read -r kind meta_round meta_prev meta_capture meta_rev meta_plan meta_content meta_review meta_verdict meta_reviewer \
+    meta_assessment meta_tier <<< "${line}"
   [[ "${kind}" == "meta" ]] || die 'internal: first record is not meta'
   meta_plan="$(decode_field "${meta_plan}")"
 }
@@ -571,7 +578,7 @@ for ((n = 1; n <= round_count; n++)); do
       ;;
   esac
   latest_verdict="${meta_verdict}"
-  assess_rows+=("$(printf '%5d  %-9s  %3d  %8d  %7d  %4d' "${n}" "${meta_verdict}" "${new_count}" "${blocking_count}" "${premise_failures}" "${open_after}")")
+  assess_rows+=("$(printf '%5d  %-9s  %3d  %8d  %7d  %4d  %s' "${n}" "${meta_verdict}" "${new_count}" "${blocking_count}" "${premise_failures}" "${open_after}" "${meta_assessment:--}")")
 
   if [[ -n "${meta_rev}" ]]; then
     check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}"
@@ -590,6 +597,9 @@ if [[ "${require_current_plan}" == true ]]; then
   check_plan_layout "${current_plan}" "${plan_rel} (current)"
   ((latest_converged_round > 0)) \
     || die "${plan_rel}: --require-current-plan: no converged round exists to compare against"
+  # Freshness compares the one review-content hash of the current plan with
+  # the value the latest converged round recorded
+  # (agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.1).
   current_review="sha256:$(plan_review_review_content_hash "${current_plan}")"
   if [[ "${current_review}" != "${latest_converged_review_hash}" ]]; then
     die "${plan_rel}: --require-current-plan: the current plan's review-content hash ${current_review} is not the ${latest_converged_review_hash} reviewed by converged round ${latest_converged_round}; substantive content changed after review"
@@ -598,7 +608,7 @@ fi
 
 if [[ "${assess}" == true ]]; then
   printf 'plan-review assessment for %s (reporting only, never a gate)\n' "${plan_rel}"
-  printf '%5s  %-9s  %3s  %8s  %7s  %4s\n' round verdict new blocking premise open
+  printf '%5s  %-9s  %3s  %8s  %7s  %4s  %s\n' round verdict new blocking premise open assessment
   printf '%s\n' "${assess_rows[@]}"
 fi
 

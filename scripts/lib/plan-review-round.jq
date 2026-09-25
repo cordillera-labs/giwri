@@ -14,7 +14,7 @@
 # decodes with printf %b). Record shapes:
 #   meta <round> <previous_round_hash> <project_capture> <git_revision>
 #        <plan.path> <plan.content_hash> <plan.review_content_hash>
-#        <verdict> <reviewer.kind>
+#        <verdict> <reviewer.kind> <assessment> <reviewer.tier>
 #   finding <id> <severity> <recommendation>
 #   transition <finding> <state>
 #   evidence <owner> <kind> <path> <line|section|artifact> <quote>
@@ -174,7 +174,8 @@ def evidence_records($owner):
 | (
     ( ["meta", $v.round, $v.previous_round_hash, $v.reviewed_snapshot.project_capture,
        $v.reviewed_snapshot.git_revision, $v.plan.path, $v.plan.content_hash,
-       $v.plan.review_content_hash, $v.verdict, $v.reviewer.kind] | record ),
+       $v.plan.review_content_hash, $v.verdict, $v.reviewer.kind,
+       $v.assessment, $v.reviewer.tier] | record ),
     ( $v.transitions[] | .finding as $f | (["transition", $f, .state] | record), (.evidence | evidence_records("transition \($f)")) ),
     ( $v.findings[] | .id as $id | (["finding", $id, .severity, .recommendation] | record), (.evidence | evidence_records("finding \($id)")) ),
     ( $v.questions[] | ["question", .id] | record )

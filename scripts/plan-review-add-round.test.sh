@@ -80,8 +80,9 @@ candidate() {
   jq -n --arg verdict "$1" --argjson findings "$2" --argjson transitions "$3" '{
     schema: "plan-review-round/1",
     process: "plan-review/1",
-    reviewer: { kind: "agent", reported_agent: "fake-reviewer", reported_model: "fake-model", waking: null },
+    reviewer: { kind: "agent", reported_agent: "fake-reviewer", reported_model: "fake-model", tier: "high", waking: null },
     verdict: $verdict,
+    assessment: "another-round",
     transitions: $transitions,
     findings: $findings,
     questions: []
@@ -332,6 +333,65 @@ fi
 # attach project_capture only beside a proven Git revision.
 run_add_round "${repo}" --plan "${plan_rel}" --candidate "${cand}" --project-capture "${tree}"
 expect_fail_with 'git-revision' 'a capture-only round without a revision to prove'
+
+# ---------------------------------------------------------------------------
+# The one record format (agent-plans/2026-09-24-plan-review-tooling-gaps.md
+# §2.3): the pair attached for a candidate that omits it, the one
+# review-content hash, and the fields only the reviewer states.
+# ---------------------------------------------------------------------------
+
+blob_review_hash() {
+  local repo="$1" rev="$2"
+  git -C "${repo}" cat-file blob "${rev}:${plan_rel}" > "${tmp_dir}/blob.md"
+  plan_review_review_content_hash "${tmp_dir}/blob.md"
+}
+
+repo="${tmp_dir}/default-pair"
+new_repo "${repo}"
+rev="$(sha_of "${repo}")"
+candidate findings "[$(finding r1-f1 blocking "${doc_evidence}")]" '[]' \
+  | jq 'del(.schema, .process) | .reviewer.tier = "mid" | .assessment = "verify"' > "${tmp_dir}/no-pair.json"
+run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/no-pair.json" --git-revision "${rev}"
+expect_pass 'a candidate without schema/process'
+first="$(round_files "${repo}" | head -n 1)"
+if [[ -z "${first}" ]]; then
+  fail 'no round file was created for a candidate without schema/process'
+else
+  if [[ "$(jq -r '.schema + " " + .process' "${first}")" != 'plan-review-round/1 plan-review/1' ]]; then
+    fail "an omitted schema/process did not become plan-review-round/1 + plan-review/1: $(jq -c '[.schema, .process]' "${first}")"
+  fi
+  if [[ "$(jq -r '.plan.review_content_hash' "${first}")" != "sha256:$(blob_review_hash "${repo}" "${rev}")" ]]; then
+    fail 'the round does not carry the review-content hash of the reviewed bytes'
+  fi
+  if [[ "$(jq -r '.reviewer.tier + " " + .assessment' "${first}")" != 'mid verify' ]]; then
+    fail 'reviewer.tier and assessment were not carried from the candidate'
+  fi
+fi
+
+# A history entry recorded after the round does not make the plan stale.
+printf '\n### Round 1\n\nEntry for round 1.\n' >> "${repo}/${plan_rel}"
+record_line="$(git -C "${repo}" add -A && git -C "${repo}" "${vcs_record}" -q -m 'history entry' && sha_of "${repo}")"
+candidate converged '[]' "[{\"finding\":\"r1-f1\",\"state\":\"resolved\",\"evidence\":${doc_evidence}}]" > "${tmp_dir}/converge.json"
+run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/converge.json" --git-revision "${record_line}"
+expect_pass 'a converging round over the plan with a history entry'
+if [[ "$(jq -r '.plan.review_content_hash' "$(round_files "${repo}" | sed -n '2p')")" != "sha256:$(blob_review_hash "${repo}" "${rev}")" ]]; then
+  fail 'a history entry changed the review-content hash between two revisions'
+fi
+
+# Candidates the one format refuses leave nothing behind.
+before="$(round_files "${repo}")"
+for edit in '.schema = "plan-review-round/2"' 'del(.assessment)' 'del(.reviewer.tier)'; do
+  candidate findings "[$(finding r3-f1 minor "${doc_evidence}")]" '[]' | jq "${edit}" > "${tmp_dir}/refused.json"
+  run_add_round "${repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/refused.json" --git-revision "${rev}"
+  case "${edit}" in
+    .schema*) expect_fail_with 'unsupported schema/process contract' "a candidate with ${edit}" ;;
+    *assessment*) expect_fail_with 'missing required field assessment' "a candidate with ${edit}" ;;
+    *) expect_fail_with 'missing required field tier' "a candidate with ${edit}" ;;
+  esac
+  if [[ "$(round_files "${repo}")" != "${before}" ]]; then
+    fail "a candidate with ${edit} left a round file behind"
+  fi
+done
 
 if (( failures > 0 )); then
   printf 'plan-review-add-round tests: %d failure(s).\n' "${failures}" >&2

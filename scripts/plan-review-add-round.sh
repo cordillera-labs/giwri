@@ -6,7 +6,10 @@
 #       --git-revision <full 40-hex sha> [--project-capture <tree:...>]
 #
 # A reviewer produces a candidate body: schema/process, reviewer metadata,
-# verdict, transitions, findings, questions, optional notes. This trusted
+# verdict, assessment, transitions, findings, questions, optional notes;
+# reviewer.tier and assessment are the reviewer's to state. A candidate may
+# omit schema and process: add-round then attaches plan-review-round/1 and
+# plan-review/1, the one supported pair. This trusted
 # operator-side tooling owns the facts a reviewer cannot truthfully
 # manufacture — the round number, previous_round_hash from the prior file's
 # exact bytes, reviewed_snapshot, and the plan hashes re-derived from the
@@ -63,7 +66,7 @@ while (($# > 0)); do
       shift
       ;;
     -h | --help)
-      sed -n '2,29p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+      sed -n '2,33p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown argument $1" ;;
@@ -101,6 +104,10 @@ cleanup() {
   rm -rf "${work}"
 }
 trap cleanup EXIT
+
+# The contract a candidate that omits schema/process is finalized under.
+readonly DEFAULT_ROUND_SCHEMA='plan-review-round/1'
+readonly DEFAULT_ROUND_PROCESS='plan-review/1'
 
 # 1. Bound and inspect the candidate. It is parsed once here, for the
 #    ownership check; the completed body is validated by the verifier.
@@ -172,7 +179,9 @@ jq -S --indent 2 \
   --arg plan "${plan}" \
   --arg content "${content_hash}" \
   --arg review "${review_hash}" \
-  '. + {
+  --arg default_schema "${DEFAULT_ROUND_SCHEMA}" \
+  --arg default_process "${DEFAULT_ROUND_PROCESS}" \
+  '{ schema: $default_schema, process: $default_process } + . + {
     round: $round,
     previous_round_hash: $prev,
     reviewed_snapshot: { project_capture: $capture, git_revision: $rev },

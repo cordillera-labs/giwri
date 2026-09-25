@@ -94,6 +94,7 @@ sha_of() {
 
 # Builds one round body. Arguments: repo, round, previous hash ("" for null),
 # verdict, findings JSON, transitions JSON, snapshot mode (git|capture|both).
+# The assessment is taken from ASSESSMENT (default another-round).
 round_body() {
   local repo="$1" round="$2" prev="$3" verdict="$4" findings="$5" transitions="$6" mode="${7:-git}"
   local rev content review
@@ -118,14 +119,16 @@ round_body() {
     --arg verdict "${verdict}" \
     --argjson findings "${findings}" \
     --argjson transitions "${transitions}" \
+    --arg assessment "${ASSESSMENT:-another-round}" \
     '{
       schema: "plan-review-round/1",
       process: "plan-review/1",
+      assessment: $assessment,
       round: $round,
       previous_round_hash: $prev,
       reviewed_snapshot: { project_capture: $capture, git_revision: $git_rev },
       plan: { path: $plan, content_hash: $content, review_content_hash: $review },
-      reviewer: { kind: "human", reported_agent: null, reported_model: null, waking: null },
+      reviewer: { kind: "human", reported_agent: null, reported_model: null, tier: "high", waking: null },
       verdict: $verdict,
       transitions: $transitions,
       findings: $findings,
@@ -243,7 +246,12 @@ if [[ "$(plan_review_content_hash "${plan}")" == "${base_content}" ]]; then
   fail 'bookkeeping changes must still change content_hash'
 fi
 
-printf -- '- [ ] third item\n' >> "${plan}"
+# The item goes into the checklist itself: the review-history section below
+# is not substance.
+sed -i 's/^- \[ \] second item _(deferred)_$/&\n- [ ] third item/' "${plan}"
+if ! grep -qx -- '- \[ \] third item' "${plan}"; then
+  fail 'precondition: the third checklist item was inserted into the checklist'
+fi
 if [[ "$(plan_review_review_content_hash "${plan}")" == "${base_hash}" ]]; then
   fail 'a new checklist item did not change the review-content hash'
 fi
@@ -288,8 +296,10 @@ run_verifier "${repo}" --require-current-plan "${plan_rel}"
 expect_fail_with '--require-current-plan' 'a prose change invalidates current-plan freshness'
 run_verifier "${repo}" "${plan_rel}"
 expect_pass 'without --require-current-plan the history itself still verifies'
+# The item goes into the checklist itself: an item below the review-history
+# heading is history text, which the executor never reads.
 write_plan "${repo}"
-printf -- '- [ ] third item\n' >> "${repo}/${plan_rel}"
+sed -i 's/^- \[ \] second item$/- [ ] second item\n- [ ] third item/' "${repo}/${plan_rel}"
 run_verifier "${repo}" --require-current-plan "${plan_rel}"
 expect_fail_with '--require-current-plan' 'a new checklist item invalidates current-plan freshness'
 write_plan "${repo}"
@@ -962,6 +972,296 @@ mkdir -p "${other}"
 cp -r "${repo}/." "${other}/"
 run_verifier "${other}" --all
 expect_pass '--all over a tree named by GIWRI_REPO_ROOT'
+
+# ---------------------------------------------------------------------------
+# Helpers for the review-content and freshness cases
+# (agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.1)
+# ---------------------------------------------------------------------------
+
+record_plan() {
+  git -C "$1" add -A
+  git -C "$1" "${vcs_record}" -q -m "$2"
+}
+
+# Removes the blank line immediately above the review-history heading.
+drop_blank_above_history() {
+  awk 'NR > 1 { if (!(prev == "" && $0 == "## Review history")) print prev } { prev = $0 } END { print prev }' \
+    "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# Inserts two blank lines immediately above the review-history heading.
+add_blanks_above_history() {
+  sed -i 's/^## Review history$/\n\n## Review history/' "$1"
+}
+
+# Adds the lifecycle header lines a tracker writes after review, below the
+# Scope line.
+add_lifecycle_lines() {
+  sed -i 's/^\*\*Scope:\*\* .*$/&\n**Branch:** feat\/example\n**Approved:** 2026-01-02, canonical=sha256:0123abc, by=maintainer/' "$1"
+}
+
+# ---------------------------------------------------------------------------
+# The content library: one review-content hash and the one heading expression
+# ---------------------------------------------------------------------------
+
+cut_repo="${tmp_dir}/cut"
+new_repo "${cut_repo}"
+plan="${cut_repo}/${plan_rel}"
+base_hash="$(plan_review_review_content_hash "${plan}")"
+
+printf '\n### Converged\n\nThe line converged; every finding is closed.\n' >> "${plan}"
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'the review-content hash changed when only the review-history section grew'
+fi
+write_plan "${cut_repo}"
+sed -i 's/^## Review history$/## Review history   /' "${plan}"
+heading_line="$(plan_review_history_heading_lines "${plan}")"
+if [[ "${heading_line}" != 16 ]]; then
+  fail "a heading with trailing spaces is not found as the cut (got '${heading_line}')"
+fi
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'trailing spaces on the heading line changed the review-content hash'
+fi
+write_plan "${cut_repo}"
+sed -i 's/^The limit is three because/See ## Review history for nothing; the limit is three because/' "${plan}"
+printf '## Review history of something else\n' >> "${plan}"
+heading_line="$(plan_review_history_heading_lines "${plan}")"
+if [[ "${heading_line}" != 16 ]]; then
+  fail "heading text inside a paragraph or a longer heading was taken as a cut (got '${heading_line}')"
+fi
+write_plan "${cut_repo}"
+add_blanks_above_history "${plan}"
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'blank lines added above the heading changed the review-content hash'
+fi
+write_plan "${cut_repo}"
+drop_blank_above_history "${plan}"
+if [[ "$(grep -c '^$' "${plan}")" != 6 ]]; then
+  fail 'precondition: drop_blank_above_history removed exactly one blank line'
+fi
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'removing the blank line above the heading changed the review-content hash'
+fi
+write_plan "${cut_repo}"
+add_lifecycle_lines "${plan}"
+if ! grep -q '^\*\*Approved:\*\* ' "${plan}" || ! grep -q '^\*\*Branch:\*\* ' "${plan}"; then
+  fail 'precondition: the fixture plan carries an Approved line and a Branch line'
+fi
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'the lifecycle header lines Approved and Branch changed the review-content hash'
+fi
+sed -i 's/^\*\*Branch:\*\* .*$/**Branch:** feat\/moved/; s/^\*\*Approved:\*\* .*$/**Approved:**/' "${plan}"
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'a changed Branch value or an empty Approved line changed the review-content hash'
+fi
+write_plan "${cut_repo}"
+sed -i 's/^\*\*Scope:\*\* .*$/**Scope:** a wider fixture plan./' "${plan}"
+if [[ "$(plan_review_review_content_hash "${plan}")" == "${base_hash}" ]]; then
+  fail 'a changed Scope line is substance and must change the review-content hash'
+fi
+write_plan "${cut_repo}"
+sed -i 's/^The limit is three because/The limit, **Approved:** by nobody, is three because/' "${plan}"
+if [[ "$(plan_review_review_content_hash "${plan}")" == "${base_hash}" ]]; then
+  fail 'Approved text that does not start a line is substance and must change the review-content hash'
+fi
+write_plan "${cut_repo}"
+sed -i 's/^- \[ \] first item$/- [x] first item _(deferred)_/; s/^\*\*Status:\*\* Not Started$/**Status:** Complete/' "${plan}"
+if [[ "$(plan_review_review_content_hash "${plan}")" != "${base_hash}" ]]; then
+  fail 'the review-content hash does not apply the three bookkeeping normalizations'
+fi
+for removed in plan_review_content_definition plan_review_review_content_hash_under; do
+  if declare -F "${removed}" > /dev/null; then
+    fail "the content library still defines ${removed}; it holds one review-content definition"
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# Freshness (§2.1): the review-history section and the lifecycle header
+# lines are never substance
+# ---------------------------------------------------------------------------
+
+repo="${tmp_dir}/fresh"
+new_repo "${repo}"
+dir="${repo}/${review_rel}"
+h1="$(round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "$(doc_evidence)")]" '[]' | write_round "${dir}" 1)"
+round_body "${repo}" 2 "${h1}" converged '[]' "[$(transition r1-f1 resolved)]" | write_round "${dir}" 2 > /dev/null
+run_verifier "${repo}" --require-converged --require-ci-verifiable --require-current-plan "${plan_rel}"
+expect_pass 'the untouched converged line is current'
+
+sed -i 's/^\*\*Status:\*\* Not Started$/**Status:** Ready for Approval/' "${repo}/${plan_rel}"
+printf '\n### Converged\n\nRound 2 converged: r1-f1 resolved. See q1.\n' >> "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_pass 'a Status change and a history entry keep the plan current'
+
+sed -i 's/three because/four because/' "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_fail_with '--require-current-plan' 'a changed sentence above the history is stale'
+expect_fail_with 'substantive content changed' 'the stale diagnostic says why'
+
+write_plan "${repo}"
+sed -i 's/^- \[ \] first item$/- [ ] first changed item/' "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_fail_with 'substantive content changed' 'changed checklist item text is stale'
+
+write_plan "${repo}"
+add_blanks_above_history "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_pass 'blank lines added above the history keep the plan current'
+write_plan "${repo}"
+drop_blank_above_history "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_pass 'the blank line removed above the history keeps the plan current'
+
+write_plan "${repo}"
+printf '\n## 3. Afterword\n\nMore design after the history.\n' >> "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_fail_with 'plan layout' 'an H2 after the history is a layout fault'
+if [[ "${out}" == *"substantive content changed"* ]]; then
+  fail "an H2 after the history must fail on layout, not freshness. Output:
+${out}"
+fi
+
+# Approving the plan writes lifecycle header lines; the approval keeps the
+# review it rests on current, and --all still claims the line.
+write_plan "${repo}"
+sed -i 's/^\*\*Status:\*\* Not Started$/**Status:** Approved/' "${repo}/${plan_rel}"
+add_lifecycle_lines "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_pass 'Approved and Branch header lines written after review keep the plan current'
+run_verifier "${repo}" --all
+expect_pass '--all over an approved plan'
+if [[ "${out}" != *"${review_rel}: converged; claimed"* ]]; then
+  fail "--all did not report the approved plan's line as claimed. Output:
+${out}"
+fi
+sed -i 's/^\*\*Scope:\*\* .*$/**Scope:** a wider fixture plan./' "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_fail_with 'substantive content changed' 'a changed Scope line after approval is stale'
+write_plan "${repo}"
+
+# A Capture-only converged round is compared with the same definition: its
+# history may grow, its substance may not change.
+repo="${tmp_dir}/fresh-capture"
+new_repo "${repo}"
+dir="${repo}/${review_rel}"
+round_body "${repo}" 1 "" converged '[]' '[]' capture | write_round "${dir}" 1 > /dev/null
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_pass 'a Capture-only converged round over an unchanged plan is current'
+printf '\n### Converged\n\nEntry.\n' >> "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_pass 'a Capture-only converged round stays current while its history grows'
+sed -i 's/three because/four because/' "${repo}/${plan_rel}"
+run_verifier "${repo}" --require-current-plan "${plan_rel}"
+expect_fail_with 'substantive content changed' 'a Capture-only converged round is stale after a changed sentence'
+
+# ---------------------------------------------------------------------------
+# Dot-leading evidence paths (§2.2)
+# ---------------------------------------------------------------------------
+
+repo="${tmp_dir}/dot-paths"
+new_repo "${repo}"
+mkdir -p "${repo}/.github/workflows" "${repo}/.config" "${repo}/..." "${repo}/.-x"
+printf 'name: CI\non: push\n' > "${repo}/.github/workflows/ci.yml"
+printf '# Config\n\n## Notes\n\nDot directories are ordinary.\n' > "${repo}/.config/notes.md"
+printf 'three dots\n' > "${repo}/.../f.txt"
+printf 'dot dash\n' > "${repo}/.-x/f.txt"
+record_plan "${repo}" 'dot paths'
+dir="${repo}/${review_rel}"
+
+dot_source='[{"kind":"source","path":".github/workflows/ci.yml","line":1,"quote":"name: CI"}]'
+round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "${dot_source}")]" '[]' | write_round "${dir}" 1 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'a source citation at .github/workflows/ci.yml'
+rm -f "${dir}"/*.json
+dot_source_bad='[{"kind":"source","path":".github/workflows/ci.yml","line":1,"quote":"name: Release"}]'
+round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "${dot_source_bad}")]" '[]' | write_round "${dir}" 1 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_fail_with 'does not contain the quoted text' 'the quote check still runs at a dot-leading path'
+rm -f "${dir}"/*.json
+
+dot_doc_and_command='[{"kind":"doc","path":".config/notes.md","section":"Notes","quote":"Dot directories are ordinary."},{"kind":"command","command":"true","observation":"ok","artifact":".github/out.txt"}]'
+round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "${dot_doc_and_command}")]" '[]' | write_round "${dir}" 1 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'a doc citation and a command artifact at dot-leading paths'
+rm -f "${dir}"/*.json
+
+odd_firsts='[{"kind":"source","path":".../f.txt","line":1,"quote":"three dots"},{"kind":"source","path":".-x/f.txt","line":1,"quote":"dot dash"}]'
+round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "${odd_firsts}")]" '[]' | write_round "${dir}" 1 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_pass '... and .-x are accepted as a first segment'
+rm -f "${dir}"/*.json
+
+for bad_path in '..' '../x' 'a/../b' 'a/..' '.' './a' 'a/./b' '/abs' 'a//b' 'a/' '' '-x'; do
+  evidence="$(jq -cn --arg p "${bad_path}" '[{kind: "source", path: $p, line: 1, quote: "x"}]')"
+  round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "${evidence}")]" '[]' | write_round "${dir}" 1 > /dev/null
+  run_verifier "${repo}" "${plan_rel}"
+  expect_fail_with 'is not a repository-relative path' "a round citing '${bad_path}'"
+  rm -f "${dir}"/*.json
+done
+
+# ---------------------------------------------------------------------------
+# The record (§2.3): assessment, reviewer.tier, strict fields, the one pair
+# ---------------------------------------------------------------------------
+
+repo="${tmp_dir}/record"
+new_repo "${repo}"
+dir="${repo}/${review_rel}"
+h1="$(ASSESSMENT=another-round round_body "${repo}" 1 "" findings \
+  "[$(finding r1-f1 blocking "$(source_evidence)"),$(finding r1-f2 minor "$(doc_evidence)")]" '[]' \
+  | write_round "${dir}" 1)"
+h2="$(ASSESSMENT=close-the-class round_body "${repo}" 2 "${h1}" findings \
+  "[$(finding r2-f1 should-fix "$(doc_evidence)")]" \
+  "[$(transition r1-f1 resolved),$(transition r1-f2 deferred)]" | write_round "${dir}" 2)"
+ASSESSMENT=freeze-and-execute round_body "${repo}" 3 "${h2}" converged '[]' "[$(transition r2-f1 resolved)]" \
+  | write_round "${dir}" 3 > /dev/null
+run_verifier "${repo}" --require-converged --require-ci-verifiable --require-current-plan "${plan_rel}"
+expect_pass 'a converging three-round line with an assessment per round'
+run_verifier "${repo}" --assess "${plan_rel}"
+expect_pass '--assess over the line'
+if [[ "${out}" != *assessment* ]]; then
+  fail "--assess lacks the assessment column. Output:
+${out}"
+fi
+for row in '^ *1 +findings +2 +1 +0 +2 +another-round$' '^ *2 +findings +1 +0 +0 +1 +close-the-class$' '^ *3 +converged +0 +0 +0 +0 +freeze-and-execute$'; do
+  if ! grep -Eq "${row}" <<< "${out}"; then
+    fail "--assess row ${row} not found. Output:
+${out}"
+  fi
+done
+
+# Each refusal on its own round 4.
+base="$(ls "${dir}"/0003-*.json)"
+record_variant() {
+  jq --arg prev "sha256:$(plan_review_sha256 < "${base}")" ".round = 4 | .previous_round_hash = \$prev | .transitions = [] | $1" "${base}" \
+    | write_round "${dir}" 4 > /dev/null
+  run_verifier "${repo}" "${plan_rel}"
+  rm -f "${dir}"/0004-*.json
+}
+record_variant '.'
+expect_pass 'precondition: an unchanged converged round 4 verifies'
+for assessment in another-round question-the-decision simplify close-the-class split-the-plan spike-first verify freeze-and-execute stop; do
+  record_variant ".assessment = \"${assessment}\""
+  expect_pass "the assessment ${assessment}"
+done
+record_variant 'del(.assessment)'
+expect_fail_with 'missing required field assessment' 'a round without an assessment'
+record_variant '.assessment = "maybe"'
+expect_fail_with 'is not one of' 'an assessment outside the enum'
+record_variant 'del(.reviewer.tier)'
+expect_fail_with 'missing required field tier' 'a round without reviewer.tier'
+record_variant '.reviewer.tier = "low"'
+expect_fail_with 'is not one of' 'a reviewer.tier outside high|mid'
+record_variant '.reviewer.tier = "mid"'
+expect_pass 'reviewer.tier mid'
+record_variant '.extra = 1'
+expect_fail_with 'unexpected field extra' 'an unknown top-level field'
+record_variant '.reviewer.rank = 1'
+expect_fail_with 'unexpected field rank' 'an unknown reviewer field'
+for pair in '.schema = "plan-review-round/2"' '.process = "plan-review/2"'; do
+  record_variant "${pair}"
+  expect_fail_with 'unsupported schema/process contract' "${pair}: an unsupported pair is refused"
+  expect_fail_with 'supports schema plan-review-round/1 under process plan-review/1' "${pair}: the refusal names the one supported pair"
+done
 
 if (( failures > 0 )); then
   printf 'verify-plan-review tests: %d failure(s).\n' "${failures}" >&2
