@@ -40,9 +40,9 @@ bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 # missed lines, while `--show-missing-lines` listed none and the LCOV export had
 # no `DA:<line>,0` records. The report's JSON segment columns locate the
 # zero-count regions on those otherwise-hit lines. In the first slice-3 run,
-# LCOV also found seven genuinely uncovered lines in the new error paths and
-# one local-config error path, four Capture error/refusal branches, and two
-# lines in one test's mismatch arm; those were covered before this gate passed.
+# LCOV found seven genuinely uncovered lines: one local-config error path, four
+# Capture error/refusal branches, and two lines in one test's mismatch arm.
+# Those were covered before this gate passed.
 # Keep the property enforced here: any genuinely unexecuted line has a `DA:<line>,0`
 # record, which fails the gate and is printed. Revisit this comparison if the
 # LLVM exporter changes its line semantics.
