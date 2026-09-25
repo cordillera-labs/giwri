@@ -154,7 +154,8 @@ with `diverged_domains` either way, and callers branch on the domain list rather
 than on prose.
 
 Level 3 is reported, never silently absorbed into an invented revision. Nothing
-about `giwri ritual status` writes anything. For an unbound path, status may
+about `giwri ritual status` writes anything. For an unbound path,
+`giwri ritual status` may
 report the revision observations whose exact authored bytes match the working
 bytes. Those are correspondence candidates only, never an origin claim.
 

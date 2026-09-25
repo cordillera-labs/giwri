@@ -92,6 +92,17 @@ selection as unmapped and cannot receive a machine-local refusal. The
 machine-local file's location and search order are documented in
 [`packaging-and-host-integration.md`](packaging-and-host-integration.md).
 
+Bare `giwri status` is the read-only classification report for this same
+grant: it lists included, excluded and unmapped host roots, marks the
+project-reserved paths under included, reports reachable grant entries that
+match no host node, and shows the effective policy with the project and
+machine-local values' provenance. Unlike admission it lists names beneath an
+unmapped directory so a nested grant entry is classified against the actual
+host listing; it does not inspect those nodes, preserve content, create the
+engine substrate, or record anything. Under effective `refuse`, an unmapped
+root makes the completed report exit nonzero, just as it prevents admission
+Capture from being recorded.
+
 `project.capture` remains the reserved producer-like reference used by ordinary immutable input binding, but it is not a Summon terminal-disposition source and has no policy routing. Every consumer in the instance sees the same pinned immutable value.
 
 A command Summon may be an entry whether or not it consumes `project.capture`. An explicit Capture Summon may also be an entry. GIWRI does not require authoring a ceremonial Capture node merely to start a graph because the instance-initial Capture already exists at admission.

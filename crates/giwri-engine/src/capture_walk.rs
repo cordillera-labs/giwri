@@ -1,5 +1,6 @@
-//! The canonical filesystem walk Capture is built on: mutable directory state
-//! in, one durably preserved [`TreeRecord`] out.
+//! The canonical filesystem walk Capture is built on, with its store-free
+//! reader for classifying a project root: mutable directory state in, either
+//! one durably preserved [`TreeRecord`] or a [`Classification`] out.
 //!
 //! `docs/state-transition-and-dataflow-semantics.md` §11 fixes the pipeline and
 //! its order:
@@ -14,25 +15,23 @@
 //! store novel immutable objects
 //! ```
 //!
-//! This module is those three stages and stops there. It records nothing, mints
-//! no observation identity, and reaches no registry — the fact *about* what it
-//! preserved belongs to [`crate::capture`].
+//! The storing sink composes the walk, identity and durable Preserve; the
+//! classifying sink reads the same boundary decisions without preserving
+//! content. This module records nothing, mints no observation identity, and
+//! reaches no registry — the fact *about* what a Capture preserved belongs to
+//! [`crate::capture`].
 //!
 //! # Why the walk is deterministic
 //!
-//! Nothing here consults anything that could differ between two runs over one
-//! unchanged tree. Every name is listed from the descriptor the walk is
-//! holding — `Directory::entry_names` — and sorted
-//! bytewise before any of them is opened, so the filesystem's arbitrary
-//! listing order never reaches the encoding; the four closed entry kinds are
-//! decided by one no-follow inspection of that same held descriptor, so a link
-//! is classified as the link it is rather than as whatever it names; bytes and
-//! link targets are read descriptor-relative, resolving no path component; the
-//! only mode bit consulted is owner-execute; and no timestamp, inode, owner, or
-//! size participates. Two walks of one tree therefore produce byte-identical
-//! records, and two different roots holding identical content converge on one
-//! `TreeDigest` — which is what makes structure sharing free: an unchanged
-//! subtree is already preserved under the digest it had before.
+//! Every name is listed from the descriptor the walk is holding —
+//! `Directory::entry_names` — and sorted bytewise before any of them is opened,
+//! so the filesystem's arbitrary listing order never reaches either reader.
+//! The storing sink then decides the four closed entry kinds by one no-follow
+//! inspection and reads bytes and link targets descriptor-relative; two walks
+//! of one tree therefore produce byte-identical records. The classifying sink
+//! uses the same sorted names and boundary answers but reads no file or link
+//! contents. No timestamp, inode, owner, or size participates in either
+//! answer.
 //!
 //! # What the anchoring guarantees, and what it does not
 //!
@@ -95,34 +94,69 @@
 //! a descent policy of its own — which is the only part of the question a walk
 //! has. `docs/boundary-summon-semantics.md` §3.1 records why.
 //!
-//! # An unmapped node is a leaf
+//! # Admission and classification have different readers
 //!
-//! A node the grant neither includes nor excludes is left exactly as an
-//! excluded one is: it is not descended, not listed, not inspected, and not
-//! read. The disposition is decided from the node's *name*, so the walk asks
-//! the operating system nothing about it at all — which is why **no refusal
-//! site becomes newly reachable there**. Every expression on this walk that can
-//! raise a [`CaptureError`] — the listing and its name decode,
-//! [`TreeEntry::check_name`], [`CapturePattern::new`], `inspect`, the kind arm,
-//! `descend`, the leaf reads and the record writes — runs only where it ran
-//! before, in a region the walk already reads. A unix socket, a fifo, a
-//! mode-`000` directory or an entry a concurrent build removed under an
-//! unmapped `target/` therefore cannot refuse an admission that succeeds today.
+//! The admission Capture's storing sink leaves an `Unmapped` node just as it
+//! leaves an `Excluded` one: it is not descended, and the shallowest unmapped
+//! root is added to [`WalkObservations`]. A socket, fifo, mode-`000` directory
+//! or entry removed during a build under such a node therefore cannot refuse
+//! admission.
 //!
-//! The one thing the walk does newly say about such a node is *that it is
-//! there*: [`WalkObservations`] accumulates the nodes the walk stopped at this
-//! way, and because the walk never descends one, every node it records is the
-//! shallowest of its subtree by construction — no selection is made, and none
-//! is written. What lies *beneath* an unmapped node is a question this walk
-//! cannot answer, because it never looks; the listing that would answer it
-//! belongs to `giwri status`, along with the refusals that listing makes
-//! reachable.
+//! `classify_root_at`, the read-only `giwri status` reader, descends an
+//! `Unmapped` node only through `Directory::descend` and only to list its
+//! names. It asks no node kind and reads no file or link contents. Any refusal
+//! from that descent is absorbed: the node stays one unmapped root, and grant
+//! entries beneath it are not claimed unmatched because the walk could not
+//! inspect their positions. A successful descent lists names normally, so
+//! nested excludes are classified and names that cannot be decoded or named
+//! still refuse this report. Deeper unmapped nodes are not reported a second
+//! time; the shallowest-node rule remains the report's rule too.
+
+//! # What the readers return
+//!
+//! Admission returns its preserved tree and keeps only the shallowest
+//! unmapped roots in [`WalkObservations`], the observations its caller needs
+//! to decide whether admission proceeds. Classification returns no tree and
+//! no bytes: its [`Classification`] is a host report with four observations.
+//! `included` holds the shallowest included roots, each marked when the
+//! [`CaptureBoundary`] says its path is project-reserved and each carrying its
+//! shallowest nested excludes with the winning [`ExclusionReason`]; `excluded`
+//! holds shallowest excludes beneath no included root, including ones found
+//! while listing an unmapped directory; `unmapped` holds only the shallowest
+//! unmapped roots; and `unmatched` holds reachable authored grant entries no
+//! visited node equalled, with [`PatternOrigin`] identifying the table and
+//! authored index. `Classification::host_warnings` derives the warning view
+//! from those same unmapped and unmatched members, so a caller does not
+//! reconstruct either set from rendered text.
+//!
+//! # Refusals on the classifying traversal
+//!
+//! The classifying reader raises five of [`CaptureError`]'s seven variants.
+//! The table is closed; the last two rows group the storing reader's leaf and
+//! persistence sites, none of which the classifier reaches.
+//!
+//! | Site | Refusal | Relation to the boundary | Classification behavior |
+//! | --- | --- | --- | --- |
+//! | `Directory::entry_names` | `Unreadable` | Before; it lists the current directory | Propagates, including after an unmapped directory was opened for names. Listing `EIO` and descriptor-clone `EMFILE` have no test hook. |
+//! | Decode a listed name as UTF-8 | `UnnameableBytes` | Before | Propagates at every depth, including beneath an unmapped root. |
+//! | `TreeEntry::check_name` | `Unnameable` | Before | Propagates at every depth; it is the same name rule `TreeEntry::build` uses. |
+//! | `CapturePattern::new` | `Unlocatable` | Before; engine-reserved first segments continue instead | A drive-prefix refusal can occur only at the project root's first segment. A non-empty relative prefix makes that spelling legal, so it is not newly reachable beneath an unmapped root. |
+//! | `Directory::inspect` | `Unreadable` | After | Used only at included/traversal nodes; never used at an unmapped node. |
+//! | The `Other`/`Absent` kind arm | `Unrepresentable` | After | Used only at included/traversal nodes; sockets and fifos beneath an unmapped root are leaves. |
+//! | The storing walk's kind-directed `Directory::descend` | `Unreadable` | After | Used only after inspection at an included/traversal directory; the classifying traversal does not inspect unmapped nodes. |
+//! | The classifying walk's list-only `Directory::descend` | `Unreadable` | After | Every refusal is absorbed; the unmapped node becomes a leaf and descendants are not reported unmatched. |
+//! | `read_symlink` and `read_file` | `Unreadable` | Storing reader, after | The classifying reader opens neither link targets nor file contents. |
+//! | Record/name construction and store writes | `Unnameable`, `Storage` | Storing reader, after | The classifying reader constructs no records and holds no store. `UnusableSource` belongs to `preserve_subtree_at`, not this root classifier. |
+//!
+//! None of these refusals is an admission refusal: admission never descends an
+//! unmapped node. The status command converts a refusal from this read-only
+//! traversal to the ordinary located observation error.
 
 use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_domain::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
 use giwri_grammar::{
-    Capture, CapturePattern, CapturePatternError, ExcludeIndex, NodeDisposition, ReservedPaths,
-    disposition,
+    Capture, CapturePattern, CapturePatternError, Containment, ExcludeIndex, NodeDisposition,
+    ReservedPaths, capture_containment, disposition,
 };
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{Directory, NodeState};
@@ -449,10 +483,110 @@ const fn conjoin(grant: NodeDisposition, selection: NodeDisposition) -> Boundary
     }
 }
 
-/// One preserved subtree and whether anything actually participates in it.
-struct Subtree {
-    preserved: Preserved,
+/// One included root in the project-root classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludedRoot {
+    /// The project-relative node, in canonical form.
+    pub path: String,
+    /// Whether the project reserves this path independently of the grant.
+    pub reserved: bool,
+    /// The shallowest excluded roots beneath this included root.
+    pub excluded: Vec<ExcludedRoot>,
+}
+
+/// One excluded root, either nested beneath an included root or at the
+/// classification's top level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedRoot {
+    /// The project-relative node, in canonical form.
+    pub path: String,
+    /// The authored exclude that removed this node.
+    pub by: ExclusionReason,
+}
+
+/// Which authored table contains an unmatched Capture pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatternOrigin {
+    /// An entry in `capture.include`, by authored index.
+    Include(usize),
+    /// An entry in `capture.exclude`, by authored index.
+    Exclude(usize),
+}
+
+/// One authored grant entry whose own position was reachable but no host node
+/// equalled it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmatchedPattern {
+    /// The authored table and position this entry came from.
+    pub origin: PatternOrigin,
+    /// The entry as authored, including an optional trailing slash.
+    pub entry: String,
+}
+
+/// What the read-only classifying walk observed beneath a project root.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Classification {
+    /// The shallowest included roots, each with its nested excluded roots.
+    pub included: Vec<IncludedRoot>,
+    /// The shallowest excluded roots that are beneath no included root.
+    pub excluded: Vec<ExcludedRoot>,
+    /// The shallowest unmapped roots.
+    pub unmapped: Vec<String>,
+    /// Reachable grant entries that match no host node.
+    pub unmatched: Vec<UnmatchedPattern>,
+}
+
+/// The storing result for one directory and whether anything participates in
+/// it. `populated` stays in the traversal core: it governs whether a
+/// traversed-only directory contributes, independent of the sink's result.
+struct Subtree<D> {
+    directory: D,
     populated: bool,
+}
+
+/// The distinction between observing a selected node and stopping at one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VisitAction {
+    Observe,
+    Prune,
+    ListUnmapped,
+}
+
+/// The one operation-specific result consumer for the shared traversal.
+trait Sink {
+    type Directory;
+    type Node;
+    type Accumulator;
+
+    fn accumulator(&mut self) -> &mut Self::Accumulator;
+    fn visit(
+        &mut self,
+        relative: &str,
+        pattern: &CapturePattern,
+        disposition: BoundaryDisposition,
+    ) -> VisitAction;
+    fn undescended(&mut self, pattern: &CapturePattern);
+    fn entered(&mut self, relative: &str, disposition: BoundaryDisposition);
+    fn left(&mut self, relative: &str);
+    fn symlink(
+        &mut self,
+        host: &Directory,
+        name: &str,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError>;
+    fn file(&mut self, host: &Directory, name: &str, at: &Path)
+    -> Result<Self::Node, CaptureError>;
+    fn directory(
+        &mut self,
+        name: &str,
+        subtree: Self::Directory,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError>;
+    fn finish_directory(
+        &mut self,
+        nodes: Vec<Self::Node>,
+        at: &Path,
+    ) -> Result<Self::Directory, CaptureError>;
 }
 
 /// What one walk observed that no per-node question can answer.
@@ -475,25 +609,344 @@ pub(crate) struct WalkObservations {
     pub(crate) unmapped: Vec<String>,
 }
 
-/// The storing walk's own state: the store every frame preserves into, and the
-/// observations the frames accumulate as they go.
-///
-/// It stands exactly where `&ContentStore<P>` stood, so carrying the
-/// accumulator grows no argument list — which matters here because
-/// [`observe`]'s `#[expect(clippy::too_many_arguments)]` is fulfilled only
-/// while its parameter list stays the one its reason enumerates.
-struct Walk<'store, P: PhysicalObjectStore> {
+/// The storing consumer: the store every frame preserves into and the one
+/// admission observation it returns.
+struct StoringSink<'store, P: PhysicalObjectStore> {
     store: &'store ContentStore<P>,
     observations: WalkObservations,
 }
 
-impl<'store, P: PhysicalObjectStore> Walk<'store, P> {
-    /// A walk preserving into `store` and having observed nothing yet.
+impl<'store, P: PhysicalObjectStore> StoringSink<'store, P> {
+    /// A storing reader preserving into `store` and having observed nothing.
     fn new(store: &'store ContentStore<P>) -> Self {
         Self {
             store,
             observations: WalkObservations::default(),
         }
+    }
+}
+
+impl<P: PhysicalObjectStore> Sink for StoringSink<'_, P> {
+    type Directory = Preserved;
+    type Node = Observed;
+    type Accumulator = WalkObservations;
+
+    fn accumulator(&mut self) -> &mut Self::Accumulator {
+        &mut self.observations
+    }
+
+    fn visit(
+        &mut self,
+        relative: &str,
+        _pattern: &CapturePattern,
+        disposition: BoundaryDisposition,
+    ) -> VisitAction {
+        match disposition {
+            BoundaryDisposition::Unmapped => {
+                self.observations.unmapped.push(relative.to_owned());
+                VisitAction::Prune
+            }
+            BoundaryDisposition::Excluded { .. } => VisitAction::Prune,
+            BoundaryDisposition::Included | BoundaryDisposition::Traverse => VisitAction::Observe,
+        }
+    }
+
+    fn undescended(&mut self, _pattern: &CapturePattern) {}
+
+    fn entered(&mut self, _relative: &str, _disposition: BoundaryDisposition) {}
+
+    fn left(&mut self, _relative: &str) {}
+
+    fn symlink(
+        &mut self,
+        host: &Directory,
+        name: &str,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        let target = host
+            .read_symlink(OsStr::new(name))
+            .map_err(unreadable(at))?;
+        let bytes = target.into_vec();
+        let child = self
+            .store
+            .preserve(TreeEntryKind::Symlink.child_domain(), &bytes)?;
+        let entry = TreeEntry::symlink(name, &bytes).map_err(unnameable(at))?;
+        Ok(Observed { entry, child })
+    }
+
+    fn file(
+        &mut self,
+        host: &Directory,
+        name: &str,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        let (bytes, executable) = host.read_file(OsStr::new(name)).map_err(unreadable(at))?;
+        let kind = if executable {
+            TreeEntryKind::ExecutableFile
+        } else {
+            TreeEntryKind::File
+        };
+        let child = self.store.preserve(kind.child_domain(), &bytes)?;
+        let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
+        Ok(Observed { entry, child })
+    }
+
+    fn directory(
+        &mut self,
+        name: &str,
+        subtree: Self::Directory,
+        at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.digest())
+            .map_err(unnameable(at))?;
+        Ok(Observed {
+            entry,
+            child: subtree,
+        })
+    }
+
+    fn finish_directory(
+        &mut self,
+        nodes: Vec<Self::Node>,
+        at: &Path,
+    ) -> Result<Self::Directory, CaptureError> {
+        let (entries, children): (Vec<_>, Vec<_>) = nodes
+            .into_iter()
+            .map(|node| (node.entry, node.child))
+            .unzip();
+        let record = TreeRecord::new(entries).map_err(unnameable(at))?;
+        Ok(self.store.preserve_tree(&record, &children)?)
+    }
+}
+
+#[derive(Debug)]
+struct ClassificationFrame {
+    path: String,
+    included_root: Option<usize>,
+    under_unmapped: bool,
+}
+
+/// The store-free reader: it keeps the classification and never opens a
+/// selected file or reads a link target.
+struct ClassificationSink<'a> {
+    capture: &'a Capture,
+    reserved: &'a ReservedPaths,
+    report: Classification,
+    frames: Vec<ClassificationFrame>,
+    matched_includes: Vec<bool>,
+    matched_excludes: Vec<bool>,
+    unreachable_includes: Vec<bool>,
+    unreachable_excludes: Vec<bool>,
+}
+
+impl<'a> ClassificationSink<'a> {
+    fn new(boundary: &'a CaptureBoundary<'_>) -> Self {
+        Self {
+            capture: boundary.capture,
+            reserved: boundary.reserved(),
+            report: Classification::default(),
+            frames: Vec::new(),
+            matched_includes: vec![false; boundary.capture.include.len()],
+            matched_excludes: vec![false; boundary.capture.exclude.len()],
+            unreachable_includes: vec![false; boundary.capture.include.len()],
+            unreachable_excludes: vec![false; boundary.capture.exclude.len()],
+        }
+    }
+
+    fn under_unmapped(&self) -> bool {
+        self.frames.last().is_some_and(|frame| frame.under_unmapped)
+    }
+
+    fn included_root(&self) -> Option<usize> {
+        self.frames.last().and_then(|frame| frame.included_root)
+    }
+
+    fn is_reserved(&self, pattern: &CapturePattern) -> bool {
+        self.reserved.paths().iter().any(|scope| {
+            matches!(
+                capture_containment(scope, pattern),
+                Some(Containment::Equal | Containment::Contains)
+            )
+        })
+    }
+
+    fn record_matches(&mut self, pattern: &CapturePattern) {
+        for (matched, entry) in self.matched_includes.iter_mut().zip(&self.capture.include) {
+            if capture_containment(entry, pattern) == Some(Containment::Equal) {
+                *matched = true;
+            }
+        }
+        for (matched, entry) in self.matched_excludes.iter_mut().zip(&self.capture.exclude) {
+            if capture_containment(entry, pattern) == Some(Containment::Equal) {
+                *matched = true;
+            }
+        }
+    }
+
+    /// Marks only descendants: the entry at `pattern` was already compared
+    /// with its authored entries before this prune was reported.
+    fn mark_unreachable_descendants(&mut self, pattern: &CapturePattern) {
+        for (blocked, entry) in self
+            .unreachable_includes
+            .iter_mut()
+            .zip(&self.capture.include)
+        {
+            if capture_containment(pattern, entry) == Some(Containment::Contains) {
+                *blocked = true;
+            }
+        }
+        for (blocked, entry) in self
+            .unreachable_excludes
+            .iter_mut()
+            .zip(&self.capture.exclude)
+        {
+            if capture_containment(pattern, entry) == Some(Containment::Contains) {
+                *blocked = true;
+            }
+        }
+    }
+
+    fn finish(mut self) -> Classification {
+        // An explicitly empty grant is the complete answer: its excludes do
+        // not become host questions merely because the root was listed.
+        if !self.capture.include.is_empty() {
+            for (index, entry) in self.capture.include.iter().enumerate() {
+                if !self.matched_includes[index] && !self.unreachable_includes[index] {
+                    self.report.unmatched.push(UnmatchedPattern {
+                        origin: PatternOrigin::Include(index),
+                        entry: entry.to_authored(),
+                    });
+                }
+            }
+            for (index, entry) in self.capture.exclude.iter().enumerate() {
+                if !self.matched_excludes[index] && !self.unreachable_excludes[index] {
+                    self.report.unmatched.push(UnmatchedPattern {
+                        origin: PatternOrigin::Exclude(index),
+                        entry: entry.to_authored(),
+                    });
+                }
+            }
+        }
+        self.report
+    }
+}
+
+impl Sink for ClassificationSink<'_> {
+    type Directory = ();
+    type Node = ();
+    type Accumulator = Classification;
+
+    fn accumulator(&mut self) -> &mut Self::Accumulator {
+        &mut self.report
+    }
+
+    fn visit(
+        &mut self,
+        relative: &str,
+        pattern: &CapturePattern,
+        disposition: BoundaryDisposition,
+    ) -> VisitAction {
+        // Equality is recorded before the core prunes an excluded subtree, so
+        // an authored entry at the node itself is not mistaken for one hidden
+        // beneath it.
+        self.record_matches(pattern);
+
+        match disposition {
+            BoundaryDisposition::Included => {
+                if !self.under_unmapped() && self.included_root().is_none() {
+                    self.report.included.push(IncludedRoot {
+                        path: relative.to_owned(),
+                        reserved: self.is_reserved(pattern),
+                        excluded: Vec::new(),
+                    });
+                    // `entered` recognizes this root by exact path equality;
+                    // it does not infer nesting from path prefixes.
+                }
+                VisitAction::Observe
+            }
+            BoundaryDisposition::Traverse => VisitAction::Observe,
+            BoundaryDisposition::Excluded { by } => {
+                let excluded = ExcludedRoot {
+                    path: relative.to_owned(),
+                    by,
+                };
+                if let Some(root) = self.included_root() {
+                    self.report.included[root].excluded.push(excluded);
+                } else {
+                    self.report.excluded.push(excluded);
+                }
+                self.mark_unreachable_descendants(pattern);
+                VisitAction::Prune
+            }
+            BoundaryDisposition::Unmapped => {
+                if !self.under_unmapped() {
+                    self.report.unmapped.push(relative.to_owned());
+                }
+                VisitAction::ListUnmapped
+            }
+        }
+    }
+
+    fn undescended(&mut self, pattern: &CapturePattern) {
+        self.mark_unreachable_descendants(pattern);
+    }
+
+    fn entered(&mut self, relative: &str, disposition: BoundaryDisposition) {
+        let parent_root = self.included_root();
+        let own_root = self
+            .report
+            .included
+            .iter()
+            .position(|root| root.path == relative);
+        let under_unmapped = self.under_unmapped() || disposition == BoundaryDisposition::Unmapped;
+        self.frames.push(ClassificationFrame {
+            path: relative.to_owned(),
+            included_root: own_root.or(parent_root),
+            under_unmapped,
+        });
+    }
+
+    fn left(&mut self, relative: &str) {
+        let frame = self
+            .frames
+            .pop()
+            .expect("every descended directory is left");
+        debug_assert_eq!(frame.path, relative);
+    }
+
+    fn symlink(
+        &mut self,
+        _host: &Directory,
+        _name: &str,
+        _at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        Ok(())
+    }
+
+    fn file(
+        &mut self,
+        _host: &Directory,
+        _name: &str,
+        _at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        Ok(())
+    }
+
+    fn directory(
+        &mut self,
+        _name: &str,
+        _subtree: Self::Directory,
+        _at: &Path,
+    ) -> Result<Self::Node, CaptureError> {
+        Ok(())
+    }
+
+    fn finish_directory(
+        &mut self,
+        _nodes: Vec<Self::Node>,
+        _at: &Path,
+    ) -> Result<Self::Directory, CaptureError> {
+        Ok(())
     }
 }
 
@@ -574,8 +1027,8 @@ pub fn preserve_anchored_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     // The accumulator is constructed, threaded and discarded: this entry
     // preserves and returns, and a caller that wants what the walk observed
     // about the grant wants the admission entry below.
-    let mut walk = Walk::new(store);
-    preserve_directory(&mut walk, anchor, at, "", boundary, policy).map(|subtree| subtree.preserved)
+    let mut sink = StoringSink::new(store);
+    preserve_directory(&mut sink, anchor, at, "", boundary, policy).map(|subtree| subtree.directory)
 }
 
 /// [`preserve_root`] against an anchor the caller already holds, and what the
@@ -599,16 +1052,68 @@ pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     at: &Path,
     boundary: B,
 ) -> Result<(Preserved, WalkObservations), CaptureError> {
-    let mut walk = Walk::new(store);
+    let mut sink = StoringSink::new(store);
     let subtree = preserve_directory(
-        &mut walk,
+        &mut sink,
         anchor,
         at,
         "",
         boundary,
         ReservedNamePolicy::FirstSegment,
     )?;
-    Ok((subtree.preserved, walk.observations))
+    Ok((subtree.directory, sink.observations))
+}
+
+/// Classifies the project-relative entries beneath the held project root
+/// against its Capture grant, without preserving or reading file contents.
+///
+/// The classifying reader shares the canonical traversal with admission. It
+/// descends an unmapped node only to list names, never inspects a node beneath
+/// one, and treats any refusal to descend there as a leaf. `at` is used for
+/// locating refusals only; the walk resolves every entry through `anchor`.
+///
+/// # Errors
+///
+/// Returns [`CaptureError`] when the root listing or a reachable name cannot
+/// be decoded, named or classified, or when an included/traversal node cannot
+/// be observed truthfully.
+pub fn classify_root_at(
+    anchor: &Directory,
+    at: &Path,
+    boundary: CaptureBoundary<'_>,
+) -> Result<Classification, CaptureError> {
+    let mut sink = ClassificationSink::new(&boundary);
+    let _ = preserve_directory(
+        &mut sink,
+        anchor,
+        at,
+        "",
+        boundary,
+        ReservedNamePolicy::FirstSegment,
+    )?;
+    Ok(sink.finish())
+}
+
+/// Classifies the root held by `anchored` against the project grant in
+/// `config`, deriving the grant's reserved paths here, once.
+///
+/// The anchor supplies both the held descriptor and its diagnostic pathname;
+/// callers cannot accidentally classify a different path from the one whose
+/// `giwri.toml` they read.
+///
+/// # Errors
+///
+/// Returns the refusals [`classify_root_at`] returns.
+pub fn classify_project_at(
+    anchored: &crate::capture::ProjectAnchor,
+    config: &giwri_grammar::ProjectConfig,
+) -> Result<Classification, CaptureError> {
+    let reserved = ReservedPaths::from(config);
+    classify_root_at(
+        anchored.held(),
+        anchored.path(),
+        CaptureBoundary::new(&config.capture, &reserved),
+    )
 }
 
 /// Walks the subtree at `prefix` beneath `root`, preserving every observed
@@ -681,7 +1186,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
-    let mut walk = Walk::new(store);
+    let mut sink = StoringSink::new(store);
     let root = at;
     let node = prefix.path().as_str();
     // The source's own final component is held back from the descent. Every
@@ -718,8 +1223,8 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     match source {
         NodeState::Directory => {
             let within = held.descend(entry_name).map_err(unreadable(&at))?;
-            preserve_directory(&mut walk, &within, &at, node, boundary, policy)
-                .map(|subtree| subtree.preserved)
+            preserve_directory(&mut sink, &within, &at, node, boundary, policy)
+                .map(|subtree| subtree.directory)
         }
         // A file-valued source preserves the single-entry tree it selects. The
         // observation is the walk's own — same kind vocabulary, same execute
@@ -728,7 +1233,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
         // tree names it differs.
         NodeState::File => {
             let observed = observe(
-                &mut walk,
+                &mut sink,
                 held,
                 &at,
                 name,
@@ -737,11 +1242,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
                 boundary,
                 policy,
             )?;
-            let (entries, children) = observed
-                .map(|observed| (vec![observed.entry], vec![observed.child]))
-                .unwrap_or_default();
-            let record = TreeRecord::new(entries).map_err(unnameable(&at))?;
-            Ok(walk.store.preserve_tree(&record, &children)?)
+            sink.finish_directory(observed.into_iter().collect(), &at)
         }
         // A link, a socket, a fifo, a device node: none of them is a value this
         // boundary can hand over. §4 of the boundary semantics has a Capture
@@ -761,16 +1262,18 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
 /// Preserves the directory `host` holds open, whose project-relative node is
 /// `prefix` (empty for the root itself). `at` names it for diagnostics only and
 /// is never resolved.
-fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
-    walk: &mut Walk<'_, P>,
+fn preserve_directory<S: Sink, B: Boundary + Copy>(
+    sink: &mut S,
     host: &Directory,
     at: &Path,
     prefix: &str,
     boundary: B,
     policy: ReservedNamePolicy,
-) -> Result<Subtree, CaptureError> {
-    let mut entries = Vec::new();
-    let mut children = Vec::new();
+) -> Result<Subtree<S::Directory>, CaptureError> {
+    // The associated accumulator is owned by the reader, not the traversal;
+    // each public entry decides whether to return it.
+    let _ = sink.accumulator();
+    let mut nodes = Vec::new();
 
     for name in sorted_names(host, at)? {
         let child = at.join(&name);
@@ -802,21 +1305,32 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
             continue;
         }
         let participation = boundary.participation(&pattern);
-        // An unmapped node is a leaf, exactly as an excluded one is: neither is
-        // preserved and neither is descended. What separates them here is only
-        // that the unmapped one is *recorded* — the walk stopped at it, and
-        // because it never goes further, this node is the shallowest unmapped
-        // node of its own subtree by construction.
-        if matches!(participation, BoundaryDisposition::Unmapped) {
-            walk.observations.unmapped.push(relative);
-            continue;
-        }
-        if matches!(participation, BoundaryDisposition::Excluded { .. }) {
-            continue;
+        match sink.visit(&relative, &pattern, participation) {
+            VisitAction::Prune => continue,
+            VisitAction::ListUnmapped => {
+                // The classifying reader descends an unmapped directory only
+                // to list its names. `descend` is the sole kind question: any
+                // refusal makes this one node a leaf, and nothing beneath it
+                // is claimed unmatched because the walk could not look.
+                match host.descend(OsStr::new(&name)) {
+                    Ok(held) => {
+                        sink.entered(&relative, participation);
+                        let subtree =
+                            preserve_directory(sink, &held, &child, &relative, boundary, policy);
+                        sink.left(&relative);
+                        subtree?;
+                    }
+                    Err(_) => {
+                        sink.undescended(&pattern);
+                    }
+                }
+                continue;
+            }
+            VisitAction::Observe => {}
         }
 
         if let Some(entry) = observe(
-            walk,
+            sink,
             host,
             &child,
             &name,
@@ -825,17 +1339,15 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
             boundary,
             policy,
         )? {
-            children.push(entry.child);
-            entries.push(entry.entry);
+            nodes.push(entry);
         }
     }
 
-    let populated = !entries.is_empty();
+    let populated = !nodes.is_empty();
     // Names were sorted before anything was opened, and every entry that
     // survived kept its name, so the record is already in canonical order.
-    let record = TreeRecord::new(entries).map_err(unnameable(at))?;
     Ok(Subtree {
-        preserved: walk.store.preserve_tree(&record, &children)?,
+        directory: sink.finish_directory(nodes, at)?,
         populated,
     })
 }
@@ -846,20 +1358,19 @@ struct Observed {
     child: Preserved,
 }
 
-/// Observes one entry through `host`'s descriptor, preserving whatever value it
-/// names, or reports that a merely-traversed node contributes nothing.
+/// Observes one entry through `host`'s descriptor, asking its reader to retain
+/// the value or classify it without reading its contents.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the walk's whole state — the walk itself (the store it preserves \
-              into and the observations it accumulates), held descriptor, \
+    reason = "the walk's whole state — sink, held descriptor, \
               diagnostic path, entry name, project-relative node, this node's \
               participation, the boundary, and the reserved-name policy — is \
               what one observation needs; bundling the rest into a second \
               context struct would hide the fact that only the first three \
               change between an entry and its parent"
 )]
-fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
-    walk: &mut Walk<'_, P>,
+fn observe<S: Sink, B: Boundary + Copy>(
+    sink: &mut S,
     host: &Directory,
     at: &Path,
     name: &str,
@@ -867,54 +1378,26 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
     participation: BoundaryDisposition,
     boundary: B,
     policy: ReservedNamePolicy,
-) -> Result<Option<Observed>, CaptureError> {
+) -> Result<Option<S::Node>, CaptureError> {
     let entry_name = OsStr::new(name);
-    // The leaf arms preserve and nothing more, so they take the store itself
-    // rather than the whole walk: only the descent below accumulates.
-    let store = walk.store;
     let node = host.inspect(entry_name).map_err(unreadable(at))?;
 
     match node {
-        NodeState::Symlink => leaf(participation, || {
-            let target = host.read_symlink(entry_name).map_err(unreadable(at))?;
-            let bytes = target.into_vec();
-            let child = store.preserve(TreeEntryKind::Symlink.child_domain(), &bytes)?;
-            let entry = TreeEntry::symlink(name, &bytes).map_err(unnameable(at))?;
-            Ok(Observed { entry, child })
-        }),
+        NodeState::Symlink => leaf(participation, || sink.symlink(host, name, at)),
         NodeState::Directory => {
             let held = host.descend(entry_name).map_err(unreadable(at))?;
-            let subtree = preserve_directory(walk, &held, at, relative, boundary, policy)?;
+            sink.entered(relative, participation);
+            let subtree = preserve_directory(sink, &held, at, relative, boundary, policy);
+            sink.left(relative);
+            let subtree = subtree?;
             // A directory reached only because an include sits beneath it is not
             // itself selected, so it appears only if something under it does.
             if participation == BoundaryDisposition::Traverse && !subtree.populated {
                 return Ok(None);
             }
-            let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
-                .map_err(unnameable(at))?;
-            Ok(Some(Observed {
-                entry,
-                child: subtree.preserved,
-            }))
+            sink.directory(name, subtree.directory, at).map(Some)
         }
-        // The kind `inspect` answered chooses the arm; it does not decide the
-        // record. `read_file` resolves the name once and answers with the
-        // execute bit and the bytes from that one descriptor, so a file swapped
-        // for another file between the classification and the read cannot
-        // contribute its mode to one entry and its bytes to another — and a
-        // file swapped for something that is not one refuses there rather than
-        // being recorded as a file.
-        NodeState::File => leaf(participation, || {
-            let (bytes, executable) = host.read_file(entry_name).map_err(unreadable(at))?;
-            let kind = if executable {
-                TreeEntryKind::ExecutableFile
-            } else {
-                TreeEntryKind::File
-            };
-            let child = store.preserve(kind.child_domain(), &bytes)?;
-            let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
-            Ok(Observed { entry, child })
-        }),
+        NodeState::File => leaf(participation, || sink.file(host, name, at)),
         // `Absent` cannot arrive: `inspect` refuses an entry that is no longer
         // there rather than answering, because a listing that named it and a
         // walk that cannot find it disagree about the state being preserved.
@@ -957,10 +1440,10 @@ fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
 /// three are answered identically, because a leaf that selects nothing, a leaf
 /// that is excluded, and a leaf the grant never mapped contribute the same
 /// nothing.
-fn leaf(
+fn leaf<T>(
     participation: BoundaryDisposition,
-    observe: impl FnOnce() -> Result<Observed, CaptureError>,
-) -> Result<Option<Observed>, CaptureError> {
+    observe: impl FnOnce() -> Result<T, CaptureError>,
+) -> Result<Option<T>, CaptureError> {
     match participation {
         BoundaryDisposition::Included => observe().map(Some),
         // None of the three selects this leaf: `Traverse` is a way past a node
@@ -1272,6 +1755,14 @@ mod tests {
 
     fn pattern(value: &str) -> CapturePattern {
         CapturePattern::new(value).expect("the fixture pattern is a portable scope")
+    }
+
+    #[test]
+    fn storing_sink_ignores_list_only_descent_refusals() {
+        let store = store();
+        let mut sink = StoringSink::new(&store);
+        sink.undescended(&pattern("unmapped"));
+        assert!(sink.observations.unmapped.is_empty());
     }
 
     fn subtree_digest(
@@ -2689,6 +3180,553 @@ mod tests {
             ),
             Vec::<String>::new()
         );
+    }
+
+    fn classify(root: &Path, grant: &str) -> Classification {
+        let config = config(grant);
+        let reserved = ReservedPaths::from(&config);
+        let anchor = Directory::open(root).expect("the fixture root opens");
+        classify_root_at(
+            &anchor,
+            root,
+            CaptureBoundary::new(&config.capture, &reserved),
+        )
+        .expect("the fixture classifies")
+    }
+
+    fn classify_error(root: &Path, grant: &str) -> CaptureError {
+        let config = config(grant);
+        let reserved = ReservedPaths::from(&config);
+        let anchor = Directory::open(root).expect("the fixture root opens");
+        classify_root_at(
+            &anchor,
+            root,
+            CaptureBoundary::new(&config.capture, &reserved),
+        )
+        .expect_err("the fixture refusal is reported")
+    }
+
+    struct RemovingSink<'a> {
+        inner: ClassificationSink<'a>,
+        remove: PathBuf,
+    }
+
+    impl Sink for RemovingSink<'_> {
+        type Directory = ();
+        type Node = ();
+        type Accumulator = Classification;
+
+        fn accumulator(&mut self) -> &mut Self::Accumulator {
+            self.inner.accumulator()
+        }
+
+        fn visit(
+            &mut self,
+            relative: &str,
+            pattern: &CapturePattern,
+            disposition: BoundaryDisposition,
+        ) -> VisitAction {
+            let action = self.inner.visit(relative, pattern, disposition);
+            if relative == "target" && disposition == BoundaryDisposition::Unmapped {
+                fs::remove_dir_all(&self.remove)
+                    .expect("the unmapped directory is removed after the listing");
+            }
+            action
+        }
+
+        fn undescended(&mut self, pattern: &CapturePattern) {
+            self.inner.undescended(pattern);
+        }
+
+        fn entered(&mut self, relative: &str, disposition: BoundaryDisposition) {
+            self.inner.entered(relative, disposition);
+        }
+
+        fn left(&mut self, relative: &str) {
+            self.inner.left(relative);
+        }
+
+        fn symlink(
+            &mut self,
+            host: &Directory,
+            name: &str,
+            at: &Path,
+        ) -> Result<Self::Node, CaptureError> {
+            self.inner.symlink(host, name, at)
+        }
+
+        fn file(
+            &mut self,
+            host: &Directory,
+            name: &str,
+            at: &Path,
+        ) -> Result<Self::Node, CaptureError> {
+            self.inner.file(host, name, at)
+        }
+
+        fn directory(
+            &mut self,
+            name: &str,
+            subtree: Self::Directory,
+            at: &Path,
+        ) -> Result<Self::Node, CaptureError> {
+            self.inner.directory(name, subtree, at)
+        }
+
+        fn finish_directory(
+            &mut self,
+            nodes: Vec<Self::Node>,
+            at: &Path,
+        ) -> Result<Self::Directory, CaptureError> {
+            self.inner.finish_directory(nodes, at)
+        }
+    }
+
+    #[test]
+    fn classification_reports_shallowest_classes_nested_excludes_and_reserved_paths() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "giwri.toml", b"manifest\n");
+        write(root.path(), "src/lib.rs", b"source\n");
+        write(root.path(), "src/generated/table.rs", b"generated\n");
+        write(root.path(), "target/debris.o", b"build\n");
+        write(root.path(), "README.md", b"unmapped\n");
+
+        let report = classify(
+            root.path(),
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\", \"target/\"]\n",
+        );
+
+        assert_eq!(
+            report.included,
+            vec![
+                IncludedRoot {
+                    path: "giwri.toml".to_owned(),
+                    reserved: true,
+                    excluded: Vec::new(),
+                },
+                IncludedRoot {
+                    path: "src".to_owned(),
+                    reserved: false,
+                    excluded: vec![ExcludedRoot {
+                        path: "src/generated".to_owned(),
+                        by: ExclusionReason::Grant(ExcludeIndex::Authored(0)),
+                    }],
+                },
+            ]
+        );
+        assert_eq!(
+            report.excluded,
+            vec![ExcludedRoot {
+                path: "target".to_owned(),
+                by: ExclusionReason::Grant(ExcludeIndex::Authored(1)),
+            }]
+        );
+        assert_eq!(report.unmapped, ["README.md"]);
+        assert!(report.unmatched.is_empty());
+
+        let grant = config(
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\", \"target/\"]\n",
+        );
+        let reserved = ReservedPaths::from(&grant);
+        let boundary = CaptureBoundary::new(&grant.capture, &reserved);
+        assert_eq!(
+            boundary.participation(&pattern("src")),
+            BoundaryDisposition::Included
+        );
+        assert_eq!(
+            boundary.participation(&pattern("src/generated")),
+            BoundaryDisposition::Excluded {
+                by: ExclusionReason::Grant(ExcludeIndex::Authored(0))
+            }
+        );
+        assert_eq!(
+            boundary.participation(&pattern("README.md")),
+            BoundaryDisposition::Unmapped
+        );
+    }
+
+    #[test]
+    fn classification_does_not_report_traversal_ancestors_as_included_roots() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "a/b/keep.txt", b"included\n");
+        write(root.path(), "outside.txt", b"unmapped\n");
+
+        let report = classify(root.path(), "[capture]\ninclude = [\"a/b/keep.txt\"]\n");
+
+        assert_eq!(
+            report
+                .included
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            ["a/b/keep.txt"]
+        );
+        assert_eq!(report.unmapped, ["outside.txt"]);
+        assert!(report.excluded.is_empty());
+    }
+
+    #[test]
+    fn classification_lists_unmapped_directories_for_excludes_but_keeps_one_unmapped_root() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "giwri.toml", b"manifest\n");
+        write(root.path(), "src/lib.rs", b"source\n");
+        write(root.path(), "target/build.o", b"build\n");
+        let grant = "[capture]\ninclude = [\"src/\"]\nexclude = [\"target/cache/\"]\n";
+
+        let absent = classify(root.path(), grant);
+        assert_eq!(absent.unmapped, ["target"]);
+        assert!(absent.excluded.is_empty());
+        assert_eq!(
+            absent.unmatched,
+            vec![UnmatchedPattern {
+                origin: PatternOrigin::Exclude(0),
+                entry: "target/cache/".to_owned(),
+            }]
+        );
+
+        write(root.path(), "target/cache/index", b"cache\n");
+        let present = classify(root.path(), grant);
+        assert_eq!(present.unmapped, ["target"]);
+        assert_eq!(
+            present.excluded,
+            vec![ExcludedRoot {
+                path: "target/cache".to_owned(),
+                by: ExclusionReason::Grant(ExcludeIndex::Authored(0)),
+            }]
+        );
+        assert!(present.unmatched.is_empty());
+    }
+
+    #[test]
+    fn unmatched_patterns_omit_positions_pruned_by_an_ancestor_and_empty_grants() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "giwri.toml", b"manifest\n");
+        write(root.path(), "src/lib.rs", b"source\n");
+        write(root.path(), "a/b/value", b"excluded\n");
+
+        let pruned = classify(
+            root.path(),
+            "[capture]\ninclude = [\"src/\", \"a/b/\", \"missing/\"]\nexclude = [\"a/\", \"a/b/\", \"target/\"]\n",
+        );
+        assert_eq!(
+            pruned.unmatched,
+            vec![
+                UnmatchedPattern {
+                    origin: PatternOrigin::Include(2),
+                    entry: "missing/".to_owned(),
+                },
+                UnmatchedPattern {
+                    origin: PatternOrigin::Exclude(2),
+                    entry: "target/".to_owned(),
+                },
+            ]
+        );
+        assert!(!pruned.unmatched.iter().any(|entry| entry.entry == "a/b"));
+
+        let empty = classify(
+            root.path(),
+            "[capture]\ninclude = []\nexclude = [\"absent/\"]\n",
+        );
+        assert!(empty.unmatched.is_empty());
+    }
+
+    #[test]
+    fn project_classification_uses_its_anchor_and_marks_every_project_reserved_scope() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "giwri.toml", b"manifest\n");
+        write(root.path(), "rituals/review.toml", b"ritual\n");
+        write(root.path(), "src/lib.rs", b"source\n");
+        let config = config(concat!(
+            "[capture]\ninclude = [\"src/\"]\n",
+            "[ritual.review]\npath = \"rituals/review.toml\"\n",
+            "grimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n"
+        ));
+        let reserved = ReservedPaths::from(&config);
+        let anchor = Directory::open(root.path()).expect("the fixture root opens");
+
+        let boundary_report = classify_root_at(
+            &anchor,
+            root.path(),
+            CaptureBoundary::new(&config.capture, &reserved),
+        )
+        .expect("the hand-built grant boundary classifies");
+        let project_anchor = crate::capture::ProjectAnchor::open(root.path())
+            .expect("the fixture project anchor opens");
+        let project_report = classify_project_at(&project_anchor, &config)
+            .expect("the project entry classifies through its anchor");
+
+        assert_eq!(project_report, boundary_report);
+        assert_eq!(
+            project_report
+                .included
+                .iter()
+                .filter(|entry| entry.reserved)
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            ["giwri.toml", "rituals/review.toml"]
+        );
+    }
+
+    #[test]
+    fn classification_lists_only_and_absorbs_an_unmapped_descent_refusal() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "src/lib.rs", b"source\n");
+        fs::create_dir(root.path().join("target")).expect("the unmapped directory is created");
+        closed(&root.path().join("target"));
+
+        let report = classify(
+            root.path(),
+            "[capture]\ninclude = [\"src/\", \"missing/\"]\nexclude = [\"target/cache/\"]\n",
+        );
+
+        assert_eq!(report.unmapped, ["target"]);
+        assert_eq!(
+            report.unmatched,
+            vec![UnmatchedPattern {
+                origin: PatternOrigin::Include(1),
+                entry: "missing/".to_owned(),
+            }],
+            "the report cannot claim an entry beneath the unmapped directory is absent"
+        );
+        reopen(&root.path().join("target"));
+    }
+
+    #[test]
+    fn a_node_removed_between_listing_and_unmapped_descent_is_not_reported_unmatched() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "keep.txt", b"included\n");
+        write(root.path(), "src/file.txt", b"included\n");
+        write(
+            root.path(),
+            "target/cache/item",
+            b"removed before descent\n",
+        );
+        std::os::unix::fs::symlink("keep.txt", root.path().join("link"))
+            .expect("the fixture link is created");
+        let config = config(
+            "[capture]\ninclude = [\"keep.txt\", \"link\", \"src/\"]\nexclude = [\"target/cache/\"]\n",
+        );
+        let reserved = ReservedPaths::from(&config);
+        let boundary = CaptureBoundary::new(&config.capture, &reserved);
+        let anchor = Directory::open(root.path()).expect("the fixture root opens");
+        let mut sink = RemovingSink {
+            inner: ClassificationSink::new(&boundary),
+            remove: root.path().join("target"),
+        };
+
+        let _ = preserve_directory(
+            &mut sink,
+            &anchor,
+            root.path(),
+            "",
+            boundary,
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect("the vanished unmapped directory becomes a leaf");
+        let report = sink.inner.finish();
+
+        assert_eq!(report.unmapped, ["target"]);
+        assert!(report.unmatched.is_empty());
+        assert!(!root.path().join("target").exists());
+    }
+
+    #[test]
+    fn nested_unmapped_names_and_engine_reserved_trees_do_not_create_extra_roots() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "giwri.toml", b"manifest\n");
+        write(root.path(), "keep.txt", b"included\n");
+        write(root.path(), "vendor/giwri.toml", b"nested manifest\n");
+        write(
+            root.path(),
+            "vendor/lib.rs",
+            b"unmapped beneath an unmapped root\n",
+        );
+        write(root.path(), ".giwri/store/object", b"private\n");
+        write(root.path(), ".git/config", b"git\n");
+
+        let report = classify(root.path(), "[capture]\ninclude = [\"keep.txt\"]\n");
+
+        assert_eq!(report.unmapped, ["vendor"]);
+        assert_eq!(
+            report
+                .included
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            ["giwri.toml", "keep.txt"]
+        );
+        assert!(report.excluded.is_empty());
+    }
+
+    #[test]
+    fn unmapped_links_sockets_and_fifos_are_leaves_not_refusals_or_unmatched_children() {
+        #[derive(Debug, Clone, Copy)]
+        enum NodeKind {
+            Symlink,
+            Socket,
+            Fifo,
+        }
+
+        for node_kind in [NodeKind::Symlink, NodeKind::Socket, NodeKind::Fifo] {
+            let root = TempDir::new().expect("a temporary root");
+            write(root.path(), "keep.txt", b"included\n");
+            match node_kind {
+                NodeKind::Symlink => {
+                    std::os::unix::fs::symlink("keep.txt", root.path().join("zzz"))
+                        .expect("the fixture link is created");
+                }
+                NodeKind::Socket => {
+                    let _listener = UnixListener::bind(root.path().join("zzz"))
+                        .expect("the fixture socket is created");
+                    let report = classify(
+                        root.path(),
+                        "[capture]\ninclude = [\"keep.txt\"]\nexclude = [\"zzz/cache/\"]\n",
+                    );
+                    assert_eq!(report.unmapped, ["zzz"], "{node_kind:?}");
+                    assert!(report.unmatched.is_empty(), "{node_kind:?}");
+                    continue;
+                }
+                NodeKind::Fifo => posix::unistd::mkfifo(
+                    &root.path().join("zzz"),
+                    posix::sys::stat::Mode::from_bits_truncate(0o644),
+                )
+                .expect("the fixture fifo is created"),
+            }
+            let report = classify(
+                root.path(),
+                "[capture]\ninclude = [\"keep.txt\"]\nexclude = [\"zzz/cache/\"]\n",
+            );
+            assert_eq!(report.unmapped, ["zzz"], "{node_kind:?}");
+            assert!(report.unmatched.is_empty(), "{node_kind:?}");
+        }
+    }
+
+    #[test]
+    fn classification_remains_deterministic_when_creation_order_changes() {
+        let build = |reversed: bool| {
+            let root = TempDir::new().expect("a temporary root");
+            let mut entries = vec![
+                ("giwri.toml", b"manifest\n".as_slice()),
+                ("src/lib.rs", b"source\n".as_slice()),
+                ("src/generated/a.rs", b"generated\n".as_slice()),
+                ("vendor/nested/data", b"unmapped\n".as_slice()),
+                ("README.md", b"readme\n".as_slice()),
+            ];
+            if reversed {
+                entries.reverse();
+            }
+            for (path, bytes) in entries {
+                write(root.path(), path, bytes);
+            }
+            root
+        };
+
+        let grant = "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n";
+        let first = build(false);
+        let second = build(true);
+        assert_eq!(
+            classify(first.path(), grant),
+            classify(second.path(), grant)
+        );
+    }
+
+    #[test]
+    fn classifying_a_populated_root_leaves_a_fresh_store_empty() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "src/lib.rs", b"source bytes\n");
+        let store = store();
+        assert!(store.physical_objects().is_empty());
+
+        let report = classify(root.path(), "[capture]\ninclude = [\"src/\"]\n");
+
+        assert_eq!(report.included[0].path, "src");
+        assert!(
+            store.physical_objects().is_empty(),
+            "the store-free reader leaves no preserved objects"
+        );
+    }
+
+    #[test]
+    fn unnameable_names_reached_beneath_an_unmapped_directory_keep_their_existing_refusals() {
+        let non_utf8 = TempDir::new().expect("a temporary root");
+        fs::create_dir(non_utf8.path().join("vendor")).expect("the unmapped directory is created");
+        fs::write(
+            non_utf8
+                .path()
+                .join("vendor")
+                .join(std::ffi::OsStr::from_bytes(b"not\xffutf8")),
+            b"x",
+        )
+        .expect("the nested non-UTF-8 fixture is written");
+        assert!(matches!(
+            classify_error(non_utf8.path(), "[capture]\ninclude = [\"keep.txt\"]\n"),
+            CaptureError::UnnameableBytes { .. }
+        ));
+
+        let unnameable = TempDir::new().expect("a temporary root");
+        write(unnameable.path(), "vendor/bell\u{7}name", b"x");
+        assert!(matches!(
+            classify_error(unnameable.path(), "[capture]\ninclude = [\"keep.txt\"]\n"),
+            CaptureError::Unnameable { .. }
+        ));
+    }
+
+    #[test]
+    fn classification_does_not_read_included_files_and_refuses_the_walks_existing_bad_names() {
+        let unread_file = TempDir::new().expect("a temporary root");
+        write(unread_file.path(), "locked.txt", b"not read\n");
+        closed(&unread_file.path().join("locked.txt"));
+        let report = classify(
+            unread_file.path(),
+            "[capture]\ninclude = [\"locked.txt\"]\n",
+        );
+        assert_eq!(report.included[0].path, "locked.txt");
+        reopen(&unread_file.path().join("locked.txt"));
+
+        let non_utf8 = TempDir::new().expect("a temporary root");
+        fs::write(
+            non_utf8
+                .path()
+                .join(std::ffi::OsStr::from_bytes(b"not\xffutf8")),
+            b"x",
+        )
+        .expect("the non-UTF-8 fixture is written");
+        assert!(matches!(
+            classify_error(non_utf8.path(), "[capture]\ninclude = []\n"),
+            CaptureError::UnnameableBytes { .. }
+        ));
+
+        let unnameable = TempDir::new().expect("a temporary root");
+        write(unnameable.path(), "bell\u{7}name", b"x");
+        assert!(matches!(
+            classify_error(unnameable.path(), "[capture]\ninclude = []\n"),
+            CaptureError::Unnameable { .. }
+        ));
+
+        let unlocatable = TempDir::new().expect("a temporary root");
+        write(unlocatable.path(), "C:drive", b"x");
+        assert!(matches!(
+            classify_error(unlocatable.path(), "[capture]\ninclude = []\n"),
+            CaptureError::Unlocatable { .. }
+        ));
+
+        let socket = TempDir::new().expect("a temporary root");
+        let _listener = UnixListener::bind(socket.path().join("socket"))
+            .expect("the socket fixture is created");
+        assert!(matches!(
+            classify_error(socket.path(), "[capture]\ninclude = [\"socket\"]\n"),
+            CaptureError::Unrepresentable { .. }
+        ));
+
+        let unreadable = TempDir::new().expect("a temporary root");
+        fs::create_dir(unreadable.path().join("closed"))
+            .expect("the included directory fixture is created");
+        closed(&unreadable.path().join("closed"));
+        assert!(matches!(
+            classify_error(unreadable.path(), "[capture]\ninclude = [\"closed/\"]\n"),
+            CaptureError::Unreadable { .. }
+        ));
+        reopen(&unreadable.path().join("closed"));
     }
 }
 

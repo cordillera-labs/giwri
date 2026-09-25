@@ -61,7 +61,8 @@
 //! family, and this one has no opinion about it.
 
 use crate::capture_walk::{
-    CaptureBoundary, CaptureError, RefinedBoundary, preserve_root_at, preserve_subtree_at,
+    CaptureBoundary, CaptureError, Classification, RefinedBoundary, UnmatchedPattern,
+    preserve_root_at, preserve_subtree_at,
 };
 use crate::git_provenance::{GitProvenance, observe_git_at};
 use crate::record_encoding::{
@@ -459,13 +460,38 @@ impl CaptureRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostWarning {
     /// The shallowest node the project's Capture grant neither includes nor
-    /// excludes. Nothing beneath it was listed, opened or read, so nothing
-    /// beneath it is reported either: an unmapped node is a leaf to the
-    /// admission walk.
+    /// excludes. It is the one root reported for that unmapped subtree.
+    /// Admission treats it as a leaf; the read-only classifier may list names
+    /// beneath it to resolve reachable grant entries, but never inspects or
+    /// captures that content.
     UnmappedRoot {
         /// The project-relative node, as the walk composed it.
         path: String,
     },
+    /// One reachable authored Capture pattern that has no matching host node.
+    UnmatchedPattern {
+        /// The authored table, index and entry that did not match.
+        entry: UnmatchedPattern,
+    },
+}
+
+impl Classification {
+    /// The host observations this report carries, in the same order as its
+    /// unmapped roots followed by its unmatched authored entries.
+    #[must_use]
+    pub fn host_warnings(&self) -> Vec<HostWarning> {
+        self.unmapped
+            .iter()
+            .cloned()
+            .map(|path| HostWarning::UnmappedRoot { path })
+            .chain(
+                self.unmatched
+                    .iter()
+                    .cloned()
+                    .map(|entry| HostWarning::UnmatchedPattern { entry }),
+            )
+            .collect()
+    }
 }
 
 /// What one completed Capture produced.
@@ -1211,6 +1237,7 @@ mod anchoring {
 mod tests {
     use super::*;
     use crate::attribution_fixture::fixture_project;
+    use crate::capture_walk::PatternOrigin;
     use giwri_domain::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
     };
@@ -3008,6 +3035,34 @@ mod tests {
             entry_names(&store, &outcome.tree()),
             vec!["src".to_owned()],
             "only the grant is captured"
+        );
+    }
+
+    #[test]
+    fn classification_host_warnings_are_derived_from_its_two_host_classes() {
+        let report = Classification {
+            included: Vec::new(),
+            excluded: Vec::new(),
+            unmapped: vec!["vendor".to_owned()],
+            unmatched: vec![UnmatchedPattern {
+                origin: PatternOrigin::Include(1),
+                entry: "src/typo.rs".to_owned(),
+            }],
+        };
+
+        assert_eq!(
+            report.host_warnings(),
+            vec![
+                HostWarning::UnmappedRoot {
+                    path: "vendor".to_owned(),
+                },
+                HostWarning::UnmatchedPattern {
+                    entry: UnmatchedPattern {
+                        origin: PatternOrigin::Include(1),
+                        entry: "src/typo.rs".to_owned(),
+                    },
+                },
+            ]
         );
     }
 

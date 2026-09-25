@@ -11,22 +11,22 @@
 //! or both ways — is always an exit-2 stderr diagnostic, `--json` or not,
 //! matching how clap itself reports a bad flag.
 //!
-//! `giwri ritual verify` is the one command whose *report* can fail it. An
-//! audit that walks a broken store has done its job; what it found is the
-//! answer, not a failure to produce one. So its full report — counts, and
-//! every problem with its own stable machine code — goes to stdout in either
-//! mode, in the ordinary success envelope under `--json`, and the exit code
-//! alone carries the verdict: 0 for a sound store, 1 for one with problems,
-//! the way a linter reports lint. Every other command's exit-1 failure is an
+//! `giwri ritual verify` and bare `giwri status` are the report commands whose
+//! *answer* can fail them. An audit that walks a broken store has done its
+//! job; a classification that finds unmapped roots under `refuse` has too.
+//! Each full report goes to stdout in either mode, in the ordinary success
+//! envelope under `--json`, and the exit code alone carries the verdict:
+//! `verify` returns 1 for store problems, `status` for unmapped roots under
+//! the effective `refuse` policy. Every other command's exit-1 failure is an
 //! error envelope as described above.
 //!
 //! A `--project` configuration can also be valid and still carry a Capture
 //! boundary entry that has no effect. That is a warning, never a failure:
-//! exit codes and reported identities are untouched, human mode prints a
-//! `warning:` line per inert entry on stderr ahead of the report, and `--json`
-//! carries them in the envelope's `warnings` array — the *error* envelope's
-//! as much as the success envelope's, so that a warning about the invocation
-//! stays visible however the command it preceded turns out.
+//! those authored warnings do not affect the identity or independently fail
+//! the command. Human mode prints a `warning:` line per inert entry on stderr
+//! ahead of the report, and `--json` carries them in the envelope's `warnings`
+//! array — the *error* envelope's as much as the success envelope's — so a
+//! warning about the invocation stays visible however the command turns out.
 
 // The rendering convention this module owns: reports and diagnostics written
 // to stdout/stderr tolerate a closed pipe — `giwri ... | head` must not turn a
@@ -139,8 +139,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
 
     // `ritual` subcommands take one plain positional path and read the
     // `--project` flag as a store root rather than a `giwri.toml` file, so
-    // they are handled entirely on their own here. Every other subcommand
-    // shares one `FileArgs` and is narrowed to a [`DocumentCommand`], so
+    // they are handled entirely on their own here. Project reports and
+    // execution verbs also return here; the remaining document subcommands
+    // share one `FileArgs` and are narrowed to a [`DocumentCommand`], so
     // nothing downstream of this match ever has to consider `Ritual` again.
     let (file, document_command) = match &cli.command {
         Command::Ritual { action } => return dispatch_ritual(&cli, action, out, err),
@@ -154,6 +155,14 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             return dispatch_awaken(&cli, path, entry, *events, *unsandboxed, secret, out, err);
         }
         Command::Init => return dispatch_init(&cli, out, err),
+        Command::Status => {
+            return dispatch_status(
+                &cli,
+                &crate::local_config::LocalConfigSearch::of_this_process(),
+                out,
+                err,
+            );
+        }
         Command::Capture => return dispatch_capture(&cli, out, err),
         Command::Publish {
             content_ref,
@@ -327,6 +336,34 @@ fn dispatch_capture(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> Exit
     }
 }
 
+// clone-accepted: status and publish both return a completed report plus a
+// soundness verdict; keeping each command's explicit exit decision avoids a
+// renderer abstraction for this two-use branch.
+///
+/// Reports the project's Capture classification without opening its store.
+fn dispatch_status(
+    cli: &Cli,
+    local_search: &crate::local_config::LocalConfigSearch,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    let local = match crate::local_config::LocalConfig::read(local_search) {
+        Ok(local) => local,
+        Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
+    };
+    match crate::status_command::run_anchored(cli.json, &anchored, &local) {
+        Ok((rendered, sound)) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
 /// Answers one recorded-history `why` question, which reads `--project` as the
 /// root the engine substrate lives beneath.
 fn dispatch_recorded_why(
@@ -409,7 +446,7 @@ fn dispatch_reclaim(
 /// [`report_awaken`]'s rendering half, taking the already-computed result and
 /// warnings rather than performing the run itself.
 ///
-/// Split out so this half — the warning discipline this whole crate shares
+/// Split out so this half — the invocation-warning discipline this crate shares
 /// (stderr for humans, the `warnings` array either envelope for machines,
 /// unconditional on success or failure) — is directly testable against
 /// synthetic warnings, without a test needing a real shadowed sandbox helper
@@ -438,9 +475,10 @@ fn render_awaken_result(
     }
 }
 
-/// Runs `giwri capture` and reports it, surfacing the Capture-configuration
-/// warnings the command itself derives from the project root's `giwri.toml`
-/// through the warning discipline this whole crate shares: `warning:` lines
+/// Runs `giwri capture` and reports it, surfacing the invocation's
+/// Capture-configuration warnings derived from the project root's
+/// `giwri.toml` through the invocation-warning discipline this crate shares:
+/// `warning:` lines
 /// on stderr in human mode, and the envelope's `warnings` array — the error
 /// envelope's as much as the success envelope's — under `--json`.
 fn report_capture(
@@ -531,6 +569,10 @@ fn report_error(
 /// `warnings` rides along only in the machine envelope; the human report has
 /// already had them printed to stderr, so that they are visible even when the
 /// command that follows goes on to fail.
+// clone-accepted: status and publish both return a completed report plus a
+// soundness verdict; keeping each command's explicit exit decision avoids a
+// renderer abstraction for this two-use branch.
+///
 /// Resolves the project and publishes the content `content_ref` names to
 /// `to`, reporting as every command reports.
 fn dispatch_publish(
@@ -1452,7 +1494,8 @@ mod tests {
         std::fs::write(&ritual, "").unwrap();
         let ritual = ritual.to_str().unwrap().to_owned();
         let waking = "01a04a1b-7343-71c2-8e05-21e9e50ed142";
-        let commands: [&[&str]; 3] = [
+        let commands: [&[&str]; 4] = [
+            &["giwri", "--json", "--project", &root, "status"],
             &["giwri", "--json", "--project", &root, "awaken", &ritual],
             &[
                 "giwri",
@@ -1552,6 +1595,278 @@ mod tests {
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))
         );
+    }
+
+    #[test]
+    fn status_dispatches_as_a_read_only_report_without_creating_substrate() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n",
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"known/\"]\n",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir(project.path().join("known")).unwrap();
+        std::fs::write(project.path().join("known/file"), "observed nowhere").unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "status",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
+        assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
+        assert!(!project.path().join(".giwri").exists());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn status_refusal_is_a_success_envelope_with_a_failure_exit() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n",
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"known/\"]\nunmapped = \"refuse\"\n",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir(project.path().join("known")).unwrap();
+        std::fs::create_dir(project.path().join("stray")).unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "status",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(stderr.is_empty(), "a report carries its facts in its body");
+        assert!(
+            value.get("error").is_none(),
+            "a refusal is not a report error"
+        );
+        assert_eq!(value["payload"]["unmapped"], serde_json::json!(["stray"]));
+        assert_eq!(value["warnings"][0]["code"], "capture_unmapped");
+        assert!(!project.path().join(".giwri").exists());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn status_surfaces_a_machine_local_config_read_error() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n",
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = []\n",
+            ),
+        )
+        .unwrap();
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "status",
+        ])
+        .unwrap();
+        let absent_local = project.path().join("missing-local-config.toml");
+        let search = crate::local_config::LocalConfigSearch::new(Some(absent_local), None, None);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        let status = dispatch_status(&cli, &search, &mut out, &mut err);
+        let stdout = String::from_utf8(out).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(err.is_empty());
+        assert_eq!(value["error"]["code"], "unreadable_file");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn status_does_not_change_objects_in_an_existing_substrate() {
+        fn count_files(path: &std::path::Path) -> usize {
+            let entries = std::fs::read_dir(path).expect("the store namespace is readable");
+            entries
+                .map(|entry| entry.unwrap().path())
+                .map(|entry| {
+                    if entry.is_dir() {
+                        count_files(&entry)
+                    } else {
+                        1
+                    }
+                })
+                .sum()
+        }
+
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n",
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"known/\"]\n",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir(project.path().join("known")).unwrap();
+        std::fs::write(project.path().join("known/file"), "durable content").unwrap();
+        let root = project.path().to_str().unwrap();
+        let (_, stderr, capture_status) =
+            run_args_with_status(&["giwri", "--project", root, "capture"]);
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{capture_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+        let objects = project.path().join(".giwri/store/objects");
+        let before = count_files(&objects);
+        assert!(before > 0, "Capture made immutable objects");
+
+        let (_, stderr, status) = run_args_with_status(&["giwri", "--project", root, "status"]);
+        assert!(stderr.is_empty());
+        assert_eq!(count_files(&objects), before);
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn init_maps_the_existing_root_and_an_empty_init_keeps_its_empty_grant() {
+        let populated = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(populated.path().join("src")).unwrap();
+        std::fs::write(populated.path().join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(populated.path().join("README.md"), "project").unwrap();
+        let root = populated.path().to_str().unwrap();
+        let (_, stderr, init_status) = run_args_with_status(&["giwri", "--project", root, "init"]);
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{init_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(stderr.is_empty());
+        assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
+        assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        std::fs::write(populated.path().join("later.txt"), "later").unwrap();
+        let (stdout, _, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            value["payload"]["unmapped"],
+            serde_json::json!(["later.txt"])
+        );
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        let empty = tempfile::TempDir::new().unwrap();
+        let empty_root = empty.path().to_str().unwrap();
+        let (_, stderr, init_status) =
+            run_args_with_status(&["giwri", "--project", empty_root, "init"]);
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{init_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+        std::fs::write(empty.path().join("later.txt"), "still outside empty grant").unwrap();
+        let (stdout, _, status) =
+            run_args_with_status(&["giwri", "--json", "--project", empty_root, "status"]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
+        assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn status_uses_the_ordinary_schema_and_observation_error_paths() {
+        let old = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            old.path().join("giwri.toml"),
+            "giwri_schema = \"0.3.1\"\n[project]\nname = \"old\"\n",
+        )
+        .unwrap();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            old.path().to_str().unwrap(),
+            "status",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "unsupported_schema_version");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let project = tempfile::TempDir::new().unwrap();
+            std::fs::write(
+                project.path().join("giwri.toml"),
+                concat!(
+                    "giwri_schema = \"0.5.0\"\n",
+                    "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                    "[capture]\ninclude = []\n",
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                project
+                    .path()
+                    .join(std::ffi::OsString::from_vec(vec![0xFF, b'x'])),
+                "unnameable",
+            )
+            .unwrap();
+            let (stdout, stderr, status) = run_args_with_status(&[
+                "giwri",
+                "--json",
+                "--project",
+                project.path().to_str().unwrap(),
+                "status",
+            ]);
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert!(stderr.is_empty());
+            assert_eq!(value["error"]["code"], "capture_observation_failed");
+            assert_eq!(
+                format!("{status:?}"),
+                format!("{:?}", ExitCode::from(EXIT_FAILURE))
+            );
+        }
     }
 
     /// `capture` parses the very `giwri.toml` that carries a useless

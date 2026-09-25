@@ -349,8 +349,10 @@ pub use capture::{
     capture_within_at,
 };
 pub use capture_walk::{
-    Boundary, BoundaryDisposition, CaptureBoundary, CaptureError, ExclusionReason, RefinedBoundary,
-    WholeRoot, preserve_anchored, preserve_root, preserve_subtree, preserve_subtree_at,
+    Boundary, BoundaryDisposition, CaptureBoundary, CaptureError, Classification, ExcludedRoot,
+    ExclusionReason, IncludedRoot, PatternOrigin, RefinedBoundary, UnmatchedPattern, WholeRoot,
+    classify_project_at, classify_root_at, preserve_anchored, preserve_root, preserve_subtree,
+    preserve_subtree_at,
 };
 pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{

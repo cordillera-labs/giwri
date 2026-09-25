@@ -53,6 +53,9 @@ pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
 /// authored `CaptureWarningKind` vocabulary, and this warning is an observation
 /// of the host rather than of `giwri.toml`.
 pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
+/// Stable machine code for one reachable authored grant entry with no host
+/// node equal to it.
+pub const CAPTURE_PATTERN_UNMATCHED_CODE: &str = "capture_pattern_unmatched";
 
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {

@@ -1,20 +1,21 @@
-//! Surfaces what a Capture has to say beyond the identity it produced.
+//! Surfaces authored warnings and host-classification observations.
 //!
 //! There are two families, and they are separate because they are answerable
 //! from different places. The **authored** family is the narrowings that are
 //! valid but narrow nothing — a fact about `giwri.toml` alone, available before
-//! any filesystem is touched. The **host** family is what the walk actually
-//! found beneath the project root, which only a walk can say.
+//! any filesystem is touched. The **host** family is what a filesystem walk
+//! actually found beneath the project root, which only a walk can say.
+//! Admission Capture and `giwri status` both use this converter; status
+//! derives its warnings from the same `Classification` it renders.
 //!
-//! Neither ever fails a command or touches a digest: both leave the exit code
-//! at success and the reported identities untouched. This module is the one
-//! place either becomes the two shapes the binary reports — a `warning:` line
-//! on stderr, and a [`MachineWarning`] in the `--json` envelope's `warnings`
-//! array — and it is one module rather than two so that Capture's warnings have
-//! one home rather than a second one to drift against.
+//! The warnings themselves never touch a digest or change the identity
+//! reported. This module is the one place they become `MachineWarning`s for
+//! `--json` and human warning lines. Capture/Awaken emit those lines on stderr;
+//! `status` carries host warning entries in its report envelope without
+//! repeating facts already listed in the body.
 
-use crate::error_code::{CAPTURE_UNMAPPED_CODE, warning_code};
-use giwri_engine::HostWarning;
+use crate::error_code::{CAPTURE_PATTERN_UNMATCHED_CODE, CAPTURE_UNMAPPED_CODE, warning_code};
+use giwri_engine::{HostWarning, PatternOrigin};
 use giwri_grammar::ProjectConfig;
 use giwri_protocol::MachineWarning;
 
@@ -36,13 +37,10 @@ pub fn capture_warnings(config: &ProjectConfig) -> Vec<MachineWarning> {
         .collect()
 }
 
-/// Every observation a Capture's own walk made of the host, as machine
-/// warnings carrying their stable code, the project-relative node, and the
-/// message.
-///
-/// The `location` is a project-relative node rather than an authored location,
-/// because that is what the observation is *about*: the operator's next action
-/// is to name that node in `capture.include` or `capture.exclude`.
+/// Every host observation the walk made, as machine warnings carrying their
+/// stable code, relevant location, and message. An unmapped observation is
+/// located at its project-relative node; an unmatched pattern is located at
+/// its authored include/exclude position.
 #[must_use]
 pub fn host_warnings(warnings: &[HostWarning]) -> Vec<MachineWarning> {
     warnings
@@ -52,9 +50,25 @@ pub fn host_warnings(warnings: &[HostWarning]) -> Vec<MachineWarning> {
                 CAPTURE_UNMAPPED_CODE,
                 path,
                 format!(
-                    "'{path}' is neither included nor excluded by this project's Capture grant,                      so it was not captured and nothing beneath it was read; name it in                      capture.include or capture.exclude to say which it is"
+                    "'{path}' is neither included nor excluded by this project's Capture grant, \
+                     so it was not captured or inspected; name it in \
+                     capture.include or capture.exclude to say which it is"
                 ),
             ),
+            HostWarning::UnmatchedPattern { entry } => {
+                let location = match entry.origin {
+                    PatternOrigin::Include(index) => format!("capture.include[{index}]"),
+                    PatternOrigin::Exclude(index) => format!("capture.exclude[{index}]"),
+                };
+                MachineWarning::new(
+                    CAPTURE_PATTERN_UNMATCHED_CODE,
+                    location,
+                    format!(
+                        "Capture pattern '{}' matches no reachable host node",
+                        entry.entry
+                    ),
+                )
+            }
         })
         .collect()
 }
@@ -116,6 +130,39 @@ mod tests {
                 "warning: capture.exclude[0]: exclude 'docs/api/' is already covered by ",
                 "exclude 'docs/' and removes nothing further"
             )
+        );
+    }
+
+    #[test]
+    fn unmatched_host_patterns_keep_their_authored_origin_and_stable_code() {
+        let warnings = host_warnings(&[
+            HostWarning::UnmatchedPattern {
+                entry: giwri_engine::UnmatchedPattern {
+                    origin: PatternOrigin::Include(2),
+                    entry: "missing/".to_owned(),
+                },
+            },
+            HostWarning::UnmatchedPattern {
+                entry: giwri_engine::UnmatchedPattern {
+                    origin: PatternOrigin::Exclude(1),
+                    entry: "gone/".to_owned(),
+                },
+            },
+        ]);
+        assert_eq!(
+            warnings,
+            vec![
+                MachineWarning::new(
+                    CAPTURE_PATTERN_UNMATCHED_CODE,
+                    "capture.include[2]",
+                    "Capture pattern 'missing/' matches no reachable host node",
+                ),
+                MachineWarning::new(
+                    CAPTURE_PATTERN_UNMATCHED_CODE,
+                    "capture.exclude[1]",
+                    "Capture pattern 'gone/' matches no reachable host node",
+                ),
+            ]
         );
     }
 }

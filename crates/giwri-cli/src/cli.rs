@@ -36,7 +36,7 @@ pub struct Cli {
     /// For `validate`/`inspect` and the static `why` questions: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
-    /// depend on it). For `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
+    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
     /// the recorded-history `why` questions: the initialized project root the
     /// engine substrate is rooted under. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
@@ -59,6 +59,9 @@ pub enum Command {
     /// engine substrate and definition history come into being on their own
     /// first use.
     Init,
+    /// Report how the current project root maps against its Capture grant,
+    /// without recording or creating engine state.
+    Status,
     /// Parse and graph-validate a Ritual root document.
     Validate {
         #[command(flatten)]
@@ -420,6 +423,7 @@ mod tests {
     fn shape(command: &Command) -> String {
         match command {
             Command::Init => "init".to_owned(),
+            Command::Status => "status".to_owned(),
             Command::Validate { .. } => "validate".to_owned(),
             Command::Inspect { .. } => "inspect".to_owned(),
             Command::Why { question, .. } => format!(
@@ -540,6 +544,15 @@ mod tests {
         .unwrap();
         assert_eq!(cli.project, Some(PathBuf::from("giwri.toml")));
         assert_eq!(shape(&cli.command), "inspect");
+    }
+
+    #[test]
+    fn bare_status_is_distinct_from_tracked_ritual_status() {
+        let status = Cli::try_parse_from(["giwri", "status"]).unwrap();
+        assert_eq!(shape(&status.command), "status");
+
+        let ritual_status = Cli::try_parse_from(["giwri", "ritual", "status", "r.toml"]).unwrap();
+        assert_eq!(shape(&ritual_status.command), "ritual.status");
     }
 
     /// Renders which half of the `why` family a question narrows to and what
