@@ -124,6 +124,14 @@ review(Pn) -> assessment: unmeasured premise
 
 <!-- Vigils do not exist; the operator is the Vigil until M8, and this subsection records the shape so M8's Vigil design has a concrete optional-branch use case alongside the budget-exhausted mandatory one. Nothing here changes round semantics: a spike's output is evidence, the round that consumes it is an ordinary round, and the spike proposal itself is best recorded as a `question` with a proposed resolution until a schema revision gives it a place (candidate: `"resolution": "spike"` plus a pointer to the spike slice in the plan). The authored form — a Summon that runs the spike as a Waking whose harvested output is bound into the next review visit — is exactly the revenant-input problem M8 owns; do not invent syntax for it here. -->
 
+### Split branch: dividing a plan into slices with their own review lines
+
+The convergence assessment can recommend **split the plan**. Like the spike branch, a split is not something the review loop performs on its own: it changes what is under review — one review line becomes several, each with a fresh round count and a fresh convergence history — and it is a maintainer decision, taken by the Vigil (today: the operator) on the assessment's evidence, never by the responder or an automated round. A round that recommends a split records the recommendation and the proposed seam and stops; it does not write the slice plans.
+
+When the Vigil approves a split, the responder produces: the parent plan reduced to the design the slices consume (decision record, surface, algorithm, non-goals, a slice table naming each slice plan and what it carries, and the parent's own `## Review history`), with no checklist of its own; and one plan per slice, each with its own `Consumes` line naming the parent and the slice before it, its own checklist and validation step, and a `## Review history` that says which parent round produced the cut. Each slice then enters review as a new line at round 1. Findings open against the parent at the time of the split are folded into the parent or into the slice that owns the text they cite, and the parent's history says which.
+
+The recurrent form is the second use of the optional Vigil branch: the loop pauses on a `split` recommendation, presents the assessment and the proposed seam, and resumes either with the new lines (each a separate Ritual invocation over its own plan) or with the undivided plan if the Vigil declines. The first split under this rule was `agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md` on 2026-09-17, after its sixth round measured a 93-item plan going stale under two unrelated landings in two days.
+
 ### Convergence and automated budget
 
 Convergence, not round count, is the success criterion. A review converges when the outstanding finding set is empty and a fresh pass finds nothing new.
