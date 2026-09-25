@@ -1,7 +1,7 @@
 # Plan: unmapped paths are reported, and may refuse admission
 
 **Date:** 2026-09-17
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Slice 3 of `agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, and the only slice whose surface is new rather than changed. Every node under the project root that the grant neither includes nor excludes is reported at admission Capture as a `capture_unmapped` warning naming the shallowest such node. An unmapped node is a **leaf** to the admission walk: it is not descended, listed or inspected, exactly as an excluded node is not today, so the warning names it and the walk asks nothing further about it or about anything beneath it. The `[capture] unmapped` key slice 2 parsed takes effect: `"refuse"` at project scope, or at machine/user scope in a new local configuration file, refuses admission before any record is preserved, and the two scopes combine by OR. What the walk observes is accumulated privately and never leaves the admission Capture: `capture_at` derives the warning from it and decides the policy before anything is recorded, and no classification type crosses the crate boundary. Local policy never enters history: it changes whether admission proceeds, never what is captured.
 **Consumes:** `agent-plans/2026-09-17-capture-allowlist-flip.md` (slice 2, must be Complete: unmapped is meaningless under a whole-root default, the `unmapped` key must exist to be read, and the grant-side `CaptureBoundary` must already be the one the admission walk is driven with); the parent plan's decisions 2 (the shallowest-node rule), 3 and 4, its "Reporting" section and "Classification algorithm"; `crates/giwri-engine/src/capture_walk.rs` (the six `preserve_*` entries, all taking `&ContentStore<P>`; `sorted_names`, `observe`, `leaf`, `ReservedNamePolicy`); `crates/giwri-engine/src/capture.rs` (`CaptureOutcome`, `CaptureFailure`, `record_observation`, `capture`/`capture_at`/`capture_within*`, `ProjectAnchor::confirm`); `crates/giwri-cli/src/{capture_command,awaken_command,execute,error_code,exec_error,project_resolution,capture_warning_report}.rs` and `crates/giwri-cli/src/publish_command.rs`'s test module; `crates/giwri-engine/src/hermetic_store_tooling.rs` (`PASSED_VARIABLES`, `NixEnvironment::of_this_process`) and `crates/giwri-sandbox/src/installation.rs` (`HelperSearch::of_this_process`, the injection shape); `docs/decentralized-project-state.md`, `docs/boundary-summon-semantics.md`, `docs/packaging-and-host-integration.md`, `docs/payload-release-and-cremation-semantics.md`.
 **Unblocks:** `agent-plans/2026-09-17-capture-status-command.md` (slice 4), which lifts this slice's private accumulator into a report type, descends what this slice leaves as a leaf, and prints both; the `.gitignore` seeding follow-up already deferred.
@@ -85,7 +85,7 @@ Items marked *(guard)* pass on the tree this slice starts from and exist so a re
 - [x] `docs/packaging-and-host-integration.md`: the machine-local configuration file's location, XDG search order and `GIWRI_CONFIG` override, beside `GIWRI_SANDBOX_HELPER`, with a cross-reference to its Capture effect
 - [x] `docs/decentralized-project-state.md`: one paragraph that machine-local policy is never recorded or merged
 - [x] `DEFERRED.md`: `Pending` entry for size-based admission budgets, with the reason
-- [ ] parent plan "Slices" table: mark slice 3 landed with the commit
+- [x] parent plan "Slices" table: slice 3 landed as `99b9715`
 
 ### 5. Validation
 
@@ -93,7 +93,7 @@ Items marked *(guard)* pass on the tree this slice starts from and exist so a re
 - [x] `scripts/dylint.sh`, `scripts/portable-check.sh`, `scripts/complexity.sh`; `cargo deny check` (no new third-party dependency was added)
 - [x] every edited doc passes `scripts/rules-check.sh`
 - [x] adding or changing `[capture] unmapped` and the local file changes no `CaptureRecord` byte (re-run slice 2's pin with the policy now read)
-- [ ] `cargo clean` in both Cargo worktrees after recording the revisions
+- [x] `cargo clean` removed 4.2 GiB from the slice worktree target and 3.1 GiB from the desktop satellite target after the revision was recorded; this also cleared the pinned spike's shared target
 
 ## Non-goals
 
