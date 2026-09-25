@@ -8,12 +8,9 @@
 #
 # The review history of agent-plans/<plan>.md is the directory
 # agent-plans/<plan>.review/ holding immutable round files named
-# <NNNN>-<sha256 of the exact stored bytes>.json. A round is a
-# plan-review-round/1 or plan-review-round/2 record, each read under its own
-# schema; a line moves from /1 to /2 at a round boundary and never back.
-# This verifier reads only those stored bytes: it hashes them as-is, parses
-# each file exactly once (scripts/lib/plan-review-round.jq), and never
-# reserializes anything. From
+# <NNNN>-<sha256 of the exact stored bytes>.json. This verifier reads only
+# those stored bytes: it hashes them as-is, parses each file exactly once
+# (scripts/lib/plan-review-round.jq), and never reserializes anything. From
 # the emitted records it rebuilds the finding lifecycle across the whole
 # line, re-derives every plan hash and citation from the reviewed Git
 # revision, and checks the plan's own layout, so that a plan cannot claim a
@@ -23,8 +20,8 @@
 #   --require-converged      the latest round's verdict must be converged
 #   --require-ci-verifiable  every round must name a reviewed git_revision
 #   --require-current-plan   the plan as it stands must still be the plan the
-#                            latest converged round reviewed, judged under
-#                            review-content/2 (the plan above its review
+#                            latest converged round reviewed (its review-
+#                            content hash: the plan above its review
 #                            history), and must itself pass the layout check
 #   --candidate <file>       verify one unlinked finalized round on its own
 #   --assess                 print a per-round trend table with each round's
@@ -53,18 +50,13 @@ source "${script_dir}/lib/plan-review-content.sh"
 # shellcheck source=lib/plan-review-limits.sh
 source "${script_dir}/lib/plan-review-limits.sh"
 
-# Every supported round schema, in version order. A round is validated
-# against the one whose schema/process pair equals its own.
-schema_files=(
-  "${script_dir}/../workflows/plan-review/round.schema.json"
-  "${script_dir}/../workflows/plan-review/round.v2.schema.json"
-)
+schema_file="${script_dir}/../workflows/plan-review/round.schema.json"
 round_program="${script_dir}/lib/plan-review-round.jq"
 
 # Plan layout (§6): one strippable history section, and no review residue
 # above it or in any checklist item. The heading itself and the expression
 # that finds it live in scripts/lib/plan-review-content.sh, shared with the
-# review-content/2 cut.
+# review-content cut.
 readonly REVIEW_RESIDUE_LEXICON='\br[0-9]+-f[0-9]+\b|\bq[0-9]+\b|[Rr]ound [0-9]+|round-[0-9]+|\.review/|scratchpad/|Review history'
 
 # The revision peel suffix, spelled from fragments because the traditional
@@ -75,7 +67,7 @@ peel_kind="com""mit"
 unit_sep=$'\x1f'
 
 usage() {
-  sed -n '2,36p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+  sed -n '2,33p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
 }
 
 die() {
@@ -123,9 +115,7 @@ if (($# > 0)); then
   target="$1"
 fi
 
-for schema_file in "${schema_files[@]}"; do
-  [[ -f "${schema_file}" ]] || die "schema not found beside this script: ${schema_file}"
-done
+[[ -f "${schema_file}" ]] || die "schema not found beside this script: ${schema_file}"
 [[ -f "${round_program}" ]] || die "round program not found beside this script: ${round_program}"
 command -v jq > /dev/null 2>&1 || die 'jq is required'
 
@@ -146,11 +136,6 @@ relativize() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-
-# The supported schemas as one file of JSON texts, which --slurpfile reads
-# into the array the round program selects from.
-schemas_file="${work}/schemas.json"
-cat "${schema_files[@]}" > "${schemas_file}"
 
 # ---------------------------------------------------------------------------
 # --all: every review line under the repository root (§3.5, the CI job)
@@ -202,11 +187,10 @@ fi
 limits_json="$(plan_review_limits_json)"
 
 # Repository-relative path law, re-applied in the shell on every path that
-# reaches git so the schema pattern is not the only guard. It is
-# schema-agnostic: a segment may begin with a dot, as plan-review-round/2
-# allows, while the `.` and `..` segments stay refused, because git resolves
-# `<rev>:./a` against the working directory rather than the tree root. The
-# per-version gate is the schema pattern.
+# reaches git so the schema pattern is not the only guard. A segment may
+# begin with a dot, as the schema pattern allows, while the `.` and `..`
+# segments stay refused, because git resolves `<rev>:./a` against the
+# working directory rather than the tree root.
 is_repository_relative() {
   local p="$1"
   [[ "${p}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$ ]] || return 1
@@ -248,7 +232,7 @@ parse_round() {
   local file="$1" records="$2" label="$3"
   local err="${work}/parse.err"
   set +e
-  jq -r --slurpfile schemas "${schemas_file}" --argjson limits "${limits_json}" \
+  jq -r --slurpfile schema "${schema_file}" --argjson limits "${limits_json}" \
     -f "${round_program}" "${file}" > "${records}" 2> "${err}"
   local status=$?
   set -e
@@ -313,14 +297,10 @@ check_plan_layout() {
 
 # Verifies one round's plan hashes, plan layout, and citations at its
 # reviewed Git revision. $1 label, $2 revision, $3 plan path, $4 claimed
-# content hash, $5 claimed review-content hash, $6 records file, $7 the
-# round's schema, which names the review-content definition its hash is
-# re-derived under.
+# content hash, $5 claimed review-content hash, $6 records file.
 check_reviewed_content() {
-  local label="$1" rev="$2" plan_path="$3" content_hash="$4" review_hash="$5" records="$6" schema="$7"
-  local plan_blob="${work}/plan.blob" definition
-  definition="$(plan_review_content_definition "${schema}")" \
-    || die "${label}: internal: no review-content definition for ${schema}"
+  local label="$1" rev="$2" plan_path="$3" content_hash="$4" review_hash="$5" records="$6"
+  local plan_blob="${work}/plan.blob"
   if ! git -C "${repo_root}" cat-file -e "${rev}^{${peel_kind}}" 2> /dev/null; then
     die "${label}: reviewed_snapshot.git_revision ${rev} is not reachable in this repository"
   fi
@@ -331,9 +311,9 @@ check_reviewed_content() {
   actual="sha256:$(plan_review_content_hash "${plan_blob}")"
   [[ "${actual}" == "${content_hash}" ]] \
     || die "${label}: plan.content_hash ${content_hash} is not the hash of ${plan_path} at ${rev} (${actual})"
-  actual="sha256:$(plan_review_review_content_hash_under "${definition}" "${plan_blob}")"
+  actual="sha256:$(plan_review_review_content_hash "${plan_blob}")"
   [[ "${actual}" == "${review_hash}" ]] \
-    || die "${label}: plan.review_content_hash ${review_hash} is not the ${definition} hash of ${plan_path} at ${rev} (${actual}); a ${schema} record carries ${definition} only"
+    || die "${label}: plan.review_content_hash ${review_hash} is not the review-content hash of ${plan_path} at ${rev} (${actual})"
   check_plan_layout "${plan_blob}" "${label}: ${plan_path} at ${rev}"
 
   local kind owner ekind path locator quote
@@ -387,7 +367,7 @@ read_meta() {
   line="$(head -n 1 "${records}")"
   local kind
   IFS="${unit_sep}" read -r kind meta_round meta_prev meta_capture meta_rev meta_plan meta_content meta_review meta_verdict meta_reviewer \
-    meta_schema meta_assessment meta_tier <<< "${line}"
+    meta_assessment meta_tier <<< "${line}"
   [[ "${kind}" == "meta" ]] || die 'internal: first record is not meta'
   meta_plan="$(decode_field "${meta_plan}")"
 }
@@ -416,15 +396,15 @@ if [[ -n "${candidate}" ]]; then
   read_meta "${records}"
   is_repository_relative "${meta_plan}" || die "${label}: plan.path ${meta_plan} is not a repository-relative path"
   if [[ -n "${meta_rev}" ]]; then
-    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}" "${meta_schema}"
+    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}"
   elif [[ "${require_ci_verifiable}" == true ]]; then
     die "${label}: --require-ci-verifiable: the candidate names no reviewed git_revision"
   fi
   if [[ "${require_converged}" == true && "${meta_verdict}" != converged ]]; then
     die "${label}: --require-converged: verdict is ${meta_verdict}"
   fi
-  printf 'verify-plan-review: %s: 1 unlinked round verified (%s, round %s, verdict %s, reviewer %s)\n' \
-    "${cand_rel}" "${meta_schema}" "${meta_round}" "${meta_verdict}" "${meta_reviewer}"
+  printf 'verify-plan-review: %s: 1 unlinked round verified (round %s, verdict %s, reviewer %s)\n' \
+    "${cand_rel}" "${meta_round}" "${meta_verdict}" "${meta_reviewer}"
   exit 0
 fi
 
@@ -515,10 +495,7 @@ assess_rows=()
 latest_verdict=""
 latest_converged_review_hash=""
 latest_converged_round=0
-latest_converged_schema=""
-latest_converged_rev=""
 previous_hash=""
-previous_schema=""
 for ((n = 1; n <= round_count; n++)); do
   records="${round_records[${n}]}"
   label="${review_rel}/$(basename "${round_file[${n}]}")"
@@ -528,12 +505,6 @@ for ((n = 1; n <= round_count; n++)); do
       || die "${label}: previous_round_hash ${meta_prev} is not the stored-bytes hash of round $((n - 1)) (sha256:${previous_hash})"
   fi
   previous_hash="${round_hash[${n}]}"
-  # A line moves from plan-review-round/1 to /2 at a round boundary and
-  # never back (agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.4).
-  if [[ "${previous_schema}" == plan-review-round/2 && "${meta_schema}" == plan-review-round/1 ]]; then
-    die "${label}: round ${n} is ${meta_schema} but round $((n - 1)) is ${previous_schema}; a review line moves from plan-review-round/1 to plan-review-round/2 and never back"
-  fi
-  previous_schema="${meta_schema}"
   [[ "${meta_plan}" == "${plan_rel}" ]] \
     || die "${label}: plan.path ${meta_plan} is not the plan this review line belongs to (${plan_rel})"
 
@@ -599,8 +570,6 @@ for ((n = 1; n <= round_count; n++)); do
       fi
       latest_converged_review_hash="${meta_review}"
       latest_converged_round="${n}"
-      latest_converged_schema="${meta_schema}"
-      latest_converged_rev="${meta_rev}"
       ;;
     findings)
       if ((open_after == 0 && new_count == 0)); then
@@ -612,7 +581,7 @@ for ((n = 1; n <= round_count; n++)); do
   assess_rows+=("$(printf '%5d  %-9s  %3d  %8d  %7d  %4d  %s' "${n}" "${meta_verdict}" "${new_count}" "${blocking_count}" "${premise_failures}" "${open_after}" "${meta_assessment:--}")")
 
   if [[ -n "${meta_rev}" ]]; then
-    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}" "${meta_schema}"
+    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}"
   elif [[ "${require_ci_verifiable}" == true ]]; then
     die "${label}: --require-ci-verifiable: round ${n} names no reviewed git_revision (Capture-only rounds cannot be re-checked from Git)"
   fi
@@ -628,30 +597,12 @@ if [[ "${require_current_plan}" == true ]]; then
   check_plan_layout "${current_plan}" "${plan_rel} (current)"
   ((latest_converged_round > 0)) \
     || die "${plan_rel}: --require-current-plan: no converged round exists to compare against"
-  # Freshness is judged under review-content/2, which covers exactly what
-  # the executor reads (agent-plans/2026-09-24-plan-review-tooling-gaps.md
-  # §2.1). A /2 round's recorded hash is already that value. For a /1 round
-  # that names a revision, both sides are re-derived: the reviewed blob,
-  # whose /1 value stage 6 has already proved, and the current plan. A
-  # Capture-only /1 round has no blob to re-derive from, so its recorded
-  # review-content/1 value is compared as it was written.
-  if [[ "${latest_converged_schema}" == plan-review-round/1 && -z "${latest_converged_rev}" ]]; then
-    freshness_definition=review-content/1
-    reviewed_review="${latest_converged_review_hash}"
-  else
-    freshness_definition=review-content/2
-    if [[ "${latest_converged_schema}" == plan-review-round/2 ]]; then
-      reviewed_review="${latest_converged_review_hash}"
-    else
-      reviewed_blob="${work}/reviewed-plan.blob"
-      git -C "${repo_root}" cat-file blob "${latest_converged_rev}:${plan_rel}" > "${reviewed_blob}" 2> /dev/null \
-        || die "${plan_rel}: --require-current-plan: the plan does not exist at ${latest_converged_rev}"
-      reviewed_review="sha256:$(plan_review_review_content_hash_under review-content/2 "${reviewed_blob}")"
-    fi
-  fi
-  current_review="sha256:$(plan_review_review_content_hash_under "${freshness_definition}" "${current_plan}")"
-  if [[ "${current_review}" != "${reviewed_review}" ]]; then
-    die "${plan_rel}: --require-current-plan: the current plan's ${freshness_definition} hash ${current_review} is not the ${reviewed_review} reviewed by converged round ${latest_converged_round}; substantive content changed after review"
+  # Freshness compares the one review-content hash of the current plan with
+  # the value the latest converged round recorded
+  # (agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.1).
+  current_review="sha256:$(plan_review_review_content_hash "${current_plan}")"
+  if [[ "${current_review}" != "${latest_converged_review_hash}" ]]; then
+    die "${plan_rel}: --require-current-plan: the current plan's review-content hash ${current_review} is not the ${latest_converged_review_hash} reviewed by converged round ${latest_converged_round}; substantive content changed after review"
   fi
 fi
 

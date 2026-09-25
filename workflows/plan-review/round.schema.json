@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://giwri.dev/workflows/plan-review/round.schema.json",
   "title": "plan-review-round/1",
-  "description": "One finalized plan-review round body (agent-plans/2026-08-29-plan-review-process-plan.md §4). The file that stores this body is named <NNNN>-<sha256 of the exact stored bytes>.json; there is no self-hash field. Serialization convention (frozen for schema plan-review-round/1): UTF-8, jq --sort-keys --indent 2 output, LF line endings, one trailing newline, no --ascii-output. Verification never reserializes: it hashes stored bytes. See README.md beside this file. scripts/verify-plan-review.sh enforces this schema through the jq subset validator in scripts/lib/plan-review-round.jq; it supports exactly the keywords used here (type, required, properties, additionalProperties, enum, const, pattern, minimum, items, oneOf, $ref into $defs). Do not add other keywords without extending that validator.",
+  "description": "One finalized plan-review round body (agent-plans/2026-08-29-plan-review-process-plan.md §4, as revised by agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.3: a required top-level assessment, a required reviewer.tier, a repository_path pattern that admits a dot-leading first segment, and one review-content hash over the plan above its review-history heading). The file that stores this body is named <NNNN>-<sha256 of the exact stored bytes>.json; there is no self-hash field. Serialization convention (frozen for schema plan-review-round/1): UTF-8, jq --sort-keys --indent 2 output, LF line endings, one trailing newline, no --ascii-output. Verification never reserializes: it hashes stored bytes. See README.md beside this file. scripts/verify-plan-review.sh enforces this schema through the jq subset validator in scripts/lib/plan-review-round.jq; it supports exactly the keywords used here (type, required, properties, additionalProperties, enum, const, pattern, minimum, items, oneOf, $ref into $defs). Do not add other keywords without extending that validator.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,6 +14,7 @@
     "plan",
     "reviewer",
     "verdict",
+    "assessment",
     "transitions",
     "findings",
     "questions"
@@ -48,6 +49,20 @@
     "verdict": {
       "enum": ["findings", "converged"]
     },
+    "assessment": {
+      "description": "The convergence assessment of round step 11 (workflows/plan-review/PROCESS.md, \"Convergence assessment\"): the one next step the responder recommends. Advisory: the verifier checks membership only and relates it to no other field.",
+      "enum": [
+        "another-round",
+        "question-the-decision",
+        "simplify",
+        "close-the-class",
+        "split-the-plan",
+        "spike-first",
+        "verify",
+        "freeze-and-execute",
+        "stop"
+      ]
+    },
     "transitions": {
       "type": "array",
       "items": { "$ref": "#/$defs/transition" }
@@ -79,10 +94,10 @@
       ]
     },
     "repository_path": {
-      "description": "A repository-relative path: no leading slash or dash, no empty, dot, or dot-dot segments, no colon, no whitespace.",
+      "description": "A repository-relative path: no leading slash or dash, no empty, dot, or dot-dot segments, no colon, no whitespace. A segment may begin with a dot, including the first (.github/workflows/ci.yml).",
       "title": "repository-relative path",
       "type": "string",
-      "pattern": "^(?!(.*/)?\\.\\.?(/|$))[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$"
+      "pattern": "^(?!(.*/)?\\.\\.?(/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$"
     },
     "reviewed_snapshot": {
       "type": "object",
@@ -110,17 +125,24 @@
       "properties": {
         "path": { "$ref": "#/$defs/repository_path" },
         "content_hash": { "$ref": "#/$defs/sha256" },
-        "review_content_hash": { "$ref": "#/$defs/sha256" }
+        "review_content_hash": {
+          "description": "sha256: of the plan's review content: the lines above the review-history heading, after the bookkeeping normalizations (the Status value, the Approved and Branch lines, the checklist marker, the deferred marker), trailing blank lines removed (scripts/lib/plan-review-content.sh).",
+          "$ref": "#/$defs/sha256"
+        }
       }
     },
     "reviewer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "reported_agent", "reported_model", "waking"],
+      "required": ["kind", "reported_agent", "reported_model", "tier", "waking"],
       "properties": {
         "kind": { "enum": ["human", "agent", "service", "unknown"] },
         "reported_agent": { "type": ["string", "null"] },
         "reported_model": { "type": ["string", "null"] },
+        "tier": {
+          "description": "Asserted, exactly as weak as reported_model: nothing verifies it. high is the reviewer class the project uses when a plan needs its strongest review; mid is its ordinary reviewer. A consumer may cap it with its own trust configuration.",
+          "enum": ["high", "mid"]
+        },
         "waking": {
           "description": "Attached only by add-round from machine-readable GIWRI execution evidence; null for every manual or Git-addressable round.",
           "type": ["string", "null"]
