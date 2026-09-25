@@ -33,17 +33,19 @@ bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 # artifact, restore --fail-under-regions to 100.
 #
 # LINE GATE: enforced at exactly zero uncovered lines, but measured through the
-# lcov export below rather than --fail-under-lines. The summary's line counter
-# has a confirmed merge artifact (first seen 2026-08-28, M2.1 R3): it reports
-# exactly one missed line while both `--show-missing-lines` and the lcov export
-# report none, the flagged line is always the unexecuted non-matching arm of a
-# test's `assert!(matches!(..))` (a pattern at 100% at 17 other sites), and its
-# identity relocates under unrelated edits. The lcov DA records come from the
-# same profdata without the artifact, so the property enforced is unchanged:
-# any genuinely uncovered line appears as a `DA:<line>,0` record and fails the
-# gate, and the offending records are printed. If a future toolchain release
-# resolves the artifact, restore --fail-under-lines 100 and delete the lcov
-# pass.
+# lcov export below rather than `--fail-under-lines`. LLVM's text summary counts
+# a source line as missed when any coverage region on it is missed; LCOV's DA
+# record answers whether the line itself was executed at all. Those can differ:
+# on rustc 1.98.0 / cargo-llvm-cov 0.9.0, this workspace's summary reported 21
+# missed lines, while `--show-missing-lines` listed none and the LCOV export had
+# no `DA:<line>,0` records. The report's JSON segment columns locate the
+# zero-count regions on those otherwise-hit lines. In the first slice-3 run,
+# LCOV also found seven genuinely uncovered lines in the new error paths and
+# one local-config error path, four Capture error/refusal branches, and two
+# lines in one test's mismatch arm; those were covered before this gate passed.
+# Keep the property enforced here: any genuinely unexecuted line has a `DA:<line>,0`
+# record, which fails the gate and is printed. Revisit this comparison if the
+# LLVM exporter changes its line semantics.
 cargo llvm-cov \
   --workspace \
   --all-features \

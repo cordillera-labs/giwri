@@ -1,11 +1,18 @@
 # Plan: unmapped paths are reported, and may refuse admission
 
 **Date:** 2026-09-17
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Slice 3 of `agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, and the only slice whose surface is new rather than changed. Every node under the project root that the grant neither includes nor excludes is reported at admission Capture as a `capture_unmapped` warning naming the shallowest such node. An unmapped node is a **leaf** to the admission walk: it is not descended, listed or inspected, exactly as an excluded node is not today, so the warning names it and the walk asks nothing further about it or about anything beneath it. The `[capture] unmapped` key slice 2 parsed takes effect: `"refuse"` at project scope, or at machine/user scope in a new local configuration file, refuses admission before any record is preserved, and the two scopes combine by OR. What the walk observes is accumulated privately and never leaves the admission Capture: `capture_at` derives the warning from it and decides the policy before anything is recorded, and no classification type crosses the crate boundary. Local policy never enters history: it changes whether admission proceeds, never what is captured.
 **Consumes:** `agent-plans/2026-09-17-capture-allowlist-flip.md` (slice 2, must be Complete: unmapped is meaningless under a whole-root default, the `unmapped` key must exist to be read, and the grant-side `CaptureBoundary` must already be the one the admission walk is driven with); the parent plan's decisions 2 (the shallowest-node rule), 3 and 4, its "Reporting" section and "Classification algorithm"; `crates/giwri-engine/src/capture_walk.rs` (the six `preserve_*` entries, all taking `&ContentStore<P>`; `sorted_names`, `observe`, `leaf`, `ReservedNamePolicy`); `crates/giwri-engine/src/capture.rs` (`CaptureOutcome`, `CaptureFailure`, `record_observation`, `capture`/`capture_at`/`capture_within*`, `ProjectAnchor::confirm`); `crates/giwri-cli/src/{capture_command,awaken_command,execute,error_code,exec_error,project_resolution,capture_warning_report}.rs` and `crates/giwri-cli/src/publish_command.rs`'s test module; `crates/giwri-engine/src/hermetic_store_tooling.rs` (`PASSED_VARIABLES`, `NixEnvironment::of_this_process`) and `crates/giwri-sandbox/src/installation.rs` (`HelperSearch::of_this_process`, the injection shape); `docs/decentralized-project-state.md`, `docs/boundary-summon-semantics.md`, `docs/packaging-and-host-integration.md`, `docs/payload-release-and-cremation-semantics.md`.
 **Unblocks:** `agent-plans/2026-09-17-capture-status-command.md` (slice 4), which lifts this slice's private accumulator into a report type, descends what this slice leaves as a leaf, and prints both; the `.gitignore` seeding follow-up already deferred.
 **Does not implement:** any change to what is captured, and no new host read of any kind — an unmapped node is left exactly as unread as it is today; **the descent into an unmapped subtree**, the listing of names beneath one, and everything that listing makes answerable — the grant entries no visited node equalled, `capture_pattern_unmatched`, and the refusal sites a listing beneath an unmapped node newly reaches — which belong to slice 4's traversal, where the descent is; **the classifier** — the public report type, the store-free classifying entries, the collecting sink, the reserved marking and the anchored project classifier are slice 4's, where their only consumer is; the `giwri status` command, together with the `Command` variant, the dispatch arm and the report's own rendering; any recorded or replicated form of the policy; a second machine-local key; glob patterns; size budgets.
+
+**Owner direction (2026-09-24):** The composed exclusion answer now carries
+whether its reason came from the grant or the selection, including which side
+was unmapped. This is an engine-side extension to slice 1's `conjoin`, made
+while completing this slice so future inspection cannot confuse the two
+authored `exclude` arrays. It does not change the walk's take/traverse/skip
+decisions or captured bytes.
 
 ## Design
 
@@ -29,64 +36,64 @@ Items marked *(guard)* pass on the tree this slice starts from and exist so a re
 ### 1. Tests first
 
 `giwri-engine` (classification and the walk):
-- [ ] admission Capture over a synthetic directory tree yields the unmapped set the shallowest-node rule predicts: an unmapped symlink is one leaf with no descent, a nested `giwri.toml` directory is one unmapped node, engine-reserved names are classified by the walk before the relation and are never reported, and a directory whose entries were created in a different order yields the same set
-- [ ] an admission Capture over a root with an unmapped sibling writes exactly the objects one whose sibling is excluded writes, and nothing beneath the unmapped sibling is listed, opened or preserved
-- [ ] admission Capture over a root with an unmapped sibling captures only the grant and yields one `capture_unmapped` warning at the shallowest node
-- [ ] nested junk under an unmapped directory yields exactly one warning, and nothing under it is listed or opened (an unopenable directory and a mode-`000` regular file beneath it; the walk succeeds)
-- [ ] an unmapped node the walk never opens costs one warning and no refusal: a mode-`000` directory, a unix socket, a fifo and an entry removed between the listing and the disposition each yield one `capture_unmapped` warning when they are the shallowest unmapped node and nothing when they are deeper, because the disposition is decided from the name and the walk neither inspects nor descends it
-- [ ] *(guard)* at an **included** position an unreadable directory still refuses with `Unreadable` and a unix socket still refuses with `Unrepresentable`, and the same illegal names in the project root still refuse exactly as today with their existing variants
-- [ ] *(guard)* an excluded directory, an engine-reserved directory and an unmapped directory are never listed (an unopenable directory at each position; the walk succeeds)
-- [ ] a directory that is only an ancestor of an include yields no warning
-- [ ] an explicit Capture Summon narrowing the grant yields **no** unmapped warnings — `capture_within_at` passes an empty warning list rather than one derived from its walk — and cannot be refused by any `UnmappedPolicy`; under `Refuse` it resolves normally and writes **no** `BoundaryFailure`
-- [ ] the host warning surfaces on `CaptureOutcome::host_warnings()`; `CaptureOutcome::warnings()` stays `&[CaptureWarning]` and carries no host-derived entry
-- [ ] `UnmappedPolicy::Refuse` with any unmapped node → `AdmissionCaptureFailure::UnmappedRefused` listing the roots, **no `CaptureRecord` body is preserved and the registry admits nothing**; a type-level pin that `capture_within*`'s error type is `CaptureFailure`, which has no such variant; the four test callers of `capture` pass `Warn` and still succeed
-- [ ] `UnmappedPolicy::Refuse` with a complete mapping → ordinary success; `Warn` with unmapped nodes → success with warnings
-- [ ] the parameter is the only policy the engine reads: a `ProjectConfig` carrying `unmapped = "refuse"` succeeds with warnings when the parameter is `Warn`, and one carrying `"warn"` refuses when the parameter is `Refuse`
-- [ ] *(guard)* regression guard on the hermetic allowlist: `PASSED_VARIABLES` is exactly `["HOME", "NIX_SSL_CERT_FILE"]`, and a variable the test process genuinely carries is absent from a hermetic store-tooling child and from a Waking environment
+- [x] admission Capture over a synthetic directory tree yields the unmapped set the shallowest-node rule predicts: an unmapped symlink is one leaf with no descent, a nested `giwri.toml` directory is one unmapped node, engine-reserved names are classified by the walk before the relation and are never reported, and a directory whose entries were created in a different order yields the same set
+- [x] an admission Capture over a root with an unmapped sibling writes exactly the objects one whose sibling is excluded writes, and nothing beneath the unmapped sibling is listed, opened or preserved
+- [x] admission Capture over a root with an unmapped sibling captures only the grant and yields one `capture_unmapped` warning at the shallowest node
+- [x] nested junk under an unmapped directory yields exactly one warning, and nothing under it is listed or opened (an unopenable directory and a mode-`000` regular file beneath it; the walk succeeds)
+- [x] an unmapped node the walk never opens costs one warning and no refusal: a mode-`000` directory, a unix socket, a fifo and an entry removed between the listing and the disposition each yield one `capture_unmapped` warning when they are the shallowest unmapped node and nothing when they are deeper, because the disposition is decided from the name and the walk neither inspects nor descends it
+- [x] *(guard)* at an **included** position an unreadable directory still refuses with `Unreadable` and a unix socket still refuses with `Unrepresentable`, and the same illegal names in the project root still refuse exactly as today with their existing variants
+- [x] *(guard)* an excluded directory, an engine-reserved directory and an unmapped directory are never listed (an unopenable directory at each position; the walk succeeds)
+- [x] a directory that is only an ancestor of an include yields no warning
+- [x] an explicit Capture Summon narrowing the grant yields **no** unmapped warnings — `capture_within_at` passes an empty warning list rather than one derived from its walk — and cannot be refused by any `UnmappedPolicy`; under `Refuse` it resolves normally and writes **no** `BoundaryFailure`
+- [x] the host warning surfaces on `CaptureOutcome::host_warnings()`; `CaptureOutcome::warnings()` stays `&[CaptureWarning]` and carries no host-derived entry
+- [x] `UnmappedPolicy::Refuse` with any unmapped node → `AdmissionCaptureFailure::UnmappedRefused` listing the roots, **no `CaptureRecord` body is preserved and the registry admits nothing**; a type-level pin that `capture_within*`'s error type is `CaptureFailure`, which has no such variant; the four test callers of `capture` pass `Warn` and still succeed
+- [x] `UnmappedPolicy::Refuse` with a complete mapping → ordinary success; `Warn` with unmapped nodes → success with warnings
+- [x] the parameter is the only policy the engine reads: a `ProjectConfig` carrying `unmapped = "refuse"` succeeds with warnings when the parameter is `Warn`, and one carrying `"warn"` refuses when the parameter is `Refuse`
+- [x] *(guard)* regression guard on the hermetic allowlist: `PASSED_VARIABLES` is exactly `["HOME", "NIX_SSL_CERT_FILE"]`, and a variable the test process genuinely carries is absent from a hermetic store-tooling child and from a Waking environment
 
 `giwri-cli`:
-- [ ] local config: absent file → defaults with no source; `unmapped = "refuse"` read together with the path it was read from; bad value / missing `giwri_local_schema` → located error naming the file; a `LocalConfigSearch` built by hand resolves the XDG path and the override ahead of it, with no test mutating the process environment
-- [ ] `capture --json`: `CapturePayload.warnings` equals the length of the envelope's `warnings` array when both an authored warning and a host warning are present
-- [ ] OR semantics: (project warn, local warn) → warn; (refuse, warn) → refuse; (warn, refuse) → refuse; (refuse, refuse) → refuse; the refusal message names which scope(s) demanded it and says observed content was preserved and is unreferenced
-- [ ] the `capture_unmapped` and `capture_unmapped_refused` codes are stable and enumerated with the others; `ExecErrorKind::CaptureUnmappedRefused` is in `every_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code`
-- [ ] *(guard)* `every_capture_failure_kind_maps_to_a_stable_exec_error_kind` keeps its five `CaptureFailure` values and their codes through the widening, and `still_anchored`'s displaced-root refusal keeps its exact located code
-- [ ] `awaken` under `refuse` with unmapped nodes exits with `capture_unmapped_refused` — not folded into `graph_instance_admission` — before any Activation becomes eligible
+- [x] local config: absent file → defaults with no source; `unmapped = "refuse"` read together with the path it was read from; bad value / missing `giwri_local_schema` → located error naming the file; a `LocalConfigSearch` built by hand resolves the XDG path and the override ahead of it, with no test mutating the process environment
+- [x] `capture --json`: `CapturePayload.warnings` equals the length of the envelope's `warnings` array when both an authored warning and a host warning are present
+- [x] OR semantics: (project warn, local warn) → warn; (refuse, warn) → refuse; (warn, refuse) → refuse; (refuse, refuse) → refuse; the refusal message names which scope(s) demanded it and says observed content was preserved and is unreferenced
+- [x] the `capture_unmapped` and `capture_unmapped_refused` codes are stable and enumerated with the others; `ExecErrorKind::CaptureUnmappedRefused` is in `every_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code`
+- [x] *(guard)* `every_capture_failure_kind_maps_to_a_stable_exec_error_kind` keeps its five `CaptureFailure` values and their codes through the widening, and `still_anchored`'s displaced-root refusal keeps its exact located code
+- [x] `awaken` under `refuse` with unmapped nodes exits with `capture_unmapped_refused` — not folded into `graph_instance_admission` — before any Activation becomes eligible
 
 ### 2. Engine
 
-- [ ] `capture_walk.rs`: the comment beside the `Skip` site saying `Unmapped` is handled as `Excluded` because nothing reports the distinction yet is retired, since this slice now reports it there
-- [ ] factor the traversal core so the storing path carries a crate-private accumulator holding the unmapped nodes the walk stopped at (each the shallowest of its subtree by construction, so no selection is made) and every entry threads it; five `preserve_*` keep their signatures and discard the accumulator, `preserve_root_at` returns it beside the `Preserved` and drives the core itself rather than delegating to `preserve_anchored_at`; whichever carrier the factoring uses, `observe`'s `#[expect(clippy::too_many_arguments)]` reason is restated over the resulting parameter list; neither the accumulator nor the widened entry is re-exported from `lib.rs`
-- [ ] `capture_at` derives `HostWarning::UnmappedRoot` from the returned accumulator's one member, so the `Boundary` trait is unchanged and no grant entry is enumerated anywhere in the walk; the module doc states what that member is an observation of and that nothing above `capture_at` sees one
-- [ ] the walk leaves an unmapped node a leaf — no `descend`, no listing, no `inspect`, no read, at it or beneath it — exactly as it leaves an excluded one, with the module doc stating that no refusal site is newly reachable and that the listing beneath an unmapped node belongs to `giwri status`
-- [ ] `HostWarning::UnmappedRoot` on `CaptureOutcome::host_warnings()`, taken by `record_observation` as a parameter it only carries onto the outcome; `capture_within_at` passes an empty list and `record_observation` keeps its error type
-- [ ] thread `UnmappedPolicy` into `capture`/`capture_at` **only**; `capture_within*` takes no policy, keeps `CaptureFailure`, and classifies nothing as unmapped
-- [ ] `AdmissionCaptureFailure { Capture(CaptureFailure), UnmappedRefused { roots } }` returned by `capture`/`capture_at`; the refusal decided in `capture_at` on the returned accumulator, after the walk and before `record_observation` is entered; the four in-crate and CLI test callers of `capture` pass `Warn`
+- [x] `capture_walk.rs`: the comment beside the `Skip` site saying `Unmapped` is handled as `Excluded` because nothing reports the distinction yet is retired, since this slice now reports it there
+- [x] factor the traversal core so the storing path carries a crate-private accumulator holding the unmapped nodes the walk stopped at (each the shallowest of its subtree by construction, so no selection is made) and every entry threads it; five `preserve_*` keep their signatures and discard the accumulator, `preserve_root_at` returns it beside the `Preserved` and drives the core itself rather than delegating to `preserve_anchored_at`; whichever carrier the factoring uses, `observe`'s `#[expect(clippy::too_many_arguments)]` reason is restated over the resulting parameter list; neither the accumulator nor the widened entry is re-exported from `lib.rs`
+- [x] `capture_at` derives `HostWarning::UnmappedRoot` from the returned accumulator's one member, so the grammar relation remains unchanged while the engine `Boundary` answer retains the explicitly requested grant-or-selection exclusion origin and no grant entry is enumerated anywhere in the walk; the module doc states what that member is an observation of and that nothing above `capture_at` sees one
+- [x] the walk leaves an unmapped node a leaf — no `descend`, no listing, no `inspect`, no read, at it or beneath it — exactly as it leaves an excluded one, with the module doc stating that no refusal site is newly reachable and that the listing beneath an unmapped node belongs to `giwri status`
+- [x] `HostWarning::UnmappedRoot` on `CaptureOutcome::host_warnings()`, taken by `record_observation` as a parameter it only carries onto the outcome; `capture_within_at` passes an empty list and `record_observation` keeps its error type
+- [x] thread `UnmappedPolicy` into `capture`/`capture_at` **only**; `capture_within*` takes no policy, keeps `CaptureFailure`, and classifies nothing as unmapped
+- [x] `AdmissionCaptureFailure { Capture(CaptureFailure), UnmappedRefused { roots } }` returned by `capture`/`capture_at`; the refusal decided in `capture_at` on the returned accumulator, after the walk and before `record_observation` is entered; the four in-crate and CLI test callers of `capture` pass `Warn`
 
 ### 3. CLI
 
-- [ ] `crates/giwri-cli/src/local_config.rs`: `LocalConfigSearch` with `of_this_process` and a by-hand constructor, XDG resolution, `GIWRI_CONFIG`, `giwri_local_schema`, single `[capture] unmapped` key, returning the value **and the source it was read from** — the path actually read, or that there was none — and, beside it, `resolve_unmapped_policy(project, local) -> (UnmappedPolicy, PolicyProvenance)`, the one home of the OR
-- [ ] the effective policy is resolved by `local_config::resolve_unmapped_policy` and nowhere else, keeping each scope's value and the machine/user scope's source beside the effective one; `capture_command.rs` and `awaken_command.rs` call it and pass the value into `giwri-engine`
-- [ ] `CAPTURE_UNMAPPED_CODE` in `error_code.rs`; the host warning constructed in `capture_warning_report.rs` with its module doc widened from the authored family to both, and merged into the `MachineWarning` vector at `capture_command.rs` and `awaken_command.rs`; `capture_command.rs`'s `CapturePayload.warnings` sums both families
-- [ ] `admit_graph_instance` takes the resolved policy and the `&mut Vec<MachineWarning>` that `run_observed` holds today, and reads the outcome's warnings for the first time on that path
-- [ ] `ExecErrorKind::CaptureUnmappedRefused` in `exec_error.rs` with its stable code, matched at the `awaken` admission site
-- [ ] widen `project_resolution::capture_failure` to `AdmissionCaptureFailure` with the `UnmappedRefused` arm, delegating the five existing variants to a `CaptureFailure`-taking helper that `still_anchored` keeps calling unchanged; a test that the located code names the unmapped roots
+- [x] `crates/giwri-cli/src/local_config.rs`: `LocalConfigSearch` with `of_this_process` and a by-hand constructor, XDG resolution, `GIWRI_CONFIG`, `giwri_local_schema`, single `[capture] unmapped` key, returning the value **and the source it was read from** — the path actually read, or that there was none — and, beside it, `resolve_unmapped_policy(project, local) -> (UnmappedPolicy, PolicyProvenance)`, the one home of the OR
+- [x] the effective policy is resolved by `local_config::resolve_unmapped_policy` and nowhere else, keeping each scope's value and the machine/user scope's source beside the effective one; `capture_command.rs` and `awaken_command.rs` call it and pass the value into `giwri-engine`
+- [x] `CAPTURE_UNMAPPED_CODE` in `error_code.rs`; the host warning constructed in `capture_warning_report.rs` with its module doc widened from the authored family to both, and merged into the `MachineWarning` vector at `capture_command.rs` and `awaken_command.rs`; `capture_command.rs`'s `CapturePayload.warnings` sums both families
+- [x] `admit_graph_instance` takes the resolved policy and the `&mut Vec<MachineWarning>` that `run_observed` holds today, and reads the outcome's warnings for the first time on that path
+- [x] `ExecErrorKind::CaptureUnmappedRefused` in `exec_error.rs` with its stable code, matched at the `awaken` admission site
+- [x] widen `project_resolution::capture_failure` to `AdmissionCaptureFailure` with the `UnmappedRefused` arm, delegating the five existing variants to a `CaptureFailure`-taking helper that `still_anchored` keeps calling unchanged; a test that the located code names the unmapped roots
 
 ### 4. Documentation
 
-- [ ] `docs/authored-surface-schema.md`: the `unmapped` key's effect, classification, the shallowest-node rule, that an unmapped node is a leaf to the admission walk, and the case-folding caveat beside the existing portability caveats
-- [ ] `docs/boundary-summon-semantics.md`: unmapped reporting and the refusal are pre-record and unrecorded; a refused admission leaves observed content in the CAS, unreferenced and reclaimable; the admission walk never opens an unmapped subtree, so what lies beneath one is reported by `giwri status` and not at admission; a Summon classifies nothing as unmapped, because `conjoin` collapses `Unmapped` to `Excluded`; the machine-local file's *effect on Capture*; cross-reference the layering section slice 1 wrote and the file's location in the host-integration document
-- [ ] `docs/packaging-and-host-integration.md`: the machine-local configuration file's location, XDG search order and `GIWRI_CONFIG` override, beside `GIWRI_SANDBOX_HELPER`, with a cross-reference to its Capture effect
-- [ ] `docs/decentralized-project-state.md`: one paragraph that machine-local policy is never recorded or merged
-- [ ] `DEFERRED.md`: `Pending` entry for size-based admission budgets, with the reason
+- [x] `docs/authored-surface-schema.md`: the `unmapped` key's effect, classification, the shallowest-node rule, that an unmapped node is a leaf to the admission walk, and the case-folding caveat beside the existing portability caveats
+- [x] `docs/boundary-summon-semantics.md`: unmapped reporting and the refusal are pre-record and unrecorded; a refused admission leaves observed content in the CAS, unreferenced and reclaimable; the admission walk never opens an unmapped subtree, so what lies beneath one is reported by `giwri status` and not at admission; a Summon classifies nothing as unmapped, because `conjoin` collapses `Unmapped` to `Excluded`; the machine-local file's *effect on Capture*; cross-reference the layering section slice 1 wrote and the file's location in the host-integration document
+- [x] `docs/packaging-and-host-integration.md`: the machine-local configuration file's location, XDG search order and `GIWRI_CONFIG` override, beside `GIWRI_SANDBOX_HELPER`, with a cross-reference to its Capture effect
+- [x] `docs/decentralized-project-state.md`: one paragraph that machine-local policy is never recorded or merged
+- [x] `DEFERRED.md`: `Pending` entry for size-based admission budgets, with the reason
 - [ ] parent plan "Slices" table: mark slice 3 landed with the commit
 
 ### 5. Validation
 
-- [ ] `scripts/check.sh` (rules, alias, duplication ratchet, fmt, pedantic clippy `-D warnings`, workspace tests, coverage gate: 100% function coverage, zero uncovered lines in the LCOV export, the documented ≥99% region threshold)
-- [ ] `scripts/dylint.sh`, `scripts/portable-check.sh`, `scripts/complexity.sh` (the refactored core and the widened root entry plausibly move the ratchet); `cargo deny` if the local-config reader adds a dependency
-- [ ] every edited doc passes `scripts/rules-check.sh`
-- [ ] adding or changing `[capture] unmapped` and the local file changes no `CaptureRecord` byte (re-run slice 2's pin with the policy now read)
-- [ ] `cargo clean` in the worktree after the gate
+- [x] `scripts/check.sh`: passed; 100% functions, 99.25% regions, zero uncovered LCOV lines. The summary's 21 missed-line count is documented with the JSON-region/LCOV difference in `scripts/coverage.sh`; it is not treated as 21 unexecuted lines
+- [x] `scripts/dylint.sh`, `scripts/portable-check.sh`, `scripts/complexity.sh`; `cargo deny check` (no new third-party dependency was added)
+- [x] every edited doc passes `scripts/rules-check.sh`
+- [x] adding or changing `[capture] unmapped` and the local file changes no `CaptureRecord` byte (re-run slice 2's pin with the policy now read)
+- [ ] `cargo clean` in both Cargo worktrees after recording the revisions
 
 ## Non-goals
 

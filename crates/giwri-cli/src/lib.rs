@@ -82,6 +82,7 @@ mod execute;
 mod identity_payload;
 mod init_command;
 mod inspect_command;
+mod local_config;
 mod project_resolution;
 mod provenance;
 mod publish_command;

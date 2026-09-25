@@ -80,6 +80,18 @@ This Capture happens exactly once per GraphInstance and before any selected entr
 
 If the admission Capture cannot be completed and recorded, graph execution does not begin. This is an instance-admission failure, not a failed hidden Activation and not a Waking outcome.
 
+Admission reports the shallowest project-root nodes that the tracked Capture
+grant neither includes nor excludes. It treats each unmapped node as a leaf:
+the walk does not open or descend it. The effective `unmapped` policy defaults
+to `warn` and becomes `refuse` when either the project or the machine-local
+scope demands refusal. That refusal is decided after the walk and before the
+Capture record is written; already preserved objects remain unreferenced and
+reclaimable. The warning and policy are host observations, not recorded
+Capture facts. An explicit Capture Summon does not classify its narrower
+selection as unmapped and cannot receive a machine-local refusal. The
+machine-local file's location and search order are documented in
+[`packaging-and-host-integration.md`](packaging-and-host-integration.md).
+
 `project.capture` remains the reserved producer-like reference used by ordinary immutable input binding, but it is not a Summon terminal-disposition source and has no policy routing. Every consumer in the instance sees the same pinned immutable value.
 
 A command Summon may be an entry whether or not it consumes `project.capture`. An explicit Capture Summon may also be an entry. GIWRI does not require authoring a ceremonial Capture node merely to start a graph because the instance-initial Capture already exists at admission.
@@ -121,7 +133,14 @@ The relation is stated there because `giwri.toml` is the single authority for th
 - **traversal** — `giwri-engine`'s admission walk composes the relation with its own descent policy, and composes two boundaries (grant and selection) by conjoining their answers;
 - **authoring feedback** — `Capture::useless_narrowing` reports an authored include some exclude empties.
 
-What the executor owns is *descent*, not algebra: whether a directory is entered, whether a subtree is listed, and what is preserved from it are questions only a walk has, and the walk answers them from the relation's answer rather than from a second reading of the authored table. A later reporting surface distinguishes `Unmapped` from `Excluded`; the admission walk treats both as "nothing here participates", because an unmapped node is one the author has not spoken for and admission does not look inside it.
+What the executor owns is *descent*, not algebra: whether a directory is entered, whether a subtree is listed, and what is preserved from it are questions only a walk has, and the walk answers them from the relation's answer rather than from a second reading of the authored table. Admission reports `Unmapped` separately from `Excluded` while treating both as "nothing here participates": an unmapped node is one the author has not spoken for, and admission does not look inside it.
+
+The composed walk answer retains an exclusion's origin. An authored index is
+identified as belonging to the project grant or to the explicit selection;
+when no authored exclude removed the node, the answer names which side left it
+unmapped. Grant reasons take precedence when both sides remove the node. This
+origin is an engine-side explanation of the composition, not another rule for
+interpreting either authored table.
 
 ---
 

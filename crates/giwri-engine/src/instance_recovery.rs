@@ -1119,6 +1119,7 @@ mod tests {
             crate::capture::capture(
                 &root,
                 &config,
+                giwri_grammar::UnmappedPolicy::Warn,
                 giwri_domain::AuthorityContext::new(
                     ObservationTimestamp::new(1, ClockQuality::Unknown),
                     giwri_domain::PrincipalCandidates::none().select(),
@@ -1183,6 +1184,7 @@ mod tests {
             crate::capture::capture(
                 &root,
                 &config,
+                giwri_grammar::UnmappedPolicy::Warn,
                 giwri_domain::AuthorityContext::new(
                     ObservationTimestamp::new(1, ClockQuality::Unknown),
                     giwri_domain::PrincipalCandidates::none().select(),

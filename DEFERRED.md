@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Size-based Capture admission budgets (2026-09-24)
+- **Deferred from:** `agent-plans/2026-09-17-capture-unmapped-reporting.md`.
+- **What remains:** Define and enforce a bounded admission budget for the size of included content, with an operator-visible refusal and tests for files, trees and concurrent mutation.
+- **Why deferred:** This slice prevents unspoken paths from entering history; size limits for paths the author explicitly included need their own policy and measurement. Adding one here would change the meaning of an authorized grant while the warning and refusal path is being established.
+- **Status:** Pending
+
 ## Seed Capture excludes from `.gitignore` at `giwri init` (2026-09-05)
 - **Deferred from:** `agent-plans/2026-09-05-capture-allowlist-and-unmapped-paths.md`, which flips the project Capture default to an explicit allowlist and reports unmapped paths.
 - **What remains:** A one-shot import in `giwri init` that reads the project's existing `.gitignore` and proposes `[capture] exclude` entries for its *literal directory and file entries* (`target/`, `node_modules/`, `.env`), skipping anything that is a glob, a negation, or otherwise not expressible in the path-scope algebra, and saying which lines were skipped and why. The result is written into `giwri.toml` as ordinary tracked configuration and is reviewable like any other edit; it is a convenience for the first mapping, not a live dependency.

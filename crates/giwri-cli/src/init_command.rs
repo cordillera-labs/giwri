@@ -434,6 +434,7 @@ mod tests {
     /// no authored surface can express.
     #[test]
     fn an_unspellable_entry_is_omitted_and_counted() {
+        use std::os::unix::ffi::OsStrExt as _;
         let root = populated(&["src", "od\\d"]);
         let block = capture_block(root.path()).unwrap();
         assert!(block.contains("include = [\"src\"]"), "{block}");
@@ -441,7 +442,6 @@ mod tests {
         ProjectConfig::parse(&starter_configuration("odd", &block))
             .expect("what init writes, the schema accepts");
 
-        use std::os::unix::ffi::OsStrExt as _;
         fs::write(
             root.path()
                 .join(std::ffi::OsStr::from_bytes(&[0xFF, 0xFE, b'x'])),

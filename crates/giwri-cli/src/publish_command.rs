@@ -479,6 +479,7 @@ mod tests {
         let outcome = capture(
             project_root,
             &config,
+            giwri_grammar::UnmappedPolicy::Warn,
             invocation_authority(config.project.id),
             content.as_ref(),
             &registry,

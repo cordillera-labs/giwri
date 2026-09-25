@@ -45,6 +45,15 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
 /// resolved.
 pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
 
+/// The stable machine code for the warning naming a node the project's Capture
+/// grant neither includes nor excludes.
+///
+/// It lives here rather than in [`warning_code`]'s exhaustive match for the
+/// same reason [`SANDBOX_HELPER_SHADOWED_CODE`] does: that match is over the
+/// authored `CaptureWarningKind` vocabulary, and this warning is an observation
+/// of the host rather than of `giwri.toml`.
+pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
+
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
         DefinitionErrorKind::Syntax(_) => "syntax",
@@ -190,6 +199,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnwritableProjectConfiguration(_) => "unwritable_project_configuration",
         CliErrorKind::ProjectNotInitialized => "project_not_initialized",
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
+        CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
     }
 }
 
@@ -222,6 +232,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
         ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
         ExecErrorKind::CaptureDisplacedRoot(_) => "capture_displaced_root",
+        ExecErrorKind::CaptureUnmappedRefused(_) => "capture_unmapped_refused",
         ExecErrorKind::PublishSource(_) => "publish_source_failed",
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
@@ -928,6 +939,10 @@ mod tests {
                 "project_not_initialized",
             ),
             (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
+            (
+                CliErrorKind::MalformedLocalConfig(String::new()),
+                "malformed_local_config",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));
@@ -1146,6 +1161,10 @@ mod tests {
             (
                 ExecErrorKind::CaptureStorage(String::new()),
                 "capture_storage_failed",
+            ),
+            (
+                ExecErrorKind::CaptureUnmappedRefused(String::new()),
+                "capture_unmapped_refused",
             ),
             (
                 ExecErrorKind::PublishSource(String::new()),

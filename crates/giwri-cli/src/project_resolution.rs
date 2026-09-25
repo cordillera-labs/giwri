@@ -24,8 +24,10 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::exec_error::{ExecError, ExecErrorKind};
-use giwri_engine::{CaptureFailure, ProjectAnchor};
+use crate::local_config::PolicyProvenance;
+use giwri_engine::{AdmissionCaptureFailure, CaptureFailure, ProjectAnchor};
 use giwri_grammar::ProjectConfig;
+use giwri_grammar::UnmappedPolicy;
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use std::path::{Path, PathBuf};
 
@@ -212,11 +214,59 @@ pub(crate) fn read_anchored_project(anchored: &ProjectAnchor) -> Result<ProjectC
 pub(crate) fn still_anchored(anchored: &ProjectAnchor) -> Result<(), GiwriError> {
     anchored
         .confirm()
-        .map_err(|error| capture_failure(anchored.path(), error))
+        .map_err(|error| capture_refusal(anchored.path(), error))
+}
+
+/// One **admission** Capture refusal as the located machine code an operator
+/// sees.
+///
+/// The five ways any Capture fails are delegated unchanged to
+/// [`capture_refusal`], which [`still_anchored`] keeps calling: the
+/// displaced-root path is a check rather than an admission, and routing it
+/// through a function named for one would make it say so.
+///
+/// `policy` is what lets the refusal name the scope that demanded it. The
+/// engine knows only the resolved value; which file to edit is the CLI's own
+/// knowledge, because the CLI is where the two scopes were combined.
+pub(crate) fn capture_failure(
+    root: &Path,
+    error: AdmissionCaptureFailure,
+    policy: &PolicyProvenance,
+) -> GiwriError {
+    match error {
+        AdmissionCaptureFailure::Capture(error) => capture_refusal(root, error),
+        AdmissionCaptureFailure::UnmappedRefused { .. } => GiwriError::from(ExecError::new(
+            root.display().to_string(),
+            ExecErrorKind::CaptureUnmappedRefused(format!("{error}; {}", demanded_by(policy))),
+        )),
+    }
+}
+
+/// Which scope or scopes demanded the refusal, and where to go to change it.
+fn demanded_by(policy: &PolicyProvenance) -> String {
+    let mut scopes = Vec::new();
+    if policy.project == UnmappedPolicy::Refuse {
+        scopes.push("this project's giwri.toml states [capture] unmapped = \"refuse\"".to_owned());
+    }
+    if policy.local == UnmappedPolicy::Refuse {
+        scopes.push(match policy.source.as_deref() {
+            Some(path) => format!(
+                "the machine-local configuration at {} states [capture] unmapped = \"refuse\"",
+                path.display()
+            ),
+            // Unreachable while the only way to state `refuse` locally is to
+            // write it in a file, and stated rather than unwrapped because a
+            // refusal is the worst place to panic.
+            None => {
+                "the machine-local configuration states [capture] unmapped = \"refuse\"".to_owned()
+            }
+        });
+    }
+    format!("refusal demanded because {}", scopes.join(", and "))
 }
 
 /// One Capture refusal as the located machine code an operator sees.
-pub(crate) fn capture_failure(root: &Path, error: CaptureFailure) -> GiwriError {
+fn capture_refusal(root: &Path, error: CaptureFailure) -> GiwriError {
     let location = root.display().to_string();
     let kind = match error {
         CaptureFailure::Refinement(error) => ExecErrorKind::CaptureRefinement(error.to_string()),

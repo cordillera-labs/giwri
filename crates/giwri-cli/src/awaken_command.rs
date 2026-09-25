@@ -448,11 +448,18 @@ struct AdmissionCapture {
 /// would be a second `giwri.toml`, free to differ from the one the invocation
 /// already pre-flighted and warned about, and admission is precisely the moment
 /// at which the authority has to be the one the invocation established.
+///
+/// `policy` arrives resolved for the same reason, and `warnings` arrives at all
+/// because this is the frame that holds the `CaptureOutcome`: the host
+/// observations the admission walk made have nowhere else to come out.
 fn admit_graph_instance(
     anchored: &ProjectAnchor,
     config: &ProjectConfig,
+    policy: &crate::local_config::PolicyProvenance,
+    unmapped: giwri_grammar::UnmappedPolicy,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
+    warnings: &mut Vec<MachineWarning>,
 ) -> Result<AdmissionCapture, GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
@@ -470,11 +477,28 @@ fn admit_graph_instance(
     let outcome = giwri_engine::capture_at(
         anchored,
         config,
+        unmapped,
         crate::provenance::invocation_authority(config.project.id),
         content,
         registry,
     )
-    .map_err(|error| admission(error.to_string()))?;
+    // The refusal is matched explicitly rather than folded into the admission
+    // message: an admission that could not complete and one an operator's own
+    // policy refused are different things to be told, and only the second
+    // names a file to edit. The other five stay exactly where they were.
+    .map_err(|error| match error {
+        giwri_engine::AdmissionCaptureFailure::Capture(error) => admission(error.to_string()),
+        refused @ giwri_engine::AdmissionCaptureFailure::UnmappedRefused { .. } => {
+            crate::project_resolution::capture_failure(anchored.path(), refused, policy)
+        }
+    })?;
+
+    // The first thing to come out of the outcome on this path: the authored
+    // narrowings reach the operator because `run_observed` seeds them from the
+    // configuration, and these could not.
+    warnings.extend(crate::capture_warning_report::host_warnings(
+        outcome.host_warnings(),
+    ));
 
     Ok(AdmissionCapture {
         observation: outcome.record().id(),
@@ -1671,6 +1695,39 @@ fn run_observed(
     workspace_root: &Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    run_observed_with_local_config(
+        anchored,
+        ritual_path,
+        entry,
+        unsandboxed,
+        secret,
+        events_out,
+        observation,
+        workspace_root,
+        warnings,
+        &search,
+    )
+}
+
+/// The same run with the local configuration search supplied by the caller.
+///
+/// This is a value seam, not a second environment reader: production passes
+/// the process search above, while a test can state a file without mutating
+/// process-wide environment.
+#[allow(clippy::too_many_arguments)]
+fn run_observed_with_local_config(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    unsandboxed: bool,
+    secret: &[String],
+    events_out: Option<&mut dyn Write>,
+    observation: DurabilityObservation,
+    workspace_root: &Path,
+    warnings: &mut Vec<MachineWarning>,
+    local_config_search: &crate::local_config::LocalConfigSearch,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     let secrets = secret_source(secret)?;
     // The project configuration is read exactly once, here, and the value is
     // carried to every stage that needs it.
@@ -1700,6 +1757,9 @@ fn run_observed(
     let project_root = anchored.path();
     let config = crate::project_resolution::read_anchored_project(anchored)?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
+    // Read once per invocation, beside the configuration it is combined with.
+    let local = crate::local_config::LocalConfig::read(local_config_search)?;
+    let (unmapped, policy) = crate::local_config::resolve_unmapped_policy(&config, &local);
     let loaded = crate::document_loading::load(ritual_path)?;
 
     let mut selected = std::collections::BTreeSet::new();
@@ -1777,7 +1837,15 @@ fn run_observed(
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
-    let admission = admit_graph_instance(anchored, &config, content.as_ref(), &registry)?;
+    let admission = admit_graph_instance(
+        anchored,
+        &config,
+        &policy,
+        unmapped,
+        content.as_ref(),
+        &registry,
+        warnings,
+    )?;
 
     let mut engine = Engine {
         graph: &loaded.graph,
@@ -2003,6 +2071,29 @@ mod tests {
         let path = project.join("r.toml");
         fs::write(&path, text).unwrap();
         path
+    }
+
+    #[test]
+    fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
+        let project = project();
+        let missing = project.path().join("missing-local-config.toml");
+        let search = crate::local_config::LocalConfigSearch::new(Some(missing.clone()), None, None);
+        let error = run_observed_with_local_config(
+            &held(project.path()),
+            &project.path().join("not-read.r.toml"),
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::unobserved(),
+            &default_workspace_root(),
+            &mut Vec::new(),
+            &search,
+        )
+        .expect_err("an explicitly named but absent machine config is a refusal");
+
+        assert_eq!(crate::error_code::code(&error), "unreadable_file");
+        assert_eq!(error.location(), missing.display().to_string());
     }
 
     #[test]
@@ -3185,6 +3276,51 @@ mod tests {
 
     /// A useless authored narrowing is a warning on an admission that
     /// succeeded, and it reaches the caller as soon as the envelope parses.
+    /// A project whose own scope demands `refuse` never reaches an Activation:
+    /// admission refuses first, with its own code rather than the generic
+    /// admission failure.
+    #[test]
+    fn an_unmapped_node_under_refuse_stops_the_instance_before_any_activation() {
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
+            ),
+        )
+        .unwrap();
+        fs::write(project.path().join("unspoken.txt"), "nobody said\n").unwrap();
+        let path = write_ritual(project.path(), TWO_ENTRIES);
+
+        let mut warnings = Vec::new();
+        let refused = run(
+            project.path(),
+            &path,
+            &["a".to_owned()],
+            true,
+            &[],
+            None,
+            &mut warnings,
+        )
+        .expect_err("the project's own scope demands the refusal");
+
+        assert_eq!(
+            crate::error_code::code(&refused),
+            "capture_unmapped_refused",
+            "not folded into graph_instance_admission: {refused}"
+        );
+        assert_eq!(refused.location(), project.path().display().to_string());
+        assert!(
+            refused.to_string().contains("unspoken.txt"),
+            "the refusal names the node: {refused}"
+        );
+        assert!(
+            warnings.is_empty(),
+            "a refused admission reports no host warning, because it recorded nothing"
+        );
+    }
+
     #[test]
     fn a_useless_admission_narrowing_warns_without_stopping_the_instance() {
         let project = project();
@@ -3209,8 +3345,20 @@ mod tests {
         )
         .unwrap();
         assert!(sound);
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].code, "exclude_covered_by_exclude");
+        // Both families reach the operator on this path: the authored
+        // narrowing, seeded from the configuration before anything ran, and the
+        // admission walk's own observation that the grant never spoke for the
+        // Ritual document sitting beside it.
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| (warning.code.as_str(), warning.location.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("exclude_covered_by_exclude", "capture.exclude[0]"),
+                ("capture_unmapped", "r.toml"),
+            ]
+        );
 
         // And the same warning survives an invocation that never gets as far as
         // admitting anything. The warning belongs to the configuration, which

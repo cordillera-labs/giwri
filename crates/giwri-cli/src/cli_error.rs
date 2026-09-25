@@ -75,6 +75,12 @@ pub enum CliErrorKind {
     /// No `--project` was given and no ancestor of the working directory is
     /// an initialized project root.
     NoEnclosingProject,
+    /// The machine-local configuration file exists but this binary cannot read
+    /// it: it is not TOML, does not declare the schema it is written against,
+    /// carries a key this binary does not read, or states a value the closed
+    /// vocabulary does not admit. Located at the file itself, because the
+    /// operator's next action is to edit it.
+    MalformedLocalConfig(String),
 }
 
 impl fmt::Display for CliErrorKind {
@@ -144,6 +150,10 @@ impl fmt::Display for CliErrorKind {
             Self::NoEnclosingProject => f.write_str(
                 "no initialized project here or in any enclosing directory; \
                  establish one with `giwri init`, or name one with --project",
+            ),
+            Self::MalformedLocalConfig(message) => write!(
+                f,
+                "this machine-local configuration cannot be read: {message}"
             ),
         }
     }

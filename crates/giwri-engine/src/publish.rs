@@ -3521,8 +3521,15 @@ mod tests {
         let root = project();
         let workspace = TempDir::new().expect("a temporary workspace");
 
-        let captured = capture(root.path(), &config(), authority(), &store, &registry)
-            .expect("the Capture completes");
+        let captured = capture(
+            root.path(),
+            &config(),
+            giwri_grammar::UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
         assert!(
             registry
                 .enumerate(Some(RecordKind::PublishAttempt))

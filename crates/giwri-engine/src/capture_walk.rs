@@ -94,6 +94,29 @@
 //! ([`giwri_grammar::disposition`], through [`Boundary`]) and composes it with
 //! a descent policy of its own — which is the only part of the question a walk
 //! has. `docs/boundary-summon-semantics.md` §3.1 records why.
+//!
+//! # An unmapped node is a leaf
+//!
+//! A node the grant neither includes nor excludes is left exactly as an
+//! excluded one is: it is not descended, not listed, not inspected, and not
+//! read. The disposition is decided from the node's *name*, so the walk asks
+//! the operating system nothing about it at all — which is why **no refusal
+//! site becomes newly reachable there**. Every expression on this walk that can
+//! raise a [`CaptureError`] — the listing and its name decode,
+//! [`TreeEntry::check_name`], [`CapturePattern::new`], `inspect`, the kind arm,
+//! `descend`, the leaf reads and the record writes — runs only where it ran
+//! before, in a region the walk already reads. A unix socket, a fifo, a
+//! mode-`000` directory or an entry a concurrent build removed under an
+//! unmapped `target/` therefore cannot refuse an admission that succeeds today.
+//!
+//! The one thing the walk does newly say about such a node is *that it is
+//! there*: [`WalkObservations`] accumulates the nodes the walk stopped at this
+//! way, and because the walk never descends one, every node it records is the
+//! shallowest of its subtree by construction — no selection is made, and none
+//! is written. What lies *beneath* an unmapped node is a question this walk
+//! cannot answer, because it never looks; the listing that would answer it
+//! belongs to `giwri status`, along with the refusals that listing makes
+//! reachable.
 
 use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_domain::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
@@ -225,13 +248,54 @@ impl From<StoreError> for CaptureError {
 /// The one question the walk asks of a boundary about one project-relative
 /// node.
 ///
-/// The answer is [`NodeDisposition`], which `giwri-grammar` states once over
-/// the authored table (`docs/boundary-summon-semantics.md` §3.1). No boundary
-/// here restates it: [`CaptureBoundary`] reads it, and [`RefinedBoundary`]
-/// answers by asking it twice and conjoining the two answers.
+/// The authored answer is [`NodeDisposition`], which `giwri-grammar` states
+/// once over each table (`docs/boundary-summon-semantics.md` §3.1). The walk
+/// carries [`BoundaryDisposition`] so an exclusion keeps the table its index
+/// belongs to after a grant and selection are composed.
 pub trait Boundary {
     /// What this boundary says about the node `pattern` names.
-    fn participation(&self, pattern: &CapturePattern) -> NodeDisposition;
+    fn participation(&self, pattern: &CapturePattern) -> BoundaryDisposition;
+}
+
+/// The source of a removal from a composed Capture boundary.
+///
+/// An authored index is meaningful only together with the table that owns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExclusionReason {
+    /// The project's maximum grant excluded the node.
+    Grant(ExcludeIndex),
+    /// The explicit Capture Summon's selection excluded the node.
+    Selection(ExcludeIndex),
+    /// The grant gave the node no disposition.
+    GrantUnmapped,
+    /// The selection gave the node no disposition.
+    SelectionUnmapped,
+}
+
+/// What the engine walk does with one node, retaining exclusion provenance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryDisposition {
+    /// Preserve the node and its selected descendants.
+    Included,
+    /// Descend to reach an included node beneath this one.
+    Traverse,
+    /// Do not preserve or descend, for the stated reason.
+    Excluded { by: ExclusionReason },
+    /// The grant did not map this node; report it on admission.
+    Unmapped,
+}
+
+impl From<NodeDisposition> for BoundaryDisposition {
+    fn from(answer: NodeDisposition) -> Self {
+        match answer {
+            NodeDisposition::Included => Self::Included,
+            NodeDisposition::Traverse => Self::Traverse,
+            NodeDisposition::Excluded { by } => Self::Excluded {
+                by: ExclusionReason::Grant(by),
+            },
+            NodeDisposition::Unmapped => Self::Unmapped,
+        }
+    }
 }
 
 /// Everything beneath the root, with no authored boundary at all.
@@ -250,8 +314,8 @@ pub trait Boundary {
 pub struct WholeRoot;
 
 impl Boundary for WholeRoot {
-    fn participation(&self, _pattern: &CapturePattern) -> NodeDisposition {
-        NodeDisposition::Included
+    fn participation(&self, _pattern: &CapturePattern) -> BoundaryDisposition {
+        BoundaryDisposition::Included
     }
 }
 
@@ -285,13 +349,18 @@ impl<'a> CaptureBoundary<'a> {
     pub const fn reserved(&self) -> &'a ReservedPaths {
         self.reserved
     }
+
+    /// The grammar's answer before the walk adds its exclusion origin.
+    fn authored_disposition(&self, pattern: &CapturePattern) -> NodeDisposition {
+        disposition(self.capture, self.reserved, pattern)
+    }
 }
 
 impl Boundary for CaptureBoundary<'_> {
     /// What the boundary says about the node `pattern` names, read from the one
     /// statement of the relation and decided nowhere here.
-    fn participation(&self, pattern: &CapturePattern) -> NodeDisposition {
-        disposition(self.capture, self.reserved, pattern)
+    fn participation(&self, pattern: &CapturePattern) -> BoundaryDisposition {
+        self.authored_disposition(pattern).into()
     }
 }
 
@@ -343,10 +412,10 @@ impl<'a> RefinedBoundary<'a> {
 }
 
 impl Boundary for RefinedBoundary<'_> {
-    fn participation(&self, pattern: &CapturePattern) -> NodeDisposition {
+    fn participation(&self, pattern: &CapturePattern) -> BoundaryDisposition {
         conjoin(
-            self.grant.participation(pattern),
-            self.selection.participation(pattern),
+            self.grant.authored_disposition(pattern),
+            self.selection.authored_disposition(pattern),
         )
     }
 }
@@ -359,20 +428,24 @@ impl Boundary for RefinedBoundary<'_> {
 /// state exists to be *reported*, and there is no single authored table a
 /// composed answer could report it against.
 ///
-/// The `Excluded` answer carries the grant's authored reason when the grant
-/// supplied one, then the selection's; when neither did, no authored entry is
-/// responsible, which is what [`ExcludeIndex::EmptyGrant`] says.
-const fn conjoin(grant: NodeDisposition, selection: NodeDisposition) -> NodeDisposition {
+/// The `Excluded` answer carries its source explicitly: grant before
+/// selection when both remove a node, including when both leave it unmapped.
+const fn conjoin(grant: NodeDisposition, selection: NodeDisposition) -> BoundaryDisposition {
     match (grant, selection) {
-        (removed @ NodeDisposition::Excluded { .. }, _)
-        | (_, removed @ NodeDisposition::Excluded { .. }) => removed,
-        (NodeDisposition::Unmapped, _) | (_, NodeDisposition::Unmapped) => {
-            NodeDisposition::Excluded {
-                by: ExcludeIndex::EmptyGrant,
-            }
-        }
-        (NodeDisposition::Included, NodeDisposition::Included) => NodeDisposition::Included,
-        _ => NodeDisposition::Traverse,
+        (NodeDisposition::Excluded { by }, _) => BoundaryDisposition::Excluded {
+            by: ExclusionReason::Grant(by),
+        },
+        (_, NodeDisposition::Excluded { by }) => BoundaryDisposition::Excluded {
+            by: ExclusionReason::Selection(by),
+        },
+        (NodeDisposition::Unmapped, _) => BoundaryDisposition::Excluded {
+            by: ExclusionReason::GrantUnmapped,
+        },
+        (_, NodeDisposition::Unmapped) => BoundaryDisposition::Excluded {
+            by: ExclusionReason::SelectionUnmapped,
+        },
+        (NodeDisposition::Included, NodeDisposition::Included) => BoundaryDisposition::Included,
+        _ => BoundaryDisposition::Traverse,
     }
 }
 
@@ -380,6 +453,48 @@ const fn conjoin(grant: NodeDisposition, selection: NodeDisposition) -> NodeDisp
 struct Subtree {
     preserved: Preserved,
     populated: bool,
+}
+
+/// What one walk observed that no per-node question can answer.
+///
+/// Crate-private and deliberately unexported: the one entry that hands it
+/// back is [`preserve_root_at`], the admission Capture uses it, and
+/// [`crate::capture`]'s `capture_at` is where it stops — it derives the host
+/// warnings from this and passes *those* on, so nothing above `capture_at`
+/// ever sees one.
+///
+/// It holds exactly one member. The included roots, the excludes nested
+/// beneath them, the reserved marking and the grant entries no visited node
+/// equalled are members a *report* needs, and this walk has no reader for
+/// them; they arrive with the report that reads them.
+#[derive(Debug, Default)]
+pub(crate) struct WalkObservations {
+    /// Every project-relative node the walk stopped at because the grant
+    /// neither includes nor excludes it, in the order the walk reached them.
+    /// Each is the shallowest unmapped node of its own subtree.
+    pub(crate) unmapped: Vec<String>,
+}
+
+/// The storing walk's own state: the store every frame preserves into, and the
+/// observations the frames accumulate as they go.
+///
+/// It stands exactly where `&ContentStore<P>` stood, so carrying the
+/// accumulator grows no argument list — which matters here because
+/// [`observe`]'s `#[expect(clippy::too_many_arguments)]` is fulfilled only
+/// while its parameter list stays the one its reason enumerates.
+struct Walk<'store, P: PhysicalObjectStore> {
+    store: &'store ContentStore<P>,
+    observations: WalkObservations,
+}
+
+impl<'store, P: PhysicalObjectStore> Walk<'store, P> {
+    /// A walk preserving into `store` and having observed nothing yet.
+    fn new(store: &'store ContentStore<P>) -> Self {
+        Self {
+            store,
+            observations: WalkObservations::default(),
+        }
+    }
 }
 
 /// Walks `root` under `boundary`, preserving every observed value bottom-up, and
@@ -456,13 +571,24 @@ pub fn preserve_anchored_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
-    preserve_directory(store, anchor, at, "", boundary, policy).map(|subtree| subtree.preserved)
+    // The accumulator is constructed, threaded and discarded: this entry
+    // preserves and returns, and a caller that wants what the walk observed
+    // about the grant wants the admission entry below.
+    let mut walk = Walk::new(store);
+    preserve_directory(&mut walk, anchor, at, "", boundary, policy).map(|subtree| subtree.preserved)
 }
 
-/// [`preserve_root`] against an anchor the caller already holds.
+/// [`preserve_root`] against an anchor the caller already holds, and what the
+/// walk observed about the grant while it ran.
 ///
 /// The project-anchored spelling of [`preserve_anchored_at`]: the policy a
 /// project's own root is walked under is not a caller's choice.
+///
+/// This is the **admission** entry, and it is the one place [`WalkObservations`]
+/// leaves the walk. It drives the core itself rather than delegating to
+/// [`preserve_anchored_at`], which keeps its own return and its own callers: a
+/// second root entry would be a second place for one piece of bookkeeping to
+/// drift.
 ///
 /// # Errors
 ///
@@ -472,14 +598,17 @@ pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     anchor: &Directory,
     at: &Path,
     boundary: B,
-) -> Result<Preserved, CaptureError> {
-    preserve_anchored_at(
-        store,
+) -> Result<(Preserved, WalkObservations), CaptureError> {
+    let mut walk = Walk::new(store);
+    let subtree = preserve_directory(
+        &mut walk,
         anchor,
         at,
+        "",
         boundary,
         ReservedNamePolicy::FirstSegment,
-    )
+    )?;
+    Ok((subtree.preserved, walk.observations))
 }
 
 /// Walks the subtree at `prefix` beneath `root`, preserving every observed
@@ -552,6 +681,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
+    let mut walk = Walk::new(store);
     let root = at;
     let node = prefix.path().as_str();
     // The source's own final component is held back from the descent. Every
@@ -588,7 +718,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     match source {
         NodeState::Directory => {
             let within = held.descend(entry_name).map_err(unreadable(&at))?;
-            preserve_directory(store, &within, &at, node, boundary, policy)
+            preserve_directory(&mut walk, &within, &at, node, boundary, policy)
                 .map(|subtree| subtree.preserved)
         }
         // A file-valued source preserves the single-entry tree it selects. The
@@ -598,7 +728,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
         // tree names it differs.
         NodeState::File => {
             let observed = observe(
-                store,
+                &mut walk,
                 held,
                 &at,
                 name,
@@ -611,7 +741,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
                 .map(|observed| (vec![observed.entry], vec![observed.child]))
                 .unwrap_or_default();
             let record = TreeRecord::new(entries).map_err(unnameable(&at))?;
-            Ok(store.preserve_tree(&record, &children)?)
+            Ok(walk.store.preserve_tree(&record, &children)?)
         }
         // A link, a socket, a fifo, a device node: none of them is a value this
         // boundary can hand over. §4 of the boundary semantics has a Capture
@@ -632,7 +762,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
 /// `prefix` (empty for the root itself). `at` names it for diagnostics only and
 /// is never resolved.
 fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
-    store: &ContentStore<P>,
+    walk: &mut Walk<'_, P>,
     host: &Directory,
     at: &Path,
     prefix: &str,
@@ -672,19 +802,21 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
             continue;
         }
         let participation = boundary.participation(&pattern);
-        // `Unmapped` is handled exactly as `Excluded` is, because nothing
-        // reports the distinction yet: a node the grant does not map is a node
-        // this walk neither preserves nor descends, which is what the walk has
-        // always done with it.
-        if matches!(
-            participation,
-            NodeDisposition::Excluded { .. } | NodeDisposition::Unmapped
-        ) {
+        // An unmapped node is a leaf, exactly as an excluded one is: neither is
+        // preserved and neither is descended. What separates them here is only
+        // that the unmapped one is *recorded* — the walk stopped at it, and
+        // because it never goes further, this node is the shallowest unmapped
+        // node of its own subtree by construction.
+        if matches!(participation, BoundaryDisposition::Unmapped) {
+            walk.observations.unmapped.push(relative);
+            continue;
+        }
+        if matches!(participation, BoundaryDisposition::Excluded { .. }) {
             continue;
         }
 
         if let Some(entry) = observe(
-            store,
+            walk,
             host,
             &child,
             &name,
@@ -703,7 +835,7 @@ fn preserve_directory<P: PhysicalObjectStore, B: Boundary + Copy>(
     // survived kept its name, so the record is already in canonical order.
     let record = TreeRecord::new(entries).map_err(unnameable(at))?;
     Ok(Subtree {
-        preserved: store.preserve_tree(&record, &children)?,
+        preserved: walk.store.preserve_tree(&record, &children)?,
         populated,
     })
 }
@@ -718,23 +850,28 @@ struct Observed {
 /// names, or reports that a merely-traversed node contributes nothing.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the walk's whole state — store, held descriptor, diagnostic path, \
-              entry name, project-relative node, this node's participation, the \
-              boundary, and the reserved-name policy — is what one observation \
-              needs; bundling it into a context struct would hide the fact that \
-              only the first three change between an entry and its parent"
+    reason = "the walk's whole state — the walk itself (the store it preserves \
+              into and the observations it accumulates), held descriptor, \
+              diagnostic path, entry name, project-relative node, this node's \
+              participation, the boundary, and the reserved-name policy — is \
+              what one observation needs; bundling the rest into a second \
+              context struct would hide the fact that only the first three \
+              change between an entry and its parent"
 )]
 fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
-    store: &ContentStore<P>,
+    walk: &mut Walk<'_, P>,
     host: &Directory,
     at: &Path,
     name: &str,
     relative: &str,
-    participation: NodeDisposition,
+    participation: BoundaryDisposition,
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Option<Observed>, CaptureError> {
     let entry_name = OsStr::new(name);
+    // The leaf arms preserve and nothing more, so they take the store itself
+    // rather than the whole walk: only the descent below accumulates.
+    let store = walk.store;
     let node = host.inspect(entry_name).map_err(unreadable(at))?;
 
     match node {
@@ -747,10 +884,10 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
         }),
         NodeState::Directory => {
             let held = host.descend(entry_name).map_err(unreadable(at))?;
-            let subtree = preserve_directory(store, &held, at, relative, boundary, policy)?;
+            let subtree = preserve_directory(walk, &held, at, relative, boundary, policy)?;
             // A directory reached only because an include sits beneath it is not
             // itself selected, so it appears only if something under it does.
-            if participation == NodeDisposition::Traverse && !subtree.populated {
+            if participation == BoundaryDisposition::Traverse && !subtree.populated {
                 return Ok(None);
             }
             let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
@@ -821,17 +958,17 @@ fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
 /// that is excluded, and a leaf the grant never mapped contribute the same
 /// nothing.
 fn leaf(
-    participation: NodeDisposition,
+    participation: BoundaryDisposition,
     observe: impl FnOnce() -> Result<Observed, CaptureError>,
 ) -> Result<Option<Observed>, CaptureError> {
     match participation {
-        NodeDisposition::Included => observe().map(Some),
+        BoundaryDisposition::Included => observe().map(Some),
         // None of the three selects this leaf: `Traverse` is a way past a node
         // that is not one, `Excluded` is a removal, and `Unmapped` is a node
         // the grant never spoke for. Nothing beneath any of them is read.
-        NodeDisposition::Traverse
-        | NodeDisposition::Excluded { .. }
-        | NodeDisposition::Unmapped => Ok(None),
+        BoundaryDisposition::Traverse
+        | BoundaryDisposition::Excluded { .. }
+        | BoundaryDisposition::Unmapped => Ok(None),
     }
 }
 
@@ -976,6 +1113,52 @@ mod tests {
         );
     }
 
+    /// A caller inspecting a composed answer can resolve its authored index
+    /// against the correct table, or see which table left the node unmapped.
+    #[test]
+    fn a_refined_boundary_exposes_the_origin_of_its_exclusion() {
+        let grant = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/private/\"]\n");
+        let reserved = ReservedPaths::from(&grant);
+        let none = ReservedPaths::empty();
+        let selection = Capture {
+            include: vec![pattern("src/")],
+            exclude: vec![pattern("src/selected/")],
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
+        };
+        let refined = RefinedBoundary::new(&grant.capture, &reserved, &selection, &none);
+        assert_eq!(
+            refined.participation(&pattern("src/private/file")),
+            BoundaryDisposition::Excluded {
+                by: ExclusionReason::Grant(ExcludeIndex::Authored(0))
+            }
+        );
+        assert_eq!(
+            refined.participation(&pattern("src/selected/file")),
+            BoundaryDisposition::Excluded {
+                by: ExclusionReason::Selection(ExcludeIndex::Authored(0))
+            }
+        );
+        assert_eq!(
+            refined.participation(&pattern("outside")),
+            BoundaryDisposition::Excluded {
+                by: ExclusionReason::GrantUnmapped
+            }
+        );
+
+        let narrower = Capture {
+            include: vec![pattern("src/selected/")],
+            exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
+        };
+        assert_eq!(
+            RefinedBoundary::new(&grant.capture, &reserved, &narrower, &none)
+                .participation(&pattern("src/other")),
+            BoundaryDisposition::Excluded {
+                by: ExclusionReason::SelectionUnmapped
+            }
+        );
+    }
+
     /// `WholeRoot` answers `Included` for every node, which is what the two
     /// walks whose participation question was settled elsewhere need.
     #[test]
@@ -983,14 +1166,14 @@ mod tests {
         for node in ["src", "src/lib.rs", "anything/at/all"] {
             assert_eq!(
                 WholeRoot.participation(&pattern(node)),
-                NodeDisposition::Included
+                BoundaryDisposition::Included
             );
         }
         assert!(format!("{WholeRoot:?}").contains("WholeRoot"));
         let copied = WholeRoot;
         assert_eq!(
             copied.participation(&pattern("src")),
-            NodeDisposition::Included
+            BoundaryDisposition::Included
         );
     }
 
@@ -1303,32 +1486,45 @@ mod tests {
     ///
     /// Four states, sixteen pairings. An `Excluded` or `Unmapped` answer on
     /// either side removes the node; only two `Included` answers take it; and
-    /// the composed `Excluded` carries the grant's authored reason when the
-    /// grant had one, then the selection's.
+    /// the composed `Excluded` names which table supplied the reason. A bare
+    /// authored index cannot identify one of two `exclude` arrays.
     #[test]
     fn the_conjunction_answers_every_pairing_of_two_boundaries() {
         use ExcludeIndex::{Authored, EmptyGrant};
         use NodeDisposition::{Excluded, Included, Traverse, Unmapped};
         let by_grant = Excluded { by: Authored(0) };
         let by_selection = Excluded { by: Authored(1) };
-        let unauthored = Excluded { by: EmptyGrant };
+        let grant = |by| BoundaryDisposition::Excluded {
+            by: ExclusionReason::Grant(by),
+        };
+        let selection = |by| BoundaryDisposition::Excluded {
+            by: ExclusionReason::Selection(by),
+        };
+        let grant_unmapped = BoundaryDisposition::Excluded {
+            by: ExclusionReason::GrantUnmapped,
+        };
+        let selection_unmapped = BoundaryDisposition::Excluded {
+            by: ExclusionReason::SelectionUnmapped,
+        };
         for (grant, selection, composed) in [
-            (Included, Included, Included),
-            (Included, Traverse, Traverse),
-            (Included, by_selection, by_selection),
-            (Included, Unmapped, unauthored),
-            (Traverse, Included, Traverse),
-            (Traverse, Traverse, Traverse),
-            (Traverse, by_selection, by_selection),
-            (Traverse, Unmapped, unauthored),
-            (by_grant, Included, by_grant),
-            (by_grant, Traverse, by_grant),
-            (by_grant, by_selection, by_grant),
-            (by_grant, Unmapped, by_grant),
-            (Unmapped, Included, unauthored),
-            (Unmapped, Traverse, unauthored),
-            (Unmapped, by_selection, by_selection),
-            (Unmapped, Unmapped, unauthored),
+            (Included, Included, BoundaryDisposition::Included),
+            (Included, Traverse, BoundaryDisposition::Traverse),
+            (Included, by_selection, selection(Authored(1))),
+            (Included, Unmapped, selection_unmapped),
+            (Traverse, Included, BoundaryDisposition::Traverse),
+            (Traverse, Traverse, BoundaryDisposition::Traverse),
+            (Traverse, by_selection, selection(Authored(1))),
+            (Traverse, Unmapped, selection_unmapped),
+            (by_grant, Included, grant(Authored(0))),
+            (by_grant, Traverse, grant(Authored(0))),
+            (by_grant, by_selection, grant(Authored(0))),
+            (by_grant, Unmapped, grant(Authored(0))),
+            (Unmapped, Included, grant_unmapped),
+            (Unmapped, Traverse, grant_unmapped),
+            (Unmapped, by_selection, selection(Authored(1))),
+            (Unmapped, Unmapped, grant_unmapped),
+            (Excluded { by: EmptyGrant }, Included, grant(EmptyGrant)),
+            (Included, Excluded { by: EmptyGrant }, selection(EmptyGrant)),
         ] {
             assert_eq!(
                 conjoin(grant, selection),
@@ -1360,7 +1556,7 @@ mod tests {
                 },
                 Unmapped,
             ] {
-                assert_ne!(conjoin(grant, selection), Unmapped);
+                assert_ne!(conjoin(grant, selection), BoundaryDisposition::Unmapped);
             }
         }
     }
@@ -2135,12 +2331,371 @@ mod tests {
             "the grant exclude prunes src/generated even though the selection names all of src"
         );
     }
+
+    /// Every unmapped node one admission walk stopped at, in the order the
+    /// walk reached them.
+    ///
+    /// The admission entry is the only one that hands the accumulator back,
+    /// so this is also the only spelling a test of the unmapped set can use.
+    fn unmapped(store: &Store, root: &Path, capture: &str) -> Vec<String> {
+        let config = config(capture);
+        let reserved = ReservedPaths::from(&config);
+        let anchor = Directory::open(root).expect("the fixture root opens");
+        let (_, observations) = preserve_root_at(
+            store,
+            &anchor,
+            root,
+            CaptureBoundary::new(&config.capture, &reserved),
+        )
+        .expect("the fixture walks");
+        observations.unmapped
+    }
+
+    /// Makes `path` mode `000`, and hands back a guard that reopens it so the
+    /// temporary root can be removed.
+    fn closed(path: &Path) {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000))
+            .expect("the fixture is closed");
+    }
+
+    fn reopen(path: &Path) {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .expect("the fixture is reopened so the temporary root can be removed");
+    }
+
+    /// The shallowest-node rule, measured rather than selected: the walk never
+    /// descends a node the grant does not map, so every node it records is
+    /// already the shallowest of its subtree.
+    ///
+    /// The reserved names are classified before the relation is consulted —
+    /// `.giwri` and `.git` have no `CapturePattern` at all, and `giwri.toml`
+    /// is project-reserved and therefore included — so neither ever appears
+    /// among the nodes the grant left unspoken for.
+    #[test]
+    fn the_unmapped_set_names_the_shallowest_node_of_every_unspoken_subtree() {
+        let store = store();
+        let grant = "[capture]\ninclude = [\"src\"]\nexclude = [\"target\"]\n";
+
+        let build = |reversed: bool| -> TempDir {
+            let root = TempDir::new().expect("a temporary root");
+            let path = root.path();
+            let mut steps: Vec<Box<dyn Fn()>> = vec![
+                Box::new(|| write(path, "giwri.toml", b"")),
+                Box::new(|| write(path, ".giwri/store/object", b"engine state")),
+                Box::new(|| write(path, ".git/config", b"[core]\n")),
+                Box::new(|| write(path, "src/lib.rs", b"pub fn main() {}\n")),
+                Box::new(|| write(path, "target/debris.o", b"\0\0")),
+                Box::new(|| write(path, "vendor/giwri.toml", b"")),
+                Box::new(|| write(path, "vendor/lib/thing.c", b"int main(void);\n")),
+                Box::new(|| write(path, "notes.md", b"notes\n")),
+                Box::new(|| {
+                    std::os::unix::fs::symlink("src", path.join("link"))
+                        .expect("the fixture link is created");
+                }),
+            ];
+            if reversed {
+                steps.reverse();
+            }
+            for step in steps {
+                step();
+            }
+            root
+        };
+
+        let root = build(false);
+        assert_eq!(
+            unmapped(&store, root.path(), grant),
+            vec![
+                "link".to_owned(),
+                "notes.md".to_owned(),
+                "vendor".to_owned()
+            ],
+            "a symlink is one leaf, a directory holding a nested manifest is one node, \
+             and nothing beneath either is named"
+        );
+
+        let elsewhere = build(true);
+        assert_eq!(
+            unmapped(&store, elsewhere.path(), grant),
+            unmapped(&store, root.path(), grant),
+            "the set is a function of the tree, not of the order its entries were created in"
+        );
+    }
+
+    /// An unmapped sibling costs the store exactly what an excluded sibling
+    /// costs it: the same root tree, and no object from beneath it.
+    #[test]
+    fn an_unmapped_sibling_writes_exactly_what_an_excluded_sibling_writes() {
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "src/lib.rs", b"pub fn main() {}\n");
+        write(root.path(), "target/debris.o", b"\0\0");
+
+        // What the sibling's own content would have been, preserved somewhere
+        // neither walk below can see.
+        let elsewhere = store();
+        let whole = preserve_root(&elsewhere, root.path(), WholeRoot).expect("the walk completes");
+        let beneath = elsewhere
+            .load_tree(&whole.digest())
+            .expect("loads")
+            .lookup("target")
+            .expect("the sibling is there")
+            .child()
+            .to_owned();
+
+        let excluded = store();
+        let with_exclude = digest_of(
+            &excluded,
+            root.path(),
+            "[capture]\ninclude = [\"src\"]\nexclude = [\"target\"]\n",
+        );
+        let unspoken = store();
+        let with_unmapped = digest_of(&unspoken, root.path(), "[capture]\ninclude = [\"src\"]\n");
+
+        assert_eq!(
+            with_unmapped, with_exclude,
+            "an unmapped sibling and an excluded one leave the same tree"
+        );
+        for (store, named) in [(&excluded, "excluded"), (&unspoken, "unmapped")] {
+            assert!(
+                !store.contains(&beneath).expect("reads"),
+                "nothing beneath the {named} sibling was listed, opened or preserved"
+            );
+        }
+        assert_eq!(
+            unmapped(&unspoken, root.path(), "[capture]\ninclude = [\"src\"]\n"),
+            vec!["target".to_owned()]
+        );
+    }
+
+    /// Nothing beneath an unmapped node is listed or opened, so nothing
+    /// beneath one can refuse: the junk under it is exactly the junk a real
+    /// project has under the directories its author never spoke for.
+    #[test]
+    fn nested_junk_under_an_unmapped_directory_costs_one_warning_and_no_read() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "keep.txt", b"kept\n");
+        write(root.path(), "junk/locked.txt", b"locked\n");
+        fs::create_dir(root.path().join("junk/closed")).expect("the fixture directory");
+        let _socket =
+            UnixListener::bind(root.path().join("junk/socket")).expect("the fixture socket");
+        posix::unistd::mkfifo(
+            &root.path().join("junk/fifo"),
+            posix::sys::stat::Mode::from_bits_truncate(0o644),
+        )
+        .expect("the fixture fifo");
+        closed(&root.path().join("junk/closed"));
+        closed(&root.path().join("junk/locked.txt"));
+
+        assert_eq!(
+            unmapped(&store, root.path(), "[capture]\ninclude = [\"keep.txt\"]\n"),
+            vec!["junk".to_owned()],
+            "one warning at the shallowest node, and nothing deeper is even named"
+        );
+
+        reopen(&root.path().join("junk/closed"));
+        reopen(&root.path().join("junk/locked.txt"));
+    }
+
+    /// An unmapped node the walk never opens costs one warning and no refusal.
+    ///
+    /// Each probe would refuse if the walk asked anything of it — a mode-`000`
+    /// directory refuses the descent, a socket and a fifo refuse by kind, and
+    /// an entry removed after the listing refuses the inspection — and the
+    /// disposition is decided from the name alone, so none of them is asked.
+    #[test]
+    fn an_unmapped_node_the_walk_never_opens_costs_one_warning_and_no_refusal() {
+        let store = store();
+        let grant = "[capture]\ninclude = [\"keep.txt\"]\n";
+
+        let closed_directory = TempDir::new().expect("a temporary root");
+        write(closed_directory.path(), "keep.txt", b"kept\n");
+        fs::create_dir(closed_directory.path().join("zzz")).expect("the fixture directory");
+        closed(&closed_directory.path().join("zzz"));
+        assert_eq!(
+            unmapped(&store, closed_directory.path(), grant),
+            vec!["zzz".to_owned()]
+        );
+        reopen(&closed_directory.path().join("zzz"));
+
+        let socket_root = TempDir::new().expect("a temporary root");
+        write(socket_root.path(), "keep.txt", b"kept\n");
+        let _socket = UnixListener::bind(socket_root.path().join("zzz")).expect("the fixture");
+        assert_eq!(
+            unmapped(&store, socket_root.path(), grant),
+            vec!["zzz".to_owned()]
+        );
+
+        let fifo_root = TempDir::new().expect("a temporary root");
+        write(fifo_root.path(), "keep.txt", b"kept\n");
+        posix::unistd::mkfifo(
+            &fifo_root.path().join("zzz"),
+            posix::sys::stat::Mode::from_bits_truncate(0o644),
+        )
+        .expect("the fixture fifo");
+        assert_eq!(
+            unmapped(&store, fifo_root.path(), grant),
+            vec!["zzz".to_owned()]
+        );
+
+        // Removed between the listing and the disposition: the names are read
+        // before anything is opened, and the included sibling sorts first, so
+        // preserving it is a moment after the listing and before the unmapped
+        // name is classified.
+        let removed = TempDir::new().expect("a temporary root");
+        write(removed.path(), "keep.txt", b"kept\n");
+        write(removed.path(), "zzz", b"about to go\n");
+        let vanishing = std::sync::Arc::new(Vanishing::removing(removed.path().join("zzz")));
+        let watched = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            giwri_store::DurabilityObservation::by(vanishing.clone()),
+        );
+        assert_eq!(
+            unmapped(&watched, removed.path(), grant),
+            vec!["zzz".to_owned()],
+            "the disposition is decided from the name, so an entry that has gone still reports"
+        );
+        assert!(
+            !removed.path().join("zzz").exists(),
+            "the fixture really did remove the entry mid-walk"
+        );
+    }
+
+    /// An observer that removes one path the first time the store reaches a
+    /// durability boundary, which is how a test puts a real filesystem change
+    /// *inside* one walk.
+    #[derive(Debug)]
+    struct Vanishing {
+        path: PathBuf,
+        removed: std::sync::atomic::AtomicBool,
+    }
+
+    impl Vanishing {
+        fn removing(path: PathBuf) -> Self {
+            Self {
+                path,
+                removed: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl giwri_store::DurabilityObserver for Vanishing {
+        fn reach(&self, _point: giwri_store::FailPoint) -> giwri_store::Continue {
+            if !self.removed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                fs::remove_file(&self.path).expect("the race probe starts with a present file");
+            }
+            giwri_store::Continue::Proceed
+        }
+    }
+
+    /// *(guard)* The same probes at an **included** position still refuse with
+    /// the variants they refuse with today, and the illegal names in the
+    /// project root still refuse before the boundary is consulted at all.
+    #[test]
+    fn at_an_included_position_the_same_probes_still_refuse() {
+        let store = store();
+        let included = |root: &Path, entry: &str| -> CaptureError {
+            let config = config(&format!("[capture]\ninclude = [\"{entry}\"]\n"));
+            let reserved = ReservedPaths::from(&config);
+            preserve_root(
+                &store,
+                root,
+                CaptureBoundary::new(&config.capture, &reserved),
+            )
+            .expect_err("an included node that cannot be observed is refused")
+        };
+
+        let closed_directory = TempDir::new().expect("a temporary root");
+        fs::create_dir(closed_directory.path().join("zzz")).expect("the fixture directory");
+        closed(&closed_directory.path().join("zzz"));
+        let refused = included(closed_directory.path(), "zzz");
+        assert_eq!(refusal(&refused), ("unreadable", true));
+        reopen(&closed_directory.path().join("zzz"));
+
+        let socket_root = TempDir::new().expect("a temporary root");
+        let _socket = UnixListener::bind(socket_root.path().join("zzz")).expect("the fixture");
+        let refused = included(socket_root.path(), "zzz");
+        assert_eq!(refusal(&refused), ("unrepresentable", false));
+
+        // The three name-level refusals run before the relation is asked
+        // anything, so they are unchanged at every position.
+        let unlocatable = TempDir::new().expect("a temporary root");
+        write(unlocatable.path(), "C:drive", b"x");
+        assert_eq!(
+            refusal(&walk_err(&store, unlocatable.path())),
+            ("unlocatable", true)
+        );
+
+        let raw = TempDir::new().expect("a temporary root");
+        fs::write(
+            raw.path().join(std::ffi::OsStr::from_bytes(b"not\xffutf8")),
+            b"x",
+        )
+        .expect("the fixture is written");
+        assert_eq!(
+            refusal(&walk_err(&store, raw.path())),
+            ("unnameable_bytes", false)
+        );
+
+        let unnameable = TempDir::new().expect("a temporary root");
+        write(unnameable.path(), "bell\u{7}name", b"x");
+        assert_eq!(
+            refusal(&walk_err(&store, unnameable.path())),
+            ("unnameable", true)
+        );
+    }
+
+    /// *(guard)* An excluded, an engine-reserved and an unmapped directory are
+    /// all left unopened, which an unopenable directory at each position
+    /// measures: the walk succeeds.
+    #[test]
+    fn an_excluded_a_reserved_and_an_unmapped_directory_are_never_listed() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "keep.txt", b"kept\n");
+        for name in ["removed", ".giwri", "unspoken"] {
+            fs::create_dir(root.path().join(name)).expect("the fixture directory");
+            closed(&root.path().join(name));
+        }
+
+        assert_eq!(
+            unmapped(
+                &store,
+                root.path(),
+                "[capture]\ninclude = [\"keep.txt\"]\nexclude = [\"removed\"]\n"
+            ),
+            vec!["unspoken".to_owned()],
+            "none of the three was opened, and only the unmapped one is reported"
+        );
+
+        for name in ["removed", ".giwri", "unspoken"] {
+            reopen(&root.path().join(name));
+        }
+    }
+
+    /// A directory the walk only passes through to reach an include is
+    /// `Traverse`, not `Unmapped`, so it is never reported.
+    #[test]
+    fn a_directory_that_is_only_an_ancestor_of_an_include_yields_no_warning() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "a/b/keep.txt", b"kept\n");
+
+        assert_eq!(
+            unmapped(
+                &store,
+                root.path(),
+                "[capture]\ninclude = [\"a/b/keep.txt\"]\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
 }
 
 #[cfg(test)]
 mod golden_boundary_table {
-    use super::{Boundary, CaptureBoundary, RefinedBoundary};
-    use giwri_grammar::{Capture, CapturePattern, NodeDisposition, ReservedPaths};
+    use super::{Boundary, BoundaryDisposition, CaptureBoundary, RefinedBoundary};
+    use giwri_grammar::{Capture, CapturePattern, ReservedPaths};
 
     /// What the boundaries answered about one node on the `0.5.0` tree,
     /// recorded as a literal before the relation replaced `Participation` and
@@ -2561,11 +3116,11 @@ mod golden_boundary_table {
         }
     }
 
-    const fn recorded(answer: NodeDisposition) -> Recorded {
+    const fn recorded(answer: BoundaryDisposition) -> Recorded {
         match answer {
-            NodeDisposition::Included => Recorded::Take,
-            NodeDisposition::Traverse => Recorded::Traverse,
-            NodeDisposition::Excluded { .. } | NodeDisposition::Unmapped => Recorded::Skip,
+            BoundaryDisposition::Included => Recorded::Take,
+            BoundaryDisposition::Traverse => Recorded::Traverse,
+            BoundaryDisposition::Excluded { .. } | BoundaryDisposition::Unmapped => Recorded::Skip,
         }
     }
 

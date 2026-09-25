@@ -1,13 +1,20 @@
-//! Surfaces the Capture narrowings that are valid but narrow nothing.
+//! Surfaces what a Capture has to say beyond the identity it produced.
 //!
-//! A useless narrowing never fails a command and never touches a digest: it
-//! leaves the exit code at success and the reported identities untouched, and
-//! only says loudly that an authored exclude entry has no effect. This module
-//! is the one place that turns [`giwri_grammar::CaptureWarning`] into the
-//! two shapes the binary reports: a `warning:` line on stderr, and a
-//! [`MachineWarning`] in the `--json` envelope's `warnings` array.
+//! There are two families, and they are separate because they are answerable
+//! from different places. The **authored** family is the narrowings that are
+//! valid but narrow nothing — a fact about `giwri.toml` alone, available before
+//! any filesystem is touched. The **host** family is what the walk actually
+//! found beneath the project root, which only a walk can say.
+//!
+//! Neither ever fails a command or touches a digest: both leave the exit code
+//! at success and the reported identities untouched. This module is the one
+//! place either becomes the two shapes the binary reports — a `warning:` line
+//! on stderr, and a [`MachineWarning`] in the `--json` envelope's `warnings`
+//! array — and it is one module rather than two so that Capture's warnings have
+//! one home rather than a second one to drift against.
 
-use crate::error_code::warning_code;
+use crate::error_code::{CAPTURE_UNMAPPED_CODE, warning_code};
+use giwri_engine::HostWarning;
 use giwri_grammar::ProjectConfig;
 use giwri_protocol::MachineWarning;
 
@@ -25,6 +32,29 @@ pub fn capture_warnings(config: &ProjectConfig) -> Vec<MachineWarning> {
                 warning.location(),
                 warning.kind().to_string(),
             )
+        })
+        .collect()
+}
+
+/// Every observation a Capture's own walk made of the host, as machine
+/// warnings carrying their stable code, the project-relative node, and the
+/// message.
+///
+/// The `location` is a project-relative node rather than an authored location,
+/// because that is what the observation is *about*: the operator's next action
+/// is to name that node in `capture.include` or `capture.exclude`.
+#[must_use]
+pub fn host_warnings(warnings: &[HostWarning]) -> Vec<MachineWarning> {
+    warnings
+        .iter()
+        .map(|warning| match warning {
+            HostWarning::UnmappedRoot { path } => MachineWarning::new(
+                CAPTURE_UNMAPPED_CODE,
+                path,
+                format!(
+                    "'{path}' is neither included nor excluded by this project's Capture grant,                      so it was not captured and nothing beneath it was read; name it in                      capture.include or capture.exclude to say which it is"
+                ),
+            ),
         })
         .collect()
 }
