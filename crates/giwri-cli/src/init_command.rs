@@ -34,14 +34,16 @@ const INIT_EXCLUDED_BUILD_DIRS: [&str; 6] = [
     "__pycache__",
 ];
 
-/// The `[capture]` block a mapping of `root`'s top level implies.
+/// The broad `[capture]` mapping explicitly requested by `--grant-existing`.
 ///
-/// Under the allowlist a constant template would initialize a populated
-/// directory into a project that captures nothing, so `init` states a real
-/// mapping of what it found. It is one listing, top level only: no descent,
-/// no `.gitignore`, no content inspection. The names are sorted, because
-/// `read_dir` order is not stable and two inits over one root must produce
-/// one block.
+/// It is one listing, top level only: no descent, no `.gitignore`, and no
+/// content inspection. The names are sorted because `read_dir` order is not
+/// stable. This is deliberately not the default: representable non-hidden
+/// entries other than the shipped build-output names become includes, so
+/// credential files and private exports can be included. Hidden and known
+/// build-output names become excludes. The command flag is the explicit
+/// operator choice; the generated manifest also tells the author to review
+/// the grant before capturing.
 ///
 /// An entry with no [`CapturePattern`] spelling — a backslash, a control
 /// character, or a name that is not UTF-8 at all — is omitted from both lists
@@ -52,8 +54,8 @@ const INIT_EXCLUDED_BUILD_DIRS: [&str; 6] = [
 ///
 /// # Errors
 ///
-/// Returns the [`std::io::Error`] the listing failed with. `init` never
-/// writes a `[capture]` block it could not derive.
+/// Returns the [`std::io::Error`] the listing failed with. The opt-in mapping
+/// is never written if its listing could not be derived.
 fn capture_block(root: &Path) -> Result<String, std::io::Error> {
     let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(root)?
         .map(|entry| entry.map(|entry| entry.file_name()))
@@ -96,8 +98,9 @@ fn capture_block(root: &Path) -> Result<String, std::io::Error> {
         "# unconditionally, and Git's .git/ administrative state is never captured as\n",
         "# project content.\n",
         "#\n",
-        "# The lists below map this root as it was when the project was established.\n",
-        "# They are ordinary configuration: edit them.\n",
+        "# `--grant-existing` explicitly granted these representable visible\n",
+        "# top-level entries without inspecting contents. Review this grant before\n",
+        "# the first capture, and edit it to the project's intended boundary.\n",
     ));
     if omitted > 0 {
         use std::fmt::Write as _;
@@ -129,11 +132,31 @@ fn capture_block(root: &Path) -> Result<String, std::io::Error> {
     }
     block.push_str(concat!(
         "# What to do about a path under this root that no entry above maps:\n",
-        "# \"warn\" (the default) or \"refuse\". The key is accepted now; the\n",
-        "# reporting it governs arrives in a later release.\n",
+        "# \"warn\" (the default) or \"refuse\". `giwri status` reports unmapped\n",
+        "# paths; `refuse` also blocks admission when the project boundary is\n",
+        "# broader than this machine's observed paths.\n",
         "# unmapped = \"warn\"\n",
     ));
     Ok(block)
+}
+
+/// The safe default `[capture]` block: a new project grants no root content
+/// until its author chooses and reviews entries.
+fn empty_capture_block() -> String {
+    String::from(concat!(
+        "# --- Capture ----------------------------------------------------------------\n",
+        "# A new project starts with no project-root content granted. Add only\n",
+        "# paths you have reviewed to `include` before the first capture. To opt\n",
+        "# into a broad top-level mapping instead, initialize with\n",
+        "# `giwri init --grant-existing` and review the generated grant.\n",
+        "[capture]\n",
+        "include = []\n",
+        "# What to do about a path under this root that no entry above maps:\n",
+        "# \"warn\" (the default) or \"refuse\". `giwri status` reports unmapped\n",
+        "# paths; `refuse` also blocks admission when the project boundary is\n",
+        "# broader than this machine's observed paths.\n",
+        "# unmapped = \"warn\"\n",
+    ))
 }
 
 /// A TOML array of basic strings.
@@ -266,11 +289,18 @@ fn unwritable(configuration: &std::path::Path, source: &std::io::Error) -> Giwri
     ))
 }
 
-fn summary_line(payload: &InitPayload) -> String {
-    format!(
-        "initialized project '{}': {} written",
-        payload.project, payload.configuration
-    )
+fn summary_line(payload: &InitPayload, grant_existing: bool) -> String {
+    if grant_existing {
+        format!(
+            "initialized project '{}': {} written (review the generated Capture grant before capturing)",
+            payload.project, payload.configuration
+        )
+    } else {
+        format!(
+            "initialized project '{}': {} written (Capture grant is empty; add reviewed paths to capture.include before capturing)",
+            payload.project, payload.configuration
+        )
+    }
 }
 
 /// Writes the starter configuration for the project rooted at `project_root`.
@@ -280,7 +310,7 @@ fn summary_line(payload: &InitPayload) -> String {
 /// Returns [`GiwriError`] locating the refusal: the root is not an existing
 /// directory, a `giwri.toml` already exists there (this command never
 /// overwrites one), or the file could not be written.
-pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
+pub fn run(json: bool, project_root: &Path, grant_existing: bool) -> Result<String, GiwriError> {
     if !project_root.is_dir() {
         return Err(GiwriError::from(CliError::new(
             project_root.display().to_string(),
@@ -289,14 +319,19 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
     }
     let configuration = project_root.join(PROJECT_MANIFEST);
     let name = implied_name(project_root);
-    // Derived before anything is written, so a root that cannot be listed is
-    // a refusal rather than a project established with a mapping of nothing.
-    let capture = capture_block(project_root).map_err(|source| {
-        GiwriError::from(CliError::new(
-            project_root.display().to_string(),
-            CliErrorKind::ProjectRootUnreadable(source.to_string()),
-        ))
-    })?;
+    // Listing is opt-in because every generated include is a grant, and a
+    // visible path can contain secrets. The default establishes an empty
+    // grant; `--grant-existing` is an explicit choice to map the root.
+    let capture = if grant_existing {
+        capture_block(project_root).map_err(|source| {
+            GiwriError::from(CliError::new(
+                project_root.display().to_string(),
+                CliErrorKind::ProjectRootUnreadable(source.to_string()),
+            ))
+        })?
+    } else {
+        empty_capture_block()
+    };
 
     // Create the file atomically: `create_new` fails with `AlreadyExists`
     // when anything is already at that path — including a dangling symlink,
@@ -328,7 +363,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
         json,
         Vec::new(),
         payload.clone(),
-        |_| summary_line(&payload),
+        |_| summary_line(&payload, grant_existing),
     ))
 }
 
@@ -354,12 +389,8 @@ mod tests {
 
     #[test]
     fn the_starter_configuration_parses_at_the_current_schema() {
-        let root = populated(&["src"]);
-        let config = ProjectConfig::parse(&starter_configuration(
-            "fresh",
-            &capture_block(root.path()).unwrap(),
-        ))
-        .unwrap();
+        let config =
+            ProjectConfig::parse(&starter_configuration("fresh", &empty_capture_block())).unwrap();
         assert_eq!(config.project.name, "fresh");
         assert!(
             config.rituals.is_empty(),
@@ -367,14 +398,13 @@ mod tests {
         );
         assert_eq!(
             config.capture.include.len(),
-            1,
-            "the generated grant maps the root init listed"
+            0,
+            "the safe starter does not grant existing project content"
         );
     }
 
-    /// `init` states a real mapping of the root it found, because under the
-    /// allowlist a constant template would establish a populated directory as
-    /// a project that captures nothing.
+    /// The explicit `--grant-existing` mapping preserves the previous
+    /// deterministic top-level suggestion when the author requests it.
     #[test]
     fn init_maps_the_root_it_listed_into_an_include_and_an_exclude() {
         let root = populated(&["src", "docs", "target", ".env", "node_modules", "README.md"]);
@@ -455,14 +485,14 @@ mod tests {
             .expect("what init writes, the schema accepts");
     }
 
-    /// A root that cannot be listed is a located refusal, and it fires before
-    /// the write, so no manifest is left behind.
+    /// The explicit broad mapping refuses a root that cannot be listed,
+    /// before it writes any manifest.
     #[test]
     fn an_unlistable_root_is_a_located_refusal_that_writes_nothing() {
         use std::os::unix::fs::PermissionsExt as _;
         let root = TempDir::new().unwrap();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o000)).unwrap();
-        let error = run(false, root.path()).unwrap_err();
+        let error = run(false, root.path(), true).unwrap_err();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(crate::error_code::code(&error), "project_root_unreadable");
         assert_eq!(error.location(), root.path().display().to_string());
@@ -480,8 +510,8 @@ mod tests {
     fn two_initialized_projects_mint_different_identities() {
         let here = TempDir::new().unwrap();
         let there = TempDir::new().unwrap();
-        run(false, here.path()).unwrap();
-        run(false, there.path()).unwrap();
+        run(false, here.path(), false).unwrap();
+        run(false, there.path(), false).unwrap();
 
         let identity = |root: &std::path::Path| {
             ProjectConfig::parse(&fs::read_to_string(root.join("giwri.toml")).unwrap())
@@ -525,8 +555,7 @@ mod tests {
     /// naming a `[rituals.build]` table the parser reads as `[ritual.<alias>]`.
     #[test]
     fn every_commented_stanza_uncomments_into_a_valid_configuration() {
-        let root = populated(&["src"]);
-        let template = starter_configuration("fresh", &capture_block(root.path()).unwrap());
+        let template = starter_configuration("fresh", &empty_capture_block());
         let stanzas = uncommented_stanzas(&template);
         assert!(
             !stanzas.contains(&format!("[{}]", capture::TABLE)),
@@ -554,18 +583,35 @@ mod tests {
     #[test]
     fn init_writes_the_starter_and_reports_it() {
         let root = TempDir::new().unwrap();
-        let rendered = run(false, root.path()).unwrap();
+        let rendered = run(false, root.path(), false).unwrap();
         let name = root.path().file_name().unwrap().to_string_lossy();
         assert!(rendered.contains(&format!("initialized project '{name}'")));
+        assert!(rendered.contains("Capture grant is empty"), "{rendered}");
         let written = fs::read_to_string(root.path().join("giwri.toml")).unwrap();
-        ProjectConfig::parse(&written).expect("what init writes, the schema accepts");
+        let config = ProjectConfig::parse(&written).expect("what init writes, the schema accepts");
+        assert!(config.capture.include.is_empty());
+    }
+
+    #[test]
+    fn explicit_grant_existing_maps_the_root_and_warns_to_review_it() {
+        let root = populated(&["src", "README.md", "credentials.json"]);
+        let rendered = run(false, root.path(), true).unwrap();
+        assert!(rendered.contains("review the generated Capture grant"));
+        let written = fs::read_to_string(root.path().join("giwri.toml")).unwrap();
+        let config = ProjectConfig::parse(&written).expect("the generated mapping parses");
+        assert_eq!(
+            config.capture.include.len(),
+            3,
+            "the explicit flag grants visible representable entries, including sensitive names"
+        );
+        assert!(written.contains("Review this grant before"));
     }
 
     #[test]
     fn init_refuses_to_reinitialize() {
         let root = TempDir::new().unwrap();
-        run(false, root.path()).unwrap();
-        let error = run(false, root.path()).unwrap_err();
+        run(false, root.path(), false).unwrap();
+        let error = run(false, root.path(), false).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "project_already_initialized"
@@ -583,7 +629,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let root = TempDir::new().unwrap();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o555)).unwrap();
-        let error = run(false, root.path()).unwrap_err();
+        let error = run(false, root.path(), false).unwrap_err();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
             crate::error_code::code(&error),
@@ -597,14 +643,14 @@ mod tests {
 
     #[test]
     fn a_missing_project_root_is_a_located_refusal() {
-        let error = run(false, Path::new("/nonexistent/giwri-init-root")).unwrap_err();
+        let error = run(false, Path::new("/nonexistent/giwri-init-root"), false).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "project_root_missing");
     }
 
     #[test]
     fn the_json_payload_names_the_project_and_the_file() {
         let root = TempDir::new().unwrap();
-        let rendered = run(true, root.path()).unwrap();
+        let rendered = run(true, root.path(), false).unwrap();
         let envelope: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(
             envelope["payload"]["configuration"],
@@ -631,7 +677,7 @@ mod tests {
         assert!(!target.exists());
         symlink(&target, root.path().join("giwri.toml")).unwrap();
 
-        let error = run(false, root.path()).unwrap_err();
+        let error = run(false, root.path(), false).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "project_already_initialized"
@@ -648,7 +694,7 @@ mod tests {
     fn init_still_refuses_a_plain_existing_configuration() {
         let root = TempDir::new().unwrap();
         fs::write(root.path().join("giwri.toml"), "not a real config").unwrap();
-        let error = run(false, root.path()).unwrap_err();
+        let error = run(false, root.path(), false).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "project_already_initialized"
@@ -667,7 +713,7 @@ mod tests {
         let parent = TempDir::new().unwrap();
         let root = parent.path().join("we\"ird");
         fs::create_dir(&root).unwrap();
-        let rendered = run(false, &root).unwrap();
+        let rendered = run(false, &root, false).unwrap();
         assert!(rendered.contains("initialized project"));
         let written = fs::read_to_string(root.join("giwri.toml")).unwrap();
         let config = ProjectConfig::parse(&written)

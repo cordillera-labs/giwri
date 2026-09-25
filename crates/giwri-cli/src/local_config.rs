@@ -83,19 +83,34 @@ impl LocalConfigSearch {
     /// The stated override wins outright and is *not* checked for existence
     /// here — an operator who names a file that is not there has made a
     /// mistake worth reporting, which the read below does. The two directory
-    /// layers are conveniences, so a missing file under either is simply no
-    /// file.
+    /// layers are conveniences, so an absent file under either is simply no
+    /// file. A present non-file or a candidate whose metadata cannot be read
+    /// is passed through to `read_to_string`, which reports it rather than
+    /// silently dropping a local refusal policy.
     fn located(&self) -> Option<PathBuf> {
         if let Some(stated) = &self.stated {
             return Some(stated.clone());
         }
         let candidate = |base: &Path| base.join("giwri").join("config.toml");
         if let Some(xdg) = &self.xdg_config_home {
-            let path = candidate(xdg);
-            return path.is_file().then_some(path);
+            return implicit_candidate(candidate(xdg));
         }
-        let path = candidate(&self.home.as_ref()?.join(".config"));
-        path.is_file().then_some(path)
+        implicit_candidate(candidate(&self.home.as_ref()?.join(".config")))
+    }
+}
+
+/// Keeps every implicit candidate except one that is definitely absent.
+///
+/// `Path::is_file` collapses directories and metadata errors into `false`.
+/// That made a damaged or inaccessible local config indistinguishable from
+/// no config, potentially relaxing an operator's `refuse` policy. Here only
+/// `NotFound` means defaults; other candidates reach `read_to_string` and its
+/// located unreadable-file error. `symlink_metadata` also keeps a dangling
+/// candidate visible so it cannot silently fall through to defaults.
+fn implicit_candidate(path: PathBuf) -> Option<PathBuf> {
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(_) | Err(_) => Some(path),
     }
 }
 
@@ -445,6 +460,38 @@ mod tests {
         // fixture's.
         let _ = LocalConfigSearch::of_this_process();
         assert_eq!(CONFIG_VARIABLE, "GIWRI_CONFIG");
+    }
+
+    /// A directory at an implicit config filename is present but unreadable
+    /// as a file. It must fail closed instead of becoming default `warn`.
+    #[test]
+    fn an_implicit_directory_candidate_is_a_located_error_not_defaults() {
+        let root = TempDir::new().expect("a temporary root");
+        let xdg = root.path().join("xdg");
+        let path = xdg.join("giwri/config.toml");
+        fs::create_dir_all(&path).expect("the config candidate is a directory");
+        let search = LocalConfigSearch::new(None, Some(xdg), None);
+
+        let refused = LocalConfig::read(&search).expect_err("a directory is not a config file");
+        assert_eq!(crate::error_code::code(&refused), "unreadable_file");
+        assert_eq!(refused.location(), path.display().to_string());
+    }
+
+    /// A non-directory parent makes metadata lookup fail with `NotADirectory`,
+    /// not `NotFound`. The candidate must still be read so the operator sees
+    /// a refusal rather than a silently relaxed policy.
+    #[test]
+    fn an_implicit_candidate_with_a_non_directory_parent_is_not_defaults() {
+        let root = TempDir::new().expect("a temporary root");
+        let xdg = root.path().join("xdg");
+        fs::create_dir(&xdg).expect("the XDG directory exists");
+        fs::write(xdg.join("giwri"), b"not a directory").expect("the parent collision");
+        let path = xdg.join("giwri/config.toml");
+        let search = LocalConfigSearch::new(None, Some(xdg), None);
+
+        let refused = LocalConfig::read(&search).expect_err("the candidate cannot be read");
+        assert_eq!(crate::error_code::code(&refused), "unreadable_file");
+        assert_eq!(refused.location(), path.display().to_string());
     }
 
     /// The two scopes combine by `OR`, and each scope's value survives beside

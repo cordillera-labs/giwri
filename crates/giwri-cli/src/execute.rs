@@ -154,7 +154,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         } => {
             return dispatch_awaken(&cli, path, entry, *events, *unsandboxed, secret, out, err);
         }
-        Command::Init => return dispatch_init(&cli, out, err),
+        Command::Init { grant_existing } => {
+            return dispatch_init(&cli, *grant_existing, out, err);
+        }
         Command::Status => {
             return dispatch_status(
                 &cli,
@@ -315,10 +317,15 @@ fn dispatch_ritual(
 
 /// Establishes a project root, which is the one command whose `--project` is
 /// the directory to create rather than one that must already exist.
-fn dispatch_init(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+fn dispatch_init(
+    cli: &Cli,
+    grant_existing: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
     let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
     report_rendered(
-        crate::init_command::run(cli.json, &project_root),
+        crate::init_command::run(cli.json, &project_root, grant_existing),
         cli.json,
         out,
         err,
@@ -1753,13 +1760,14 @@ mod tests {
     }
 
     #[test]
-    fn init_maps_the_existing_root_and_an_empty_init_keeps_its_empty_grant() {
+    fn init_grant_existing_maps_the_root_and_an_empty_init_keeps_its_empty_grant() {
         let populated = tempfile::TempDir::new().unwrap();
         std::fs::create_dir(populated.path().join("src")).unwrap();
         std::fs::write(populated.path().join("src/main.rs"), "fn main() {}").unwrap();
         std::fs::write(populated.path().join("README.md"), "project").unwrap();
         let root = populated.path().to_str().unwrap();
-        let (_, stderr, init_status) = run_args_with_status(&["giwri", "--project", root, "init"]);
+        let (_, stderr, init_status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
         assert!(stderr.is_empty());
         assert_eq!(
             format!("{init_status:?}"),
@@ -1804,6 +1812,54 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
         assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn init_leaves_a_populated_root_ungranted_by_default() {
+        let populated = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(populated.path().join("src")).unwrap();
+        std::fs::write(populated.path().join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(populated.path().join("README.md"), "project").unwrap();
+        std::fs::write(populated.path().join("credentials.json"), "secret").unwrap();
+        let root = populated.path().to_str().unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&["giwri", "--project", root, "init"]);
+        assert!(stdout.contains("Capture grant is empty"), "{stdout}");
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+        let manifest = std::fs::read_to_string(populated.path().join("giwri.toml")).unwrap();
+        let config = giwri_grammar::ProjectConfig::parse(&manifest).unwrap();
+        assert!(config.capture.include.is_empty());
+        assert!(config.capture.exclude.is_empty());
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(value["payload"]["empty_grant"].as_bool().unwrap());
+        let included = value["payload"]["included"].as_array().unwrap();
+        assert_eq!(included.len(), 1);
+        assert_eq!(included[0]["path"], "giwri.toml");
+        assert!(included[0]["reserved"].as_bool().unwrap());
+        let excluded = value["payload"]["excluded"].as_array().unwrap();
+        assert_eq!(excluded.len(), 3);
+        let paths = excluded
+            .iter()
+            .map(|entry| entry["path"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            paths,
+            ["README.md", "credentials.json", "src"]
+                .into_iter()
+                .collect()
+        );
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))

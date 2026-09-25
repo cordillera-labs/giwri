@@ -52,13 +52,16 @@ pub struct Cli {
 
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum Command {
-    /// Establish this directory as a project root: write a starter
-    /// `giwri.toml` whose commented sections document the configuration
-    /// surface in place. Never overwrites an existing configuration. Every
-    /// project-state command requires an initialized root; within one, the
-    /// engine substrate and definition history come into being on their own
-    /// first use.
-    Init,
+    /// Establish this directory as a project root with an empty Capture grant.
+    /// Never overwrites an existing configuration. Every project-state
+    /// command requires an initialized root; within one, the engine substrate
+    /// and definition history come into being on their own first use.
+    Init {
+        /// Generate the broad top-level include/exclude mapping. Review it
+        /// before capturing; included files may contain credentials.
+        #[arg(long)]
+        grant_existing: bool,
+    },
     /// Report how the current project root maps against its Capture grant,
     /// without recording or creating engine state.
     Status,
@@ -422,7 +425,7 @@ mod tests {
     /// string carries the same fact without an uncoverable branch.
     fn shape(command: &Command) -> String {
         match command {
-            Command::Init => "init".to_owned(),
+            Command::Init { .. } => "init".to_owned(),
             Command::Status => "status".to_owned(),
             Command::Validate { .. } => "validate".to_owned(),
             Command::Inspect { .. } => "inspect".to_owned(),
@@ -518,9 +521,27 @@ mod tests {
     }
 
     #[test]
-    fn init_parses_with_no_arguments_of_its_own() {
+    fn init_defaults_to_no_existing_capture_grant() {
         let cli = Cli::try_parse_from(["giwri", "init"]).unwrap();
         assert_eq!(shape(&cli.command), "init");
+        assert_eq!(
+            cli.command,
+            Command::Init {
+                grant_existing: false
+            }
+        );
+    }
+
+    #[test]
+    fn init_requires_an_explicit_flag_to_grant_existing_entries() {
+        let cli = Cli::try_parse_from(["giwri", "init", "--grant-existing"]).unwrap();
+        assert_eq!(shape(&cli.command), "init");
+        assert_eq!(
+            cli.command,
+            Command::Init {
+                grant_existing: true
+            }
+        );
     }
 
     #[test]
