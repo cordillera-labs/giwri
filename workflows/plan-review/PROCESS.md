@@ -9,24 +9,11 @@ Two version strings govern one review round, and every round record carries both
 | field | value | what it names |
 | --- | --- | --- |
 | `process` | `plan-review/1` | this document: the steps, the lifecycle, the verdict rule, the layout rule, and the convergence assessment |
-| `schema` | `plan-review-round/1` or `plan-review-round/2` | the shape of one round record: `round.schema.json` or `round.v2.schema.json` |
+| `schema` | `plan-review-round/1` | `round.schema.json`: the shape of one round record |
 
-`plan-review/1` is carried by two record shapes. Each names its own definition of the plan's review-content fingerprint (`plan.review_content_hash`):
+`plan-review/1` is carried by exactly one record shape, `plan-review-round/1`. The record carries the convergence assessment (`assessment`) and the reviewer tier (`reviewer.tier`), and its `plan.review_content_hash` covers the plan above its `## Review history` heading, which is exactly what the executor reads.
 
-| record | schema file | review-content definition | adds |
-| --- | --- | --- | --- |
-| `plan-review-round/1` | `round.schema.json` (frozen) | `review-content/1`: the whole plan after the three bookkeeping normalizations | — |
-| `plan-review-round/2` | `round.v2.schema.json` | `review-content/2`: the plan above its `## Review history` heading, trailing blank lines removed, after the same normalizations | `assessment`, `reviewer.tier`, dot-leading evidence paths |
-
-A record's value always means the definition its schema names. The freshness check reads both kinds under `review-content/2`, which is exactly what the executor reads; the README states how it does so for a `/1` round.
-
-A record revision may serve `plan-review/1` while the steps below are unchanged; a change to the steps, the lifecycle, or the verdict rule is a new `process` value even if the record shape survives. `plan-review-round/2` adds the convergence assessment and the reviewer tier as fields and changes none of those, so it serves `plan-review/1`. A verifier refuses any pair it was not written for rather than reading a newer contract as if nothing had changed; it never guesses.
-
-### Moving a review line from `/1` to `/2`
-
-- A review line may move from `plan-review-round/1` to `plan-review-round/2` at any round boundary, and never back. Along a line, each round's schema is the same as or newer than the round before it; the verifier refuses a `/1` round that follows a `/2` round and names both rounds. Once a line records the assessment, a reader of its trend expects every later round to carry it, and moving back buys nothing, because every `/2` reader reads `/1`.
-- Nothing else changes across the boundary. `previous_round_hash` is the stored-bytes hash of the prior file whatever its schema; finding ids and transitions reconstruct across it unchanged, so a finding introduced in a `/1` round may be resolved in a `/2` round; and `process` is `plan-review/1` on both sides.
-- `/2` is the default for new rounds: a candidate that omits `schema` and `process` is finalized as `plan-review-round/2` under `plan-review/1`. A candidate that states `plan-review-round/1` is honoured on a new line or on a line whose latest round is `/1`, so a project whose downstream reader does not yet read `/2` can keep producing `/1`.
+A later record revision (for example the candidates recorded in the README) may still serve `plan-review/1` if the steps below are unchanged; a change to the steps, the lifecycle, or the verdict rule is a new `process` value even if the record shape survives. A verifier refuses any pair it was not written for rather than reading a newer contract as if nothing had changed; it never guesses.
 
 ## Inputs
 
@@ -65,7 +52,7 @@ Every finding and every closing or reopening transition carries evidence of one 
 
 Reviewer identity (`reviewer.kind`, `reported_agent`, `reported_model`) is asserted metadata. Only recorded GIWRI execution evidence (a Waking) is stronger, and a Waking proves that GIWRI authorized and observed one payload attempt — not which remote model service actually answered.
 
-`plan-review-round/2` adds `reviewer.tier`, `high` or `mid`, relative to the project's own dispatch policy: `high` is the reviewer class the project uses when a plan needs its strongest review, and `mid` is its ordinary reviewer. It is asserted exactly like `reported_model` — the reviewer, or whoever writes the candidate, states it, and nothing verifies it. A consumer may cap it with its own trust configuration: the effective tier is the lower of the asserted tier and the tier the consumer grants that reviewer identity.
+The record carries `reviewer.tier`, `high` or `mid`, relative to the project's own dispatch policy: `high` is the reviewer class the project uses when a plan needs its strongest review, and `mid` is its ordinary reviewer. It is asserted exactly like `reported_model` — the reviewer, or whoever writes the candidate, states it, and nothing verifies it. A consumer may cap it with its own trust configuration: the effective tier is the lower of the asserted tier and the tier the consumer grants that reviewer identity.
 
 ### Finding lifecycle
 
@@ -98,7 +85,7 @@ For every finding that is open or reopened at the start of a fold, the responder
 
 The requirement is empirical: in the series that produced this process, five of six blocking findings in one round were second-order defects introduced by the previous round's fixes. Fixes chosen as "the first thing that closes the finding" are how a review series grows instead of converging.
 
-**Not yet carried by the record.** Neither round schema has a field for the responder's options and reasoning: a transition carries `state` and `evidence` only. Until a record revision adds one (the `response` candidate for `plan-review-round/3` in the README), the fold reasoning lives in the plan's own revision note and in the change description that carries the fold. Do not look for it in the round file.
+**Not yet carried by the record.** The round schema has no field for the responder's options and reasoning: a transition carries `state` and `evidence` only. Until a record revision adds one (the `response` candidate in the README), the fold reasoning lives in the plan's own revision note and in the change description that carries the fold. Do not look for it in the round file.
 
 ## Plan layout: the review history is one strippable section
 
@@ -141,11 +128,11 @@ From these signals the assessment recommends exactly one of:
 - **freeze and execute** — converged, or the remaining findings are `minor` and the plan is small enough that execution is the cheaper reviewer;
 - **stop / Vigil** — budget exhausted, or a disagreement the loop cannot resolve.
 
-The recommendation is the responder's; the maintainer decides. A `plan-review-round/2` record carries it as `assessment`, one of `another-round`, `question-the-decision`, `close-the-class`, `split-the-plan`, `spike-first`, `verify`, `simplify`, `freeze-and-execute`, or `stop` (the last for **stop / Vigil**). The "by construction" wording is guidance on how to close a class, not a different recommendation, so it shares the token `close-the-class`. The verifier checks that the value is one of these and relates it to no other field: the assessment is advisory.
+The recommendation is the responder's; the maintainer decides. The round record carries it as `assessment`, one of `another-round`, `question-the-decision`, `close-the-class`, `split-the-plan`, `spike-first`, `verify`, `simplify`, `freeze-and-execute`, or `stop` (the last for **stop / Vigil**). The "by construction" wording is guidance on how to close a class, not a different recommendation, so it shares the token `close-the-class`. The verifier checks that the value is one of these and relates it to no other field: the assessment is advisory.
 
 The scope of a review line is fixed at its first round. A component that joins the reviewed plan after the first round starts its own review line with its own first round. The signals above read a line as one object, and a component added mid-line puts first-review findings into a round the table reads as non-convergence.
 
-**What the tooling derives, and what it does not.** The verifier's `--assess` mode prints, per round, the new-finding count, the blocking count, the premise-failure count (`rejected` transitions), the open count after the round, and the recorded `assessment` (`-` for a `/1` round), as reporting only — a rising number is a signal to a person, never a verification failure. Second-order share needs an attribution the record does not carry (which fold introduced the cited text), and the checklist-count trend is a property of the plan at each snapshot rather than of the round; both are read by the reviewer by hand until a record revision adds the `introduced_by` candidate noted in the README.
+**What the tooling derives, and what it does not.** The verifier's `--assess` mode prints, per round, the new-finding count, the blocking count, the premise-failure count (`rejected` transitions), the open count after the round, and the recorded `assessment`, as reporting only — a rising number is a signal to a person, never a verification failure. Second-order share needs an attribution the record does not carry (which fold introduced the cited text), and the checklist-count trend is a property of the plan at each snapshot rather than of the round; both are read by the reviewer by hand until a record revision adds the `introduced_by` candidate noted in the README.
 
 ## Closing a class by construction
 
@@ -167,7 +154,7 @@ A **verification round** is a round whose brief is a list of claims rather than 
 
 The output is a verdict per claim: held, did not hold, or could not determine. A claim that did not hold reopens every finding that rested on it, as a `reopened` transition. A claim that nobody could determine becomes a spike, below.
 
-Neither round record has a field for per-claim results. A verification round is recorded as an ordinary round (under `plan-review-round/2`, with `assessment` stating the next step as for any round). A claim that did not hold becomes a `reopened` transition or a finding, and the per-claim results go in the round's `notes`.
+The round record has no field for per-claim results. A verification round is recorded as an ordinary round, with `assessment` stating the next step as for any round. A claim that did not hold becomes a `reopened` transition or a finding, and the per-claim results go in the round's `notes`.
 
 ## Spike branch: settling a premise by measurement
 
@@ -186,7 +173,7 @@ review(Pn) -> assessment: unmeasured premise
                 no  -> fold without it, finding stays open or is deferred with reason
 ```
 
-**Not yet carried by the record.** A spike proposal has no field of its own in either round schema. Record it as a `question` whose `summary` states the premise and whose `context` states the proposed spike; the `resolution: spike` candidate in the README is where a record revision would give it a place. Nothing here changes round semantics: a spike's output is evidence, and the round that consumes it is an ordinary round.
+**Not yet carried by the record.** A spike proposal has no field of its own in the round schema. Record it as a `question` whose `summary` states the premise and whose `context` states the proposed spike; the `resolution: spike` candidate in the README is where a record revision would give it a place. Nothing here changes round semantics: a spike's output is evidence, and the round that consumes it is an ordinary round.
 
 ## Convergence and automated budget
 
@@ -242,9 +229,9 @@ So that a reader does not look for fields that are not there:
 
 | process element | where it lives today | record candidate (see README) |
 | --- | --- | --- |
-| convergence assessment (round step 11) | **carried by `plan-review-round/2`** as `assessment`; prose in the review-history section for a `/1` round | — |
-| reviewer tier | **carried by `plan-review-round/2`** as `reviewer.tier` (asserted); the consumer's own configuration for a `/1` round | — |
-| per-claim results of a verification round | the round's `notes` | per-claim result shape in `plan-review-round/3` |
+| convergence assessment (round step 11) | **carried by the round record** as `assessment` | — |
+| reviewer tier | **carried by the round record** as `reviewer.tier` (asserted) | — |
+| per-claim results of a verification round | the round's `notes` | per-claim result shape |
 | responder's options, chosen option, and reason (between-rounds requirement) | plan revision note and the change description | `response` object on closing/reopening transitions |
 | second-order attribution (which fold introduced the cited text) | read by hand | `introduced_by` on a finding |
 | spike proposal and its resolution | a `question` with `context` | `resolution: spike` on a question |

@@ -1,21 +1,35 @@
-# Plan: plan-review tooling gaps — a freshness hash that ignores the history, dot-leading evidence paths, and a `plan-review-round/2` record with an assessment and a reviewer tier
+# Plan: plan-review tooling gaps — a freshness hash that ignores the history and the lifecycle header lines, dot-leading evidence paths, and an assessment and a reviewer tier in `plan-review-round/1`
 
 **Date:** 2026-09-24
 **Status:** Complete
-**Scope:** Close three gaps that surfaced when the plan-review process was run in earnest on a corpbook plan. First, the plan freshness fingerprint covers the plan's strippable review-history section, so recording a converged review in that section invalidates the same review; the fingerprint becomes versioned by record schema, and freshness is always judged under the definition that excludes what `PROCESS.md` calls strippable, re-derived from immutable reviewed bytes for records written under the old definition. Second, the repository-path pattern refuses dot-leading segments such as `.github/`; a new record revision widens it while still refusing traversal, absolute paths, and empty segments. Third, a new record identifier, `plan-review-round/2`, carries the convergence assessment as a closed enum and an asserted reviewer tier as a closed enum, so consumers stop reading prose; `plan-review-round/1` stays frozen, valid, and verifiable forever, and a review line may move from `/1` to `/2` at a round boundary and never back.
+**Scope:** Close four gaps that surfaced when the plan-review process was run in earnest on a corpbook plan, with one record format and one review-content hash. First, the plan freshness fingerprint covers the plan's strippable review-history section, so recording a converged review in that section invalidates the same review; the fingerprint now covers only the plan above that section. Second, the fingerprint covers the lifecycle header lines a tracker writes after review (`**Approved:**`, `**Branch:**`), so approving a plan makes it stale; the fingerprint now drops those lines. Third, the repository-path pattern refuses dot-leading segments such as `.github/`; the pattern now allows them while it still refuses traversal, absolute paths, empty segments, and a leading dash. Fourth, the record carries neither the convergence assessment nor a reviewer tier; `plan-review-round/1` now requires both as closed enums. The maintainer decided on 2026-09-24 to change `plan-review-round/1` in place rather than to add a second identifier, because four round files exist in total and re-recording them costs less than carrying two formats.
 **Consumes:** `workflows/plan-review/PROCESS.md` (`plan-review/1`); `workflows/plan-review/round.schema.json` (`plan-review-round/1`); `workflows/plan-review/README.md`; `agent-plans/2026-08-29-plan-review-process-plan.md` §2 (the 2026-09-20 revision of the convergence vocabulary), §3.4 (plan identity and review freshness), §3.5 (trusted tooling boundary), §12 (non-goals); `docs/engineering-rules.md` (checks need evidence that they bite); `AGENTS.md` (planning, plan review, shared invariants).
-**Unblocks:** consumers that need the assessment and a tier without parsing prose (corpbook's plan tracker, branch `fix/tracker-reads-ritual-rounds`); reviewers citing workflow and dot-directory files with mechanically checked `source` evidence; recording a converged review in the plan without invalidating it.
-**Does not implement:** the other schema-revision candidates recorded in the README (`response` on transitions, `introduced_by` on findings, `resolution: spike` on questions, a per-claim result shape for verification rounds); a new process identifier; any Rust or engine change; any change to the round-file hash, the serialization convention, the finding lifecycle, or the verdict rule; the corpbook tracker change itself (§4 states what it must do).
+**Unblocks:** consumers that need the assessment and a tier without parsing prose (corpbook's plan tracker, branch `fix/tracker-reads-ritual-rounds`); reviewers citing workflow and dot-directory files with mechanically checked `source` evidence; recording a converged review in the plan, and approving it, without invalidating it.
+**Does not implement:** the other schema-revision candidates recorded in the README (`response` on transitions, `introduced_by` on findings, `resolution: spike` on questions, a per-claim result shape for verification rounds); a new process identifier; any Rust or engine change; any change to the round-file hash, the serialization convention, the finding lifecycle, or the verdict rule; record versioning machinery; the corpbook tracker change and the corpbook re-recording themselves (§4 and §2.5 state what they must do).
+
+## 0. The maintainer's decision of 2026-09-24
+
+The first implementation of this plan added a second record identifier, `plan-review-round/2`, beside a frozen `plan-review-round/1`, with a second review-content definition and a rule that a review line moves from `/1` to `/2` and never back. The maintainer then collapsed that design to one format.
+
+The reason is the size of the corpus. Four round files exist anywhere: `agent-plans/2026-09-23-plan-tracker-registry-image.review/` on corpbook branch `feat/plan-tracker-image`. No round file exists on corpbook `main`, on any other corpbook branch, or in this repository. Re-recording four files is cheaper than keeping two validators, two hash definitions, a line rule between them, and a dual reader in every consumer. Record versioning returns when a real corpus exists that needs a migration.
+
+The decision:
+
+- One identifier pair: `schema: "plan-review-round/1"`, `process: "plan-review/1"`. Its content is what the `/2` design defined: a required `assessment`, a required `reviewer.tier`, and the widened path pattern.
+- One review-content hash, the definition that excludes `## Review history`. Freshness compares the recorded value with the current plan's value directly.
+- The four corpbook rounds are re-recorded in the single format (§2.5). No `plan-review-round/2` identifier exists anywhere afterwards.
+
+The dual-format design is kept under § Alternatives considered.
 
 ## 1. Why
 
 ### 1.1 Recording a converged review invalidates it
 
-`PROCESS.md` makes the review-history section the one strippable part of a plan: the executor reads the plan with that section cut off, and everything a reviewer or a fold says about how the plan got here lives there. The freshness fingerprint (`plan.review_content_hash`, computed by `plan_review_normalize` in `scripts/lib/plan-review-content.sh`) ignores only three pieces of execution bookkeeping — the `**Status:**` value, the checklist marker, and the `_(deferred)_` marker — and hashes the review-history section with everything else.
+`PROCESS.md` makes the review-history section the one strippable part of a plan: the executor reads the plan with that section cut off, and everything a reviewer or a fold says about how the plan got here lives there. The freshness fingerprint (`plan.review_content_hash`, computed in `scripts/lib/plan-review-content.sh`) ignored only three pieces of execution bookkeeping — the `**Status:**` value, the checklist marker, and the `_(deferred)_` marker — and hashed the review-history section with everything else.
 
 Observed on corpbook `agent-plans/2026-09-23-plan-tracker-registry-image.md`: after the line converged, the coordinator appended an entry for the converged round under the review-history heading and changed `**Status:**` to `Ready for Approval`. `verify-plan-review.sh --require-current-plan` then failed with "the current plan's review-content hash sha256:… is not the sha256:… reviewed". Reverting only the Status line did not help; restoring the file and changing only Status passed.
 
-Reproduced on this branch's tooling in a fixture repository: one plan, one converged round finalized by `plan-review-add-round.sh`, then a Status change plus an appended `### ` entry under the review-history heading. The verifier answers:
+Reproduced on this branch's tooling in a fixture repository: one plan, one converged round finalized by `plan-review-add-round.sh`, then a Status change plus an appended `### ` entry under the review-history heading. The verifier answered:
 
 ```text
 verify-plan-review: agent-plans/2026-01-01-p.md: --require-current-plan: the current plan's
@@ -23,62 +37,62 @@ review-content hash sha256:b47a56d9… is not the sha256:9777fab3… reviewed by
 round N; substantive content changed after review
 ```
 
-The process says the section is strippable; the tooling says it is substance. The tooling is wrong.
+The process says the section is strippable; the tooling said it is substance. The tooling was wrong.
 
-### 1.2 Evidence cannot cite a dot-leading path
+### 1.2 Approving a plan invalidates its review
 
-`$defs.repository_path` in `round.schema.json` is
+corpbook's tracker approves a plan by writing an `**Approved:**` line into the plan header, and a plan header may carry a `**Branch:**` line that changes when the work moves. Both lines sit above the review history. The fingerprint normalized the `**Status:**` value and nothing else in the header, so the approval itself made the plan stale: `--require-current-plan`, and therefore `--all`, reported every approved plan as changed after review. corpbook's tracker plan already records this effect ("Its own `**Approved:**` line sits above the review history, so the plan it approved never matches the reviewed content again"). §2.1 states the test that confirms it on this tooling.
+
+corpbook's approval canonical form excludes exactly the lifecycle lines the tracker writes (`Status:`, `Branch:`, `Approved:`, and `Reviewed:`, which the layout rule forbids anyway). The review-content hash should not disagree with it about which lines are lifecycle.
+
+### 1.3 Evidence cannot cite a dot-leading path
+
+`$defs.repository_path` in `round.schema.json` was
 
 ```text
 ^(?!(.*/)?\.\.?(/|$))[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$
 ```
 
-The first character class excludes `.`, so `.github/workflows/ci.yml` is refused, while `docs/.hidden` (a dot-leading segment that is not first) is already accepted. The negative lookahead already refuses `.` and `..` segments anywhere. The first-character exclusion therefore adds no safety over the lookahead and the leading-dash exclusion; it only forces reviewers to cite workflow files with the weaker `command` evidence. The shell guard `is_repository_relative` in `scripts/verify-plan-review.sh` repeats the same first-character class.
+The first character class excludes `.`, so `.github/workflows/ci.yml` was refused, while `docs/.hidden` (a dot-leading segment that is not first) was already accepted. The negative lookahead already refuses `.` and `..` segments anywhere. The first-character exclusion therefore added no safety over the lookahead and the leading-dash exclusion; it only forced reviewers to cite workflow files with the weaker `command` evidence. The shell guard `is_repository_relative` in `scripts/verify-plan-review.sh` repeated the same first-character class.
 
-### 1.3 The record carries neither the assessment nor a tier
+### 1.4 The record carries neither the assessment nor a tier
 
-Round step 11 requires a convergence assessment that recommends exactly one next step. `plan-review-round/1` has no field for it, so the assessment lives in prose in the review-history section, and corpbook's tracker (`plan-tracker/src/review-line.ts`) states that it "does not parse" that prose and falls back on the plan header to learn that a line is blocked. The record also carries no reviewer tier; the tracker derives one from an operator-maintained environment map (`plan-tracker/src/review-tier.ts`, values `high | mid`). Both belong in the record as closed vocabularies. The tracker refuses any schema/process pair other than `plan-review-round/1` + `plan-review/1` and any unknown field (`roundFileSchema` is `.strict()`), so adding fields to `/1` would break it; they need a new identifier.
+Round step 11 requires a convergence assessment that recommends exactly one next step. The record had no field for it, so the assessment lived in prose in the review-history section, and corpbook's tracker (`plan-tracker/src/review-line.ts`) states that it "does not parse" that prose and falls back on the plan header to learn that a line is blocked. The record also carried no reviewer tier; the tracker derives one from an operator-maintained environment map (`plan-tracker/src/review-tier.ts`, values `high | mid`). Both belong in the record as closed vocabularies.
 
 ## 2. Design
 
-Each decision states the options, the recommendation, and its reason, as `PROCESS.md` asks of a fold.
+### 2.1 One review-content hash
 
-### 2.1 The freshness fingerprint is versioned by record schema
+`scripts/lib/plan-review-content.sh` holds one definition of `plan.review_content_hash`. It hashes the lines the executor reads, after normalizing the lines that change during execution and approval:
 
-Two definitions exist, each named once in `scripts/lib/plan-review-content.sh`:
+1. Take every line above the first `## Review history` heading. The heading is detected by one expression (`grep -nxE` over the heading text followed by optional trailing whitespace), and the layout check calls the same function, so the two agree about where the section starts. The layout check guarantees exactly one such heading and no H2 after it.
+2. Normalize each line:
+   - a `**Status:** ` line keeps its label and loses its value;
+   - a line that starts with `**Approved:**` or `**Branch:**` is removed;
+   - a checklist marker `- [x]` becomes `- [ ]`;
+   - the exact `_(deferred)_` marker on a checklist line is removed.
+3. Remove trailing blank (whitespace-only) lines.
+4. Hash the result with SHA-256.
 
-| definition | used by records of | what it hashes |
-| --- | --- | --- |
-| `review-content/1` | `plan-review-round/1` | the whole plan after the three bookkeeping normalizations (today's `plan_review_normalize`) |
-| `review-content/2` | `plan-review-round/2` | the plan **above** the review-history heading, with trailing blank lines removed, after the same three bookkeeping normalizations |
+A plan without the heading hashes whole after steps 2 to 4; the layout check refuses such a plan wherever freshness is consulted.
 
-**The rule the freshness check applies.** `--require-current-plan` always judges freshness under `review-content/2`, which is exactly what `PROCESS.md` says the executor reads:
+**Freshness.** `--require-current-plan` computes this hash for the current plan and compares it with the `plan.review_content_hash` the latest converged round recorded. A Capture-only round is compared the same way; its recorded value has the same meaning.
 
-- latest converged round is `/2`: compare `review-content/2` of the current plan with the recorded `plan.review_content_hash`;
-- latest converged round is `/1` and names a `git_revision`: compute `review-content/2` of the plan blob at that revision and compare it with `review-content/2` of the current plan. Stage 6 has already proved the recorded `/1` value against the same blob under `review-content/1`, so the comparison is anchored in the immutable record through the reviewed bytes;
-- latest converged round is `/1` and names only a `project_capture`: there is no blob to re-derive from, so the check compares `review-content/1` values exactly as today. Add-round cannot produce such a round, so this preserves today's behaviour rather than extending it.
+**Stage 6.** For each Git-addressable round, the verifier re-derives the hash from the plan blob at the reviewed revision under the same definition and compares it with the recorded value.
 
-**Stage 6 checks each record against its own definition.** A `/1` round's recorded hash is re-derived under `review-content/1` and a `/2` round's under `review-content/2`. The two are never interchangeable within one identifier: a `/1` record carrying a `review-content/2` value is refused.
+**The lifecycle lines.** The removed set is `Approved` and `Branch`. `Status` keeps its line and loses its value, as before. `Reviewed:` is not in the set, because the layout check already refuses it as review residue; a plan that carries it never reaches the freshness comparison. The line is removed rather than value-normalized, because the tracker adds an `**Approved:**` line after review; a value normalization would still see a new line. Any text on a removed line is invisible to freshness. The set is therefore the two lines a tracker writes and nothing wider; a line that only contains `**Approved:**` later in its text stays substance.
 
-**The cut.** The heading is detected by the same expression the layout check uses today (`grep -nxE` over `REVIEW_HISTORY_HEADING` followed by optional trailing whitespace). That expression moves from `verify-plan-review.sh` into the content library, and both the layout check and `review-content/2` call it, so the two cannot disagree about where the section starts. The layout check already guarantees exactly one such heading and no H2 after it, so "from the heading to the end of the file" is the section and nothing else. Everything below the heading is, by the layout rule, material the executor never reads; the fingerprint covers exactly what the executor reads. Trailing blank lines above the heading are removed so that the spacing before the section is not substance. A plan without the heading hashes whole; the layout check refuses such a plan at every point where freshness is consulted.
+**Confirmed before the fix.** On 2026-09-24 a fixture plan gained an `**Approved:** …` header line and a Status change. Under the previous `review-content/2` definition its hash changed (`c9df4bd3…` to `0ac999f1…`), so `--require-current-plan` would report the approved plan as stale. The Step 10 cases were red against the previous library for the same reason.
 
-**`review-content/2` is strictly more permissive than `review-content/1`, and only by the strippable section.** The heading line is neither a Status line nor a checklist line, so the bookkeeping normalization never moves it; the `/2` hash is therefore a function of the `/1`-normalized text. Two plans equal under `/1` are equal under `/2`. Two plans equal under `/2` differ at most below the heading or in trailing blank lines above it.
+### 2.2 Dot-leading segments are allowed
 
-Options considered:
-
-1. **Version the definition by record schema and re-derive `/2` freshness for `/1` records from the reviewed revision** (recommended). A record's field keeps exactly the meaning its identifier gave it when it was written, which is what an immutable fact requires. Freshness is a derived projection over immutable facts (the reviewed bytes and the current plan), so computing it under the current definition changes no record; this is the "mutable-looking state is a derived projection" rule from `AGENTS.md`. It also fixes every existing converged `/1` line at once — including the corpbook line that exposed the gap — without a new review round.
-2. **Accept both forms for `/1`.** New `/1` records could carry either definition's value and the verifier would accept a match against either. A `/1` field would then no longer name one value, and a reader could not tell which definition produced it without trying both: that is the silent reinterpretation the version pair exists to prevent. It also does not help existing converged `/1` lines, whose recorded `/1` value cannot equal a `/2` hash of anything.
-3. **Change `review-content/1` in place.** Every committed `/1` round would fail stage 6 on its next verification. Refused outright.
-
-### 2.2 Dot-leading segments are allowed in `/2` only
-
-The `/2` pattern for `$defs.repository_path` is
+The pattern for `$defs.repository_path` is
 
 ```text
 ^(?!(.*/)?\.\.?(/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$
 ```
 
-— the `/1` pattern with `.` added to the first character class. What it still refuses, and why each refusal matters:
+— the old pattern with `.` added to the first character class. What it still refuses, and why each refusal matters:
 
 | input | refused by | why it must stay refused |
 | --- | --- | --- |
@@ -90,109 +104,88 @@ The `/2` pattern for `$defs.repository_path` is
 
 What it newly accepts: `.github/workflows/ci.yml`, `.gitattributes`, `.config/x`, and a first segment such as `...` or `.-x` that is a legitimate file name and not a traversal. Probed with jq 1.7 (Oniguruma, the verifier's engine) over the table above: every refusal holds and every acceptance passes. The lookahead is also valid in JavaScript, the corpbook consumer's regex engine.
 
-The same pattern governs `plan.path` and a `command` artifact path, because all three share `$defs.repository_path`.
+The same pattern governs `plan.path` and a `command` artifact path, because all three share `$defs.repository_path`. The shell guard `is_repository_relative` uses the same first character class.
 
-The shell guard `is_repository_relative` widens its first character class to match. It stays schema-agnostic: it is the Git-safety law applied to every path that reaches `git`, and the `/2` pattern satisfies it. The schema remains the per-version gate, so a `/1` round citing `.github/…` is still refused, by its schema, with today's diagnostic.
-
-Options considered:
-
-1. **Widen only in `/2`** (recommended). `/1`'s pattern is frozen, and corpbook's reader mirrors it "character for character". Every reader that knows `/1` can read every `/1` record only if `/1` never changes. A reviewer who needs a dot-leading path writes `/2`, which becomes the default (§2.4), and an existing line may move to `/2` at its next round boundary.
-2. **Widen `/1` in place.** Old records stay valid, but new `/1` records would be refused by every reader already deployed while claiming the same contract identifier. That is the reinterpretation the version pair forbids, in the opposite direction.
-3. **Keep the pattern and add a dedicated evidence kind for dot-directories.** It adds a second path law for no safety gain, since the lookahead already carries the safety.
-
-### 2.3 `plan-review-round/2`: the record shape
-
-`/2` is `/1` plus two required fields and the widened path pattern. Nothing else changes: the round-file hash, the serialization convention, the candidate/owned-field split, the finding and transition shapes, the lifecycle, and the verdict rule are identical.
+### 2.3 The record shape
 
 ```text
-schema          "plan-review-round/2"
+schema          "plan-review-round/1"
 process         "plan-review/1"
 assessment      another-round | question-the-decision | simplify | close-the-class | split-the-plan
                 | spike-first | verify | freeze-and-execute | stop
 reviewer.tier   high | mid
-(every other field exactly as plan-review-round/1)
+paths           a segment may begin with a dot, including the first
+(every other field as before)
 ```
 
-**Where the schema lives.** `workflows/plan-review/round.schema.json` stays byte-identical and keeps meaning `/1`; `workflows/plan-review/round.v2.schema.json` is added with its own `$id`. The name avoids the spelling `round-` followed by a digit, because the layout check's residue lexicon matches that spelling, and a plan that names the file above its review-history section would then fail its own layout check. A frozen contract's file never moves or changes, because consumers and documents cite it by path. The duplication between the two files is deliberate: JSON Schema's `$ref` in this validator subset resolves only within one document, and a frozen document must not depend on a live one.
+Nothing else changes: the round-file hash, the serialization convention, the candidate/owned-field split, the finding and transition shapes, the lifecycle, and the verdict rule are identical. Unknown fields stay refused.
 
-**`assessment` (top-level, required).** It records the recommendation round step 11 already requires, as a closed enum whose tokens are the `PROCESS.md` vocabulary spelled in the record's existing kebab-case style. The verifier checks membership only and imposes no cross-field rule between `assessment` and `verdict`: `PROCESS.md` says the recommendation is advisory and the maintainer decides, and the parent plan's non-goals say the verifier never fails a history because a signal moved the wrong way. `--assess` gains an `assessment` column (`-` for a `/1` round).
+**`assessment` (top-level, required).** It records the recommendation round step 11 already requires, as a closed enum whose tokens are the `PROCESS.md` vocabulary spelled in the record's kebab-case style. The verifier checks membership only and imposes no cross-field rule between `assessment` and `verdict`: `PROCESS.md` says the recommendation is advisory and the maintainer decides, and the parent plan's non-goals say the verifier never fails a history because a signal moved the wrong way. `--assess` prints an `assessment` column.
 
 **`reviewer.tier` (required).** An asserted attribute of the reviewer, recorded beside `reported_agent` and `reported_model` and exactly as weak as they are: the reviewer, or whoever writes the candidate, states it; nothing verifies it. The values are relative to the project's own dispatch policy:
 
 - `high` — the reviewer class the project uses when a plan needs its strongest review;
 - `mid` — the project's ordinary reviewer.
 
-A consumer may cap the asserted value with its own trust configuration; the documented rule is that the effective tier is the lower of the asserted tier and the tier the consumer's configuration grants that reviewer identity. It sits inside `reviewer` rather than at top level because it describes the reviewer, not the round, and a consumer that already reads `reviewer` finds it there.
+A consumer may cap the asserted value with its own trust configuration; the documented rule is that the effective tier is the lower of the asserted tier and the tier the consumer's configuration grants that reviewer identity. The tier vocabulary is `high | mid`, the maintainer's decision (§6).
 
-The tier vocabulary is `high | mid`, the maintainer's decision (§6). It mirrors the one consumer today, so that consumer reads the value with no mapping. A third level for a light or mechanical pass was considered and not adopted; a project that needs one later adds it in a new record revision. A free string was rejected because the brief and the consumer both need a closed set.
+**Candidates.** A candidate may omit `schema` and `process`; add-round attaches the one supported pair. A candidate that states another pair is refused by the re-verification, and no file is kept.
 
-### 2.4 Line rules across the schema boundary
+### 2.4 The assessment vocabulary
 
-- **A line may move from `/1` to `/2` at any round boundary, and never back.** Along a line, the schema of each round is the same as or newer than the round before. The verifier refuses a `/1` round that follows a `/2` round and names both rounds. Reason: once a line records the assessment, a consumer reading its trend expects every later round to carry it, and moving back buys nothing, because every `/2` reader reads `/1`.
-- **No other chain rule changes.** `previous_round_hash` is the stored-bytes hash of the prior file whatever its schema, finding ids and transitions reconstruct across the boundary unchanged (a finding introduced in a `/1` round may be resolved in a `/2` round), and the `process` value is `plan-review/1` on both sides.
-- **`/2` is the default for new lines.** A candidate may omit `schema` and `process`; add-round then attaches `plan-review-round/2` and `plan-review/1`. A candidate that states `plan-review-round/1` is honoured on a new line or on a line whose latest round is `/1`, so an operator whose downstream reader does not yet read `/2` can keep producing `/1`; it is refused on a line already on `/2`. Refusing new `/1` lines outright was considered and rejected: corpbook reviews its plans with this tooling, and its tracker refuses `/2` until it changes, so a hard refusal would stop corpbook starting review lines until that change lands.
-
-### 2.5 The assessment vocabulary is synchronized before it is frozen
-
-`PROCESS.md` on this branch lists seven recommendations. The parent plan's 2026-09-20 revision (§2, "Convergence assessment", and the new subsections "Closing a class by construction" and "Verification round") lists nine: it adds **simplify** (driven by the new `mechanism added per fold` signal) and **verify** (the next round is a verification round), renames **close the class** to **close the class by construction**, and adds the rule that one clean pass stops the line. That revision reached the plan but not `PROCESS.md`.
-
-An enum in a frozen record is closed, so any value added after `/2` ships needs `/3`. Options:
-
-1. **Fold the parent plan's revision into `PROCESS.md` first and freeze all nine values** (recommended). The vocabulary is already the maintainer's stated direction on this branch; freezing seven would force `/3` as soon as `PROCESS.md` catches up. The fold carries the signal row, the two new recommendations, the construction-first wording of close-the-class, the verification-round subsection, and the one-clean-pass stopping rule. Under `/2` a verification round is recorded as an ordinary round: a claim that did not hold becomes a `reopened` transition or a finding, and the per-claim results go in `notes`. The per-claim record shape stays a `/3` candidate.
-2. **Freeze the seven values `PROCESS.md` lists today.** Faithful to the letter of "the current vocabulary", but it makes `/2` obsolete on arrival.
+`PROCESS.md` carries nine recommendations: the seven it listed before, plus **simplify** (driven by the `mechanism added per fold` signal) and **verify** (the next round is a verification round), with **close the class** renamed to **close the class by construction** and the rule that one clean pass stops the line. An enum in the record is closed, so all nine are frozen together.
 
 The token for `close the class by construction` is `close-the-class`: the "by construction" wording is guidance about how to close it, not a different recommendation. The token for `stop / Vigil` is `stop`.
 
-**The process identifier stays `plan-review/1`.** `PROCESS.md`'s own rule is that a change to the steps, the lifecycle, or the verdict rule is a new process value. None of those change: the verification round is a different brief for an ordinary round, not a new step, and new recommendation values are not a verdict rule. Should the maintainer read the assessment vocabulary as part of process identity, the alternative is `plan-review/2`, and every consumer would then accept `(plan-review-round/2, plan-review/2)` instead of `(plan-review-round/2, plan-review/1)`. §6 lists this as a decision for the maintainer.
+**The process identifier stays `plan-review/1`.** `PROCESS.md`'s own rule is that a change to the steps, the lifecycle, or the verdict rule is a new process value. None of those change.
 
-### 2.6 The verifier reads each record under its own contract
+### 2.5 Re-recording the existing rounds
 
-- The jq program receives both schemas (`--slurpfile schemas`) and selects the one whose `schema` and `process` constants equal the body's. It still parses each file exactly once. An unsupported pair is refused with a diagnostic that lists every supported pair.
-- The `meta` record gains the `schema` value, `assessment`, and `reviewer.tier` fields, the last two empty for `/1`. Nothing else reads the file again.
-- Stage 6 derives the plan hash under the round's own definition (§2.1); the freshness check applies §2.1's rule; the line stage applies §2.4's no-move-back rule.
-- `--candidate` accepts either schema.
+The four corpbook rounds are rewritten in the new format on `feat/plan-tracker-image`. Each keeps its reviewed snapshot, findings, transitions, verdict, and reviewer identity. Each gains `reviewer.tier: "high"`, because `claude-opus-5-5` reviewed all four, and an `assessment` read from that plan's own review-history entry for the round. A round whose entry names no recommendation stops the rewrite; nothing is guessed. The review-content hash, the file hashes, the filenames, and the `previous_round_hash` chain are recomputed. The result passes this verifier with `--require-converged --require-ci-verifiable --require-current-plan`.
 
-### 2.7 Documentation
+### 2.6 Documentation
 
-- `PROCESS.md`: the versions table names both record shapes and their review-content definitions; a new subsection states the line rules of §2.4; the convergence section carries §2.5's fold; the "not carried" table moves the assessment row to "carried by `/2`" and adds the tier; a sentence states that `reviewer.tier` is asserted like `reported_model` and that a consumer may cap it.
-- `README.md`: the files table lists `round.v2.schema.json`; the fields outline shows `/2`; the hash section defines both review-content definitions and the freshness rule; the candidate section shows that `schema`/`process` may be omitted and what add-round then attaches; the "Schema-revision candidates" section is renamed to `plan-review-round/3` and gains the verification-round per-claim shape.
-- `AGENTS.md` index line and `CONTRIBUTING.md` name both schema files.
-- The parent plan's §12 non-goal "No `plan-review-round/2` schema here" gains one clause pointing at this plan, so the two plans do not read as contradictory.
+- `PROCESS.md`: the versions table names one record shape; the tier is described as asserted and cappable; the "not carried" table lists the assessment and the tier as carried.
+- `README.md`: the files table, the fields outline, the one review-content definition, the freshness rule, the candidate defaults, and the schema-revision candidates for a later record revision.
+- `AGENTS.md` index line and `CONTRIBUTING.md` name the one schema file.
+- The parent plan's §12 non-goal points at this plan.
 
 ## 3. Bootstrap and sequencing
 
-The `plan-review` workflow runs the **base branch's** verifier over a pull request's tree. The change that introduces `/2` is therefore judged by a verifier that refuses `/2`. The change must carry no `/2` round file under `agent-plans/`; its tests build `/2` fixtures in temporary repositories, so this costs nothing. Once merged, the new verifier is trusted and `/2` rounds may appear.
+The `plan-review` workflow runs the **base branch's** verifier over a pull request's tree. This change carries no round file under `agent-plans/`; its tests build fixtures in temporary repositories. Once merged, the new verifier is trusted.
 
-For corpbook: its tracker must read `/2` (§4) before any corpbook line moves to `/2`. Until then, corpbook reviewers state `"schema": "plan-review-round/1"` in their candidates (§2.4 allows it), and corpbook still gains the §2.1 freshness fix immediately, because that fix is verifier-side and applies to `/1` lines.
+A round file in the old shape (no `assessment`, no `tier`) is refused by the new verifier, and a round in the new shape is refused by the old verifier. Both are the intended fail-closed outcome: the four corpbook rounds move to the new shape together with corpbook's tracker (§4), and no other round exists.
 
-## 4. What a `/1`-only consumer changes to read `/2`
+## 4. What a consumer changes
 
-Stated for corpbook's `plan-tracker/src/review-line.ts` and `review-tier.ts`; any consumer with the same shape makes the same changes.
+Stated for corpbook's `plan-tracker/src/review-line.ts`, `review-tier.ts`, `review-content.ts`, and `review-freshness.ts`.
 
-1. **Accept exactly two pairs**: `(plan-review-round/1, plan-review/1)` and `(plan-review-round/2, plan-review/1)`. Dispatch on `schema` to a per-version validator. Every other pair stays a fault, and unknown fields stay a fault (`.strict()` on both validators).
-2. **A `/2` validator** equal to the `/1` validator plus: top-level `assessment: z.enum(['another-round','question-the-decision','simplify','close-the-class','split-the-plan','spike-first','verify','freeze-and-execute','stop'])`, required; `reviewer.tier: z.enum(['high','mid'])`, required; and the `/2` repository-path regex `^(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.-]+)*$` for `source.path`, `doc.path`, `command.artifact`, and `plan.path`. The `/1` validator keeps the `/1` regex unchanged.
-3. **The no-move-back line rule**: a `/1` round after a `/2` round in one line is a fault. Chain hashing, numbering, and lifecycle reconstruction are unchanged and run across the boundary as before.
-4. **Tier**: for a `/2` round, the effective tier is the lower of the asserted `reviewer.tier` and the tier the operator map grants that reviewer identity. The record and the tracker share the same two values, so no mapping is needed. An unmapped identity stays at the floor (`mid`), so a missing map still fails closed. For a `/1` round the map alone decides, as today.
-5. **Assessment** (optional use): the latest round's `assessment` may replace the header fallback in `resolveLineState`, for example `stop` reading as `Blocked`. The mapping is the consumer's decision; the record only supplies the value.
-6. **No hash change** for the tracker, which does not re-derive plan fingerprints. A consumer that does re-derive `plan.review_content_hash` selects `review-content/1` or `review-content/2` by the round's `schema`, and judges freshness under `review-content/2` (§2.1).
+1. **Accept exactly one pair**: `(plan-review-round/1, plan-review/1)`. Every other pair stays a fault, and unknown fields stay a fault (`.strict()`).
+2. **The validator** requires a top-level `assessment` from the nine-value enum, a `reviewer.tier` from `high | mid`, and uses the widened repository-path regex `^(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.-]+)*$` for `source.path`, `doc.path`, `command.artifact`, and `plan.path`.
+3. **Tier**: the effective tier is the lower of the asserted `reviewer.tier` and the tier the operator configuration grants that reviewer identity. An unmapped identity stays at the floor (`mid`).
+4. **Assessment** (optional use): the latest round's `assessment` may drive a `Blocked` state. The mapping is the consumer's decision; the record only supplies the value.
+5. **Hash**: a consumer that re-derives `plan.review_content_hash` uses the one definition of §2.1, and compares freshness directly.
 
 ## 5. Non-goals
 
-- No `response`, `introduced_by`, `resolution: spike`, or per-claim verification-round field. They stay candidates for `plan-review-round/3`, for the reason the README already gives: the shape is fixed only after the requirement has been run in prose.
-- No change to `plan-review-round/1`'s schema file, pattern, or review-content definition. Its records mean what they meant.
+- No `response`, `introduced_by`, `resolution: spike`, or per-claim verification-round field. They stay candidates for a later record revision.
+- No record versioning machinery: no second schema file, no per-schema hash selection, no line rule between record shapes.
 - No cross-field rule between `assessment` and `verdict`, and no gate on the assessment.
 - No verification of `reviewer.tier`; it is asserted metadata.
-- No new process identifier (see §2.5 and §6).
+- No new process identifier.
 - No change to the round-file hash, the serialization convention, the resource limits, or the trusted-verifier workflow's trust shape.
 
 ## 6. Decisions requested from the maintainer
 
 1. Authorization to execute this plan. **Decided 2026-09-24:** the maintainer authorized this plan.
-2. §2.5: fold the parent plan's 2026-09-20 vocabulary into `PROCESS.md` and freeze nine assessment values (recommended), or freeze the seven `PROCESS.md` lists today. **Decided 2026-09-24:** the maintainer chose nine. `PROCESS.md` already carries `simplify`, `verify`, the `mechanism added per fold` signal and the verification-round section. This plan's documentation step folds the remaining two parts of the revision: the construction-first wording of close-the-class and the one-clean-pass stopping rule.
-3. §2.3: a three-level tier enum with a level for a light pass, or `high | mid`. **Decided 2026-09-24:** the maintainer chose `high | mid`, with no third level. §2.3 and §4 state the two-value enum.
-4. §2.5: keep `process` at `plan-review/1` for `/2` records (recommended), or introduce `plan-review/2`. **Decided 2026-09-24:** the maintainer stated no preference, so the plan's recommendation applies. `/2` records keep `process: plan-review/1`. This default was accepted with the authorization.
+2. §2.4: fold the parent plan's 2026-09-20 vocabulary into `PROCESS.md` and freeze nine assessment values, or freeze seven. **Decided 2026-09-24:** nine.
+3. §2.3: a three-level tier enum, or `high | mid`. **Decided 2026-09-24:** `high | mid`, with no third level.
+4. Keep `process` at `plan-review/1`, or introduce `plan-review/2`. **Decided 2026-09-24:** `plan-review/1`, the plan's recommendation, accepted with the authorization.
+5. Two record identifiers, or one. **Decided 2026-09-24:** one. The maintainer collapsed the record to a single `plan-review-round/1` format with one review-content hash, and directed that the four existing rounds be re-recorded (§0).
 
 ## 7. Implementation checklist
+
+Steps 1 to 9 built the two-format design that § Alternatives considered describes. Steps 10 to 15 replace it with the single format of §0. The ticked items of Steps 1 to 9 record work that was done; Step 10 onwards removes the parts of it that the single format does not keep.
 
 ### Step 1 — failing tests first
 
@@ -271,7 +264,7 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 
 ### Step 7 — documentation
 
-- [x] `PROCESS.md`: fold the parent plan's 2026-09-20 vocabulary (§2.5); versions table; line rules (§2.4); assessment and tier recorded in `/2`; tier asserted and cappable; the "not carried" table.
+- [x] `PROCESS.md`: fold the parent plan's 2026-09-20 vocabulary (§2.4); versions table; line rules; assessment and tier recorded in `/2`; tier asserted and cappable; the "not carried" table.
 - [x] `README.md`: files table, `/2` fields, both review-content definitions and the freshness rule, candidate defaults, candidates renamed to `plan-review-round/3` with the verification-round per-claim shape added.
 - [x] `AGENTS.md` index line and `CONTRIBUTING.md` name both schema files.
 - [x] The parent plan's §12 `/2` non-goal points at this plan.
@@ -287,6 +280,74 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 - [x] Run `bash scripts/agent-instructions-check.test.sh`, `bash scripts/agent-instructions-check.sh`, `bash scripts/rules-check.test.sh`, and `bash scripts/rules-check.sh`; all pass.
 - [x] Run `shellcheck` over every changed shell file where it is installed. Completed 2026-09-24: `shellcheck` is not installed on this host, so it did not run.
 - [x] Confirm no Rust file changed; if one did, stop and update this plan's scope before running the Rust gate.
+
+### Step 10 — single format: failing tests first
+
+`scripts/verify-plan-review.test.sh`:
+
+- [x] Every fixture round carries `assessment` and `reviewer.tier` under `plan-review-round/1`, and records the one review-content hash.
+- [x] Delete the cases that exist only for two formats: the cross-definition refusals, the Capture-only `/1` freshness exception, the mixed-line cases, the no-move-back cases, the per-schema definition lookups, and the refusal that lists two supported pairs.
+- [x] The history case: a converged line gains a Status change and a history entry, and `--require-current-plan` passes; a changed sentence, a changed checklist item, and an H2 after the history each fail with their own diagnostic; added or removed blank lines above the heading pass.
+- [x] A Capture-only converged line is fresh while only its history grows, and stale after a changed sentence.
+- [x] The lifecycle header lines: after convergence, the current plan gains `**Approved:** …` and `**Branch:** …` lines, and `--require-current-plan` passes; `--all` reports the line as claimed. A changed `**Scope:**` line fails. (Red before Step 11: confirms §1.2.)
+- [x] Content-library cases: the hash ignores the history section, trailing spaces on the heading, blank lines above the heading, the three bookkeeping normalizations, and `**Approved:**` and `**Branch:**` lines; it does not ignore a `**Scope:**` line or an `**Approved:**` text that does not start a line.
+- [x] Dot-leading paths: `.github/workflows/ci.yml`, a dot-leading `doc` path, a dot-leading `command` artifact, `...`, and `.-x` verify; the twelve refused members of §2.2 each fail with the pattern diagnostic.
+- [x] The assessment enum and the tier enum: a missing `assessment`, a value outside each enum, a missing `reviewer.tier`, and `reviewer.tier` `mid` each give their own result; `--assess` prints each round's assessment.
+- [x] Strict fields: an unknown top-level field and an unknown `reviewer` field are refused.
+- [x] The pair: `(plan-review-round/2, plan-review/1)` and `(plan-review-round/1, plan-review/2)` are refused, and the diagnostic names the one supported pair.
+
+`scripts/plan-review-add-round.test.sh`:
+
+- [x] Every candidate carries `assessment` and `reviewer.tier`.
+- [x] A candidate without `schema`/`process` becomes a `plan-review-round/1` round under `plan-review/1`, carrying the one review-content hash of the reviewed bytes, the candidate's tier, and its assessment.
+- [x] A candidate stating `plan-review-round/2` is refused by the re-verification, and no file is kept.
+- [x] A candidate missing `assessment` is refused by the re-verification, and no file is kept.
+- [x] Delete the `/1`-after-`/2` case.
+
+### Step 11 — the content library
+
+- [x] Keep one review-content definition in `scripts/lib/plan-review-content.sh`: the lines above the heading, normalized, with `**Approved:**` and `**Branch:**` lines removed and trailing blank lines removed. Remove `plan_review_content_definition` and `plan_review_review_content_hash_under`.
+
+### Step 12 — the schema and the parse
+
+- [x] Fold `round.v2.schema.json` into `round.schema.json` under the `plan-review-round/1` identifier, and delete `round.v2.schema.json`.
+- [x] `scripts/lib/plan-review-round.jq` validates against the one schema, refuses any other pair naming the one supported pair, and emits `assessment` and `tier` in the `meta` record.
+
+### Step 13 — the verifier and add-round
+
+- [x] The verifier reads one schema, re-derives the one hash at stage 6, compares freshness directly, and drops the no-move-back rule.
+- [x] Add-round derives the one hash, attaches the one pair when a candidate omits it, and drops the no-move-back refusal.
+- [x] Update both usage headers.
+
+### Step 14 — documentation
+
+- [x] `PROCESS.md`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, and the parent plan's §12 non-goal describe one record shape and one review-content hash, and name no `plan-review-round/2`.
+
+### Step 15 — validation
+
+- [x] Reproduce §1.1 end to end in a throwaway repository with add-round: a history entry appended after a converged round keeps `--require-current-plan` green; a substantive edit turns it red. Completed 2026-09-24: the history append verified with exit 0, and the edit failed with the freshness diagnostic.
+- [x] With no global Git identity (`GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`), run `agent-instructions-check.sh`, `agent-instructions-check.test.sh`, `alias-check.test.sh`, `rules-check.sh`, `rules-check.test.sh`, `ci-classify.test.sh`, `verify-plan-review.test.sh`, `plan-review-add-round.test.sh`, and `verify-plan-review.sh --all`; all pass. Completed 2026-09-24: all pass; `--all` finds no review line in this tree.
+- [x] Confirm no Rust file changed.
+
+## Alternatives considered
+
+### Two record identifiers (the design of Steps 1 to 9)
+
+The first design kept `plan-review-round/1` frozen and added `plan-review-round/2` with the assessment, the tier, the widened path pattern, and a second review-content definition. Each record's hash meant the definition its schema named: `review-content/1` hashed the whole plan after the three bookkeeping normalizations, and `review-content/2` hashed the plan above the history heading. Freshness was always judged under `review-content/2`. For a `/1` round that named a revision, both sides were re-derived under `/2`: the plan blob at the reviewed revision and the current plan. A Capture-only `/1` round had no blob, so its recorded `/1` value was compared as written. A review line could move from `/1` to `/2` at a round boundary and never back, add-round defaulted new candidates to `/2`, and a candidate could still state `/1` so that a consumer that could not yet read `/2` kept working.
+
+The reasoning was that a record's field keeps exactly the meaning its identifier gave it when it was written, which is what an immutable fact requires, and that freshness is a derived projection, so computing it under the current definition changes no record. It also fixed every existing converged `/1` line without a new review round. The cost was two validators, two hash definitions, a selection rule, a line rule, and a dual reader in every consumer, all carried indefinitely. With four rounds in existence, the maintainer judged that cost larger than re-recording the four files, and chose one format (§0). The design becomes the right one again when a corpus exists that cannot be re-recorded.
+
+### Accept both hash values for one identifier
+
+A record could carry either definition's value and the verifier would accept a match against either. A field would then no longer name one value, and a reader could not tell which definition produced it without trying both. Rejected in both the two-format and the single-format design.
+
+### Keep the first-character path restriction and add a dedicated evidence kind for dot-directories
+
+It adds a second path law for no safety gain, since the lookahead already carries the safety.
+
+### Normalize the value of `**Approved:**` and `**Branch:**` rather than remove the line
+
+This mirrors the `**Status:**` treatment. The tracker adds the `**Approved:**` line after review, so the reviewed plan has no such line and a value normalization still differs by one line. Removing the line is the only form that makes an approval leave freshness intact.
 
 ## Review history
 
