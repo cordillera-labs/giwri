@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://giwri.dev/workflows/plan-review/round.schema.json",
   "title": "plan-review-round/1",
-  "description": "One finalized plan-review round body (agent-plans/2026-08-29-plan-review-process-plan.md §4, as revised by agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.3: a required top-level assessment, a required reviewer.tier, a repository_path pattern that admits a dot-leading first segment, and one review-content hash over the plan above its review-history heading). The file that stores this body is named <NNNN>-<sha256 of the exact stored bytes>.json; there is no self-hash field. Serialization convention (frozen for schema plan-review-round/1): UTF-8, jq --sort-keys --indent 2 output, LF line endings, one trailing newline, no --ascii-output. Verification never reserializes: it hashes stored bytes. See README.md beside this file. scripts/verify-plan-review.sh enforces this schema through the jq subset validator in scripts/lib/plan-review-round.jq; it supports exactly the keywords used here (type, required, properties, additionalProperties, enum, const, pattern, minimum, items, oneOf, $ref into $defs). Do not add other keywords without extending that validator.",
+  "description": "One finalized plan-review round body (agent-plans/2026-08-29-plan-review-process-plan.md §4, as revised by agent-plans/2026-09-24-plan-review-tooling-gaps.md §2.3: a required top-level assessment, a required reviewer.tier, a repository_path pattern that admits a dot-leading first segment, and one review-content hash over the plan above its review-history heading). The file that stores this body is named <NNNN>-<sha256 of the exact stored bytes>.json; there is no self-hash field. Serialization convention (frozen for schema plan-review-round/1): UTF-8, jq --sort-keys --indent 2 output, LF line endings, one trailing newline, no --ascii-output. Verification never reserializes: it hashes stored bytes. See README.md beside this file. scripts/verify-plan-review.sh enforces this schema through the jq subset validator in scripts/lib/plan-review-round.jq; it supports exactly the keywords used here (type, required, properties, additionalProperties, enum, const, pattern, minimum, items, oneOf, anyOf, $ref into $defs). Do not add other keywords without extending that validator.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -100,9 +100,14 @@
       "pattern": "^(?!(.*/)?\\.\\.?(/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$"
     },
     "reviewed_snapshot": {
+      "description": "What the round reviewed. At least one of project_capture and git_revision is non-null; both may be set when the revision was proven to correspond to the capture. A snapshot that names neither identifies nothing, and the verifier refuses it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["project_capture", "git_revision"],
+      "anyOf": [
+        { "properties": { "project_capture": { "type": "string" } } },
+        { "properties": { "git_revision": { "type": "string" } } }
+      ],
       "properties": {
         "project_capture": {
           "description": "The immutable captured project tree identity a GIWRI-native round reviewed; authoritative when present.",

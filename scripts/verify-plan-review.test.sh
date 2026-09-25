@@ -453,7 +453,9 @@ rm "${dir}"/0004-*.json
 
 add_round_variant "${dir}" '.verdict = "converged" | .transitions = [] | .reviewed_snapshot = {project_capture: null, git_revision: null}'
 run_verifier "${repo}" "${plan_rel}"
-expect_fail_with 'reviewed_snapshot' 'a snapshot with neither capture nor revision'
+# The schema states the at-least-one rule (anyOf on reviewed_snapshot), so the
+# diagnostic is the schema's own and names the snapshot.
+expect_fail_with 'reviewed_snapshot: {"git_revision":null,"project_capture":null} matches none of the 2 alternatives' 'a snapshot with neither capture nor revision'
 rm "${dir}"/0004-*.json
 
 add_round_variant "${dir}" '.verdict = "converged" | .transitions = [] | .previous_round_hash = null'
@@ -612,6 +614,13 @@ run_verifier "${repo}" --require-converged "${plan_rel}"
 expect_pass 'a Capture-only line is structurally valid and converged'
 run_verifier "${repo}" --require-ci-verifiable "${plan_rel}"
 expect_fail_with 'require-ci-verifiable' 'a Capture-only line is not CI-verifiable'
+rm "${dir}"/*.json
+
+# A snapshot may name both: a revision proven to correspond to the capture.
+h1="$(round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "$(source_evidence)")]" '[]' both | write_round "${dir}" 1)"
+round_body "${repo}" 2 "${h1}" converged '[]' "[$(transition r1-f1 resolved)]" both | write_round "${dir}" 2 > /dev/null
+run_verifier "${repo}" --require-converged --require-ci-verifiable "${plan_rel}"
+expect_pass 'a line whose snapshots name both a capture and a revision'
 rm "${dir}"/*.json
 
 # ---------------------------------------------------------------------------

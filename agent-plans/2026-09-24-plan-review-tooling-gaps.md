@@ -118,6 +118,8 @@ paths           a segment may begin with a dot, including the first
 (every other field as before)
 ```
 
+**`reviewed_snapshot` (at least one identity).** A snapshot names a `project_capture`, a full 40-hex `git_revision`, or both. The schema states this rule with an `anyOf` on `$defs.reviewed_snapshot`, so a consumer that reads the schema reads the rule. Before 2026-09-24 the rule lived only in a cross-field check in `plan-review-round.jq`, and the schema admitted a snapshot with both values null (corpbook PR #270 review, RRC-F1).
+
 Nothing else changes: the round-file hash, the serialization convention, the candidate/owned-field split, the finding and transition shapes, the lifecycle, and the verdict rule are identical. Unknown fields stay refused.
 
 **`assessment` (top-level, required).** It records the recommendation round step 11 already requires, as a closed enum whose tokens are the `PROCESS.md` vocabulary spelled in the record's kebab-case style. The verifier checks membership only and imposes no cross-field rule between `assessment` and `verdict`: `PROCESS.md` says the recommendation is advisory and the maintainer decides, and the parent plan's non-goals say the verifier never fails a history because a signal moved the wrong way. `--assess` prints an `assessment` column.
@@ -328,6 +330,13 @@ Every test reads the diagnostic, not only the exit code (`docs/engineering-rules
 - [x] Reproduce §1.1 end to end in a throwaway repository with add-round: a history entry appended after a converged round keeps `--require-current-plan` green; a substantive edit turns it red. Completed 2026-09-24: the history append verified with exit 0, and the edit failed with the freshness diagnostic.
 - [x] With no global Git identity (`GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`), run `agent-instructions-check.sh`, `agent-instructions-check.test.sh`, `alias-check.test.sh`, `rules-check.sh`, `rules-check.test.sh`, `ci-classify.test.sh`, `verify-plan-review.test.sh`, `plan-review-add-round.test.sh`, and `verify-plan-review.sh --all`; all pass. Completed 2026-09-24: all pass; `--all` finds no review line in this tree.
 - [x] Confirm no Rust file changed.
+
+### Step 16 — the schema states the snapshot rule
+
+- [x] Failing test first: the both-null case in `verify-plan-review.test.sh` expects the schema's `anyOf` diagnostic, and a line whose snapshots name both a capture and a revision verifies with `--require-ci-verifiable`.
+- [x] `round.schema.json`: `$defs.reviewed_snapshot` carries `anyOf` over a string `project_capture` and a string `git_revision`.
+- [x] `plan-review-round.jq`: the subset validator understands `anyOf`; the cross-field check for a both-null snapshot is removed, because the schema now states it.
+- [x] Run the Step 15 checks again; all pass.
 
 ## Alternatives considered
 

@@ -23,7 +23,7 @@
 #
 # Schema subset: this validator understands type, required, properties,
 # additionalProperties:false, enum, const, pattern, minimum, items, oneOf,
-# and $ref into $defs. A titled node whose value is a scalar reports
+# anyOf, and $ref into $defs. A titled node whose value is a scalar reports
 # "<value> is not a <title>" in place of its low-level failures. Patterns are written in the
 # JSON Schema (ECMA) dialect where ^ and $ anchor the whole string; they are
 # translated to Oniguruma's \A and \z here because jq's ^ and $ are line
@@ -97,6 +97,10 @@ def errors(schema; path):
               | if ($named | length) == 1 then ($v | errors($named[0]; path))
                 else "\(path): \($v | tojson) matches \($n) of the \($s.oneOf | length) alternatives" end
             end
+        else empty end ),
+      ( if ($s | has("anyOf")) then
+          if ([ $s.anyOf[] as $alt | ([$v | errors($alt; path)] | length) ] | index([0])) != null then empty
+          else "\(path): \($v | tojson) matches none of the \($s.anyOf | length) alternatives" end
         else empty end )
     ]
   | if length > 0 and ($s | has("title")) and (($v | type) | . != "object" and . != "array")
@@ -155,9 +159,6 @@ def evidence_records($owner):
 | if ($errors | length) > 0 then refuse($errors | join("\n")) else . end
 | if ($v.round == 1) != ($v.previous_round_hash == null) then
     refuse("previous_round_hash must be null for round 1 and a sha256: hash for every later round (round \($v.round))")
-  else . end
-| if $v.reviewed_snapshot.project_capture == null and $v.reviewed_snapshot.git_revision == null then
-    refuse("reviewed_snapshot names neither project_capture nor git_revision")
   else . end
 | ($v.findings | map(.id) | duplicates) as $dup_findings
 | if ($dup_findings | length) > 0 then
