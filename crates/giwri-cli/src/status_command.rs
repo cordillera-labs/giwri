@@ -190,9 +190,11 @@ fn policy_name(policy: UnmappedPolicy) -> &'static str {
 fn render_summary(payload: &StatusPayload) -> String {
     let mut report = String::from("Capture classification\n");
     if payload.empty_grant {
-        report.push_str(
-            "This project captures only the fixed giwri.toml manifest; nothing else can be unmapped against an empty grant.\n",
-        );
+        writeln!(
+            report,
+            "This project captures only the fixed {PROJECT_MANIFEST} manifest; nothing else can be unmapped against an empty grant."
+        )
+        .expect("a String accepts every write");
     }
     report.push_str("Included:\n");
     for root in &payload.included {

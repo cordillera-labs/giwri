@@ -85,7 +85,7 @@ grant neither includes nor excludes. It treats each unmapped node as a leaf:
 the walk does not open or descend it. The effective `unmapped` policy defaults
 to `warn` and becomes `refuse` when either the project or the machine-local
 scope demands refusal. The walk writes observed payloads to an unlinked
-temporary spool and commits them to CAS only after the complete walk finds no
+temporary spool and preserves them to CAS only after the complete walk finds no
 unmapped root. If one is found, dropping the spool leaves no source bytes in
 CAS and no Capture record is written. The warning and policy are host
 observations, not recorded Capture facts. An explicit Capture Summon does not

@@ -2455,7 +2455,7 @@ mod tests {
     /// Invariant 4 under interruption: the observation is admitted only after
     /// its content is durable, so an interrupted Capture leaves reclaimable
     /// residue and never authority naming absent content. This applies after
-    /// admission policy allows the walk to commit its preserved values.
+    /// admission policy allows the walk to preserve its staged values.
     #[test]
     fn an_interrupted_capture_leaves_residue_rather_than_unsupported_authority() {
         let store = store();
@@ -3184,7 +3184,7 @@ mod tests {
         assert!(complete.host_warnings().is_empty());
         let project_tree = store
             .load_tree(&complete.tree())
-            .expect("the staged tree commits after a clean walk");
+            .expect("the staged tree is preserved after a clean walk");
         let source_digest = *project_tree
             .lookup("src")
             .expect("the explicitly granted source directory is present")
@@ -3199,7 +3199,7 @@ mod tests {
         assert_eq!(
             store.load(&source_digest).expect("the staged bytes load"),
             b"pub fn main() {}\n",
-            "a successful Refuse-mode walk commits the exact spooled payload"
+            "a successful Refuse-mode walk preserves the exact spooled payload"
         );
 
         let warned = capture(

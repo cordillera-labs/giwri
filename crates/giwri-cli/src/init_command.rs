@@ -87,21 +87,24 @@ fn capture_block(root: &Path) -> Result<String, std::io::Error> {
         }
     }
 
-    let mut block = String::from(concat!(
-        "# --- Capture ----------------------------------------------------------------\n",
-        "# `giwri capture` preserves the mutable project root as one immutable,\n",
-        "# durably recorded observation. What participates is exactly what `include`\n",
-        "# grants: a path no entry covers is not captured, and there is no whole-root\n",
-        "# default — `include = []` is how a project says it captures nothing. The\n",
-        "# giwri.toml is always captured. Tracked Ritual documents must be covered by\n",
-        "# this grant; they do not widen it. GIWRI engine state under .giwri/ is\n",
-        "# excluded unconditionally; Git's .git/ administrative state is never\n",
-        "# captured as project content.\n",
-        "#\n",
-        "# `--grant-existing` explicitly granted these representable visible\n",
-        "# top-level entries without inspecting contents. Review this grant before\n",
-        "# the first capture, and edit it to the project's intended boundary.\n",
-    ));
+    let mut block = format!(
+        concat!(
+            "# --- Capture ----------------------------------------------------------------\n",
+            "# `giwri capture` preserves the mutable project root as one immutable,\n",
+            "# durably recorded observation. What participates is exactly what `include`\n",
+            "# grants: a path no entry covers is not captured, and there is no whole-root\n",
+            "# default — `include = []` is how a project says it captures nothing. The\n",
+            "# {} is always captured. Tracked Ritual documents must be covered by\n",
+            "# this grant; they do not widen it. GIWRI engine state under .giwri/ is\n",
+            "# excluded unconditionally; Git's .git/ administrative state is never\n",
+            "# captured as project content.\n",
+            "#\n",
+            "# `--grant-existing` explicitly granted these representable visible\n",
+            "# top-level entries without inspecting contents. Review this grant before\n",
+            "# the first capture, and edit it to the project's intended boundary.\n",
+        ),
+        PROJECT_MANIFEST
+    );
     if omitted > 0 {
         use std::fmt::Write as _;
         writeln!(

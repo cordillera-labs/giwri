@@ -744,7 +744,7 @@ pub(crate) struct StagedPreservation {
 }
 
 impl StagedPreservation {
-    /// Commits the complete staged tree in child-before-parent order.
+    /// Preserves the complete staged tree in child-before-parent order.
     pub(crate) fn preserve<P: PhysicalObjectStore>(
         mut self,
         store: &ContentStore<P>,
@@ -792,9 +792,9 @@ struct StagedDirectory {
 
 /// The admission reader used when unmapped policy may still refuse the walk.
 ///
-/// Unlike `StoringSink`, it builds canonical identities without committing
+/// Unlike `StoringSink`, it builds canonical identities without preserving
 /// payloads or trees to the content store. The caller either drops the staged
-/// value on refusal, or commits it after the policy check.
+/// value on refusal, or preserves it after the policy check.
 struct StagingSink {
     spool: File,
     objects: Vec<StagedObject>,
@@ -1384,7 +1384,7 @@ pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
 /// in CAS. Payload bytes are spooled to an unlinked temporary file; tree
 /// metadata stays in memory.
 ///
-/// The caller commits the returned tree only after deciding that policy allows
+/// The caller preserves the returned tree only after deciding that policy allows
 /// admission. In particular, dropping it when `unmapped = "refuse"` applies
 /// leaves the content store untouched.
 pub(crate) fn stage_root_at<B: Boundary + Copy>(
@@ -1878,7 +1878,7 @@ mod tests {
     }
 
     #[test]
-    fn refusal_staging_commits_granted_symlinks_and_executable_files_only_after_policy_check() {
+    fn refusal_staging_preserves_granted_symlinks_and_executable_files_only_after_policy_check() {
         let store = store();
         let root = TempDir::new().expect("a temporary root");
         std::os::unix::fs::symlink("destination", root.path().join("link"))
@@ -1901,11 +1901,11 @@ mod tests {
         assert!(observations.unmapped.is_empty());
         let preserved = staged
             .preserve(&store)
-            .expect("the clean staged tree commits child-before-parent");
+            .expect("the clean staged tree is preserved child-before-parent");
 
         let tree = store
             .load_tree(&preserved.digest())
-            .expect("the committed tree loads");
+            .expect("the preserved tree loads");
         let link = tree.lookup("link").expect("the granted symlink is present");
         assert_eq!(link.kind(), TreeEntryKind::Symlink);
         assert_eq!(
