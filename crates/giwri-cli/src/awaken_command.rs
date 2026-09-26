@@ -1728,7 +1728,6 @@ fn run_observed_with_local_config(
     warnings: &mut Vec<MachineWarning>,
     local_config_search: &crate::local_config::LocalConfigSearch,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
-    let secrets = secret_source(secret)?;
     // The project configuration is read exactly once, here, and the value is
     // carried to every stage that needs it.
     //
@@ -1757,6 +1756,7 @@ fn run_observed_with_local_config(
     let project_root = anchored.path();
     let config = crate::project_resolution::read_anchored_project(anchored)?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
+    let secrets = secret_source(secret)?;
     // Read once per invocation, beside the configuration it is combined with.
     let local = crate::local_config::LocalConfig::read(local_config_search)?;
     let (unmapped, policy) = crate::local_config::resolve_unmapped_policy(&config, &local);
@@ -3382,6 +3382,44 @@ mod tests {
             "the configuration's warning outlives the refusal that followed it"
         );
         assert_eq!(warnings[0].code, "exclude_covered_by_exclude");
+    }
+
+    #[test]
+    fn capture_warnings_survive_a_malformed_secret_selection() {
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n"
+            ),
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+
+        let error = run(
+            project.path(),
+            &project.path().join("not-loaded.toml"),
+            &[],
+            true,
+            &["malformed".to_owned()],
+            None,
+            &mut warnings,
+        )
+        .expect_err("the malformed selection is refused");
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "malformed_secret_selection"
+        );
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| warning.code.as_str())
+                .collect::<Vec<_>>(),
+            ["exclude_covered_by_exclude"],
+            "the config warning is seeded before parsing --secret"
+        );
     }
 
     #[test]

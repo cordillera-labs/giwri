@@ -7,6 +7,8 @@
 **Unblocks:** `agent-plans/2026-09-17-capture-unmapped-reporting.md` (slice 3): unmapped is meaningless under a whole-root default, so reporting waits on this flip.
 **Does not implement:** any effect of the `unmapped` key, `HostWarning`, `AdmissionCaptureFailure`, the machine-local configuration file (slice 3); `classify_root`, `giwri status` (slice 4); versioned parsers for `0.4.0` documents; `.gitignore` seeding; size budgets.
 
+**Current contract amendment:** [Capture contract amendments](2026-09-26-capture-contract-amendments.md) supersedes this plan's earlier reserved-path decision. Only giwri.toml is project-reserved; every Ritual binding path must be covered by the explicit Capture grant.
+
 ## Design
 
 The parent plan carries the rationale. What this slice settles beyond it:

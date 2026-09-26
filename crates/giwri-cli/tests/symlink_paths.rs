@@ -61,15 +61,15 @@ mod unix {
             "the reported binding path must be project-relative, not absolute or link-relative"
         );
 
-        // A project consumes a Grimoire through ordinary configuration, so the
-        // reported stanza is what makes the document tracked. Declaring it here
-        // is the whole round trip: what `track` printed is what `status` reads.
+        // A project consumes a Grimoire through ordinary configuration. The
+        // reported stanza binds the document, while its path must be granted
+        // separately; declaring both is what makes `status` recognize it.
         let stanza = value["payload"]["binding"]["toml"].as_str().unwrap();
         write_file(
             real_project.path(),
             "giwri.toml",
             &format!(
-                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n\n{stanza}"
+                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = [\"ci.toml\"]\n\n{stanza}"
             ),
         );
 

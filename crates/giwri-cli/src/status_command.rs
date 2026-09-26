@@ -191,7 +191,7 @@ fn render_summary(payload: &StatusPayload) -> String {
     let mut report = String::from("Capture classification\n");
     if payload.empty_grant {
         report.push_str(
-            "This project captures only its reserved paths; nothing can be unmapped against an empty grant.\n",
+            "This project captures only the fixed giwri.toml manifest; nothing else can be unmapped against an empty grant.\n",
         );
     }
     report.push_str("Included:\n");
@@ -370,11 +370,11 @@ mod tests {
             "an empty grant maps every non-reserved path to excluded"
         );
         assert!(
-            rendered.contains("captures only its reserved paths"),
+            rendered.contains("captures only the fixed giwri.toml manifest"),
             "{rendered}"
         );
         assert!(
-            rendered.contains("nothing can be unmapped against an empty grant"),
+            rendered.contains("nothing else can be unmapped against an empty grant"),
             "{rendered}"
         );
         assert!(rendered.contains("giwri.toml (reserved)"), "{rendered}");

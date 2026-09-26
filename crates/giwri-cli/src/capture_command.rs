@@ -322,9 +322,10 @@ mod tests {
     }
 
     /// The policy refusal is its own located code, and its message says which
-    /// scope demanded it, names the nodes, and says what it left behind.
+    /// scope demanded it, names the nodes, and confirms no source content was
+    /// written to the object store.
     #[test]
-    fn the_unmapped_refusal_names_the_roots_the_scopes_and_what_it_left() {
+    fn the_unmapped_refusal_names_the_roots_the_scopes_and_what_was_not_written() {
         use giwri_grammar::UnmappedPolicy::{Refuse, Warn};
         let refused = |project, local, source: Option<&str>| {
             failure(
@@ -350,8 +351,7 @@ mod tests {
             "target",
             "vendor",
             "giwri.toml",
-            "preserved in the object store",
-            "reclaimable",
+            "written to the object store",
         ] {
             assert!(
                 message.contains(expected),

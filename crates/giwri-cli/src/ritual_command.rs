@@ -26,6 +26,9 @@
 //! one through ordinary configuration rather than owning it. The binding lives
 //! in `giwri.toml`:
 //!
+//! The bound path must also be covered by `[capture].include`; the binding
+//! never widens the project's Capture grant.
+//!
 //! ```toml
 //! [ritual.ci]
 //! path = "rituals/ci.toml"
@@ -187,6 +190,11 @@ fn track_summary_line(payload: &RitualTrackPayload) -> String {
             );
         }
     }
+    let _ = write!(
+        rendered,
+        "\n  Capture grant: ensure [capture].include covers {}; the binding does not widen the grant",
+        payload.binding.path
+    );
     rendered
 }
 
@@ -1097,7 +1105,7 @@ mod tests {
         let config = ProjectConfig::parse(&format!(
             "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n\
              {} = \"01920000-0000-7000-8000-000000000001\"\n{} = \"p\"\n\n\
-             [capture]\ninclude = []\n\n{stanza}",
+             [capture]\ninclude = [\"ci.toml\"]\n\n{stanza}",
             project_grammar::TABLE,
             project_grammar::ID,
             project_grammar::NAME,
@@ -1137,6 +1145,10 @@ mod tests {
             "the stanza is reported: {rendered}"
         );
         assert!(rendered.contains("[ritual.ci]"));
+        assert!(
+            rendered.contains("Capture grant: ensure [capture].include covers"),
+            "the binding's separate grant requirement is explicit: {rendered}"
+        );
 
         let payload = project.ritual_json(&["track", &file, "--name", "ci"])["payload"].clone();
         assert!(

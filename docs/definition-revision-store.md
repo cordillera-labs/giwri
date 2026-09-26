@@ -68,6 +68,10 @@ A Grimoire is a portable historical entity. It floats across projects: a project
 **consumes** one and never owns its identity. The binding is therefore ordinary
 `giwri.toml` configuration rather than a history-authority record:
 
+The bound document remains ordinary project content: its path must also be
+covered by the effective `[capture].include` grant. Binding a history never
+expands the project's Capture authority.
+
 ```toml
 [ritual.ci]
 path = "rituals/ci.toml"

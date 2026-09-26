@@ -346,13 +346,12 @@ pub use boundary_failure::{
 pub use capture::{
     AdmissionCaptureFailure, CaptureFailure, CaptureOutcome, CaptureRecord, HostWarning,
     ProjectAnchor, SelectionEvidence, SourceRootEvidence, capture, capture_at, capture_within,
-    capture_within_at,
+    capture_within_at, classify_project_at,
 };
 pub use capture_walk::{
     Boundary, BoundaryDisposition, CaptureBoundary, CaptureError, Classification, ExcludedRoot,
     ExclusionReason, IncludedRoot, PatternOrigin, RefinedBoundary, UnmatchedPattern, WholeRoot,
-    classify_project_at, classify_root_at, preserve_anchored, preserve_root, preserve_subtree,
-    preserve_subtree_at,
+    classify_root_at, preserve_anchored, preserve_root, preserve_subtree, preserve_subtree_at,
 };
 pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{

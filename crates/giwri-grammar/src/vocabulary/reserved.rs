@@ -9,9 +9,10 @@
 //! a literal.
 //!
 //! The project-*reserved* paths are defined here, beside those re-exports:
-//! the manifest and the tracked Ritual documents a project binds are a fact
-//! about a parsed [`ProjectConfig`] rather than about every root, and
-//! [`ReservedPaths`] is that fact as a value.
+//! the manifest is a fact about a parsed [`ProjectConfig`] rather than about
+//! every root, and [`ReservedPaths`] is that fact as a value. A tracked Ritual
+//! document is no longer reserved: its path must be authorized by the
+//! project's explicit Capture grant.
 //!
 //! # Engine-reserved wins
 //!
@@ -47,23 +48,19 @@ pub(crate) fn tracked_scope(path: &LogicalPath) -> Result<CapturePattern, Captur
     CapturePattern::new(path.as_str())
 }
 
-/// The project-relative paths a project reserves for itself: its manifest, and
-/// every tracked Ritual document it binds.
+/// The project-relative path a project reserves for itself: its manifest.
 ///
-/// These always participate in a Capture, and an authored `exclude` may not
-/// reach one — `docs/boundary-summon-semantics.md` §0 states why: a Capture
-/// that omitted the manifest or a bound document could not be read back
-/// against the grant that produced it, so the grant would not be recoverable
-/// from the observation it produced.
+/// The manifest always participates in a Capture, and an authored `exclude`
+/// may not reach it: without the manifest, a Capture's grant could not be read
+/// back against the observation it produced. Ritual binding paths are
+/// different: the parser requires each to be included by the authored grant,
+/// so they need no exception here.
 ///
 /// The set is a property of the **grant**. One is derived per grant-side
 /// boundary construction, handed to the boundary and to the record together,
 /// so the `reserved` array an observation carries is the set its walk used by
 /// construction rather than a second derivation that could disagree.
 ///
-/// A directory-valued binding reserves its whole subtree: the value is a
-/// [`CapturePattern`], which is a node scope, so everything beneath it is
-/// reserved exactly as everything beneath an `include` entry is granted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReservedPaths {
     paths: Vec<CapturePattern>,
@@ -82,7 +79,9 @@ impl ReservedPaths {
         Self { paths: Vec::new() }
     }
 
-    /// The set `paths` names, sorted and deduplicated.
+    /// The set `paths` names, sorted by canonical node and deduplicated by
+    /// semantic path. If both slash spellings occur, the unslashed spelling is
+    /// retained for deterministic record rendering.
     ///
     /// This is how a reader rebuilds the set a recorded observation carries:
     /// the record holds the resolved scopes as authored strings, and a replay
@@ -91,8 +90,12 @@ impl ReservedPaths {
     #[must_use]
     pub fn of(paths: impl IntoIterator<Item = CapturePattern>) -> Self {
         let mut paths: Vec<_> = paths.into_iter().collect();
-        paths.sort_by_key(CapturePattern::to_authored);
-        paths.dedup();
+        paths.sort_by(|left, right| {
+            left.path()
+                .cmp(right.path())
+                .then_with(|| left.to_authored().cmp(&right.to_authored()))
+        });
+        paths.dedup_by(|left, right| left.path() == right.path());
         Self { paths }
     }
 
@@ -108,23 +111,17 @@ impl ReservedPaths {
         self.paths.iter().map(CapturePattern::to_authored).collect()
     }
 
-    /// The set a project with these tracked-document bindings reserves.
-    pub(crate) fn resolve<'a>(bindings: impl IntoIterator<Item = &'a LogicalPath>) -> Self {
+    /// The one project-reserved scope: the manifest.
+    pub(crate) fn resolve() -> Self {
         let manifest =
             CapturePattern::new(PROJECT_MANIFEST).expect("the project manifest is a portable node");
-        Self::of(
-            std::iter::once(manifest).chain(
-                bindings
-                    .into_iter()
-                    .filter_map(|path| tracked_scope(path).ok()),
-            ),
-        )
+        Self::of([manifest])
     }
 }
 
 impl From<&ProjectConfig> for ReservedPaths {
-    fn from(config: &ProjectConfig) -> Self {
-        Self::resolve(config.rituals.values().map(|binding| &binding.path))
+    fn from(_config: &ProjectConfig) -> Self {
+        Self::resolve()
     }
 }
 
@@ -161,20 +158,11 @@ mod tests {
         config
     }
 
-    /// The reserved set is the manifest plus every tracked document the
-    /// project binds, and nothing else: it is what a Capture must always
-    /// carry so the boundary that produced it can be read back.
+    /// Only the fixed manifest is reserved; bindings are granted normally.
     #[test]
-    fn the_reserved_set_is_the_manifest_and_every_bound_document() {
+    fn the_reserved_set_contains_the_manifest_but_not_bound_documents() {
         let reserved = ReservedPaths::from(&config(&[("ci", "rituals/ci.toml"), ("b", "r.toml")]));
-        assert_eq!(
-            reserved.paths(),
-            [
-                pattern(PROJECT_MANIFEST),
-                pattern("r.toml"),
-                pattern("rituals/ci.toml")
-            ]
-        );
+        assert_eq!(reserved.paths(), [pattern(PROJECT_MANIFEST)]);
     }
 
     /// Engine-reserved wins over project-reserved. A parsed configuration can
@@ -196,5 +184,12 @@ mod tests {
     fn an_empty_reserved_set_is_a_caller_owned_value() {
         let empty = ReservedPaths::empty();
         assert!(empty.paths().is_empty());
+    }
+
+    #[test]
+    fn semantic_duplicate_paths_keep_one_deterministic_spelling() {
+        let reserved = ReservedPaths::of([pattern("a/"), pattern("a")]);
+        assert_eq!(reserved.paths(), [pattern("a")]);
+        assert_eq!(reserved.to_authored(), ["a"]);
     }
 }

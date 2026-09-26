@@ -7,6 +7,8 @@
 **Unblocks:** the command's later sections — frontier, pending Interment, and the rest of the one-stop operator summary the parent names and shapes it for.
 **Does not implement:** any section of `giwri status` after the Capture classification; any change to what a Capture produces, refuses or reports — the admission `capture_unmapped` warning, the refusal and the policy resolution are slice 3's and are unchanged here, and admission gains no unmatched-entry warning and no descent from this slice; any write of any kind; a machine-local key beyond the one slice 3 reads; `giwri ritual status`, which is a different command answering a Ritual-history question and is untouched.
 
+**Current contract amendment:** [Capture contract amendments](2026-09-26-capture-contract-amendments.md) supersedes this plan's recursive unmapped-tree descent. Status prunes unrelated unmapped roots and probes only authored exclusion paths beneath them; inaccessible descendants stay unknown, not unmatched.
+
 ## Design
 
 The parent plan holds the command's rationale and the shape of its first section. What this slice settles beyond it:

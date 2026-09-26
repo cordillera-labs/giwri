@@ -15,15 +15,15 @@
 //!
 //! # The rules, in the order they are tested
 //!
-//! 1. A **project-reserved** path — the manifest, and every tracked Ritual
-//!    document the project binds — participates whatever the authored table
-//!    says, and a proper ancestor of one is traversed to reach it. This is
-//!    read before the excludes, because a Capture that omitted the manifest
-//!    or a bound document could not be read back against the grant that
-//!    produced it (`docs/boundary-summon-semantics.md` §0). No *parsed*
-//!    configuration can put an `exclude` in front of this rule — one that
-//!    reaches a reserved path does not parse — but [`Capture`]'s fields are
-//!    public, so the precedence is stated rather than assumed.
+//! 1. The **project-reserved manifest** participates whatever the authored
+//!    table says, and a proper ancestor of it is traversed to reach it. This
+//!    is read before the excludes, because a Capture that omitted the manifest
+//!    could not be read back against the grant that produced it
+//!    (`docs/boundary-summon-semantics.md` §0). No *parsed* configuration can
+//!    put an `exclude` in front of this rule — one that reaches the manifest
+//!    does not parse — but [`Capture`]'s fields are public, so the precedence
+//!    is stated rather than assumed. Bound Ritual documents are ordinary grant
+//!    paths and have no exception here.
 //! 2. An `exclude` equal to or containing the node removes it, and the
 //!    **first** such entry in authored order is the one named. Excludes are
 //!    read before the includes, which is what makes a narrower exclude
@@ -164,10 +164,9 @@ pub(crate) fn cases() -> Vec<(Capture, ReservedPaths, CapturePattern, NodeDispos
     use NodeDisposition::{Excluded, Included, Traverse, Unmapped};
     let none = ReservedPaths::empty;
     vec![
-        // Rule 1: a project-reserved path participates whatever the grant
-        // says, because a Capture that omitted the manifest or a tracked
-        // Ritual document could not be read back against the grant that
-        // produced it.
+        // Rule 1: the project-reserved manifest participates whatever the
+        // grant says, because a Capture that omitted it could not be read back
+        // against the grant that produced it.
         (
             capture(&["src/"], &[]),
             reserved(&["giwri.toml"]),
@@ -180,15 +179,16 @@ pub(crate) fn cases() -> Vec<(Capture, ReservedPaths, CapturePattern, NodeDispos
             pattern("rituals/ci.toml"),
             Included,
         ),
-        // A directory-valued binding reserves its whole subtree.
+        // Synthetic nested scopes pin the generic relation's subtree rule;
+        // ProjectConfig itself reserves only the fixed manifest.
         (
             capture(&["src/"], &[]),
             reserved(&["rituals"]),
             pattern("rituals/notes/deep.md"),
             Included,
         ),
-        // Rule 1's traversal half: a proper ancestor of a reserved path is
-        // entered to reach it, even when the grant maps it to nothing at all.
+        // A proper ancestor of a synthetic reserved path is traversed to reach
+        // it, even when the grant maps the ancestor to nothing at all.
         (
             capture(&["src/"], &[]),
             reserved(&["rituals/ci.toml"]),
@@ -200,9 +200,9 @@ pub(crate) fn cases() -> Vec<(Capture, ReservedPaths, CapturePattern, NodeDispos
         // `ProjectConfig`'s fields are public and a hand-built value can put
         // one here, so the precedence is stated where the rule is.
         (
-            capture(&["src/"], &["giwri.toml"]),
-            reserved(&["giwri.toml"]),
-            pattern("giwri.toml"),
+            capture(&["src/"], &["rituals/ci.toml"]),
+            reserved(&["rituals/ci.toml"]),
+            pattern("rituals/ci.toml"),
             Included,
         ),
         (

@@ -75,6 +75,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidCapturePattern(_) => "invalid_capture_pattern",
         DefinitionErrorKind::CaptureIncludeRequired => "capture_include_required",
         DefinitionErrorKind::ExcludeCoversReserved { .. } => "exclude_covers_reserved",
+        DefinitionErrorKind::CaptureBindingOutsideGrant { .. } => "capture_binding_outside_grant",
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
@@ -391,6 +392,12 @@ mod tests {
                     reserved: String::new(),
                 },
                 "exclude_covers_reserved",
+            ),
+            (
+                DefinitionErrorKind::CaptureBindingOutsideGrant {
+                    path: "rituals/ci.toml".to_owned(),
+                },
+                "capture_binding_outside_grant",
             ),
             (
                 DefinitionErrorKind::UnknownKey(String::new()),

@@ -92,11 +92,11 @@ fn capture_block(root: &Path) -> Result<String, std::io::Error> {
         "# `giwri capture` preserves the mutable project root as one immutable,\n",
         "# durably recorded observation. What participates is exactly what `include`\n",
         "# grants: a path no entry covers is not captured, and there is no whole-root\n",
-        "# default — `include = []` is how a project says it captures nothing. This\n",
-        "# file and every tracked Ritual document are always captured and cannot be\n",
-        "# excluded. GIWRI's own engine state under .giwri/ is always excluded,\n",
-        "# unconditionally, and Git's .git/ administrative state is never captured as\n",
-        "# project content.\n",
+        "# default — `include = []` is how a project says it captures nothing. The\n",
+        "# giwri.toml is always captured. Tracked Ritual documents must be covered by\n",
+        "# this grant; they do not widen it. GIWRI engine state under .giwri/ is\n",
+        "# excluded unconditionally; Git's .git/ administrative state is never\n",
+        "# captured as project content.\n",
         "#\n",
         "# `--grant-existing` explicitly granted these representable visible\n",
         "# top-level entries without inspecting contents. Review this grant before\n",
@@ -218,7 +218,8 @@ name = "{name}"
 # Project-facing aliases for tracked Ritual definition histories. Establish
 # one with `giwri ritual track <path>`: the operation records the history and
 # prints the exact stanza to declare here. The values below are schematic —
-# the real identities come from that operation's output.
+# the real identities come from that operation's output. The bound path must
+# also be covered by [capture].include; a Ritual binding does not widen it.
 #
 # [ritual.build]
 # # The tracked document's project-root-relative path.
@@ -424,20 +425,25 @@ mod tests {
         );
     }
 
-    /// The engine-reserved directories are never listed, and the manifest is
-    /// project-reserved and captured without being named.
+    /// The generated Capture lists never name engine-reserved paths or the
+    /// automatically captured manifest; prose may explain all three.
     #[test]
-    fn the_reserved_names_are_named_in_neither_list() {
+    fn the_reserved_names_are_absent_from_the_generated_capture_lists() {
         let root = TempDir::new().unwrap();
         fs::create_dir(root.path().join(".giwri")).unwrap();
         fs::create_dir(root.path().join(".git")).unwrap();
         fs::write(root.path().join("giwri.toml"), b"x").unwrap();
         fs::write(root.path().join("src"), b"x").unwrap();
         let block = capture_block(root.path()).unwrap();
-        assert!(block.contains("include = [\"src\"]"), "{block}");
-        assert!(!block.contains(".giwri\""), "{block}");
-        assert!(!block.contains(".git\""), "{block}");
-        assert!(!block.contains("giwri.toml"), "{block}");
+        let include = block
+            .lines()
+            .find(|line| line.starts_with("include = "))
+            .expect("the generated block states its include grant");
+        assert_eq!(include, "include = [\"src\"]", "{block}");
+        assert!(
+            !block.lines().any(|line| line.starts_with("exclude = ")),
+            "no exclude is needed: {block}"
+        );
     }
 
     /// An empty root gets an empty grant and the consequence stated in the
@@ -548,13 +554,13 @@ mod tests {
     }
 
     /// Every commented option is real surface, not lore: uncommenting the
-    /// template's stanzas exactly as shown must yield a configuration the
-    /// current schema accepts. This is the whole guard on the template, which
-    /// is prose by design and cannot be assembled from the grammar constants
-    /// without becoming unreadable — and it is what caught the template
-    /// naming a `[rituals.build]` table the parser reads as `[ritual.<alias>]`.
+    /// template's stanzas with the binding's path explicitly granted must yield
+    /// a configuration the current schema accepts. This guards the template,
+    /// which is prose by design and cannot be assembled from grammar constants
+    /// without becoming unreadable — and it caught the old `[rituals.build]`
+    /// spelling the parser did not recognize.
     #[test]
-    fn every_commented_stanza_uncomments_into_a_valid_configuration() {
+    fn every_commented_stanza_round_trips_when_its_path_is_explicitly_granted() {
         let template = starter_configuration("fresh", &empty_capture_block());
         let stanzas = uncommented_stanzas(&template);
         assert!(
@@ -567,7 +573,8 @@ mod tests {
             "the tracked-Ritual stanza was not recognized"
         );
 
-        let config = ProjectConfig::parse(&format!("{template}\n{stanzas}"))
+        let granted = template.replace("include = []", "include = [\"ritual.toml\"]");
+        let config = ProjectConfig::parse(&format!("{granted}\n{stanzas}"))
             .expect("what the template offers, the current schema accepts");
         let binding = config
             .rituals

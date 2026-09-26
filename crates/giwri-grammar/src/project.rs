@@ -16,10 +16,12 @@
 //!
 //! Two classes of path are outside that grant's reach. The engine-reserved
 //! directories `.giwri` and `.git` are never captured and may not be named;
-//! the project-*reserved* paths — this file, and every `[ritual.<alias>].path`
-//! — are always captured and may not be excluded, because a Capture that
-//! omitted them could not be read back against the grant that produced it.
-//! [`crate::vocabulary::reserved::ReservedPaths`] is that second set.
+//! the project-reserved manifest `giwri.toml` is always captured and may not
+//! be excluded, because a Capture that omitted it could not be read back
+//! against the grant that produced it. Every `[ritual.<alias>].path` is
+//! ordinary project content and must be included by the effective Capture
+//! grant. [`crate::vocabulary::reserved::ReservedPaths`] carries only the
+//! manifest exception.
 //!
 //! A boundary entry that is algebraically valid but has no effect is a
 //! warning, not a rejection: [`Capture::useless_narrowing`] names each inert
@@ -29,9 +31,11 @@
 //! again for itself.
 //!
 //! An authored entry that is *refused* rather than warned about is an entry
-//! whose stated effect the boundary would not have: an `exclude` reaching a
-//! project-reserved path is the one such case, and it is refused here so that
-//! no parsed configuration carries an exclude the boundary ignores.
+//! whose stated effect the boundary would not have: an `exclude` reaching the
+//! project-reserved manifest is refused here so that no parsed configuration
+//! carries an exclude the boundary ignores. A bound Ritual path outside the
+//! effective grant (including one excluded by the grant) is likewise refused
+//! at its own `path` key.
 
 use crate::capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
@@ -81,10 +85,11 @@ impl Project {
 /// nothing at all.
 ///
 /// The key is parsed at `0.5.0` so the authored grammar is complete in one
-/// bump. Nothing reads it yet: the reporting that acts on it is a later slice,
-/// and this policy has no effect until then. It is a *policy* key rather than
-/// a boundary key — it never reaches recorded Capture evidence, so changing it
-/// changes no observation's bytes.
+/// bump. The CLI resolves it with the optional machine-local override, then
+/// Capture admission applies the result and `giwri status` reports its
+/// provenance. It is a *policy* key rather than a boundary key: it never
+/// reaches recorded Capture evidence, so changing it changes no observation's
+/// bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum UnmappedPolicy {
     /// Say so and continue. The project mapping is incomplete, which is an
@@ -121,8 +126,9 @@ pub struct Capture {
     pub include: Vec<CapturePattern>,
     /// Narrower excludes refine the effective include boundary.
     pub exclude: Vec<CapturePattern>,
-    /// What to do about a node the grant maps to nothing. Parsed at `0.5.0`
-    /// and inert until the reporting slice lands.
+    /// What to do about a node the grant maps to nothing. Parsed at `0.5.0`;
+    /// the CLI resolves it with the machine-local override before admission or
+    /// status classification.
     pub unmapped: UnmappedPolicy,
 }
 
@@ -372,7 +378,7 @@ pub struct RitualBinding {
 }
 
 impl RitualBinding {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+    fn parse(value: &ValueReader<'_>) -> Result<ParsedBinding> {
         let mut reader = value.table()?;
         let declared = reader.required(ritual_binding::PATH)?;
         let path = declared.logical_path()?;
@@ -380,7 +386,7 @@ impl RitualBinding {
         // Capture could ever preserve, so the binding is refused here rather
         // than accepted and then silently skipped everywhere it is read. The
         // rule is the scope vocabulary's; this only meets it.
-        tracked_scope(&path)
+        let scope = tracked_scope(&path)
             .map_err(|error| declared.error(DefinitionErrorKind::InvalidCapturePattern(error)))?;
         let grimoire = reader
             .required(ritual_binding::GRIMOIRE)?
@@ -390,12 +396,21 @@ impl RitualBinding {
             .map(|entry| entry.record_reference(RecordKind::Bloodline))
             .transpose()?;
         reader.finish()?;
-        Ok(Self {
-            path,
-            grimoire,
-            default_bloodline,
+        Ok(ParsedBinding {
+            binding: Self {
+                path,
+                grimoire,
+                default_bloodline,
+            },
+            scope,
         })
     }
+}
+
+/// A binding and the already validated Capture scope it names while parsing.
+struct ParsedBinding {
+    binding: RitualBinding,
+    scope: CapturePattern,
 }
 
 /// A parsed `giwri.toml`.
@@ -455,7 +470,7 @@ impl ProjectConfig {
                 ));
             }
         };
-        let rituals = match reader.optional(ritual_binding::TABLE) {
+        let bindings = match reader.optional(ritual_binding::TABLE) {
             Some(entry) => read_bindings(&entry)?,
             None => BTreeMap::new(),
         };
@@ -465,7 +480,7 @@ impl ProjectConfig {
         // configuration exists. That is what makes the always-captured rule an
         // invariant rather than an exception: every authored `exclude` a
         // parsed configuration carries has the effect it reads as having.
-        let reserved = ReservedPaths::resolve(rituals.values().map(|binding| &binding.path));
+        let reserved = ReservedPaths::resolve();
         for (index, exclude) in capture.exclude.iter().enumerate() {
             if let Some(reached) = reserved
                 .paths()
@@ -481,6 +496,31 @@ impl ProjectConfig {
                 ));
             }
         }
+        for (alias, parsed) in &bindings {
+            let binding = &parsed.binding;
+            // Do not let the manifest's implicit reservation satisfy this
+            // authorization check: the binding itself is ordinary authored
+            // content and must be covered by `include` after excludes.
+            if disposition(&capture, &ReservedPaths::empty(), &parsed.scope)
+                != NodeDisposition::Included
+            {
+                return Err(DefinitionError::new(
+                    format!(
+                        "{}.{}.{}",
+                        ritual_binding::TABLE,
+                        alias,
+                        ritual_binding::PATH
+                    ),
+                    DefinitionErrorKind::CaptureBindingOutsideGrant {
+                        path: binding.path.as_str().to_owned(),
+                    },
+                ));
+            }
+        }
+        let rituals = bindings
+            .into_iter()
+            .map(|(alias, parsed)| (alias, parsed.binding))
+            .collect();
         Ok(Self {
             schema_version,
             schemas,
@@ -493,18 +533,21 @@ impl ProjectConfig {
 
 /// Reads the `[ritual.<alias>]` binding tables, refusing two aliases that claim
 /// one document.
-fn read_bindings(value: &ValueReader<'_>) -> Result<BTreeMap<String, RitualBinding>> {
+fn read_bindings(value: &ValueReader<'_>) -> Result<BTreeMap<String, ParsedBinding>> {
     let table = value.table()?;
-    let mut bindings: BTreeMap<String, RitualBinding> = BTreeMap::new();
+    let mut bindings: BTreeMap<String, ParsedBinding> = BTreeMap::new();
     for (alias, entry) in table.entries() {
-        let binding = RitualBinding::parse(&entry)?;
-        if let Some((claimed, _)) = bindings.iter().find(|(_, held)| held.path == binding.path) {
+        let parsed = RitualBinding::parse(&entry)?;
+        if let Some((claimed, _)) = bindings
+            .iter()
+            .find(|(_, held)| held.binding.path == parsed.binding.path)
+        {
             return Err(entry.error(DefinitionErrorKind::DuplicateTrackedPath {
-                path: binding.path.as_str().to_owned(),
+                path: parsed.binding.path.as_str().to_owned(),
                 claimed: claimed.clone(),
             }));
         }
-        bindings.insert(alias.to_owned(), binding);
+        bindings.insert(alias.to_owned(), parsed);
     }
     Ok(bindings)
 }
@@ -614,9 +657,8 @@ exclude = [
     }
 
     /// `unmapped` is a policy key with a closed pair of spellings and a
-    /// documented default. Nothing reads it yet; the grammar is complete in
-    /// one bump so the reporting slice adds behaviour rather than a schema
-    /// version.
+    /// documented default. The grammar is complete in one bump; the CLI and
+    /// engine tests cover the policy's admission and status behavior.
     #[test]
     fn the_unmapped_policy_defaults_to_warn_and_admits_exactly_two_spellings() {
         let absent = ProjectConfig::parse(&manifest("[capture]\ninclude = []\n")).unwrap();
@@ -647,51 +689,85 @@ exclude = [
         );
     }
 
-    /// A grant `exclude` that reaches a project-reserved path does not parse.
-    /// Refusing it at parse is what makes the always-captured guarantee an
-    /// invariant rather than an exception: no parsed configuration carries an
-    /// exclude the boundary ignores.
+    /// A grant `exclude` that reaches the fixed project-reserved manifest does
+    /// not parse. Ritual bindings are not reserved; their effective grant
+    /// coverage is checked separately at each binding's `path` key.
     #[test]
     fn an_exclude_that_reaches_a_project_reserved_path_is_refused() {
-        let bindings = format!(
-            "[{}.ci]\npath = \"rituals/ci.toml\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n",
-            ritual_binding::TABLE
-        );
-        let directory = format!(
-            "[{}.dir]\npath = \"rituals\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n",
-            ritual_binding::TABLE
-        );
-
-        for (entry, reserved, tail) in [
-            ("giwri.toml", "giwri.toml", String::new()),
-            ("rituals/ci.toml", "rituals/ci.toml", bindings.clone()),
-            ("rituals/", "rituals/ci.toml", bindings.clone()),
-            ("rituals/notes/", "rituals", directory.clone()),
-        ] {
+        for entry in ["giwri.toml", "giwri.toml/child"] {
             let error = ProjectConfig::parse(&manifest(&format!(
-                "[capture]\ninclude = [\"src/\"]\nexclude = [\"{entry}\"]\n{tail}"
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"{entry}\"]\n"
             )))
-            .expect_err("an exclude that reaches a reserved path does not parse");
+            .expect_err("an exclude that reaches the reserved manifest does not parse");
             assert_eq!(error.location(), "capture.exclude[0]");
             assert_eq!(
                 error.kind(),
                 &DefinitionErrorKind::ExcludeCoversReserved {
                     exclude: entry.to_owned(),
-                    reserved: reserved.to_owned(),
+                    reserved: "giwri.toml".to_owned(),
                 }
             );
             let message = error.kind().to_string();
             assert!(message.contains(entry), "{message}");
-            assert!(message.contains(reserved), "{message}");
+            assert!(message.contains("giwri.toml"), "{message}");
         }
 
-        // An exclude in no containment relation to any reserved path is
-        // ordinary narrowing and still parses.
+        // Bound Ritual paths are ordinary grant paths, so including a bound
+        // document and narrowing an unrelated subtree parses normally.
+        let bindings = format!(
+            "[{}.ci]\npath = \"rituals/ci.toml\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n",
+            ritual_binding::TABLE
+        );
         let fine = ProjectConfig::parse(&manifest(&format!(
-            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n{bindings}"
+            "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\"]\nexclude = [\"src/generated/\"]\n{bindings}"
         )))
-        .expect("an exclude that reaches nothing reserved narrows normally");
+        .expect("an authorized binding and unrelated exclude parse");
         assert_eq!(fine.capture.exclude, vec![pattern("src/generated/")]);
+    }
+
+    /// A tracked Ritual path participates only when the effective project
+    /// grant includes it; an include later removed by `exclude` is not enough.
+    #[test]
+    fn a_binding_must_be_covered_by_the_effective_capture_grant() {
+        let binding =
+            format!("[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = {GRIMOIRE_PLACEHOLDER}\n");
+        let outside = ProjectConfig::parse(&manifest(&format!(
+            "[capture]\ninclude = [\"src/\"]\n{binding}"
+        )))
+        .expect_err("a binding cannot widen the grant");
+        assert_eq!(outside.location(), "ritual.ci.path");
+        assert_eq!(
+            outside.kind(),
+            &DefinitionErrorKind::CaptureBindingOutsideGrant {
+                path: "rituals/ci.toml".to_owned(),
+            }
+        );
+
+        let reserved_does_not_grant = ProjectConfig::parse(&manifest(
+            "[capture]\ninclude = [\"src/\"]\n[ritual.manifest]\npath = \"giwri.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n",
+        ))
+        .expect_err("the manifest reservation is not a Ritual binding grant");
+        assert_eq!(reserved_does_not_grant.location(), "ritual.manifest.path");
+        assert!(matches!(
+            reserved_does_not_grant.kind(),
+            DefinitionErrorKind::CaptureBindingOutsideGrant { .. }
+        ));
+
+        let excluded = ProjectConfig::parse(&manifest(&format!(
+            "[capture]\ninclude = [\"rituals/\"]\nexclude = [\"rituals/ci.toml\"]\n{binding}"
+        )))
+        .expect_err("an excluded binding is not authorized by the effective grant");
+        assert_eq!(excluded.location(), "ritual.ci.path");
+        assert!(matches!(
+            excluded.kind(),
+            DefinitionErrorKind::CaptureBindingOutsideGrant { .. }
+        ));
+
+        let included = ProjectConfig::parse(&manifest(&format!(
+            "[capture]\ninclude = [\"rituals/\"]\n{binding}"
+        )))
+        .expect("a parent include explicitly authorizes the binding");
+        assert_eq!(included.rituals["ci"].path.as_str(), "rituals/ci.toml");
     }
 
     /// An `include = []` grant is a complete statement, and an exclude beside
@@ -891,7 +967,7 @@ exclude = [
                 "[capture]",
                 capture::KEYS,
                 &[
-                    (capture::INCLUDE, "[\"src/\"]"),
+                    (capture::INCLUDE, "[\"src/\", \"rituals/ci.toml\"]"),
                     (capture::EXCLUDE, "[\"src/generated/\"]"),
                     (capture::UNMAPPED, "\"warn\""),
                 ],
@@ -917,7 +993,10 @@ exclude = [
             .expect("every key the grammar declares is one the parser claims");
         assert_eq!(config.project.name, "demo");
         assert_eq!(config.project.id.to_string(), FIXTURE_PROJECT);
-        assert_eq!(config.capture.include, vec![pattern("src/")]);
+        assert_eq!(
+            config.capture.include,
+            vec![pattern("src/"), pattern("rituals/ci.toml")]
+        );
         assert_eq!(config.capture.unmapped, UnmappedPolicy::Warn);
         assert_eq!(config.rituals.len(), 1);
     }
@@ -987,7 +1066,7 @@ exclude = [
 
     fn bound(bindings: &str) -> String {
         format!(
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n\n{bindings}"
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = [\"rituals/ci.toml\", \"rituals/review.toml\", \"r.toml\", \"a.toml\", \"b.toml\"]\n\n{bindings}"
         )
     }
 

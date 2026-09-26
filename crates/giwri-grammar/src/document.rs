@@ -409,10 +409,10 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
         },
     ),
     // Capture becomes an explicit allowlist: `[capture] include` is required
-    // and omission is a refusal, a grant `exclude` may not reach a
-    // project-reserved path, a `[ritual.<alias>].path` may not name one the
-    // engine reserves, and the recorded Capture evidence gains the resolved
-    // reserved set. This is the second breaking change to the `giwri.toml`
+    // and omission is a refusal, a grant `exclude` may not reach the fixed
+    // project-reserved manifest, a bound Ritual path must be authorized by
+    // the effective grant, and the recorded Capture evidence gains the
+    // resolved reserved set. This is the second breaking change to the `giwri.toml`
     // surface — a manifest accepted before this row is refused after it — so
     // the project domain advances its pre-1.0 minor and the authored constant
     // advances its own. The `unmapped` policy key rides the same row so the

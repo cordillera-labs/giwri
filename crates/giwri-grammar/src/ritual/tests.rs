@@ -2106,7 +2106,7 @@ fn gathers_validate_every_declared_key() {
 }
 
 // ---------------------------------------------------------------------------
-// The one-way STDIO boundary (`giwri_schema = "0.5.0"`)
+// The one-way STDIO boundary (`giwri_schema = "0.3.1"`)
 // ---------------------------------------------------------------------------
 
 /// `stdin` is one table naming one producer slot, and it is not a list: a

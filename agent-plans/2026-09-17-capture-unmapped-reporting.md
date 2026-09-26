@@ -14,6 +14,8 @@ while completing this slice so future inspection cannot confuse the two
 authored `exclude` arrays. It does not change the walk's take/traverse/skip
 decisions or captured bytes.
 
+**Current contract amendment:** [Capture contract amendments](2026-09-26-capture-contract-amendments.md) supersedes this plan's CAS-first refusal wording. Refuse-mode stages payloads to an unlinked temporary file and drops it before any CAS write when an unmapped root is found.
+
 ## Design
 
 The parent plan carries the rationale and the algorithm. What this slice settles beyond it:

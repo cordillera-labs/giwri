@@ -62,7 +62,7 @@
 
 use crate::capture_walk::{
     CaptureBoundary, CaptureError, Classification, RefinedBoundary, UnmatchedPattern,
-    preserve_root_at, preserve_subtree_at,
+    classify_root_at, preserve_root_at, preserve_subtree_at, stage_root_at,
 };
 use crate::git_provenance::{GitProvenance, observe_git_at};
 use crate::record_encoding::{
@@ -149,9 +149,9 @@ impl SourceRootEvidence {
         self.include.as_deref()
     }
 
-    /// The resolved project-reserved paths the walk always captured: the
-    /// manifest, and every tracked Ritual document the project bound at the
-    /// moment of observation.
+    /// The resolved project-reserved paths the walk always captured. In the
+    /// current project surface this is the fixed `giwri.toml` manifest; bound
+    /// Ritual documents are captured only through the explicit Capture grant.
     ///
     /// Always present on a record written at `0.5.0` or later, so a reader
     /// re-derives the boundary from the record alone rather than from a
@@ -581,11 +581,9 @@ pub enum AdmissionCaptureFailure {
     /// The effective unmapped policy is `refuse` and the grant left at least
     /// one node beneath the project root unspoken for.
     ///
-    /// Decided after the walk returned and before anything was recorded, so no
-    /// `CaptureRecord` body is preserved and the registry admits nothing. What
-    /// the walk had already observed *is* preserved: the objects are in the
-    /// content store, unreferenced by any fact, and are ordinary reclaimable
-    /// storage rather than an assertion that the Capture happened.
+    /// The walk stages observed content in an unlinked temporary file until
+    /// this policy is known, so this refusal discards the staged bytes without
+    /// writing them to CAS or admitting a record.
     UnmappedRefused {
         /// The shallowest unmapped node of each unspoken subtree.
         roots: Vec<String>,
@@ -600,9 +598,8 @@ impl fmt::Display for AdmissionCaptureFailure {
                 f,
                 "the project's Capture grant neither includes nor excludes {} \
                  ({}), and the effective unmapped policy is \"refuse\", so this \
-                 admission Capture recorded nothing; the content its walk had \
-                 already observed is preserved in the object store, referenced \
-                 by no record, and is reclaimable",
+                 admission Capture was refused before observed content was \
+                 written to the object store or any record was admitted",
                 if roots.len() == 1 {
                     "one node"
                 } else {
@@ -886,6 +883,27 @@ impl ProjectAnchor {
     }
 }
 
+/// Classifies the project root held by `anchored` against `config`'s Capture
+/// grant, deriving its reserved set exactly once at this boundary.
+///
+/// Keeping this adapter beside [`ProjectAnchor`] leaves the lower-level walk
+/// independent of project anchoring and configuration ownership.
+///
+/// # Errors
+///
+/// Returns the refusals [`classify_root_at`] returns.
+pub fn classify_project_at(
+    anchored: &ProjectAnchor,
+    config: &ProjectConfig,
+) -> Result<Classification, CaptureError> {
+    let reserved = ReservedPaths::from(config);
+    classify_root_at(
+        anchored.held(),
+        anchored.path(),
+        CaptureBoundary::new(&config.capture, &reserved),
+    )
+}
+
 /// [`capture`] against a project root the caller already holds.
 ///
 /// The caller that read `giwri.toml` and opened the engine substrate is the one
@@ -943,27 +961,26 @@ where
     // carries is the set its own walk used rather than a second derivation
     // that could disagree with it.
     let reserved = ReservedPaths::from(config);
-    let (tree, observed) = preserve_root_at(
-        content,
-        anchored.held(),
-        Path::new(""),
-        CaptureBoundary::new(&config.capture, &reserved),
-    )?;
-
-    // The policy is decided **here**: after the walk has returned and before
-    // `record_observation` is entered. That frame is the whole of why "no
-    // record body is preserved and the registry admits nothing" is true by
-    // construction rather than by inspection — the function that preserves and
-    // admits is simply never reached.
-    //
-    // `unmapped` is the resolved parameter and nothing else is consulted;
-    // `config.capture.unmapped` is the project scope's input to a resolution
-    // that happened above this layer.
-    if unmapped == UnmappedPolicy::Refuse && !observed.unmapped.is_empty() {
-        return Err(AdmissionCaptureFailure::UnmappedRefused {
-            roots: observed.unmapped,
-        });
-    }
+    let boundary = CaptureBoundary::new(&config.capture, &reserved);
+    // The resolved policy is the only answer this layer consults;
+    // `config.capture.unmapped` was merely an input to the resolution above.
+    // A refusing walk stages to an unlinked temporary spool so even a late
+    // unmapped node cannot leave source bytes durably persisted in CAS or
+    // retain the complete selected tree in process memory.
+    let (tree, observed) = match unmapped {
+        UnmappedPolicy::Warn => {
+            preserve_root_at(content, anchored.held(), Path::new(""), boundary)?
+        }
+        UnmappedPolicy::Refuse => {
+            let (staged, observed) = stage_root_at(anchored.held(), Path::new(""), boundary)?;
+            if !observed.unmapped.is_empty() {
+                return Err(AdmissionCaptureFailure::UnmappedRefused {
+                    roots: observed.unmapped,
+                });
+            }
+            (staged.preserve(content)?, observed)
+        }
+    };
 
     Ok(record_observation(
         root,
@@ -1084,10 +1101,6 @@ where
         exclude: selection.exclude.clone(),
         unmapped: UnmappedPolicy::default(),
     };
-    // A selection reserves nothing of its own, and the caller owns the value
-    // so the boundary below borrows it rather than promoting a temporary.
-    let selection_reserved = ReservedPaths::empty();
-
     // The same bracket, and the same reason, as the whole-project Capture: the
     // observation itself runs inside the held descriptor, and the confirmations
     // state that the pathname about to be *recorded* as the source root still
@@ -1103,7 +1116,7 @@ where
         anchored.held(),
         Path::new(""),
         &selection.source,
-        RefinedBoundary::new(&config.capture, &reserved, &selected, &selection_reserved),
+        RefinedBoundary::new(&config.capture, &reserved, &selected),
         ReservedNamePolicy::FirstSegment,
     )?;
     record_observation(
@@ -1303,8 +1316,8 @@ mod tests {
     }
 
     /// A project whose manifest is real and which binds two tracked Ritual
-    /// documents, one of them nested beneath a directory the grant never
-    /// names.
+    /// documents, one nested beneath a directory that can be excluded except
+    /// for the explicitly granted file.
     fn bound_project() -> TempDir {
         let root = TempDir::new().expect("a temporary root");
         fs::write(root.path().join("README.md"), b"readme\n").expect("written");
@@ -1319,7 +1332,7 @@ mod tests {
         root
     }
 
-    /// The manifest and every bound document, with a grant that names neither.
+    /// The manifest is reserved; each bound document requires grant coverage.
     fn bound_config(capture: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
             "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n"
@@ -1337,19 +1350,21 @@ mod tests {
             .collect()
     }
 
-    /// The project reserves its own manifest and every tracked document it
-    /// binds, whatever the grant says — including a document beneath a
-    /// directory the grant never names, whose parent is therefore traversed,
-    /// and one whose sibling subtree the grant excludes.
+    /// The manifest is reserved automatically, while each bound document is
+    /// captured only because the explicit grant covers it — including a
+    /// document beneath a parent that is traversed, and one whose sibling
+    /// subtree is excluded.
     #[test]
-    fn the_project_reserved_paths_are_captured_under_a_grant_that_names_none_of_them() {
+    fn bound_documents_are_captured_only_when_the_explicit_grant_names_them() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = bound_project();
 
         let outcome = capture(
             root.path(),
-            &bound_config("[capture]\ninclude = [\"src/\"]\nexclude = [\"rituals/notes/\"]\n"),
+            &bound_config(
+                "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\nexclude = [\"rituals/notes/\"]\n"
+            ),
             UnmappedPolicy::Warn,
             authority(),
             &store,
@@ -1371,27 +1386,26 @@ mod tests {
             .load_tree(&outcome.tree())
             .expect("loads")
             .lookup("rituals")
-            .expect("the traversed parent appears because a reserved path is beneath it")
+            .expect("the traversed parent appears because an included file is beneath it")
             .child();
         assert_eq!(
             entry_names(&store, &rituals),
             vec!["ci.toml".to_owned()],
-            "the excluded sibling subtree is still excluded; only the bound document survives"
+            "the excluded sibling subtree stays excluded; only the explicitly granted bound document survives"
         );
     }
 
-    /// A binding whose path names a directory reserves the whole subtree, for
-    /// the same reason a file-valued one reserves the file: the scope algebra
-    /// is a node and everything beneath it, on both sides of the boundary.
+    /// A directory-valued binding captures its subtree only when the authored
+    /// grant explicitly includes that directory scope.
     #[test]
-    fn a_directory_valued_binding_reserves_its_whole_subtree() {
+    fn a_directory_valued_binding_does_not_widen_the_explicit_grant() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = bound_project();
         let config = ProjectConfig::parse(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n[ritual.dir]\npath = \"rituals\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/\"]\n[ritual.dir]\npath = \"rituals\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n",
         )
-        .expect("a directory-valued binding parses");
+        .expect("the explicit directory grant authorizes this binding");
 
         let admitted = capture(
             root.path(),
@@ -1406,12 +1420,12 @@ mod tests {
             .load_tree(&admitted.tree())
             .expect("loads")
             .lookup("rituals")
-            .expect("the reserved subtree participates")
+            .expect("the explicitly granted subtree participates")
             .child();
         assert_eq!(
             entry_names(&store, &rituals),
             vec!["ci.toml".to_owned(), "notes".to_owned()],
-            "everything beneath the binding is reserved, not only the node it names"
+            "the explicit directory grant, not the binding, authorizes this subtree"
         );
 
         // A Summon reserves nothing, so one selecting `src/` takes none of it.
@@ -1433,7 +1447,7 @@ mod tests {
             vec!["lib.rs".to_owned()]
         );
 
-        // And one selecting inside the reserved subtree validates and takes it.
+        // And one selecting inside the explicitly granted subtree validates and takes it.
         let inside = capture_within(
             root.path(),
             &config,
@@ -1446,21 +1460,22 @@ mod tests {
             &store,
             &registry,
         )
-        .expect("a selection inside the reserved subtree validates");
+        .expect("a selection inside the granted subtree validates");
         assert_eq!(
             entry_names(&store, &inside.tree()),
             vec!["scratch".to_owned()]
         );
     }
 
-    /// A Summon reserves nothing of its own: it observes a reserved path only
-    /// when its selection names one.
+    /// A Summon reserves nothing of its own: a grant-authorized Ritual path is
+    /// observed only when the selection names it.
     #[test]
-    fn a_summon_captures_a_reserved_path_only_when_it_names_it() {
+    fn a_summon_captures_a_granted_ritual_path_only_when_it_names_it() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = bound_project();
-        let config = bound_config("[capture]\ninclude = [\"src/\"]\n");
+        let config =
+            bound_config("[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n");
 
         let narrow = capture_within(
             root.path(),
@@ -1492,31 +1507,25 @@ mod tests {
             &store,
             &registry,
         )
-        .expect("a selection naming a reserved path validates and observes it");
+        .expect("a selection naming a grant-authorized Ritual path validates and observes it");
         assert_eq!(
             entry_names(&store, &named.tree()),
             vec!["ci.toml".to_owned()]
         );
     }
 
-    /// The recorded `reserved` array is the set the walk was given, and a
-    /// Summon's record carries the same array as the admission record taken
-    /// against the same manifest — because both take the grant's set.
+    /// Only the manifest is reserved, and both admission and Summon records
+    /// carry that same set; Ritual bindings remain ordinary grant-authorized
+    /// paths.
     #[test]
     fn the_recorded_reserved_set_is_the_one_the_walk_used_on_both_recording_paths() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = bound_project();
-        let config = bound_config("[capture]\ninclude = [\"src/\"]\n");
+        let config =
+            bound_config("[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n");
         let expected = ReservedPaths::from(&config).to_authored();
-        assert_eq!(
-            expected,
-            vec![
-                "giwri.toml".to_owned(),
-                "ritual.toml".to_owned(),
-                "rituals/ci.toml".to_owned()
-            ]
-        );
+        assert_eq!(expected, vec!["giwri.toml".to_owned()]);
 
         let admission = capture(
             root.path(),
@@ -1545,7 +1554,7 @@ mod tests {
         assert_eq!(
             summon.record().source().reserved(),
             admission.record().source().reserved(),
-            "one grant, one reserved set, whichever recording path wrote it"
+            "one fixed manifest exception, whichever recording path wrote it"
         );
     }
 
@@ -1560,8 +1569,8 @@ mod tests {
         let root = bound_project();
 
         for capture_text in [
-            "[capture]\ninclude = [\"src/\"]\n",
-            "[capture]\ninclude = [\"src/\"]\nexclude = [\"rituals/notes/\"]\n",
+            "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n",
+            "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\nexclude = [\"rituals/notes/\"]\n",
         ] {
             let config = bound_config(capture_text);
             let outcome = capture(
@@ -1595,7 +1604,9 @@ mod tests {
         ] {
             let summoned = capture_within(
                 root.path(),
-                &bound_config("[capture]\ninclude = [\"src/\"]\n"),
+                &bound_config(
+                    "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n",
+                ),
                 &selection,
                 authority(),
                 &store,
@@ -1612,7 +1623,9 @@ mod tests {
         // set it was taken under, not whatever the manifest says now.
         let before = capture(
             root.path(),
-            &bound_config("[capture]\ninclude = [\"src/\"]\n"),
+            &bound_config(
+                "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n",
+            ),
             UnmappedPolicy::Warn,
             authority(),
             &store,
@@ -1620,17 +1633,18 @@ mod tests {
         )
         .expect("the Capture completes");
         let added = ProjectConfig::parse(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n[ritual.new]\npath = \"rituals/notes/scratch\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000002\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\", \"rituals/notes/scratch\"]\n[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n[ritual.new]\npath = \"rituals/notes/scratch\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000002\"\n",
         )
         .expect("the widened manifest parses");
-        assert_ne!(
+        assert_eq!(
             ReservedPaths::from(&added).to_authored(),
             before
                 .record()
                 .source()
                 .reserved()
                 .expect("present")
-                .to_vec()
+                .to_vec(),
+            "adding a Ritual binding does not add an automatic Capture exception"
         );
         assert_eq!(
             replay(&store, root.path(), before.record()),
@@ -1678,12 +1692,11 @@ mod tests {
                     exclude: scopes(selection.exclude()),
                     unmapped: UnmappedPolicy::default(),
                 };
-                let none = ReservedPaths::empty();
                 crate::preserve_subtree(
                     store,
                     root,
                     &source,
-                    crate::RefinedBoundary::new(&grant, &reserved, &selected, &none),
+                    crate::RefinedBoundary::new(&grant, &reserved, &selected),
                     ReservedNamePolicy::FirstSegment,
                 )
                 .expect("the replay walks")
@@ -2349,12 +2362,7 @@ mod tests {
             &store,
             root.path(),
             &pattern("src"),
-            crate::RefinedBoundary::new(
-                &config.capture,
-                &ReservedPaths::from(&config),
-                &selection,
-                &ReservedPaths::empty(),
-            ),
+            crate::RefinedBoundary::new(&config.capture, &ReservedPaths::from(&config), &selection),
             ReservedNamePolicy::FirstSegment,
         )
         .expect("the subtree preserves");
@@ -2446,7 +2454,8 @@ mod tests {
 
     /// Invariant 4 under interruption: the observation is admitted only after
     /// its content is durable, so an interrupted Capture leaves reclaimable
-    /// residue and never authority naming absent content.
+    /// residue and never authority naming absent content. This applies after
+    /// admission policy allows the walk to commit its preserved values.
     #[test]
     fn an_interrupted_capture_leaves_residue_rather_than_unsupported_authority() {
         let store = store();
@@ -3110,13 +3119,15 @@ mod tests {
         );
     }
 
-    /// The refusal happens before anything is recorded, and what the walk had
-    /// already observed stays in the store as unreferenced content.
+    /// A refusal discards the disk-backed staging area: neither an observation
+    /// nor any source bytes are admitted to durable storage.
     #[test]
-    fn refusing_an_unmapped_node_records_nothing_and_admits_nothing() {
+    fn refusing_an_unmapped_node_writes_no_content_and_admits_nothing() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = project();
+        fs::write(root.path().join("z-last.txt"), b"late unmapped content\n")
+            .expect("the late unmapped fixture is written");
 
         let refused = capture(
             root.path(),
@@ -3132,7 +3143,7 @@ mod tests {
         assert!(matches!(
             &refused,
             AdmissionCaptureFailure::UnmappedRefused { roots }
-                if roots == &["README.md".to_owned()]
+                if roots == &["README.md".to_owned(), "z-last.txt".to_owned()]
         ));
         assert!(std::error::Error::source(&refused).is_none());
         assert!(
@@ -3140,29 +3151,16 @@ mod tests {
             "the refusal names the node: {refused}"
         );
         assert!(
-            refused.to_string().contains("reclaimable"),
-            "and says what it left behind: {refused}"
+            refused.to_string().contains("written to the object store"),
+            "and says that no source content was persisted: {refused}"
         );
         assert!(
             registry.is_empty(),
             "no record body is preserved and the registry admits nothing"
         );
-
-        // The objects the walk had already preserved are there, unreferenced.
-        let elsewhere = self::store();
-        let granted = capture(
-            root.path(),
-            &config("[capture]\ninclude = [\"src\"]\n"),
-            UnmappedPolicy::Warn,
-            authority(),
-            &elsewhere,
-            &MemoryRecordRegistry::new(),
-        )
-        .expect("the same walk under `warn`")
-        .tree();
         assert!(
-            store.contains(&granted).expect("reads"),
-            "the refusal left objects, not a fact"
+            store.physical_objects().is_empty(),
+            "even included files walked before the later unmapped node must not reach CAS"
         );
     }
 
@@ -3184,6 +3182,25 @@ mod tests {
         )
         .expect("a complete mapping has nothing to refuse");
         assert!(complete.host_warnings().is_empty());
+        let project_tree = store
+            .load_tree(&complete.tree())
+            .expect("the staged tree commits after a clean walk");
+        let source_digest = *project_tree
+            .lookup("src")
+            .expect("the explicitly granted source directory is present")
+            .child();
+        let source_tree = store
+            .load_tree(&source_digest)
+            .expect("the staged source subtree loads");
+        let source_digest = *source_tree
+            .lookup("lib.rs")
+            .expect("the staged source file is present")
+            .child();
+        assert_eq!(
+            store.load(&source_digest).expect("the staged bytes load"),
+            b"pub fn main() {}\n",
+            "a successful Refuse-mode walk commits the exact spooled payload"
+        );
 
         let warned = capture(
             root.path(),
