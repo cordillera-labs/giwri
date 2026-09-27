@@ -15,23 +15,24 @@
 //! store novel immutable objects
 //! ```
 //!
-//! The storing sink composes the walk, identity and durable Preserve; the
-//! classifying sink reads the same boundary decisions without preserving
-//! content. This module records nothing, mints no observation identity, and
-//! reaches no registry — the fact *about* what a Capture preserved belongs to
-//! [`crate::capture`].
+//! The shared Capture sink composes the walk and identity with either direct
+//! CAS preservation or refusal-safe staging; the classifying sink reads the
+//! same boundary decisions without preserving content. This module records
+//! nothing, mints no observation identity, and reaches no registry — the fact
+//! *about* what a Capture preserved belongs to [`crate::capture`].
 //!
 //! # Why the walk is deterministic
 //!
 //! Every name is listed from the descriptor the walk is holding —
 //! `Directory::entry_names` — and sorted bytewise before any of them is opened,
 //! so the filesystem's arbitrary listing order never reaches either reader.
-//! The storing sink then decides the four closed entry kinds by one no-follow
-//! inspection and reads bytes and link targets descriptor-relative; two walks
-//! of one tree therefore produce byte-identical records. The classifying sink
-//! uses the same sorted names and boundary answers but reads no file or link
-//! contents. No timestamp, inode, owner, or size participates in either
-//! answer.
+//! The Capture sink decides the four closed entry kinds by one no-follow
+//! inspection and reads bytes and link targets descriptor-relative; its CAS
+//! and spool materializers differ only in where child objects are retained.
+//! Two walks of one tree therefore produce byte-identical records. The
+//! classifying sink uses the same sorted names and boundary answers but reads
+//! no file or link contents. No timestamp, inode, owner, or size participates
+//! in either answer.
 //!
 //! # What the anchoring guarantees, and what it does not
 //!
@@ -62,11 +63,12 @@
 //!
 //! [`giwri_store::ContentStore::preserve_tree`] takes a [`Preserved`] proof for
 //! every child a tree names, so a directory's record cannot be preserved until
-//! every file, link, and subtree beneath it already is. Recursing depth-first
-//! and preserving on the way back up is not an implementation preference — it
-//! is the only order that discipline admits, and it is why an interrupted walk
-//! can leave unreferenced residue but never a tree naming content the store
-//! cannot produce.
+//! every file, link, and subtree beneath it already is. The CAS materializer
+//! retains that proof discipline; the spool materializer retains the same
+//! child-before-parent order in its manifest, then establishes durable proofs
+//! only after admission accepts. Recursing depth-first and materializing on the
+//! way back up is why neither path can produce a tree naming content it cannot
+//! supply.
 //!
 //! # Symlinks are read, never followed
 //!
@@ -564,8 +566,8 @@ trait Sink {
         pattern: &CapturePattern,
         disposition: BoundaryDisposition,
     ) -> VisitAction;
-    fn entered(&mut self, relative: &str, disposition: BoundaryDisposition);
-    fn left(&mut self, relative: &str);
+    fn entered(&mut self, _relative: &str, _disposition: BoundaryDisposition) {}
+    fn left(&mut self, _relative: &str) {}
     fn symlink(
         &mut self,
         host: &Directory,
@@ -607,120 +609,11 @@ pub(crate) struct WalkObservations {
     pub(crate) unmapped: Vec<String>,
 }
 
-/// The storing consumer: the store every frame preserves into and the one
-/// admission observation it returns.
-struct StoringSink<'store, P: PhysicalObjectStore> {
-    store: &'store ContentStore<P>,
-    observations: WalkObservations,
-}
-
-impl<'store, P: PhysicalObjectStore> StoringSink<'store, P> {
-    /// A storing reader preserving into `store` and having observed nothing.
-    fn new(store: &'store ContentStore<P>) -> Self {
-        Self {
-            store,
-            observations: WalkObservations::default(),
-        }
-    }
-}
-
-// clone-accepted: this sink persists each observed payload/tree into CAS immediately; its staged counterpart must defer that same tree construction until refusal policy accepts the entire walk, so keeping the adapters parallel makes the different persistence boundary visible at every callback
-impl<P: PhysicalObjectStore> Sink for StoringSink<'_, P> {
-    type Directory = Preserved;
-    type Node = Observed;
-    type Accumulator = WalkObservations;
-
-    fn accumulator(&mut self) -> &mut Self::Accumulator {
-        &mut self.observations
-    }
-
-    fn visit(
-        &mut self,
-        relative: &str,
-        _pattern: &CapturePattern,
-        disposition: BoundaryDisposition,
-    ) -> VisitAction {
-        match disposition {
-            BoundaryDisposition::Unmapped => {
-                self.observations.unmapped.push(relative.to_owned());
-                VisitAction::Prune
-            }
-            BoundaryDisposition::Excluded { .. } => VisitAction::Prune,
-            BoundaryDisposition::Included | BoundaryDisposition::Traverse => VisitAction::Observe,
-        }
-    }
-
-    fn entered(&mut self, _relative: &str, _disposition: BoundaryDisposition) {}
-
-    fn left(&mut self, _relative: &str) {}
-
-    fn symlink(
-        &mut self,
-        host: &Directory,
-        name: &str,
-        at: &Path,
-    ) -> Result<Self::Node, CaptureError> {
-        let target = host
-            .read_symlink(OsStr::new(name))
-            .map_err(unreadable(at))?;
-        let bytes = target.into_vec();
-        let child = self
-            .store
-            .preserve(TreeEntryKind::Symlink.child_domain(), &bytes)?;
-        let entry = TreeEntry::symlink(name, &bytes).map_err(unnameable(at))?;
-        Ok(Observed { entry, child })
-    }
-
-    fn file(
-        &mut self,
-        host: &Directory,
-        name: &str,
-        at: &Path,
-    ) -> Result<Self::Node, CaptureError> {
-        let (bytes, executable) = host.read_file(OsStr::new(name)).map_err(unreadable(at))?;
-        let kind = if executable {
-            TreeEntryKind::ExecutableFile
-        } else {
-            TreeEntryKind::File
-        };
-        let child = self.store.preserve(kind.child_domain(), &bytes)?;
-        let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
-        Ok(Observed { entry, child })
-    }
-
-    fn directory(
-        &mut self,
-        name: &str,
-        subtree: Self::Directory,
-        at: &Path,
-    ) -> Result<Self::Node, CaptureError> {
-        let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.digest())
-            .map_err(unnameable(at))?;
-        Ok(Observed {
-            entry,
-            child: subtree,
-        })
-    }
-
-    fn finish_directory(
-        &mut self,
-        nodes: Vec<Self::Node>,
-        at: &Path,
-    ) -> Result<Self::Directory, CaptureError> {
-        let (entries, children): (Vec<_>, Vec<_>) = nodes
-            .into_iter()
-            .map(|node| (node.entry, node.child))
-            .unzip();
-        let record = TreeRecord::new(entries).map_err(unnameable(at))?;
-        Ok(self.store.preserve_tree(&record, &children)?)
-    }
-}
-
 /// One staged object in a Capture that may still be refused by policy.
 ///
 /// Payload bytes live in a private temporary spool until the entire walk has
 /// established that admission may proceed. Trees refer only to earlier staged
-/// objects, preserving the same bottom-up proof order as [`StoringSink`].
+/// objects, preserving the same bottom-up proof order as [`CasMaterializer`].
 enum StagedObject {
     Payload {
         domain: DigestDomain,
@@ -781,31 +674,64 @@ impl StagedPreservation {
     }
 }
 
-struct StagedNode {
+struct CapturedNode<Object> {
     entry: TreeEntry,
-    object: usize,
+    object: Object,
 }
 
+/// The directory result types differ because one is already durable and the
+/// other is only an index into a not-yet-persisted manifest.
 struct StagedDirectory {
     digest: ContentDigest,
     object: usize,
 }
 
-/// The admission reader used when unmapped policy may still refuse the walk.
+/// The storage-specific operations behind the shared Capture sink.
 ///
-/// Unlike `StoringSink`, it builds canonical identities without preserving
-/// payloads or trees to the content store. The caller either drops the staged
-/// value on refusal, or preserves it after the policy check.
-struct StagingSink {
-    spool: File,
-    objects: Vec<StagedObject>,
+/// This is a type-level strategy, not a runtime mode: CAS nodes carry the
+/// store's `Preserved` proof, while staged nodes carry manifest indexes. The
+/// common sink therefore shares canonical tree construction without allowing
+/// an index to masquerade as a durable object.
+trait CaptureMaterializer {
+    type Object;
+    type Directory;
+
+    fn preserve_payload(
+        &mut self,
+        domain: DigestDomain,
+        bytes: &[u8],
+    ) -> Result<Self::Object, CaptureError>;
+    fn directory_digest(&self, directory: &Self::Directory) -> ContentDigest;
+    fn directory_object(&self, directory: Self::Directory) -> Self::Object;
+    fn finish_tree(
+        &mut self,
+        record: TreeRecord,
+        children: Vec<Self::Object>,
+    ) -> Result<Self::Directory, CaptureError>;
+}
+
+/// One traversal result consumer shared by direct-preserve and staged Capture.
+struct CaptureSink<Materializer> {
+    materializer: Materializer,
     observations: WalkObservations,
 }
 
-// clone-accepted: the staged counterpart mirrors StoringSink's tree construction but writes payloads to an unlinked spool and trees to an in-memory manifest until refusal is ruled out; factoring the callbacks would obscure the no-CAS-before-acceptance boundary
-impl Sink for StagingSink {
-    type Directory = StagedDirectory;
-    type Node = StagedNode;
+impl<Materializer> CaptureSink<Materializer> {
+    fn new(materializer: Materializer) -> Self {
+        Self {
+            materializer,
+            observations: WalkObservations::default(),
+        }
+    }
+
+    fn into_parts(self) -> (Materializer, WalkObservations) {
+        (self.materializer, self.observations)
+    }
+}
+
+impl<Materializer: CaptureMaterializer> Sink for CaptureSink<Materializer> {
+    type Directory = Materializer::Directory;
+    type Node = CapturedNode<Materializer::Object>;
     type Accumulator = WalkObservations;
 
     fn accumulator(&mut self) -> &mut Self::Accumulator {
@@ -828,10 +754,6 @@ impl Sink for StagingSink {
         }
     }
 
-    fn entered(&mut self, _relative: &str, _disposition: BoundaryDisposition) {}
-
-    fn left(&mut self, _relative: &str) {}
-
     fn symlink(
         &mut self,
         host: &Directory,
@@ -843,8 +765,10 @@ impl Sink for StagingSink {
             .map_err(unreadable(at))?;
         let bytes = target.into_vec();
         let entry = TreeEntry::symlink(name, &bytes).map_err(unnameable(at))?;
-        let object = self.stage_payload(TreeEntryKind::Symlink.child_domain(), &bytes)?;
-        Ok(StagedNode { entry, object })
+        let object = self
+            .materializer
+            .preserve_payload(TreeEntryKind::Symlink.child_domain(), &bytes)?;
+        Ok(CapturedNode { entry, object })
     }
 
     fn file(
@@ -861,8 +785,10 @@ impl Sink for StagingSink {
         };
         let digest = ContentDigest::compute(kind.child_domain(), &bytes);
         let entry = TreeEntry::new(name, kind, digest).map_err(unnameable(at))?;
-        let object = self.stage_payload(kind.child_domain(), &bytes)?;
-        Ok(StagedNode { entry, object })
+        let object = self
+            .materializer
+            .preserve_payload(kind.child_domain(), &bytes)?;
+        Ok(CapturedNode { entry, object })
     }
 
     fn directory(
@@ -871,12 +797,11 @@ impl Sink for StagingSink {
         subtree: Self::Directory,
         at: &Path,
     ) -> Result<Self::Node, CaptureError> {
-        let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.digest)
-            .map_err(unnameable(at))?;
-        Ok(StagedNode {
-            entry,
-            object: subtree.object,
-        })
+        let digest = self.materializer.directory_digest(&subtree);
+        let entry =
+            TreeEntry::new(name, TreeEntryKind::Directory, digest).map_err(unnameable(at))?;
+        let object = self.materializer.directory_object(subtree);
+        Ok(CapturedNode { entry, object })
     }
 
     fn finish_directory(
@@ -889,19 +814,57 @@ impl Sink for StagingSink {
             .map(|node| (node.entry, node.object))
             .unzip();
         let record = TreeRecord::new(entries).map_err(unnameable(at))?;
-        let digest = record.digest();
-        let object = self.objects.len();
-        self.objects.push(StagedObject::Tree { record, children });
-        Ok(StagedDirectory { digest, object })
+        self.materializer.finish_tree(record, children)
     }
 }
 
-impl StagingSink {
+/// Immediate materialization into the authoritative content store.
+struct CasMaterializer<'store, P: PhysicalObjectStore> {
+    store: &'store ContentStore<P>,
+}
+
+impl<P: PhysicalObjectStore> CaptureMaterializer for CasMaterializer<'_, P> {
+    type Object = Preserved;
+    type Directory = Preserved;
+
+    fn preserve_payload(
+        &mut self,
+        domain: DigestDomain,
+        bytes: &[u8],
+    ) -> Result<Self::Object, CaptureError> {
+        Ok(self.store.preserve(domain, bytes)?)
+    }
+
+    fn directory_digest(&self, directory: &Self::Directory) -> ContentDigest {
+        directory.digest()
+    }
+
+    fn directory_object(&self, directory: Self::Directory) -> Self::Object {
+        directory
+    }
+
+    fn finish_tree(
+        &mut self,
+        record: TreeRecord,
+        children: Vec<Self::Object>,
+    ) -> Result<Self::Directory, CaptureError> {
+        Ok(self.store.preserve_tree(&record, &children)?)
+    }
+}
+
+/// The admission reader used when unmapped policy may still refuse the walk.
+/// Payload bytes go to an unlinked spool and tree metadata to an in-memory
+/// manifest; the caller preserves them only after the policy check accepts.
+struct SpoolMaterializer {
+    spool: File,
+    objects: Vec<StagedObject>,
+}
+
+impl SpoolMaterializer {
     fn new() -> Result<Self, CaptureError> {
         Ok(Self {
             spool: tempfile::tempfile().map_err(CaptureError::Staging)?,
             objects: Vec::new(),
-            observations: WalkObservations::default(),
         })
     }
 
@@ -918,6 +881,46 @@ impl StagingSink {
             length: bytes.len(),
         });
         Ok(object)
+    }
+
+    fn finish(self, root: usize) -> StagedPreservation {
+        StagedPreservation {
+            spool: self.spool,
+            objects: self.objects,
+            root,
+        }
+    }
+}
+
+impl CaptureMaterializer for SpoolMaterializer {
+    type Object = usize;
+    type Directory = StagedDirectory;
+
+    fn preserve_payload(
+        &mut self,
+        domain: DigestDomain,
+        bytes: &[u8],
+    ) -> Result<Self::Object, CaptureError> {
+        self.stage_payload(domain, bytes)
+    }
+
+    fn directory_digest(&self, directory: &Self::Directory) -> ContentDigest {
+        directory.digest
+    }
+
+    fn directory_object(&self, directory: Self::Directory) -> Self::Object {
+        directory.object
+    }
+
+    fn finish_tree(
+        &mut self,
+        record: TreeRecord,
+        children: Vec<Self::Object>,
+    ) -> Result<Self::Directory, CaptureError> {
+        let digest = record.digest();
+        let object = self.objects.len();
+        self.objects.push(StagedObject::Tree { record, children });
+        Ok(StagedDirectory { digest, object })
     }
 }
 
@@ -1345,7 +1348,7 @@ pub fn preserve_anchored_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     // The accumulator is constructed, threaded and discarded: this entry
     // preserves and returns, and a caller that wants what the walk observed
     // about the grant wants the admission entry below.
-    let mut sink = StoringSink::new(store);
+    let mut sink = CaptureSink::new(CasMaterializer { store });
     preserve_directory(&mut sink, anchor, at, "", boundary, policy).map(|subtree| subtree.directory)
 }
 
@@ -1370,7 +1373,7 @@ pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     at: &Path,
     boundary: B,
 ) -> Result<(Preserved, WalkObservations), CaptureError> {
-    let mut sink = StoringSink::new(store);
+    let mut sink = CaptureSink::new(CasMaterializer { store });
     let subtree = preserve_directory(
         &mut sink,
         anchor,
@@ -1379,7 +1382,8 @@ pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
         boundary,
         ReservedNamePolicy::FirstSegment,
     )?;
-    Ok((subtree.directory, sink.observations))
+    let (_, observations) = sink.into_parts();
+    Ok((subtree.directory, observations))
 }
 
 /// Walks an admission root into temporary staging without preserving objects
@@ -1394,7 +1398,7 @@ pub(crate) fn stage_root_at<B: Boundary + Copy>(
     at: &Path,
     boundary: B,
 ) -> Result<(StagedPreservation, WalkObservations), CaptureError> {
-    let mut sink = StagingSink::new()?;
+    let mut sink = CaptureSink::new(SpoolMaterializer::new()?);
     let subtree = preserve_directory(
         &mut sink,
         anchor,
@@ -1403,14 +1407,9 @@ pub(crate) fn stage_root_at<B: Boundary + Copy>(
         boundary,
         ReservedNamePolicy::FirstSegment,
     )?;
-    Ok((
-        StagedPreservation {
-            spool: sink.spool,
-            objects: sink.objects,
-            root: subtree.directory.object,
-        },
-        sink.observations,
-    ))
+    let root = subtree.directory.object;
+    let (materializer, observations) = sink.into_parts();
+    Ok((materializer.finish(root), observations))
 }
 
 /// Classifies the project-relative entries beneath the held project root
@@ -1514,7 +1513,7 @@ pub fn preserve_subtree_at<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
     policy: ReservedNamePolicy,
 ) -> Result<Preserved, CaptureError> {
-    let mut sink = StoringSink::new(store);
+    let mut sink = CaptureSink::new(CasMaterializer { store });
     let root = at;
     let node = prefix.path().as_str();
     // The source's own final component is held back from the descent. Every
@@ -1659,12 +1658,6 @@ fn preserve_directory<S: Sink, B: Boundary + Copy>(
         directory: sink.finish_directory(nodes, at)?,
         populated,
     })
-}
-
-/// One observed entry and the proof its child value is durable.
-struct Observed {
-    entry: TreeEntry,
-    child: Preserved,
 }
 
 /// Observes one entry through `host`'s descriptor, asking its reader to retain
@@ -1928,6 +1921,42 @@ mod tests {
         assert!(
             tree.lookup("ignored").is_none(),
             "excluded content is pruned"
+        );
+    }
+
+    #[test]
+    fn direct_and_staged_materializers_build_the_same_tree() {
+        let direct_store = store();
+        let staged_store = store();
+        let root = project();
+        let anchor = Directory::open(root.path()).expect("the fixture root opens");
+
+        let direct = preserve_root(&direct_store, root.path(), WholeRoot)
+            .expect("the direct materializer preserves the fixture");
+        let (staged, observations) =
+            stage_root_at(&anchor, root.path(), WholeRoot).expect("the staged walk completes");
+
+        assert!(observations.unmapped.is_empty());
+        assert!(
+            staged_store.physical_objects().is_empty(),
+            "staging computes the same tree without persisting before acceptance"
+        );
+        let staged = staged
+            .preserve(&staged_store)
+            .expect("the accepted staging manifest persists child-before-parent");
+
+        assert_eq!(
+            direct.digest(),
+            staged.digest(),
+            "the storage strategy must not alter canonical tree identity"
+        );
+        assert_eq!(
+            direct_store
+                .load_tree(&direct.digest())
+                .expect("the direct tree loads"),
+            staged_store
+                .load_tree(&staged.digest())
+                .expect("the staged tree loads")
         );
     }
 
