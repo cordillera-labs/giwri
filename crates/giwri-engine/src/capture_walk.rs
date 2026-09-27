@@ -624,6 +624,7 @@ impl<'store, P: PhysicalObjectStore> StoringSink<'store, P> {
     }
 }
 
+// clone-accepted: this sink persists each observed payload/tree into CAS immediately; its staged counterpart must defer that same tree construction until refusal policy accepts the entire walk, so keeping the adapters parallel makes the different persistence boundary visible at every callback
 impl<P: PhysicalObjectStore> Sink for StoringSink<'_, P> {
     type Directory = Preserved;
     type Node = Observed;
@@ -801,6 +802,7 @@ struct StagingSink {
     observations: WalkObservations,
 }
 
+// clone-accepted: the staged counterpart mirrors StoringSink's tree construction but writes payloads to an unlinked spool and trees to an in-memory manifest until refusal is ruled out; factoring the callbacks would obscure the no-CAS-before-acceptance boundary
 impl Sink for StagingSink {
     type Directory = StagedDirectory;
     type Node = StagedNode;
