@@ -49,7 +49,7 @@ const PUBLIC_REFERENCE: &str = "docker.io/library/busybox:latest";
 
 fn graph(source: &str) -> ValidatedRitual {
     let document = RitualDocument::parse(&format!(
-        "giwri_schema = \"0.4.0\"\n[ritual]\n\
+        "giwri_schema = \"0.5.0\"\n[ritual]\n\
          runtime.base = {{ source = {{ oci = \"{source}\" }} }}\n\
          default-runtime = \"base\"\nname = \"r\"\nentries = [\"only\"]\n\
          [ritual.summon.only]\ncommand = [\"/bin/true\"]\n"

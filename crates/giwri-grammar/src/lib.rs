@@ -23,6 +23,7 @@
 
 mod authored_duration;
 mod byte_limit;
+mod capture_disposition;
 mod capture_refinement;
 mod document;
 mod error;
@@ -40,6 +41,7 @@ mod worked_example;
 
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
+pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 pub use capture_refinement::{RefinementError, validate_refinement};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
@@ -52,6 +54,7 @@ pub use name::{
 pub use path_overlap::{Containment, capture_containment, containment, equal_scope_join, refines};
 pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
+    UnmappedPolicy,
 };
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
@@ -70,4 +73,5 @@ pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
     SecretFileNameError, SecretRequirement, secret_path_variable,
 };
+pub use vocabulary::reserved::ReservedPaths;
 pub use worked_example::WORKED_EXAMPLE;

@@ -408,6 +408,37 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // Capture becomes an explicit allowlist: `[capture] include` is required
+    // and omission is a refusal, a grant `exclude` may not reach the fixed
+    // project-reserved manifest, a bound Ritual path must be authorized by
+    // the effective grant, and the recorded Capture evidence gains the
+    // resolved reserved set. This is the second breaking change to the `giwri.toml`
+    // surface — a manifest accepted before this row is refused after it — so
+    // the project domain advances its pre-1.0 minor and the authored constant
+    // advances its own. The `unmapped` policy key rides the same row so the
+    // grammar is complete in one bump. The Ritual and fault-overlay surfaces
+    // are untouched, so every normalized Ritual and fault-overlay identity is
+    // byte-identical across this row.
+    (
+        "0.5.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 1,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
@@ -586,7 +617,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.4.0\"\n",
+                "giwri_schema = \"0.5.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -602,7 +633,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.4.0\"\n",
+                "giwri_schema = \"0.5.0\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -1051,6 +1082,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.5.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 1
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -1065,9 +1116,11 @@ mod tests {
         // eighth — the one-way STDIO boundary — moves only the Ritual surface
         // additively, and the ninth — the project's own durable identity —
         // moves only the project surface, the first row since the first to
-        // leave the Ritual domain standing still.
-        assert_eq!(SCHEMA_TABLE.len(), 10);
-        let (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth) = (
+        // leave the Ritual domain standing still, and the tenth — Capture as
+        // an explicit allowlist — moves only the project surface too, for the
+        // same reason and with the same consequence.
+        assert_eq!(SCHEMA_TABLE.len(), 11);
+        let (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
@@ -1078,6 +1131,7 @@ mod tests {
             SCHEMA_TABLE[7].1,
             SCHEMA_TABLE[8].1,
             SCHEMA_TABLE[9].1,
+            SCHEMA_TABLE[10].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -1157,6 +1211,16 @@ mod tests {
             (tenth.ritual, tenth.fault_overlay),
             "and is the first row since the first to leave the Ritual domain \
              standing still, so every normalized-Ritual identity survives it"
+        );
+        assert_ne!(
+            tenth.project, eleventh.project,
+            "Capture as an explicit allowlist moves the manifest surface"
+        );
+        assert_eq!(
+            (tenth.ritual, tenth.fault_overlay),
+            (eleventh.ritual, eleventh.fault_overlay),
+            "and leaves the Ritual and fault-overlay domains standing still, so \
+             every normalized identity taken under them is byte-identical across it"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
@@ -1351,7 +1415,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.4.0\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.5.0\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

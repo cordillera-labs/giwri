@@ -279,7 +279,7 @@ impl fmt::Display for Capability {
 /// no Runtime-definition identity can hold one.
 ///
 /// `source` is the Runtime's optional declared provider source (Milestone 2.2
-/// O1, `giwri_schema = "0.4.0"`): a tagged table naming which provider
+/// O1, `giwri_schema = "0.2.3"`): a tagged table naming which provider
 /// realizes this Runtime's userspace and that provider's own reference. A
 /// Runtime with no `source` keeps meaning today's bootstrap/host realization,
 /// unchanged. See [`RuntimeSource`].

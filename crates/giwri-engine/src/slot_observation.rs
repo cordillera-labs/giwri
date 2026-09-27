@@ -46,7 +46,7 @@ use crate::execution_view::ExecutionView;
 use crate::record_encoding::member;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
-use giwri_grammar::{Adapter, Capture, Name, SlotKind, SummonSlot};
+use giwri_grammar::{Adapter, Name, SlotKind, SummonSlot};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -54,7 +54,7 @@ use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+use crate::capture_walk::{CaptureError, WholeRoot, preserve_root};
 
 /// Why one declared slot yielded no candidate value.
 ///
@@ -459,8 +459,7 @@ fn observe_tree<P: PhysicalObjectStore>(
     // A slot declares a whole subtree with no boundary of its own: the
     // boundary that mattered was the binding algebra, which already decided
     // what is in the view at all.
-    let whole = Capture::default();
-    let preserved = preserve_root(store, host, CaptureBoundary::new(&whole)).map_err(|source| {
+    let preserved = preserve_root(store, host, WholeRoot).map_err(|source| {
         SlotObservationError::Unwalkable {
             slot: name.clone(),
             source: Box::new(source),
@@ -554,6 +553,34 @@ mod tests {
             )],
             Vec::new(),
         )
+    }
+
+    /// A `tree` slot observes the whole subtree the binding algebra already
+    /// carved. It takes no project Capture grant, and the boundary it does
+    /// take says so by name rather than by whatever a `Default` happened to
+    /// mean — which, under the allowlist, would be "capture nothing".
+    #[test]
+    fn a_tree_slot_observes_the_whole_subtree_it_was_pointed_at() {
+        let store = store();
+        let root = tempfile::TempDir::new().expect("a temporary root");
+        fs::create_dir(root.path().join("nested")).expect("the fixture directory");
+        fs::write(root.path().join("nested/leaf"), b"leaf\n").expect("written");
+        fs::write(root.path().join("top"), b"top\n").expect("written");
+
+        let metadata = fs::metadata(root.path()).expect("the fixture root is readable");
+        let observed = observe_tree(&store, &name("snapshot"), root.path(), &metadata)
+            .expect("the tree slot observes");
+        let candidate = observed
+            .candidate()
+            .expect("a readable directory is a candidate value");
+        let listed: Vec<String> = store
+            .load_tree(&candidate.value())
+            .expect("the preserved tree loads")
+            .entries()
+            .iter()
+            .map(|entry| entry.name().to_owned())
+            .collect();
+        assert_eq!(listed, vec!["nested".to_owned(), "top".to_owned()]);
     }
 
     fn slots(declared: &[(&str, &str, SlotKind)]) -> BTreeMap<Name, SummonSlot> {

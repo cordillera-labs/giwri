@@ -103,6 +103,7 @@ use crate::record_encoding::{
     paths, record_identity,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
+use giwri_domain::ENGINE_STATE_DIRECTORY;
 use giwri_domain::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
@@ -1986,7 +1987,7 @@ fn reach<P: PhysicalObjectStore>(
         steps,
         chain,
     } = approach(destination, &[])?;
-    refuse_engine_root(destination, &project_root.join(ENGINE_ROOT))
+    refuse_engine_root(destination, &project_root.join(ENGINE_STATE_DIRECTORY))
         .map_err(PublishFailure::Destination)?;
 
     // The ancestor chain is reached create-only, exactly as safe Publish
@@ -2236,9 +2237,6 @@ fn acquire(
         .map(|_| ())
         .map_err(PublishFailure::Destination)
 }
-
-/// The engine-private directory a project's own state lives in.
-const ENGINE_ROOT: &str = ".giwri";
 
 /// Reports staging-shaped occupants from an earlier publish without removing
 /// them. A name cannot prove GIWRI ownership, so cleanup belongs to the
@@ -2828,7 +2826,7 @@ mod tests {
     use super::*;
     use crate::attribution_fixture::fixture_project;
     use crate::capture::capture;
-    use crate::capture_walk::{CaptureBoundary, preserve_root};
+    use crate::capture_walk::preserve_root;
     use crate::execution_view::aliases_beneath;
     use crate::publish_mutation::{PUBLISHER, Publisher, REFUSED_GROUP};
     use giwri_domain::{
@@ -2868,7 +2866,10 @@ mod tests {
     }
 
     fn config() -> ProjectConfig {
-        ProjectConfig::parse("giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n")
+        ProjectConfig::parse(concat!(
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "[capture]\ninclude = [\"README.md\", \"absolute\", \"dangling\", \"relative\", \"run.sh\", \"src\"]\n"
+        ))
             .expect("the fixture configuration parses")
     }
 
@@ -2890,10 +2891,15 @@ mod tests {
         root
     }
 
-    /// Preserves the fixture project as an immutable tree.
+    /// Preserves a fixture directory as an immutable tree.
+    ///
+    /// The boundary is [`WholeRoot`], not a project grant: this is the helper
+    /// that turns an arbitrary laid-out directory into the tree a publication
+    /// applies, so what participates is everything the fixture laid out. A
+    /// project grant here would silently narrow every source tree in the
+    /// module to whatever that grant happened to name.
     fn source(store: &Store, root: &Path) -> ContentDigest {
-        let config = config();
-        preserve_root(store, root, CaptureBoundary::new(&config.capture))
+        preserve_root(store, root, crate::capture_walk::WholeRoot)
             .expect("the fixture project preserves")
             .digest()
     }
@@ -3515,8 +3521,15 @@ mod tests {
         let root = project();
         let workspace = TempDir::new().expect("a temporary workspace");
 
-        let captured = capture(root.path(), &config(), authority(), &store, &registry)
-            .expect("the Capture completes");
+        let captured = capture(
+            root.path(),
+            &config(),
+            giwri_grammar::UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
         assert!(
             registry
                 .enumerate(Some(RecordKind::PublishAttempt))
@@ -7754,7 +7767,7 @@ mod tests {
         );
         refuse_engine_root(
             Path::new("relative-out"),
-            &bench.project().join(ENGINE_ROOT),
+            &bench.project().join(ENGINE_STATE_DIRECTORY),
         )
         .expect("an ordinary relative destination is not engine state");
 

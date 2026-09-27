@@ -112,23 +112,14 @@ jobs:
           echo "$line" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
-  quality:
-    name: quality
+  preflight:
+    name: quality-preflight
     needs: classify
-    # A failed classify still runs the Repository-rules step -- the one check
-    # a docs change is subject to -- while every later, Rust-reading step
-    # carries its own docs_only guard below (rule 1: a failed or skipped
-    # classify sends the change to the full gate, because an unset output
-    # compares as '', which is != 'true').
+    # Fast quality checks gate every build-heavy job below. A failed classify
+    # still runs repository rules; its unset docs_only output selects the full
+    # gate, as required by rule 1.
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux]
-    # These runners provide a real sandbox, so a skipped sandbox criterion here
-    # is a regression rather than a host that cannot measure. Without this the
-    # suites skip by early return, which cargo reports as passing: a suite that
-    # had silently stopped measuring anything would look exactly like one
-    # measuring everything.
-    env:
-      GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Host tooling the shell scripts need
@@ -219,10 +210,41 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup toolchain install stable --profile minimal --component rustfmt
       - name: Format
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo +stable fmt --all --check
+
+  quality:
+    name: quality
+    needs: [classify, preflight]
+    # Keep this required check visible when its fast prerequisite fails: the
+    # first step below converts that failure into a quality failure rather than
+    # allowing GitHub to report this required job as skipped.
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, linux]
+    # These runners provide a real sandbox, so a skipped sandbox criterion here
+    # is a regression rather than a host that cannot measure. Without this the
+    # suites skip by early return, which cargo reports as passing: a suite that
+    # had silently stopped measuring anything would look exactly like one
+    # measuring everything.
+    env:
+      GIWRI_REQUIRE_SANDBOX: "1"
+    steps:
+      - name: Fail if quality preflight did not pass
+        if: ${{ !cancelled() && needs.preflight.result != 'success' }}
+        run: |
+          echo "quality preflight failed; build-heavy gates are withheld" >&2
+          exit 1
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Clippy
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
@@ -288,9 +310,10 @@ jobs:
 
   test:
     name: test
-    needs: classify
-    # rule 1: a failed or skipped classify fails safe to the full gate.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' }}
+    needs: [classify, preflight]
+    # A failed classify fails safe to the full gate; a failed fast quality
+    # preflight withholds the expensive workspace build.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: [self-hosted, linux]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
@@ -328,9 +351,10 @@ jobs:
     # needs the WebKitGTK development libraries. This job is where the desktop
     # application answers for itself.
     name: desktop
-    needs: classify
-    # rule 1: a failed or skipped classify fails safe to the full gate.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' }}
+    needs: [classify, preflight]
+    # A failed classify fails safe to the full gate; a failed fast quality
+    # preflight withholds the desktop build and dependency installation.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
@@ -393,9 +417,10 @@ jobs:
 
   coverage:
     name: coverage-library
-    needs: classify
-    # rule 1: a failed or skipped classify fails safe to the full gate.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' }}
+    needs: [classify, preflight]
+    # A failed classify fails safe to the full gate; a failed fast quality
+    # preflight withholds the instrumented workspace build.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7

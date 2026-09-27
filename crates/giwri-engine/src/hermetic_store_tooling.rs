@@ -1010,7 +1010,7 @@ mod tests {
     // The budget belongs to the crate that owns the start now, and these two
     // witnesses are about that budget being honoured through this transport.
     use giwri_threshold::process::BUSY_GRACE;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -1276,6 +1276,54 @@ mod tests {
             stated.stdout().contains("HOME=/stated/home"),
             "a passed variable arrives with the value it was passed"
         );
+    }
+
+    /// *(guard)* The hermetic allowlist is exactly two names, and a variable
+    /// this process genuinely carries reaches neither a hermetic child nor a
+    /// Waking's payload environment.
+    ///
+    /// Stated as the whole allowlist rather than as one variable's absence,
+    /// because that is the assertion that catches a widening for *every*
+    /// future variable rather than for one name someone remembered. The
+    /// machine-local configuration file the CLI reads is one such variable
+    /// (`GIWRI_CONFIG`), and nothing had to be added for it to stay out: a
+    /// Waking's environment is composed from scratch, and this list is an
+    /// allowlist.
+    #[test]
+    fn the_hermetic_allowlist_is_exactly_two_names_and_nothing_ambient_escapes() {
+        assert_eq!(
+            PASSED_VARIABLES,
+            ["HOME", "NIX_SSL_CERT_FILE"],
+            "widening this list widens what a hermetic realization can be steered by"
+        );
+
+        // A variable this test process genuinely carries, and which is not on
+        // the list. `PATH` is the one every test process has.
+        let ambient = "PATH";
+        assert!(
+            std::env::var_os(ambient).is_some(),
+            "the guard is measured against something this process really has"
+        );
+        assert!(!PASSED_VARIABLES.contains(&ambient));
+        assert!(
+            !NixEnvironment::of_this_process().names().contains(&ambient),
+            "nothing ambient reaches a hermetic child; the real-child measurement is \
+             `the_transport_clears_the_environment_and_passes_only_what_it_states`"
+        );
+
+        // And a Waking's payload environment is composed from two explicit
+        // maps, so no ambient variable can appear in it at all.
+        let composed = crate::process_environment::EffectiveEnvironment::compose(
+            &BTreeMap::from([("PROVIDER".to_owned(), "supplied".to_owned())]),
+            &BTreeMap::from([("AUTHORED".to_owned(), "declared".to_owned())]),
+        )
+        .as_process_environment();
+        assert_eq!(
+            composed.keys().collect::<Vec<_>>(),
+            vec!["AUTHORED", "PROVIDER"],
+            "exactly the two explicit sources and nothing the host carries"
+        );
+        assert!(!composed.contains_key(ambient));
     }
 
     /// What this process passes on is the stated set and nothing it discovers.

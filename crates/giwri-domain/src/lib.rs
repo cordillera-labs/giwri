@@ -1,7 +1,8 @@
 //! GIWRI's recorded domain nouns, the invariants that hold them true, and the
 //! canonical bytes they are identified by: identities, digests, content refs,
-//! logical paths, principals, authority, observations, time, tree, record, and
-//! the workspace's single JCS encoder.
+//! logical paths, principals, authority, observations, time, tree, record, the
+//! project-root names the engine reserves for itself, and the workspace's single
+//! JCS encoder.
 
 #[macro_use]
 mod serde_string;
@@ -51,6 +52,6 @@ pub use principal::{
     PrincipalUse, SelectionSource,
 };
 pub use record::{RecordId, RecordIdError, RecordKind};
-pub use reserved::ENGINE_RESERVED_CAPTURE_SEGMENTS;
+pub use reserved::{ENGINE_RESERVED_CAPTURE_SEGMENTS, ENGINE_STATE_DIRECTORY, GIT_DIRECTORY};
 pub use time::{ClockQuality, ObservationDuration, ObservationTimestamp};
 pub use tree::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};

@@ -63,3 +63,12 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
         "Publish launches no command payload"
     );
 }
+
+#[test]
+fn shipped_boundary_example_includes_its_source_and_publish_parent() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/boundary-summons");
+    assert!(root.join("src/input.txt").is_file());
+    assert!(root.join("src/generated/excluded.txt").is_file());
+    assert!(root.join("published").is_dir());
+}

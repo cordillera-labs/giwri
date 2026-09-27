@@ -69,9 +69,6 @@ use giwri_store::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The engine-private subtree every durable GIWRI state lives beneath.
-pub const ENGINE_STATE_DIRECTORY: &str = ".giwri";
-
 /// The name `track` gives the maintained continuation it establishes.
 ///
 /// One spelling, so a project that never chose a Bloodline name still has a
@@ -1103,18 +1100,9 @@ fn not_a_document(location: &str) -> LoreError {
 mod tests {
     use super::*;
     use crate::history_probe::{Probe, authority, identity, name};
+    use giwri_domain::ENGINE_STATE_DIRECTORY;
     use giwri_history::{Selection, tethered};
     use std::fs;
-
-    /// The reserved subtree has exactly one definition, and this constant is
-    /// bound to it rather than being a second spelling of the same path.
-    #[test]
-    fn the_engine_state_directory_is_the_reserved_subtree() {
-        assert_eq!(
-            ENGINE_STATE_DIRECTORY,
-            EnginePrivateRoot::giwri_state().location().as_str()
-        );
-    }
 
     #[test]
     fn a_substrate_must_be_initialized_before_it_can_be_opened() {

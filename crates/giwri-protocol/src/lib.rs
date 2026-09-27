@@ -224,11 +224,11 @@ mod tests {
     #[test]
     fn envelope_warnings_are_carried_beside_the_payload_and_omitted_when_empty() {
         let warning = MachineWarning::new(
-            "exclude_refines_no_include",
+            "exclude_covered_by_exclude",
             "capture.exclude[1]",
-            "exclude 'docs/' refines no include pattern and narrows nothing",
+            "exclude 'docs/x/' is already covered by exclude 'docs/' and removes nothing further",
         );
-        assert_eq!(warning.code, "exclude_refines_no_include");
+        assert_eq!(warning.code, "exclude_covered_by_exclude");
         assert_eq!(warning.location, "capture.exclude[1]");
 
         let envelope = MachineEnvelope::with_warnings("bones", vec![warning.clone()]);
@@ -237,8 +237,8 @@ mod tests {
             serde_json::to_string(&envelope).unwrap(),
             concat!(
                 r#"{"protocol_version":1,"payload":"bones","warnings":["#,
-                r#"{"code":"exclude_refines_no_include","location":"capture.exclude[1]","#,
-                r#""message":"exclude 'docs/' refines no include pattern and narrows nothing"}]}"#
+                r#"{"code":"exclude_covered_by_exclude","location":"capture.exclude[1]","#,
+                r#""message":"exclude 'docs/x/' is already covered by exclude 'docs/' and removes nothing further"}]}"#
             )
         );
         assert_eq!(
@@ -282,9 +282,9 @@ mod tests {
     #[test]
     fn error_envelope_warnings_survive_the_failure_and_are_omitted_when_empty() {
         let warning = MachineWarning::new(
-            "exclude_refines_no_include",
+            "exclude_covered_by_exclude",
             "capture.exclude[0]",
-            "exclude 'docs/' refines no include pattern and narrows nothing",
+            "exclude 'docs/x/' is already covered by exclude 'docs/' and removes nothing further",
         );
         let error = MachineError::new("syntax", "giwri.toml: invalid TOML");
 
@@ -295,8 +295,8 @@ mod tests {
             concat!(
                 r#"{"protocol_version":1,"error":{"code":"syntax","#,
                 r#""message":"giwri.toml: invalid TOML"},"warnings":["#,
-                r#"{"code":"exclude_refines_no_include","location":"capture.exclude[0]","#,
-                r#""message":"exclude 'docs/' refines no include pattern and narrows nothing"}]}"#
+                r#"{"code":"exclude_covered_by_exclude","location":"capture.exclude[0]","#,
+                r#""message":"exclude 'docs/x/' is already covered by exclude 'docs/' and removes nothing further"}]}"#
             )
         );
         assert_eq!(

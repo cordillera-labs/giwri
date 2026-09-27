@@ -221,6 +221,20 @@ payload is spawned, stage 2 has applied its Landlock ruleset, and Landlock's
 will not perform a domain transition that could gain privilege; stacking only
 removes privilege and is therefore permitted.
 
+## Machine-local Capture policy
+
+The optional local configuration file is `$XDG_CONFIG_HOME/giwri/config.toml`,
+or `$HOME/.config/giwri/config.toml` when `XDG_CONFIG_HOME` is unset. Set
+`GIWRI_CONFIG` to a file path to override that search; a missing override is
+an error, while an absent default file means the default policy. The file
+declares `giwri_local_schema = "0.1.0"` and may contain a `[capture]` table
+with `unmapped = "warn"` or `unmapped = "refuse"`. Unknown keys and versions
+are refused with the file path in the error. Its policy combines with the
+tracked project's policy by OR: either `"refuse"` stops admission when the
+grant leaves a root node unmapped. The local file never changes the Capture
+boundary or enters project history; see
+[`boundary-summon-semantics.md`](boundary-summon-semantics.md) §2.
+
 ## How the engine finds the helper
 
 `crates/giwri-sandbox/src/installation.rs` resolves the helper in three layers,

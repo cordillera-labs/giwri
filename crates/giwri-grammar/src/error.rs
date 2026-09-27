@@ -37,6 +37,26 @@ pub enum DefinitionErrorKind {
     InvalidSlotReference(SlotRefError),
     InvalidViewPath(ViewPathError),
     InvalidCapturePattern(CapturePatternError),
+    /// `[capture]` states no `include`, so the manifest grants nothing. Under
+    /// the allowlist the grant is what `include` says; there is no whole-root
+    /// default to fall back to, and `include = []` is the spelling for an
+    /// intentionally empty Capture.
+    CaptureIncludeRequired,
+    /// A grant `exclude` reaches the project-reserved manifest. It always
+    /// participates, so the entry would be void; it is refused rather than
+    /// silently ignored.
+    ExcludeCoversReserved {
+        /// The authored `exclude` entry.
+        exclude: String,
+        /// The reserved path it reaches.
+        reserved: String,
+    },
+    /// A bound Ritual document is not included by the project's Capture grant,
+    /// or an exclude removes it from that grant.
+    CaptureBindingOutsideGrant {
+        /// The tracked Ritual path that must be authorized explicitly.
+        path: String,
+    },
     UnknownValue {
         value: String,
         expected: &'static str,
@@ -160,6 +180,17 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidSlotReference(error) => write!(f, "{error}"),
             Self::InvalidViewPath(error) => write!(f, "{error}"),
             Self::InvalidCapturePattern(error) => write!(f, "{error}"),
+            Self::CaptureIncludeRequired => f.write_str(
+                "[capture] must declare 'include': it is the grant, and there is no whole-root default; write 'include = []' to capture no project content",
+            ),
+            Self::ExcludeCoversReserved { exclude, reserved } => write!(
+                f,
+                "exclude '{exclude}' reaches the project-reserved path '{reserved}', which is always captured and cannot be excluded"
+            ),
+            Self::CaptureBindingOutsideGrant { path } => write!(
+                f,
+                "bound Ritual path '{path}' is not included by the Capture grant (or is excluded); authorize it in [capture].include"
+            ),
             Self::UnknownValue { value, expected } => {
                 write!(f, "unknown value '{value}'; expected one of {expected}")
             }
@@ -361,7 +392,13 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.4.0'",
+                "unsupported schema version '0.0.2'; this build accepts '0.5.0'",
+            ),
+            (
+                DefinitionErrorKind::CaptureBindingOutsideGrant {
+                    path: "rituals/ci.toml".to_owned(),
+                },
+                "bound Ritual path 'rituals/ci.toml' is not included by the Capture grant (or is excluded); authorize it in [capture].include",
             ),
             (
                 DefinitionErrorKind::EmptyList,

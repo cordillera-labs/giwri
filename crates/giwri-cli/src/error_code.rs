@@ -35,7 +35,7 @@ pub fn code(error: &GiwriError) -> &'static str {
 pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
     match kind {
         CaptureWarningKind::ExcludeRefinesEmptyCapture(_) => "exclude_refines_empty_capture",
-        CaptureWarningKind::ExcludeRefinesNoInclude(_) => "exclude_refines_no_include",
+        CaptureWarningKind::ExcludeCoveredByExclude { .. } => "exclude_covered_by_exclude",
         CaptureWarningKind::IncludeEntirelyExcluded { .. } => "include_entirely_excluded",
     }
 }
@@ -44,6 +44,18 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
 /// sandbox helper shadows a development build that would otherwise have
 /// resolved.
 pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
+
+/// The stable machine code for the warning naming a node the project's Capture
+/// grant neither includes nor excludes.
+///
+/// It lives here rather than in [`warning_code`]'s exhaustive match for the
+/// same reason [`SANDBOX_HELPER_SHADOWED_CODE`] does: that match is over the
+/// authored `CaptureWarningKind` vocabulary, and this warning is an observation
+/// of the host rather than of `giwri.toml`.
+pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
+/// Stable machine code for one reachable authored grant entry with no host
+/// node equal to it.
+pub const CAPTURE_PATTERN_UNMATCHED_CODE: &str = "capture_pattern_unmatched";
 
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
@@ -61,6 +73,9 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidSlotReference(_) => "invalid_slot_reference",
         DefinitionErrorKind::InvalidViewPath(_) => "invalid_view_path",
         DefinitionErrorKind::InvalidCapturePattern(_) => "invalid_capture_pattern",
+        DefinitionErrorKind::CaptureIncludeRequired => "capture_include_required",
+        DefinitionErrorKind::ExcludeCoversReserved { .. } => "exclude_covers_reserved",
+        DefinitionErrorKind::CaptureBindingOutsideGrant { .. } => "capture_binding_outside_grant",
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
@@ -178,6 +193,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnknownSummon(_) => "unknown_summon",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
         CliErrorKind::ProjectRootMissing => "project_root_missing",
+        CliErrorKind::ProjectRootUnreadable(_) => "project_root_unreadable",
         CliErrorKind::PathOutsideProject => "path_outside_project",
         CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
@@ -187,6 +203,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnwritableProjectConfiguration(_) => "unwritable_project_configuration",
         CliErrorKind::ProjectNotInitialized => "project_not_initialized",
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
+        CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
     }
 }
 
@@ -219,6 +236,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
         ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
         ExecErrorKind::CaptureDisplacedRoot(_) => "capture_displaced_root",
+        ExecErrorKind::CaptureUnmappedRefused(_) => "capture_unmapped_refused",
         ExecErrorKind::PublishSource(_) => "publish_source_failed",
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
@@ -364,6 +382,23 @@ mod tests {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (DefinitionErrorKind::Syntax(String::new()), "syntax"),
             (DefinitionErrorKind::MissingKey, "missing_key"),
+            (
+                DefinitionErrorKind::CaptureIncludeRequired,
+                "capture_include_required",
+            ),
+            (
+                DefinitionErrorKind::ExcludeCoversReserved {
+                    exclude: String::new(),
+                    reserved: String::new(),
+                },
+                "exclude_covers_reserved",
+            ),
+            (
+                DefinitionErrorKind::CaptureBindingOutsideGrant {
+                    path: "rituals/ci.toml".to_owned(),
+                },
+                "capture_binding_outside_grant",
+            ),
             (
                 DefinitionErrorKind::UnknownKey(String::new()),
                 "unknown_key",
@@ -830,7 +865,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -874,6 +909,10 @@ mod tests {
             (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),
+            (
+                CliErrorKind::ProjectRootUnreadable(String::new()),
+                "project_root_unreadable",
+            ),
             (CliErrorKind::PathOutsideProject, "path_outside_project"),
             (
                 CliErrorKind::MalformedTrackedPath(giwri_domain::LogicalPath::new("").unwrap_err()),
@@ -910,6 +949,10 @@ mod tests {
                 "project_not_initialized",
             ),
             (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
+            (
+                CliErrorKind::MalformedLocalConfig(String::new()),
+                "malformed_local_config",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));
@@ -930,7 +973,7 @@ mod tests {
         let storage = {
             let directory = tempfile::TempDir::new().unwrap();
             std::fs::write(
-                directory.path().join(giwri_lore::ENGINE_STATE_DIRECTORY),
+                directory.path().join(giwri_domain::ENGINE_STATE_DIRECTORY),
                 b"x",
             )
             .unwrap();
@@ -1130,6 +1173,10 @@ mod tests {
                 "capture_storage_failed",
             ),
             (
+                ExecErrorKind::CaptureUnmappedRefused(String::new()),
+                "capture_unmapped_refused",
+            ),
+            (
                 ExecErrorKind::PublishSource(String::new()),
                 "publish_source_failed",
             ),
@@ -1263,8 +1310,11 @@ mod tests {
                 "exclude_refines_empty_capture",
             ),
             (
-                CaptureWarningKind::ExcludeRefinesNoInclude(pattern.clone()),
-                "exclude_refines_no_include",
+                CaptureWarningKind::ExcludeCoveredByExclude {
+                    exclude: pattern.clone(),
+                    covered_by: pattern.clone(),
+                },
+                "exclude_covered_by_exclude",
             ),
             (
                 CaptureWarningKind::IncludeEntirelyExcluded {

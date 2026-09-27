@@ -157,6 +157,12 @@ A durable retention claim may say that payload for logical object `X` must remai
 
 Per-store residency preferences generally do not. A laptop may prefer `X` absent locally while a laboratory NAS requires `X` resident.
 
+The machine-local Capture `unmapped` policy is also outside project history.
+It may refuse an admission on one host while another host proceeds, but the
+refusing host writes no competing Capture fact. The tracked grant still alone
+decides which bytes a successful admission captures; neither the local policy
+nor the observed unmapped names are recorded or merged.
+
 Likewise physical absence is not an authoritative replicated deletion event.
 
 > **Synchronization converges what an object means and why it must be preserved; it does not force all replicas to converge on where its bytes physically live.**

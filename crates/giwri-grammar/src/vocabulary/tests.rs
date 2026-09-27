@@ -1,4 +1,4 @@
-use super::{documents, fault_overlay, project_config, ritual_document};
+use super::{documents, fault_overlay, project_config, reserved, ritual_document};
 
 /// Every closed table this grammar defines, named as an author would find it,
 /// with the exact key set that table admits. Each entry is exercised against
@@ -119,4 +119,37 @@ fn the_schema_version_constant_has_one_home() {
 fn the_reserved_authored_names_are_reachable_from_the_grammar() {
     let _: &str = super::RESERVED_PRODUCER_NAME;
     let _: &str = super::RESERVED_PROJECT_SLOT;
+}
+
+/// The reserved names reach the authored-grammar family through one re-export,
+/// and are the very constants `giwri_domain` defines rather than copies of
+/// them.
+#[test]
+fn the_reserved_names_are_re_exported_from_their_one_home() {
+    assert_eq!(
+        reserved::ENGINE_STATE_DIRECTORY,
+        giwri_domain::ENGINE_STATE_DIRECTORY
+    );
+    assert_eq!(reserved::GIT_DIRECTORY, giwri_domain::GIT_DIRECTORY);
+    assert_eq!(
+        reserved::ENGINE_RESERVED_CAPTURE_SEGMENTS,
+        giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS
+    );
+    assert_eq!(
+        crate::ENGINE_RESERVED_CAPTURE_SEGMENTS,
+        reserved::ENGINE_RESERVED_CAPTURE_SEGMENTS,
+        "the array keeps its existing public path through the scope module"
+    );
+}
+
+/// The authored surface refuses exactly the names the reserved array holds,
+/// and it reads them from the re-export rather than from a list of its own.
+#[test]
+fn a_capture_pattern_naming_a_reserved_directory_is_refused_by_that_name() {
+    for name in reserved::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+        assert_eq!(
+            crate::CapturePattern::new(name).expect_err("the reserved name has no pattern"),
+            crate::CapturePatternError::EngineReserved(name)
+        );
+    }
 }

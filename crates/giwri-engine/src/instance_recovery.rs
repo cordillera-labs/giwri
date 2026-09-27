@@ -1113,12 +1113,13 @@ mod tests {
             std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
             std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
             let config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
                 &root,
                 &config,
+                giwri_grammar::UnmappedPolicy::Warn,
                 giwri_domain::AuthorityContext::new(
                     ObservationTimestamp::new(1, ClockQuality::Unknown),
                     giwri_domain::PrincipalCandidates::none().select(),
@@ -1177,12 +1178,13 @@ mod tests {
             std::fs::create_dir_all(&root).expect("the fixture directory");
             std::fs::write(root.join("note.txt"), b"note\n").expect("written");
             let config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
                 &root,
                 &config,
+                giwri_grammar::UnmappedPolicy::Warn,
                 giwri_domain::AuthorityContext::new(
                     ObservationTimestamp::new(1, ClockQuality::Unknown),
                     giwri_domain::PrincipalCandidates::none().select(),

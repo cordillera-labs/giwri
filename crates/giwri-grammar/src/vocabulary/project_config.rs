@@ -28,17 +28,20 @@ pub mod project {
     pub const KEYS: &[&str] = &[ID, NAME];
 }
 
-/// The `[capture]` table: the maximum project Capture boundary.
+/// The `[capture]` table: the project Capture grant, and what refines it.
 pub mod capture {
     /// `[capture]`.
     pub const TABLE: &str = "capture";
-    /// `[capture].include` — what participates; omission is the whole root.
+    /// `[capture].include` — the grant; required, and `[]` captures nothing.
     pub const INCLUDE: &str = "include";
     /// `[capture].exclude` — refines whatever `include` selects.
     pub const EXCLUDE: &str = "exclude";
+    /// `[capture].unmapped` — what to do about a node the grant maps to
+    /// nothing at all.
+    pub const UNMAPPED: &str = "unmapped";
 
     /// Every key `[capture]` admits.
-    pub const KEYS: &[&str] = &[INCLUDE, EXCLUDE];
+    pub const KEYS: &[&str] = &[INCLUDE, EXCLUDE, UNMAPPED];
 }
 
 /// The `[ritual.<alias>]` tables: one project-facing tracked-document alias

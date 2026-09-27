@@ -23,6 +23,12 @@
 //! execution view presented to a Waking, while [`CapturePattern`] addresses
 //! project-relative content and therefore reuses the core [`LogicalPath`]
 //! portability rules.
+//!
+//! The two engine-reserved project-root names this module refuses are not
+//! defined here: they live in `giwri_domain::reserved`, which states them on
+//! the engine's own authority, and reach the authored surface through
+//! [`crate::vocabulary::reserved`]. The re-export below keeps the array at its
+//! existing public path.
 
 use giwri_domain::{LogicalPath, LogicalPathError};
 use std::fmt;
@@ -32,6 +38,8 @@ use std::fmt;
 ///
 /// Defined by [`giwri_domain`], which states the fact on the engine's own
 /// authority, and re-exported here as vocabulary the authored files respect.
+/// [`crate::vocabulary::reserved`] is where an authored-surface reader finds
+/// it, beside the rest of the grammar.
 pub use giwri_domain::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 
 /// The path body without the inert trailing slash an author may have written.

@@ -80,6 +80,33 @@ This Capture happens exactly once per GraphInstance and before any selected entr
 
 If the admission Capture cannot be completed and recorded, graph execution does not begin. This is an instance-admission failure, not a failed hidden Activation and not a Waking outcome.
 
+Admission reports the shallowest project-root nodes that the tracked Capture
+grant neither includes nor excludes. It treats each unmapped node as a leaf:
+the walk does not open or descend it. The effective `unmapped` policy defaults
+to `warn` and becomes `refuse` when either the project or the machine-local
+scope demands refusal. The walk writes observed payloads to an unlinked
+temporary spool and preserves them to CAS only after the complete walk finds no
+unmapped root. If one is found, dropping the spool leaves no source bytes in
+CAS and no Capture record is written. The warning and policy are host
+observations, not recorded Capture facts. An explicit Capture Summon does not
+classify its narrower selection as unmapped and cannot receive a machine-local refusal. The
+machine-local file's location and search order are documented in
+[`packaging-and-host-integration.md`](packaging-and-host-integration.md).
+
+Bare `giwri status` is the read-only classification report for this same
+grant: it lists included, excluded and unmapped host roots, marks only the
+fixed `giwri.toml` manifest as project-reserved under included, reports
+reachable grant entries that match no host node, and shows the effective
+policy with the project and machine-local values' provenance. It prunes
+unmapped directories instead of recursively listing unrelated trees. To
+classify an authored exclusion beneath one, it probes only that exclusion's
+path components; it does not list siblings or read file/link contents. If a
+component cannot be inspected or descended, descendant entries remain unknown
+rather than being reported unmatched. Status does not preserve content, create
+the engine substrate, or record anything. Under effective `refuse`, an unmapped
+root makes the completed report exit nonzero, just as it prevents admission
+Capture from being recorded.
+
 `project.capture` remains the reserved producer-like reference used by ordinary immutable input binding, but it is not a Summon terminal-disposition source and has no policy routing. Every consumer in the instance sees the same pinned immutable value.
 
 A command Summon may be an entry whether or not it consumes `project.capture`. An explicit Capture Summon may also be an entry. GIWRI does not require authoring a ceremonial Capture node merely to start a graph because the instance-initial Capture already exists at admission.
@@ -89,6 +116,15 @@ A command Summon may be an entry whether or not it consumes `project.capture`. A
 ## 3. Project Capture authority is the grant; Capture Summons refine it
 
 `giwri.toml` remains the single authority for the project's Capture boundary. Its `[capture]` include/exclude path-scope algebra defines the maximum mutable project state GIWRI may import for Ritual execution.
+
+**The grant is the explicit `include` set.** `include` is required: a manifest that states none states no boundary, and is refused rather than admitting the whole root. The fixed `giwri.toml` manifest is the one project-owned addition to the grant and is not authored:
+
+- **The manifest always participates.** `giwri.toml` is captured whatever `include` says, and its proper ancestors are traversed to reach it. Without that, an admission Capture could not be read back against the grant that produced it. An `exclude` reaching the manifest does not parse, so this exception is an invariant of every parsed configuration. Every `[ritual.<alias>].path` is ordinary project content: the effective grant must include it, and an exclude that removes it makes the binding invalid. A directory-valued binding adds no authority; any subtree it observes must be explicitly covered by `include`.
+- **The resolved reserved set travels with the observation.** It is recorded on the Capture record's source evidence, so a reader re-derives the boundary from the record alone.
+
+A Summon reserves nothing of its own. It observes the project-reserved manifest only when its selection names it. A bound Ritual path is observable only when both the project grant and the Summon's selection authorize it, so selecting a binding can never widen the project grant. Refinement validation otherwise applies the same grant `exclude` relation as before.
+
+**A `tree` slot and a Publish destination pre-state are not project Captures.** Both take their whole subtree through the engine's `WholeRoot` boundary: the binding algebra already decided what is in a `tree` slot's view, and the project's `[capture]` grant has no authority to make an unrelated Publish destination unrecoverable. Neither reads the grant, and neither may be narrowed by it.
 
 An explicit Capture Summon is a later causal observation inside that grant. It may select a narrower source subtree and may further narrow it with the same path-scope include/exclude vocabulary. It may not:
 
@@ -101,6 +137,25 @@ An explicit Capture Summon is a later causal observation inside that grant. It m
 The effective explicit Capture boundary is therefore a refinement of the project grant, never an independent grant. Static path-scope widening is a located validation error; alias/symlink escape discovered only against live filesystem state is an execution refusal.
 
 Capture include/exclude entries are path scopes, not glob patterns. A trailing slash is insignificant under the existing Capture grammar; wildcard strings such as `*.o` do not acquire glob meaning merely because Capture becomes a Summon kind.
+
+### 3.1 Where the boundary relation is stated
+
+The Capture boundary relation — what an authored `[capture]` table says about one project-relative node — is **stated once, in the authored-grammar crate**, as `crates/giwri-grammar/src/capture_disposition.rs`. It is a pure function of the authored table and the node: `disposition(capture, node)` answers `Included`, `Traverse`, `Excluded` (naming the authored entry that removed the node), or `Unmapped` — a node the grant neither includes nor excludes nor is an ancestor of an include of.
+
+The relation is stated there because `giwri.toml` is the single authority for the boundary (§0), so the boundary's meaning belongs beside the table that carries it rather than beside any one consumer of it. Three consumers ask it and none restates it:
+
+- **validation** — `capture_refinement.rs` decides whether an explicit Capture Summon refines the project grant or widens past it;
+- **traversal** — `giwri-engine`'s admission walk composes the relation with its own descent policy, and composes two boundaries (grant and selection) by conjoining their answers;
+- **authoring feedback** — `Capture::useless_narrowing` reports an authored include some exclude empties.
+
+What the executor owns is *descent*, not algebra: whether a directory is entered, whether a subtree is listed, and what is preserved from it are questions only a walk has, and the walk answers them from the relation's answer rather than from a second reading of the authored table. Admission reports `Unmapped` separately from `Excluded` while treating both as "nothing here participates": an unmapped node is one the author has not spoken for, and admission does not look inside it.
+
+The composed walk answer retains an exclusion's origin. An authored index is
+identified as belonging to the project grant or to the explicit selection;
+when no authored exclude removed the node, the answer names which side left it
+unmapped. Grant reasons take precedence when both sides remove the node. This
+origin is an engine-side explanation of the composition, not another rule for
+interpreting either authored table.
 
 ---
 

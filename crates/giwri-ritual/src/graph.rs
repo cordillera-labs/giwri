@@ -243,7 +243,7 @@ mod tests {
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         let ritual = RitualDocument::parse(&text)
             .expect("fixture must parse before graph validation")

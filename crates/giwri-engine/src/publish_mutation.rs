@@ -56,13 +56,12 @@
 //! its staging name — recorded in the attempt, and recoverable from the CAS
 //! besides.
 
-use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_anchored_at};
+use crate::capture_walk::{CaptureError, WholeRoot, preserve_anchored_at};
 use crate::materialization_cache::MaterializationCache;
 use crate::name_acquisition::{Acquired, Mutations, acquire, release, substituted, vacate};
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
 use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_domain::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
-use giwri_grammar::Capture;
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{
     AccessState, Directory, NodeCreation, NodeIdentity, NodeState,
@@ -631,7 +630,7 @@ fn resolved_prefix(path: &Path) -> PathBuf {
 /// filesystem is what keeps the plan describing the state that was actually
 /// preserved.
 ///
-/// The boundary is a whole-root take with no includes and no excludes: the
+/// The boundary is [`WholeRoot`], which takes every node: the
 /// project's authored `[capture]` grant governs what a Capture of the *project*
 /// takes and has no authority to make an unrelated destination file
 /// unrecoverable.
@@ -652,12 +651,11 @@ pub(crate) fn preserve_destination<P: PhysicalObjectStore>(
     held: &Directory,
     destination: &Path,
 ) -> Result<Preserved, CaptureError> {
-    let whole = Capture::default();
     preserve_anchored_at(
         content,
         held,
         destination,
-        CaptureBoundary::new(&whole),
+        WholeRoot,
         ReservedNamePolicy::EveryDepth,
     )
 }
@@ -2052,6 +2050,34 @@ mod tests {
             .iter()
             .map(|(path, node)| (PathBuf::from(path), node.clone()))
             .collect()
+    }
+
+    /// The pre-state a Publish preserves is the destination whole. It takes no
+    /// project Capture grant — the boundary that mattered was decided long
+    /// before — and it says "everything" by name, because under the allowlist
+    /// there is no longer a `Capture` value that means it.
+    #[test]
+    fn the_preserved_destination_pre_state_is_the_whole_subtree() {
+        use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore};
+        use giwri_threshold::anchored_walk::Directory;
+
+        let store = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let root = tempfile::TempDir::new().expect("a temporary root");
+        std::fs::create_dir(root.path().join("nested")).expect("the fixture directory");
+        std::fs::write(root.path().join("nested/leaf"), b"leaf\n").expect("written");
+        std::fs::write(root.path().join("top"), b"top\n").expect("written");
+
+        let held = Directory::open(root.path()).expect("the fixture root opens");
+        let preserved = preserve_destination(&store, &held, root.path())
+            .expect("the destination pre-state is preserved");
+        let listed: Vec<String> = store
+            .load_tree(&preserved.digest())
+            .expect("the preserved tree loads")
+            .entries()
+            .iter()
+            .map(|entry| entry.name().to_owned())
+            .collect();
+        assert_eq!(listed, vec!["nested".to_owned(), "top".to_owned()]);
     }
 
     /// A staging name is minted from the destination name, not from whatever

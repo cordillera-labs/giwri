@@ -51,9 +51,9 @@ mod history_probe;
 pub use divergence::{BoundRitual, DivergedDomain, Divergence, RitualStatus};
 pub use lore_error::{LoreError, LoreErrorKind, LoreResult};
 pub use lore_store::{
-    AdvanceOutcome, Continuation, DEFAULT_BLOODLINE_NAME, ENGINE_STATE_DIRECTORY,
-    IdenticalContentPolicy, ImportOutcome, ImportPlan, LoreStore, RecordIntent, RecordOutcome,
-    RitualRegistration, RivalPolicy, StoreAudit,
+    AdvanceOutcome, Continuation, DEFAULT_BLOODLINE_NAME, IdenticalContentPolicy, ImportOutcome,
+    ImportPlan, LoreStore, RecordIntent, RecordOutcome, RitualRegistration, RivalPolicy,
+    StoreAudit,
 };
 
 /// The maxim this crate exists to make true of workflow definitions.
