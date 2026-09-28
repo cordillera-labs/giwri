@@ -7,7 +7,7 @@
  * inspector should remain a graph-bound apparition rather than becoming the
  * dominant workstation surface.
  */
-.profile-host .ritual-field .local-inspector:not(.pinned) {
+.profile-host .ritual-field .local-inspector:not([data-pinned="true"]) {
   top: clamp(84px, calc(var(--node-y) - 158px), calc(100% - 150px));
   overflow: visible;
   background: linear-gradient(
@@ -20,7 +20,7 @@
 /* Expansion is an apparition from the same registered instrument, not a
  * detached property card. Keep the durable core compact and reserve a corridor
  * for the graph-registration mast so native WebKitGTK does not clip it. */
-.profile-host .ritual-field .local-inspector.expanded:not(.pinned) {
+.profile-host .ritual-field .local-inspector.expanded:not([data-pinned="true"]) {
   --expanded-registration-corridor: 64px;
   left: clamp(18px, calc(var(--node-x) - 112px), calc(100% - 438px));
   top: clamp(84px, calc(var(--node-y) - 196px), calc(100% - 198px));
