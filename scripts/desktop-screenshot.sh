@@ -305,7 +305,12 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
             max(1, pinned_right - 320),
             min(graph_geo.height, pinned_top + 250),
         )
-        click(pinned_right - 52, pinned_top + 20, settle=0.2)
+        # Pinning preserves focus on the same PIN/LOCAL control. Move once
+        # through the inspector's authored action order to DEEPEN and activate
+        # it rather than guessing a new pointer coordinate after the pinned
+        # geometry has reflowed.
+        press_key("Tab")
+        press_key("Return", settle=0.2)
         wait_for_frame(
             lambda image: changed_pixels(pinned_inspector,image,expanded_band)>=1200,
             "expanded pinned Viewer inspector",
