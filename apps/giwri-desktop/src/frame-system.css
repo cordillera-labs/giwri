@@ -96,7 +96,8 @@
   .profile-host .definition-state.instrument,
   .profile-host .schema-lens,
   .profile-host .legend,
-  .profile-host .ritual-field .local-inspector.instrument.expanded
+  .profile-host .ritual-field .local-inspector.instrument.expanded,
+  .profile-host .ritual-field .local-inspector.instrument.pinned
 ) {
   border: 1px solid var(--frame-authority);
   clip-path: polygon(
@@ -118,7 +119,7 @@
  * to a graph object rather than a durable housing. */
 :where(
   .frame-rail,
-  .profile-host .ritual-field .local-inspector.instrument:not(.expanded)
+  .profile-host .ritual-field .local-inspector.instrument:not(.expanded):not(.pinned)
 ) {
   border-width: 0 1px;
   border-style: solid;
@@ -164,7 +165,7 @@
   );
 }
 
-.profile-host .ritual-field .local-inspector.instrument:not(.expanded) {
+.profile-host .ritual-field .local-inspector.instrument:not(.expanded):not(.pinned) {
   border-left-color: color-mix(
     in srgb,
     var(--giwri-color-selected) 82%,
@@ -191,7 +192,8 @@
     .profile-host .definition-state.instrument,
     .profile-host .schema-lens,
     .profile-host .legend,
-    .profile-host .ritual-field .local-inspector.instrument.expanded
+    .profile-host .ritual-field .local-inspector.instrument.expanded,
+    .profile-host .ritual-field .local-inspector.instrument.pinned
   ) {
   clip-path: none;
 }
