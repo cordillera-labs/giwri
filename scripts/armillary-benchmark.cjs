@@ -109,8 +109,15 @@ function rendererClass(renderer) {
   });
 
   const browserVersion = browser.version();
-  await page.goto(url.toString(), { waitUntil: "networkidle" });
-  await page.waitForFunction(() => typeof window.giwriArmillaryBenchmarkStep === "function");
+  // `networkidle` is not a renderer-readiness signal and can hang on a
+  // headless GPU host because of browser-owned background activity. Load the
+  // document, then wait for the benchmark hook the page itself publishes.
+  await page.goto(url.toString(), { waitUntil: "domcontentloaded", timeout: 30000 });
+  await page.waitForFunction(
+    () => typeof window.giwriArmillaryBenchmarkStep === "function",
+    null,
+    { timeout: 30000 }
+  );
 
   const runtime = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
