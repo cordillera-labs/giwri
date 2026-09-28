@@ -1,0 +1,68 @@
+{
+  "schema": "plan-review-round/1",
+  "process": "plan-review/1",
+  "round": 6,
+  "previous_round_hash": "sha256:04c3e81e7a7cf6d9f75a15fa2d262a6080d0e2a354eb732bb7189964ce0a812e",
+  "reviewed_snapshot": {
+    "project_capture": null,
+    "git_revision": "58dcd1a4f9c1c8cf9cf07bc98183a59695c4a5c5"
+  },
+  "plan": {
+    "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+    "content_hash": "sha256:a881b7a94631bc01f65ce9fa3b24aaf64d4dfb453565a1c750166984664f7be6",
+    "review_content_hash": "sha256:89830a61e3fbb4600597793a3bf624ef6052b4217420cec382326fd0c02e9491"
+  },
+  "reviewer": {
+    "kind": "agent",
+    "reported_agent": "Codex",
+    "reported_model": "exact model not exposed in this session",
+    "waking": null
+  },
+  "verdict": "converged",
+  "transitions": [
+    {
+      "finding": "r5-f1",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "one matching revision auto-links, including non-interactive execution"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "In non-interactive use, require an explicit matching revision or explicit unlinked choice only when automatic resolution fails"
+        }
+      ]
+    },
+    {
+      "finding": "r5-f2",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "Include a byte-different source fixture with the same complete normalized authored-domain tuple and assert the GraphInstance retains the exact loaded `DefinitionText` and source locator independently"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "labeling the revision ref only as semantic association—not source origin or authorship"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/workflow-definition-lineage.md",
+          "section": "Exact version identity and longitudinal lineage are different",
+          "quote": "The raw-bytes digest identifies the exact bytes the author had; it is content evidence and execution-pinning material, but equality with another revision's snapshot does not establish historical provenance between the observations."
+        }
+      ]
+    }
+  ],
+  "findings": [],
+  "questions": []
+}
