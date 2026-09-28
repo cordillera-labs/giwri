@@ -374,21 +374,33 @@ Typography should carry more of the worldbuilding than literal props.
 Use a three-level system:
 
 1. **Display / ceremonial heading**  
-   large, severe, sparse, optionally serif; used for a small number of major surface titles.
+   severe and highly authored; reserved for a small number of major surface identities. It may be maximal in scale, layering, cropping, and composition while remaining sparse in vocabulary.
 
 2. **Condensed technical UI face**  
-   panel labels, navigation, table headings, action labels.
+   panel labels, navigation, table headings, action labels, structural captions, and secondary inscriptions.
 
 3. **Monospace / machine text**  
-   record identities, exact values, commands, digests, timestamps, schema details.
+   record identities, exact values, commands, digests, timestamps, schema details, and tiny instrument marginalia.
+
+Typography is not merely content placed inside the instrument. In Ritual presentation it may participate in the instrument's construction.
 
 Useful characteristics:
 
-- spaced capitals;
-- deliberate small caps;
+- extreme scale contrast between ceremonial identity and machine annotation;
+- spaced capitals and deliberate small caps;
 - strict label/value hierarchy;
-- microtext for nonessential instrument annotations;
+- cropped or partially occluded display words where the underlying copy remains recoverable elsewhere;
+- vertical or rotated inscriptions registered to actual structural rails;
+- oversized rank/section numerals used as low-contrast architectural marks;
+- microtext belts attached to conduits, frames, apertures, and instrument edges;
+- split ceremonial/technical labeling: mnemonic name at display scale with exact identity nearby in machine text;
+- controlled registration-offset copies or overprint layers that read as plotted/printed construction rather than glow;
+- typographic rules, brackets, and baselines that complete frame geometry;
 - no arbitrary fantasy alphabet replacing readable copy.
+
+> **Ceremonial typography may be maximal in scale, layering, and composition while remaining sparse in vocabulary.**
+
+Subdued should remain comparatively conventional: horizontal baselines, restrained scale contrast, condensed technical labels, and monospace exact values. Ritual should use type as structural geometry. Deranged may spatially displace or fracture that Ritual grammar without obscuring exact machine-readable identities.
 
 Runic/sigil notation should behave like engineering notation: repeatable, learnable, and sparse.
 
