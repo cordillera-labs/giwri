@@ -782,7 +782,7 @@
           </span>
         {/if}
         <span class="ritual-overprint" aria-hidden="true">
-          {selectedRitual?.alias?.toUpperCase() ?? "RITUAL"}
+          {groundedVocabulary ? "WORKFLOW" : "RITUAL"}
         </span>
       </div>
     </header>
@@ -928,17 +928,17 @@
           </g>
           <g class="ritual-machine" aria-hidden="true">
             <text class="ritual-machine-monument" x="62" y="142">
-              {ritualDefinition.alias.toUpperCase()}
+              {mode === "schema" ? "SCHEMA" : "STRUCTURE"}
             </text>
             <text class="ritual-machine-kicker" x="76" y="82">
-              STATIC RITUAL INSTRUMENT
+              {ritualDefinition.alias.toUpperCase()} · AUTHORED RITUAL
             </text>
             <text class="ritual-machine-title" x="76" y="106">
-              {ritualDefinition.alias.toUpperCase()}
+              {mode === "schema" ? "SCHEMA MAP" : "STATIC PLAN"}
             </text>
             <text class="ritual-machine-subtitle" x="77" y="120">
-              DECLARED STRUCTURE · {graphNodes.length} SUMMONS ·
-              {rankColumns.length} RANKS
+              {graphNodes.length} SUMMONS · {rankColumns.length} RANKS · TRACE
+              {resolvedEdgeStyle.toUpperCase()}
             </text>
             <text
               class="ritual-rail-inscription ingress-copy"
