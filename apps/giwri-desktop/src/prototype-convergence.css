@@ -487,9 +487,9 @@
 .profile-host .ritual-field .local-inspector[data-pinned="true"] {
   left: auto;
   right: 14px;
-  top: 72px;
+  top: clamp(132px, 24%, 168px);
   width: 316px;
-  max-height: calc(100% - 112px);
+  max-height: calc(100% - 190px);
   overflow: auto;
   translate: 0;
   padding: 12px 14px 14px 18px;
