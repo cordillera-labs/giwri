@@ -695,3 +695,114 @@
     width: min(430px, 48vw);
   }
 }
+
+/* ---- Mode silhouette + connector preference instrumentation ----------- */
+
+.profile-host .subdued-registration,
+.profile-host .deranged-containment {
+  display: none;
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument {
+  width: 232px;
+}
+
+.profile-host .camera-instrument > div:first-of-type {
+  grid-template-columns: 28px 1fr 28px 42px;
+}
+
+.profile-host .trace-control {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  gap: 5px 7px;
+  align-items: center;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+}
+
+.profile-host .trace-control > span {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 78%,
+    var(--giwri-color-text-muted)
+  );
+  font:
+    0.43rem ui-monospace,
+    monospace;
+  letter-spacing: 0.16em;
+}
+
+.profile-host .trace-control > div {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.profile-host .trace-control button {
+  min-width: 0;
+  height: 20px;
+  padding: 0 3px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+  background: transparent;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 76%,
+    transparent
+  );
+  font:
+    0.34rem ui-monospace,
+    monospace;
+  letter-spacing: 0.03em;
+}
+
+.profile-host .trace-control button:hover,
+.profile-host .trace-control button:focus-visible {
+  color: var(--giwri-color-inspection);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+}
+
+.profile-host .trace-control button.active {
+  color: var(--giwri-color-selected);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 56%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 5%,
+    transparent
+  );
+}
+
+.profile-host .trace-control > small {
+  grid-column: 2;
+  margin: 0;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 54%,
+    transparent
+  );
+  font:
+    0.32rem ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+}
+
+.profile-host .graph[data-edge-style="bevel"] .edge-channel,
+.profile-host .graph[data-edge-style="hard"] .edge-channel {
+  stroke-linejoin: miter;
+}
+
+.profile-host .graph[data-edge-style="round"] .edge-channel,
+.profile-host .graph[data-edge-style="free"] .edge-channel {
+  stroke-linejoin: round;
+}
