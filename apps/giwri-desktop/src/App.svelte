@@ -930,6 +930,8 @@
             class="local-inspector instrument"
             class:expanded={inspectorExpanded}
             class:pinned={inspectorPinned}
+            data-pinned={inspectorPinned ? "true" : "false"}
+            data-expanded={inspectorExpanded ? "true" : "false"}
             style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
           >
             <div class="instrument-heading">
