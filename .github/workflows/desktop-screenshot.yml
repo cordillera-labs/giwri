@@ -158,9 +158,25 @@ jobs:
         continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-static-plan artifacts/giwri-ritual-viewer-static-plan.png
 
+      - name: Retire older screenshot artifacts before upload
+        # Free stale copies before asking GitHub for more account-wide artifact
+        # storage. Quota recalculation is asynchronous, so this is preventive;
+        # native PR attachments remain the durable evidence path when available.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}"
+
       - name: Upload Tauri screenshots
         id: screenshot
         if: ${{ always() }}
+        # With the attachment credential configured, native PR attachments are
+        # the acceptance evidence and an account-wide artifact-quota refusal is
+        # only a secondary-storage failure. Without that credential, the ZIP is
+        # the only durable evidence and remains gating.
+        continue-on-error: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}
@@ -214,8 +230,13 @@ jobs:
 
           First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary pointer controls.
           EOF
-          printf '\n📎 [Download all eleven PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
-            "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
+          if [[ -n "$SCREENSHOT_ARTIFACT_URL" ]]; then
+            printf '\n📎 [Download all eleven PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+              "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
+          else
+            printf '\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+              "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
+          fi
           gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
             --body-file "$body" \
@@ -232,7 +253,7 @@ jobs:
             --attach artifacts/giwri-ritual-viewer-static-plan.png
 
       - name: Publish artifact-only screenshot comment when attachment credential is unavailable
-        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && steps.screenshot.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
         uses: actions/github-script@v8
         env:
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
