@@ -932,7 +932,7 @@
             class:pinned={inspectorPinned}
             data-pinned={inspectorPinned ? "true" : "false"}
             data-expanded={inspectorExpanded ? "true" : "false"}
-            style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
+            style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%; ${inspectorPinned ? `left: auto; right: 14px; top: 72px; width: ${inspectorExpanded ? "min(430px, 48vw)" : "316px"}; translate: 0;` : ""}`}
           >
             <div class="instrument-heading">
               <span class="eyebrow"
