@@ -529,7 +529,6 @@
 }
 
 .profile-host[data-intensity="ritual"] .identity-anchor .identity-copy {
-  position: relative;
   display: grid;
   align-content: start;
   min-width: 0;
@@ -592,6 +591,15 @@
   white-space: nowrap;
 }
 
+.profile-host[data-intensity="ritual"] .ritual-identity-serial::after {
+  content: "  // RITUAL / STATIC / AUTHORED";
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 48%,
+    transparent
+  );
+}
+
 .profile-host[data-intensity="ritual"] .ritual-overprint {
   position: absolute;
   z-index: 1;
@@ -611,25 +619,6 @@
   pointer-events: none;
   transform: scaleX(0.72);
   transform-origin: left center;
-}
-
-.profile-host[data-intensity="ritual"] .identity-anchor::before {
-  content: "RITUAL // STATIC // AUTHORED";
-  position: absolute;
-  left: 8px;
-  top: 82px;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 44%,
-    transparent
-  );
-  font:
-    0.34rem ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-  letter-spacing: 0.16em;
-  white-space: nowrap;
 }
 
 .profile-host[data-intensity="ritual"] .mode-anchor {
@@ -669,25 +658,17 @@
   letter-spacing: 0.28em;
 }
 
-.profile-host[data-intensity="ritual"] .camera-instrument::before {
-  content: "VIEW / TRACE / PAN";
-  position: absolute;
-  left: -13px;
-  top: 16px;
-  width: auto;
-  height: auto;
-  border: 0;
+.profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow::after {
+  content: "  // VIEW / TRACE / PAN";
   color: color-mix(
     in srgb,
     var(--giwri-color-inspection) 42%,
     transparent
   );
   font:
-    0.31rem ui-monospace,
+    0.36rem ui-monospace,
     monospace;
-  letter-spacing: 0.13em;
-  writing-mode: vertical-rl;
-  transform: none;
+  letter-spacing: 0.11em;
 }
 
 .profile-host[data-intensity="ritual"] .attention-rail strong {
