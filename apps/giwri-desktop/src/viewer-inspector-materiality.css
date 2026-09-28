@@ -8,7 +8,7 @@
  * selection; gold remains authored structure; cyan marks inspection/control.
  * No execution, readiness, health, history, value, or empirical state is added.
  */
-.profile-host .ritual-field .local-inspector:not(.expanded) {
+.profile-host .ritual-field .local-inspector:not(.expanded):not(.pinned) {
   left: clamp(18px, calc(var(--node-x) - 105px), calc(100% - 228px));
   top: clamp(5%, calc(var(--node-y) - 32%), 48%);
   width: 210px;
@@ -30,7 +30,7 @@
 /* A short static registration trace ties the apparition to its graph object.
  * This is deliberately internal/relational geometry, not a missing housing edge
  * and not execution flow. */
-.profile-host .ritual-field .local-inspector:not(.expanded)::after {
+.profile-host .ritual-field .local-inspector:not(.expanded):not(.pinned)::after {
   content: "";
   position: absolute;
   left: 18px;
@@ -110,7 +110,7 @@
   );
 }
 
-.profile-host .ritual-field .local-inspector:not(.expanded) > strong {
+.profile-host .ritual-field .local-inspector:not(.expanded):not(.pinned) > strong {
   margin-top: 8px;
 }
 
