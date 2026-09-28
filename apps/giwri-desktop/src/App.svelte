@@ -849,6 +849,7 @@
         <svg
           class="graph"
           class:dragging={graphDrag !== undefined}
+          data-edge-style={resolvedEdgeStyle}
           viewBox={`${cameraViewport.x} ${cameraViewport.y} ${cameraViewport.width} ${cameraViewport.height}`}
           role="img"
           aria-label={`Static authored structure for ${ritualDefinition.alias}`}
