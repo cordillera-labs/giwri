@@ -85,17 +85,12 @@
   );
 
   const selected = $derived(
-    graphNodes.find((node) => node.name === selectedNodeName) ?? graphNodes[0],
+    graphNodes.find((node) => node.name === selectedNodeName),
   );
   const selectedViewportPosition = $derived(
     selected
       ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
       : undefined,
-  );
-  const inspectorSide = $derived.by(() =>
-    selectedViewportPosition && selectedViewportPosition.x > 62
-      ? "left"
-      : "right",
   );
   const selectedIncomingEdges = $derived(
     selected
@@ -206,7 +201,6 @@
       if (definition.available) {
         const nextLayout = layoutRitualDefinition(definition.nodes);
         graphCamera = fitRitualCamera(nextLayout);
-        selectedNodeName = definition.nodes[0]?.name;
       }
     } catch (cause) {
       ritualDefinitionError =
@@ -936,7 +930,6 @@
             class="local-inspector instrument"
             class:expanded={inspectorExpanded}
             class:pinned={inspectorPinned}
-            data-side={inspectorSide}
             style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
           >
             <div class="instrument-heading">
