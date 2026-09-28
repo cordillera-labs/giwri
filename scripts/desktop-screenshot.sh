@@ -69,11 +69,14 @@ if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == 
     mkdir -p "$fixture_dir"
     cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
     cat >"$fixture_dir/giwri.toml" <<'EOF'
-giwri_schema = "0.4.0"
+giwri_schema = "0.5.0"
 
 [project]
 id = "0192b000-0000-7000-8000-00000000000b"
 name = "boundary-summons screenshot fixture"
+
+[capture]
+include = ["ritual.toml"]
 
 [ritual.viewer]
 path = "ritual.toml"
