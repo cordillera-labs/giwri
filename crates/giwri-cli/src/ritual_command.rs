@@ -26,6 +26,9 @@
 //! one through ordinary configuration rather than owning it. The binding lives
 //! in `giwri.toml`:
 //!
+//! The bound path must also be covered by `[capture].include`; the binding
+//! never widens the project's Capture grant.
+//!
 //! ```toml
 //! [ritual.ci]
 //! path = "rituals/ci.toml"
@@ -41,19 +44,20 @@ use crate::cli::RitualCommand;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::error_code;
 use crate::execute::render_success;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
-use giwri_definition::grammar::project_config::ritual_binding;
-use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
     ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, ProjectId, SelectionSource,
 };
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::vocabulary::project_config::ritual_binding;
+use giwri_grammar::{Name, ProjectConfig, RitualBinding};
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
     AdvanceOutcome, BoundRitual, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
     ImportPlan, LoreError, LoreErrorKind, LoreStore, RecordIntent, RitualRegistration,
     RitualStatus, RivalPolicy, StoreAudit,
 };
+use giwri_ritual::{DocumentIdentity, ValidatedRitual};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::fs;
@@ -186,6 +190,11 @@ fn track_summary_line(payload: &RitualTrackPayload) -> String {
             );
         }
     }
+    let _ = write!(
+        rendered,
+        "\n  Capture grant: ensure [capture].include covers {}; the binding does not widen the grant",
+        payload.binding.path
+    );
     rendered
 }
 
@@ -946,24 +955,24 @@ fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriErro
 mod tests {
     use super::*;
     use crate::execute::execute;
-    use giwri_definition::SCHEMA_VERSION;
-    use giwri_definition::grammar::documents::SCHEMA_KEY;
-    use giwri_definition::grammar::project_config::project as project_grammar;
+    use giwri_grammar::SCHEMA_VERSION;
+    use giwri_grammar::vocabulary::documents::SCHEMA_KEY;
+    use giwri_grammar::vocabulary::project_config::project as project_grammar;
     use serde_json::Value;
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1010,7 +1019,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
             );
             Self { directory }
         }
@@ -1058,7 +1067,7 @@ mod tests {
                 self.directory.path(),
                 "giwri.toml",
                 &format!(
-                    "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n{stanza}"
+                    "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
                 ),
             );
         }
@@ -1095,7 +1104,8 @@ mod tests {
 
         let config = ProjectConfig::parse(&format!(
             "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n\n[{}]\n\
-             {} = \"01920000-0000-7000-8000-000000000001\"\n{} = \"p\"\n\n{stanza}",
+             {} = \"01920000-0000-7000-8000-000000000001\"\n{} = \"p\"\n\n\
+             [capture]\ninclude = [\"ci.toml\"]\n\n{stanza}",
             project_grammar::TABLE,
             project_grammar::ID,
             project_grammar::NAME,
@@ -1135,6 +1145,10 @@ mod tests {
             "the stanza is reported: {rendered}"
         );
         assert!(rendered.contains("[ritual.ci]"));
+        assert!(
+            rendered.contains("Capture grant: ensure [capture].include covers"),
+            "the binding's separate grant requirement is explicit: {rendered}"
+        );
 
         let payload = project.ritual_json(&["track", &file, "--name", "ci"])["payload"].clone();
         assert!(
@@ -1354,7 +1368,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1502,7 +1516,7 @@ mod tests {
     fn corrupt_one_object(project_root: &Path, original: &[u8]) {
         let mut pending = vec![
             project_root
-                .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+                .join(giwri_domain::ENGINE_STATE_DIRECTORY)
                 .join("store")
                 .join("objects"),
         ];
@@ -1546,7 +1560,7 @@ mod tests {
         write(
             bare.path(),
             "giwri.toml",
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in ["status", "verify"] {
             let mut args = vec![
@@ -1629,7 +1643,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],
@@ -1693,7 +1707,7 @@ mod tests {
             grimoire: giwri_history::GrimoireId::generate(),
             bloodline: giwri_history::BloodlineId::generate(),
         };
-        let digest = giwri_definition::DocumentIdentity::compute(BASE)
+        let digest = giwri_ritual::DocumentIdentity::compute(BASE)
             .unwrap()
             .0
             .definition_text();
@@ -1788,7 +1802,7 @@ mod tests {
     #[test]
     fn a_ritual_with_every_optional_domain_reports_every_identity() {
         let project = Project::new();
-        project.edit(giwri_definition::WORKED_EXAMPLE);
+        project.edit(giwri_grammar::WORKED_EXAMPLE);
         let file = project.file();
         let identity =
             project.ritual_json(&["track", &file, "--name", "ci"])["payload"]["identity"].clone();

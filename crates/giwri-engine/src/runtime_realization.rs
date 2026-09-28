@@ -67,8 +67,10 @@
 //! > and similar physical realization handles are not durable Runtime identity.
 
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
-use giwri_definition::{CanonicalJson, EffectiveRuntime, Name};
+use giwri_domain::CanonicalJson;
 use giwri_domain::RecordId;
+use giwri_grammar::Name;
+use giwri_ritual::EffectiveRuntime;
 use giwri_store::Finalized;
 use std::collections::BTreeMap;
 use std::fmt;

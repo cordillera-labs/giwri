@@ -80,7 +80,7 @@ use crate::spec::{
     DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
     RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, Writability,
 };
-use giwri_definition::ViewPath;
+use giwri_grammar::ViewPath;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;

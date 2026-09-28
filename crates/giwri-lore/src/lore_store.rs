@@ -51,8 +51,8 @@
 
 use crate::divergence::{BoundRitual, Divergence, RitualStatus};
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
-use giwri_definition::{DocumentIdentity, Name, RitualBinding, SchemaVersion};
 use giwri_domain::{AuthorityContext, ContentDigest, DigestDomain, EnginePrivateRoot, RecordId};
+use giwri_grammar::{Name, RitualBinding, SchemaVersion};
 use giwri_history::{
     Ancestry, Bloodline, BloodlineAdvance, BloodlineAdvanceId, BloodlineId, Grimoire, GrimoireId,
     HistoryClosure, HistoryError, HistoryErrorKind, HistoryIdentity, HistoryName, HistoryRecord,
@@ -60,6 +60,7 @@ use giwri_history::{
     SourceEvidence, advance_frontier, establish_grimoire, load_history, record_observation, scion,
     verify_history,
 };
+use giwri_ritual::DocumentIdentity;
 use giwri_store::{
     CONTENT_INDEX_LOCATION, ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex,
     DurableRecordRegistry, LocalObjectStore, recover_local_content_index,
@@ -67,9 +68,6 @@ use giwri_store::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The engine-private subtree every durable GIWRI state lives beneath.
-pub const ENGINE_STATE_DIRECTORY: &str = ".giwri";
 
 /// The name `track` gives the maintained continuation it establishes.
 ///
@@ -1076,7 +1074,7 @@ fn normalized_domains(id: RitualRevisionId, identity: &DocumentIdentity) -> Norm
 
 /// The authored-surface version this build normalizes under.
 fn schema_version() -> SchemaVersion {
-    SchemaVersion::new(giwri_definition::SCHEMA_VERSION)
+    SchemaVersion::new(giwri_grammar::SCHEMA_VERSION)
         .expect("the build's own schema constant is well-formed")
 }
 
@@ -1102,18 +1100,9 @@ fn not_a_document(location: &str) -> LoreError {
 mod tests {
     use super::*;
     use crate::history_probe::{Probe, authority, identity, name};
+    use giwri_domain::ENGINE_STATE_DIRECTORY;
     use giwri_history::{Selection, tethered};
     use std::fs;
-
-    /// The reserved subtree has exactly one definition, and this constant is
-    /// bound to it rather than being a second spelling of the same path.
-    #[test]
-    fn the_engine_state_directory_is_the_reserved_subtree() {
-        assert_eq!(
-            ENGINE_STATE_DIRECTORY,
-            EnginePrivateRoot::giwri_state().location().as_str()
-        );
-    }
 
     #[test]
     fn a_substrate_must_be_initialized_before_it_can_be_opened() {

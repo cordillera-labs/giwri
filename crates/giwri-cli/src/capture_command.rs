@@ -4,9 +4,10 @@
 //! invokes over a manually edited project, wired to [`giwri_engine::capture`]
 //! against the same shared engine substrate `giwri ritual` commands use.
 
-use crate::capture_warning_report::capture_warnings;
+use crate::capture_warning_report::{capture_warnings, host_warnings};
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
+use crate::local_config::{LocalConfig, LocalConfigSearch, resolve_unmapped_policy};
 use crate::provenance::invocation_authority;
 use giwri_domain::{ContentDigest, ContentRef};
 use giwri_engine::{ProjectAnchor, capture_at};
@@ -26,7 +27,10 @@ fn payload(outcome: &giwri_engine::CaptureOutcome) -> CapturePayload {
     CapturePayload {
         tree: outcome.tree().to_string(),
         observation: outcome.record().observation().to_string(),
-        warnings: outcome.warnings().len(),
+        // Both families, because both reach the envelope's `warnings` array
+        // and a count that named one of them would disagree with the array
+        // beside it.
+        warnings: outcome.warnings().len() + outcome.host_warnings().len(),
     }
 }
 
@@ -116,6 +120,12 @@ pub(crate) fn run_anchored(
     let config = read_anchored_project(anchored)?;
     warnings.extend(capture_warnings(&config));
 
+    // Read once, here, and combined with the project scope in the one place
+    // that combination lives. Nothing below the CLI knows this file exists:
+    // the engine receives the resolved value and nothing else.
+    let local = LocalConfig::read(&LocalConfigSearch::of_this_process())?;
+    let (unmapped, provenance) = resolve_unmapped_policy(&config, &local);
+
     // The substrate is opened *through* the anchor rather than beside it. The
     // pathname confirmation stays as well, because it answers a question the
     // descriptor does not: whether the name this Capture is about to record as
@@ -133,11 +143,13 @@ pub(crate) fn run_anchored(
     let outcome = capture_at(
         anchored,
         &config,
+        unmapped,
         invocation_authority(config.project.id),
         content.as_ref(),
         &registry,
     )
-    .map_err(|error| failure(project_root, error))?;
+    .map_err(|error| failure(project_root, error, &provenance))?;
+    warnings.extend(host_warnings(outcome.host_warnings()));
 
     let rendered_payload = payload(&outcome);
     Ok(crate::execute::render_success(
@@ -162,7 +174,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocked.txt\", \"src.txt\"]\n",
         )
         .unwrap();
         fs::write(directory.path().join("src.txt"), "hello\n").unwrap();
@@ -204,6 +216,7 @@ mod tests {
             let outcome = capture_at(
                 &anchored,
                 &config,
+                giwri_grammar::UnmappedPolicy::Warn,
                 invocation_authority(config.project.id),
                 content.as_ref(),
                 &registry,
@@ -228,18 +241,32 @@ mod tests {
         );
     }
 
-    /// Every one of the ways a Capture can fail maps to its own stable machine
-    /// code, located at the project root — the refinement refusal an explicit
-    /// Capture selection can reach included, so the mapping is total for the
-    /// boundary-execution caller as well as for `giwri capture`.
+    /// *(guard)* Every one of the ways a Capture can fail maps to its own
+    /// stable machine code, located at the project root — the refinement
+    /// refusal an explicit Capture selection can reach included, so the mapping
+    /// is total for the boundary-execution caller as well as for
+    /// `giwri capture`.
+    ///
+    /// The five keep their codes through the widening to
+    /// [`AdmissionCaptureFailure`], because the widened function delegates all
+    /// five unchanged to the helper `still_anchored` also calls.
     #[test]
     fn every_capture_failure_kind_maps_to_a_stable_exec_error_kind() {
+        let warned = crate::local_config::PolicyProvenance {
+            project: giwri_grammar::UnmappedPolicy::Warn,
+            local: giwri_grammar::UnmappedPolicy::Warn,
+            source: None,
+        };
         let refinement =
-            CaptureFailure::Refinement(giwri_definition::RefinementError::SourceOutsideGrant {
-                source: giwri_definition::CapturePattern::new("elsewhere").unwrap(),
+            CaptureFailure::Refinement(giwri_grammar::RefinementError::SourceOutsideGrant {
+                source: giwri_grammar::CapturePattern::new("elsewhere").unwrap(),
             });
         assert_eq!(
-            crate::error_code::code(&failure(Path::new("/root"), refinement)),
+            crate::error_code::code(&failure(
+                Path::new("/root"),
+                giwri_engine::AdmissionCaptureFailure::Capture(refinement),
+                &warned,
+            )),
             "capture_refinement_refused"
         );
 
@@ -248,15 +275,23 @@ mod tests {
             source: std::io::Error::other("denied"),
         });
         assert_eq!(
-            crate::error_code::code(&failure(Path::new("/root"), observation)),
+            crate::error_code::code(&failure(
+                Path::new("/root"),
+                giwri_engine::AdmissionCaptureFailure::Capture(observation),
+                &warned,
+            )),
             "capture_observation_failed"
         );
 
         let encoding = CaptureFailure::Encoding(
-            giwri_definition::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
+            giwri_domain::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
         );
         assert_eq!(
-            crate::error_code::code(&failure(Path::new("/root"), encoding)),
+            crate::error_code::code(&failure(
+                Path::new("/root"),
+                giwri_engine::AdmissionCaptureFailure::Capture(encoding),
+                &warned,
+            )),
             "capture_encoding_failed"
         );
 
@@ -265,7 +300,11 @@ mod tests {
             giwri_store::StoreErrorKind::MissingContent,
         ));
         assert_eq!(
-            crate::error_code::code(&failure(Path::new("/root"), storage)),
+            crate::error_code::code(&failure(
+                Path::new("/root"),
+                giwri_engine::AdmissionCaptureFailure::Capture(storage),
+                &warned,
+            )),
             "capture_storage_failed"
         );
 
@@ -273,8 +312,119 @@ mod tests {
             root: PathBuf::from("/root"),
         };
         assert_eq!(
-            crate::error_code::code(&failure(Path::new("/root"), displaced)),
+            crate::error_code::code(&failure(
+                Path::new("/root"),
+                giwri_engine::AdmissionCaptureFailure::Capture(displaced),
+                &warned,
+            )),
             "capture_displaced_root"
+        );
+    }
+
+    /// The policy refusal is its own located code, and its message says which
+    /// scope demanded it, names the nodes, and confirms no source content was
+    /// written to the object store.
+    #[test]
+    fn the_unmapped_refusal_names_the_roots_the_scopes_and_what_was_not_written() {
+        use giwri_grammar::UnmappedPolicy::{Refuse, Warn};
+        let refused = |project, local, source: Option<&str>| {
+            failure(
+                Path::new("/root"),
+                giwri_engine::AdmissionCaptureFailure::UnmappedRefused {
+                    roots: vec!["target".to_owned(), "vendor".to_owned()],
+                },
+                &crate::local_config::PolicyProvenance {
+                    project,
+                    local,
+                    source: source.map(PathBuf::from),
+                },
+            )
+        };
+        let by_project = refused(Refuse, Warn, None);
+        assert_eq!(
+            crate::error_code::code(&by_project),
+            "capture_unmapped_refused"
+        );
+        assert_eq!(by_project.location(), "/root");
+        let message = by_project.to_string();
+        for expected in [
+            "target",
+            "vendor",
+            "giwri.toml",
+            "written to the object store",
+        ] {
+            assert!(
+                message.contains(expected),
+                "{expected} is absent: {message}"
+            );
+        }
+        assert!(
+            !message.contains("machine-local"),
+            "the scope that did not demand it is not named: {message}"
+        );
+
+        let by_local = refused(
+            Warn,
+            Refuse,
+            Some("/home/someone/.config/giwri/config.toml"),
+        )
+        .to_string();
+        assert!(
+            by_local.contains("/home/someone/.config/giwri/config.toml"),
+            "an operator who meets a refusal is told which file to edit: {by_local}"
+        );
+        assert!(!by_local.contains("giwri.toml states"), "{by_local}");
+
+        let by_both = refused(Refuse, Refuse, Some("/etc/nothing.toml")).to_string();
+        assert!(by_both.contains("giwri.toml"), "{by_both}");
+        assert!(by_both.contains("/etc/nothing.toml"), "{by_both}");
+
+        // A local `refuse` with no file behind it cannot be reached through the
+        // reader, and the refusal still states the scope rather than panicking.
+        assert!(
+            refused(Warn, Refuse, None)
+                .to_string()
+                .contains("machine-local")
+        );
+    }
+
+    /// The `--json` payload's warning count is the length of the envelope's own
+    /// `warnings` array, with both families present.
+    #[test]
+    fn the_payload_warning_count_is_the_envelope_array_it_sits_beside() {
+        let project = TempDir::new().unwrap();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src.txt\"]\nexclude = [\"docs/api\", \"docs\"]\n"
+            ),
+        )
+        .unwrap();
+        fs::write(project.path().join("src.txt"), "hello\n").unwrap();
+        fs::write(project.path().join("notes.md"), "notes\n").unwrap();
+
+        let mut warnings = Vec::new();
+        let rendered = run(true, project.path(), &mut warnings).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        let array = value["warnings"].as_array().unwrap();
+        assert_eq!(
+            array
+                .iter()
+                .map(|warning| warning["code"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["exclude_covered_by_exclude", "capture_unmapped"],
+            "one warning from each family"
+        );
+        assert_eq!(
+            usize::try_from(value["payload"]["warnings"].as_u64().unwrap()).unwrap(),
+            array.len(),
+            "the count sums both families, which is what the array holds"
+        );
+        assert_eq!(
+            array[1]["location"].as_str().unwrap(),
+            "notes.md",
+            "the host warning is located at the node, which is what to name in the grant"
         );
     }
 
@@ -397,8 +547,8 @@ mod tests {
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
             ),
         )
         .unwrap();
@@ -417,7 +567,7 @@ mod tests {
             "unwritable_engine_substrate"
         );
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].code, "exclude_refines_no_include");
+        assert_eq!(warnings[0].code, "exclude_covered_by_exclude");
     }
 
     #[test]

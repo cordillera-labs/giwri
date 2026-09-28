@@ -75,8 +75,8 @@ use crate::exec_records::{ActivationResolutionFacts, Waking, recorded_slot_value
 use crate::record_encoding::RecordDecodeError;
 use crate::reuse_decision::{MissReason, ReuseAnswer};
 use crate::reuse_key::ReuseKey;
-use giwri_definition::{Name, ReusePolicy};
 use giwri_domain::{ActivationId, ContentDigest, RecordId, RecordKind};
+use giwri_grammar::{Name, ReusePolicy};
 use giwri_sandbox::SandboxKind;
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, StoreError};
 use std::collections::{BTreeMap, HashMap};
@@ -377,11 +377,11 @@ mod tests {
     use crate::reuse_key::ReuseKeyBody;
     use crate::runtime_fixture::{any_obtained_runtime, any_plan, name};
     use crate::slot_observation::SlotCandidate;
-    use giwri_definition::SlotKind;
     use giwri_domain::{
         ActivationId, ClockQuality, DigestDomain, ExecutorInstanceId, ObservationTimestamp,
         RecordId, WakingId,
     };
+    use giwri_grammar::SlotKind;
     use giwri_sandbox::NetworkAuthority;
     use giwri_store::{
         ContentStore, LocalObjectStore, MemoryRecordRegistry, RecordTransaction as _,

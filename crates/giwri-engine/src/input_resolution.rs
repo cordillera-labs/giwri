@@ -34,7 +34,7 @@
 //! rather than a rule this code remembers to follow.
 //!
 //! [`RoutedInput::new`] enforces the runtime half of the source-class law that
-//! `giwri-definition` already enforces statically: an ordinary `from` input
+//! `giwri-ritual` already enforces statically: an ordinary `from` input
 //! resolves against a producer's `ActivationResolution`, an `evidence-from`
 //! input resolves against a failed Waking's retained candidates, and a Capture
 //! Summon's engine-produced value resolves against the recorded `Capture`
@@ -51,8 +51,10 @@
 //! nothing consults them. An execution that should see different upstream
 //! values is a different Activation.
 
-use giwri_definition::{AccessMode, CanonicalJson, EdgeBinding, Name, ValueSource, ViewPath};
+use giwri_domain::CanonicalJson;
 use giwri_domain::{ActivationId, RecordId, RecordKind};
+use giwri_grammar::{AccessMode, Name, ViewPath};
+use giwri_ritual::{EdgeBinding, ValueSource};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };
@@ -713,7 +715,7 @@ mod tests {
     use super::*;
     use crate::dataflow_fixture as fixture;
     use crate::projection::Disagreement;
-    use giwri_definition::Containment;
+    use giwri_grammar::Containment;
 
     /// The source-class law holds in the read direction too: a recorded input
     /// whose provenance belongs to a family its declared source class does not

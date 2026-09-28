@@ -1,3 +1,13 @@
+//! What authority may enter a workflow's delegable envelope, and what the
+//! engine keeps for itself.
+//!
+//! [`EnginePrivateRoot`] is the authority model's view of the engine's own
+//! state directory. It does not spell that directory's name: the name is
+//! `crate::reserved::ENGINE_STATE_DIRECTORY`, which is also what
+//! `ENGINE_RESERVED_CAPTURE_SEGMENTS` is built from and what the authored
+//! surface re-exports through `giwri_grammar::vocabulary::reserved`, so the
+//! reserved grammar has one home for every reader of it.
+
 use crate::{BindingError, LogicalPath};
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +102,9 @@ pub struct EnginePrivateRoot(LogicalPath);
 impl EnginePrivateRoot {
     #[must_use]
     pub fn giwri_state() -> Self {
-        Self(LogicalPath::from_canonical_static(".giwri"))
+        Self(LogicalPath::from_canonical_static(
+            crate::reserved::ENGINE_STATE_DIRECTORY,
+        ))
     }
 
     /// The project-relative location this root occupies.

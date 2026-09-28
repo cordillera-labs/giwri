@@ -41,7 +41,7 @@ use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, record_identity,
 };
 use crate::reuse_key::ReuseKey;
-use giwri_definition::CanonicalJson;
+use giwri_domain::CanonicalJson;
 use giwri_domain::{ActivationId, DigestDomain, RecordId, RecordKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction as _,
@@ -536,8 +536,8 @@ mod tests {
     use super::*;
     use crate::exec_records::Basis;
     use crate::slot_observation::SlotCandidate;
-    use giwri_definition::{Name, SlotKind};
     use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_grammar::{Name, SlotKind};
     use giwri_store::{LocalObjectStore, MemoryRecordRegistry};
     use tempfile::TempDir;
 

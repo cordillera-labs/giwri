@@ -19,7 +19,7 @@
 
 use crate::capture::{COMPLETION_GRACE, EngineWriteEnd, POLL_INTERVAL};
 use crate::spec::StreamCapture;
-use giwri_definition::StreamName;
+use giwri_grammar::StreamName;
 use giwri_threshold::process::{GroupLeader, ProcessGroup, start_leading_group};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io::{self, Read as _, Write as _};

@@ -43,7 +43,7 @@
 
 use crate::exec_records::CleanupOutcome;
 use crate::secret_resolution::SecretValue;
-use giwri_definition::{SecretFileName, ViewPath, ViewPathError};
+use giwri_grammar::{SecretFileName, ViewPath, ViewPathError};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -105,7 +105,7 @@ pub fn sandbox_facility_placement(scopes: &[ViewPath]) -> Result<(), ViewPath> {
     let facility = sandbox_facility_root();
     scopes
         .iter()
-        .find(|scope| giwri_definition::containment(scope, &facility).is_some())
+        .find(|scope| giwri_grammar::containment(scope, &facility).is_some())
         .map_or(Ok(()), |scope| Err(scope.clone()))
 }
 
@@ -718,7 +718,7 @@ mod tests {
         use crate::harvest::{harvest_candidates, harvestable_roots};
         use crate::materialization_cache::{CopyMechanism, MaterializationCache};
         use crate::view_assembly::{BoundScope, ViewSpec, assemble};
-        use giwri_definition::BindingKind;
+        use giwri_grammar::BindingKind;
         use giwri_store::{ContentStore, MemoryObjectStore};
 
         let project = tempdir().unwrap();

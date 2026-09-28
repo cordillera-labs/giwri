@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: read
+  # This workflow retires benchmark artifacts superseded by newer runs.
+  actions: write
 
 # Benchmark work is deliberately disposable on pull requests: a newer push to
 # the same PR supersedes the old render and should release the self-hosted
@@ -182,3 +184,13 @@ jobs:
             artifacts/armillary-benchmark-${{ matrix.renderer }}/*.mp4
           retention-days: 14
           if-no-files-found: error
+      - name: Retire superseded benchmark reports
+        # Each renderer/PR artifact name is a rolling slot. Keep the newest
+        # occupant and retire older copies so repeated visual benchmarking
+        # cannot refill the shared Actions artifact quota.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"

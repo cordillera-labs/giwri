@@ -46,8 +46,9 @@
 //! particular disposition was reached belongs to the record that determined it
 //! (a `WakingResult`, or the conflict fact here), never to the disposition.
 
-use giwri_definition::{CanonicalJson, Disposition};
+use giwri_domain::CanonicalJson;
 use giwri_domain::{ActivationId, DigestDomain, RecordId, RecordKind};
+use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction,
 };

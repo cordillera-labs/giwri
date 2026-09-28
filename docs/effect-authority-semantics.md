@@ -253,7 +253,7 @@ This document intentionally freezes semantics before changing implementation. Th
 - conversion of generic effect bindings into sandbox `ScopeGrant`s or writable scope grants;
 - `GIWRI_SCOPE_*` derivation for generic effects, if any path reaches it;
 - `ambiguous_retry` derivation from Summon effect bindings;
-- fixtures/examples whose only external authority is represented by a path-shaped effect binding. (The worked example in `crates/giwri-definition/src/worked_example.rs` already carries none: it mirrors the documented surface byte for byte, and the documented example moved to a `networked` Runtime with this remodel.)
+- fixtures/examples whose only external authority is represented by a path-shaped effect binding. (The worked example in `crates/giwri-grammar/src/worked_example.rs` already carries none: it mirrors the documented surface byte for byte, and the documented example moved to a `networked` Runtime with this remodel.)
 
 The filesystem-boundary successor to the retired key — engine-side Capture and Publish Summons as a third authoring dimension, carried by the same `0.3.0` revision — is frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md), planned in `agent-plans/2026-08-29-boundary-summons-plan.md`, and recorded in `DEFERRED.md`. `project.capture` remains an instance-admission Capture rather than a hidden Summon, while later explicit Capture Summons are distinct causal observations.
 

@@ -66,7 +66,7 @@
 //! more is retention's question, not this module's; `DEFERRED.md` records it.
 
 use crate::engine_private_location::EnginePrivateLocation;
-use giwri_definition::OciDigest;
+use giwri_grammar::OciDigest;
 use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io;

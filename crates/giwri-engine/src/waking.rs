@@ -138,11 +138,12 @@ use crate::terminal::{
     classify,
 };
 use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
-use giwri_definition::{Disposition, EffectiveRuntime, Name, StreamName};
 use giwri_domain::{
     ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
     RecordId, RecordKind, WakingId,
 };
+use giwri_grammar::{Disposition, Name, StreamName};
+use giwri_ritual::EffectiveRuntime;
 use giwri_sandbox::{
     CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret, DrainedStreams,
     InputRouting, NetworkAuthority, OutputRouting, RuntimeProjection, Sandbox, SandboxHandle,
@@ -2134,13 +2135,13 @@ mod tests {
     use crate::scheduler::{ActivationDecider, traverse};
     use crate::terminal::{AttemptAuthority, DetailCode, DispositionDetail};
     use crate::view_assembly::{BoundScope, ViewSpec};
-    use giwri_definition::{
-        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon,
-        ValidatedRitual, ViewPath,
-    };
     use giwri_domain::{
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
+    use giwri_grammar::{
+        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath,
+    };
+    use giwri_ritual::ValidatedRitual;
     use giwri_sandbox::{SandboxError, SandboxSpec, Unsandboxed};
     use giwri_store::AssumedDurable;
     use giwri_store::RecordTransaction as _;
@@ -2397,7 +2398,7 @@ mod tests {
     /// `script`.
     fn secret_fixture(secrets: &str, script: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
              ambiguous_retry = \"unsafe\"\n"
@@ -2467,7 +2468,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -2614,7 +2615,7 @@ mod tests {
         );
 
         let document = concat!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\n",
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
             "runtime.hermetic = { source = { oci = \"example.test/base:v1\" } }\n",
             "default-runtime = \"hermetic\"\nname = \"r\"\nentries = [\"only\"]\n\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -2623,7 +2624,7 @@ mod tests {
             .expect("the document parses")
             .ritual;
         let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
-        let runtime = giwri_definition::effective_runtime(&graph, &name("only"))
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("only"))
             .expect("the fixture declares this Summon");
 
         let plan = shell("printf ran > /dev/null", "");
@@ -3150,7 +3151,7 @@ mod tests {
         assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
 
         let document = concat!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\n",
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -3738,7 +3739,7 @@ mod tests {
         assert!(!waking.sandbox().is_kernel_enforced());
         assert_eq!(
             waking.ambiguous_retry(),
-            giwri_definition::AmbiguousRetry::Unsafe,
+            giwri_grammar::AmbiguousRetry::Unsafe,
             "a network capability makes replay of an unreported attempt unsafe by default"
         );
         assert_eq!(
@@ -3890,7 +3891,7 @@ mod tests {
     fn the_specification_is_told_the_selected_runtimes_authored_environment() {
         let engine = engine();
         let document = concat!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\n",
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
@@ -3982,7 +3983,7 @@ mod tests {
                 RecordId::generate(RecordKind::ResolvedInputSet),
                 ViewSpec::new(scopes),
             );
-            let runtime = giwri_definition::effective_runtime(self.graph, summon)
+            let runtime = giwri_ritual::effective_runtime(self.graph, summon)
                 .expect("every declared Summon resolves to one Runtime");
             let attempt = self
                 .executor
@@ -4020,7 +4021,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.4.0\"\n\n",
+                "giwri_schema = \"0.5.0\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
                 "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
@@ -4117,7 +4118,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.4.0\"\n\n",
+                "giwri_schema = \"0.5.0\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -4185,7 +4186,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.4.0\"\n\n",
+                "giwri_schema = \"0.5.0\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -4403,8 +4404,7 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4492,8 +4492,7 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4558,8 +4557,7 @@ mod tests {
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n",
             "exit 0",
         );
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         // Another attempt is authorized: the failure records alone and leaves
         // the Activation open, exactly as any other known failure would.
@@ -4626,8 +4624,7 @@ mod tests {
              $GIWRI_SECRET_FILE_GITHUB > dist/received",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4796,8 +4793,7 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4808,7 +4804,7 @@ mod tests {
         assert_eq!(
             spec.secrets()
                 .facility()
-                .map(giwri_definition::ViewPath::as_node),
+                .map(giwri_grammar::ViewPath::as_node),
             Some("/run/giwri-secrets")
         );
         assert_eq!(
@@ -4866,8 +4862,7 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4910,8 +4905,7 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5040,8 +5034,7 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5235,8 +5228,7 @@ mod tests {
             "printf leaked >&2 ; exit 3",
         );
         let plan = secret_plan(&graph);
-        let runtime =
-            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
         let attempt = executor
             .execute(&plan, runtime)
             .expect("a known outcome")
@@ -6113,7 +6105,7 @@ mod tests {
             crate::exec_records::Basis::Waking(waking.waking()),
             vec![SlotCandidate::new(
                 name("report"),
-                giwri_definition::SlotKind::File,
+                giwri_grammar::SlotKind::File,
                 held,
             )],
         );
@@ -6156,7 +6148,7 @@ mod tests {
             &registry,
             "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n",
         );
-        assert_eq!(plan.reuse(), giwri_definition::ReusePolicy::Never);
+        assert_eq!(plan.reuse(), giwri_grammar::ReusePolicy::Never);
 
         let attempt = executor
             .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
@@ -6166,10 +6158,7 @@ mod tests {
             attempt.waking().reuse_key().is_some(),
             "a strong realization identifies the contract this attempt ran under"
         );
-        assert_eq!(
-            attempt.waking().policy(),
-            giwri_definition::ReusePolicy::Never
-        );
+        assert_eq!(attempt.waking().policy(), giwri_grammar::ReusePolicy::Never);
         assert_eq!(attempt.waking().reuse(), ReuseOutcome::Miss);
         assert!(
             decisions(&engine.store, &registry).is_empty(),
@@ -6230,10 +6219,7 @@ mod tests {
             .expect("the attempt reached a known outcome")
             .expect_attempted();
         assert_eq!(attempt.waking().reuse_key(), None);
-        assert_eq!(
-            attempt.waking().policy(),
-            giwri_definition::ReusePolicy::Exact
-        );
+        assert_eq!(attempt.waking().policy(), giwri_grammar::ReusePolicy::Exact);
 
         let recorded = decisions(&engine.store, &registry);
         assert_eq!(recorded.len(), 1, "an exact miss says why, and once");

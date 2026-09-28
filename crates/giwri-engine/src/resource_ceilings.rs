@@ -38,7 +38,8 @@
 //! property of the recorded `SandboxKind` rather than of the ceiling.
 
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
-use giwri_definition::{AuthoredDuration, ByteLimit, CanonicalJson};
+use giwri_domain::CanonicalJson;
+use giwri_grammar::{AuthoredDuration, ByteLimit};
 use giwri_sandbox::{ResourceCeiling, SandboxKind, ScratchBound};
 use std::collections::BTreeMap;
 use std::time::Duration;

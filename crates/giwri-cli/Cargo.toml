@@ -15,7 +15,8 @@ path = "src/main.rs"
 [dependencies]
 clap = { workspace = true }
 giwri-domain = { path = "../giwri-domain" }
-giwri-definition = { path = "../giwri-definition" }
+giwri-grammar = { path = "../giwri-grammar" }
+giwri-ritual = { path = "../giwri-ritual" }
 giwri-engine = { path = "../giwri-engine" }
 giwri-history = { path = "../giwri-history" }
 giwri-lore = { path = "../giwri-lore" }
@@ -24,6 +25,13 @@ giwri-sandbox = { path = "../giwri-sandbox" }
 giwri-store = { path = "../giwri-store" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# The machine-local configuration file is this binary's own, not the authored
+# surface: it is never recorded, never replicated, and its vocabulary is one
+# key. `giwri-grammar`'s located reader is the authored document's and stays
+# private to it, so the one small file this crate reads for itself is parsed
+# here — with the same TOML implementation the workspace already builds.
+toml = { workspace = true }
 # Not merely a test convenience: every `awaken` invocation stages its private
 # execution workspace in a directory whose removal has to survive every early
 # return, and `TempDir` is that drop guard.

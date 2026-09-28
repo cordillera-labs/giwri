@@ -23,13 +23,12 @@ use crate::instance_recovery::{ExecutionFrontier, RecoveryFailure, reconstruct};
 use crate::materialization_cache::{CopyMechanism, MaterializationCache};
 use crate::view_assembly::{BoundScope, ViewSpec};
 use crate::waking::{Attempt, ExecutionFailure, Executor};
-use giwri_definition::{
-    BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ValidatedRitual, ViewPath,
-};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
     WakingId,
 };
+use giwri_grammar::{BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
+use giwri_ritual::ValidatedRitual;
 use giwri_sandbox::Unsandboxed;
 use giwri_store::{
     CrashProject, DurabilityObservation, DurabilityPoint, InterruptedAt, OpenProject, Promised,
@@ -138,7 +137,7 @@ impl Project {
 
 pub(crate) fn ritual(body: &str) -> ValidatedRitual {
     let document = format!(
-        "giwri_schema = \"0.4.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.5.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
          [ritual.summon.build]\n{body}"
     );
     let parsed = RitualDocument::parse(&document)

@@ -65,10 +65,11 @@ use crate::secret_resolution::{
 };
 use crate::view_assembly::ViewSpec;
 use crate::waking::{runtime_projections, sandbox_spec};
-use giwri_definition::{Name, RitualDocument, ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
+use giwri_grammar::{Name, RitualDocument};
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_sandbox::{
     NetworkAuthority, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxKind, SandboxSpec,
 };
@@ -131,7 +132,7 @@ impl SecretSource for Vault {
 /// contract.
 fn graph(source: &str) -> ValidatedRitual {
     let document = format!(
-        r#"giwri_schema = "0.4.0"
+        r#"giwri_schema = "0.5.0"
 
 [ritual]
 name = "oci-least-authority"

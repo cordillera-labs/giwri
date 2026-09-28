@@ -42,32 +42,45 @@
 //!   [`why_execution_command::WhyWaking`],
 //!   [`why_execution_command::WhyActivation`], or
 //!   [`why_execution_command::WhyInputConflict`] respectively.
+//! - `giwri status` — read the initialized project's current Capture
+//!   classification: included, excluded and unmapped host roots, project-
+//!   reserved paths, reachable grant entries that match nothing, and the
+//!   effective unmapped policy with both scopes' provenance. It records
+//!   nothing and does not open or create the engine substrate. `--json` prints
+//!   a `MachineEnvelope` around the Capture-only `StatusPayload`; later status
+//!   sections can extend that payload.
 //!
 //! Every document-analysis subcommand accepts the Ritual document positionally
 //! or as `--file`, and a global `--project <giwri.toml>` that is parsed and
 //! validated (V1 static analysis of a Ritual does not otherwise depend on it)
 //! and a global `--json`. The commands that touch the project's own durable
-//! state — `awaken`, `capture`, `publish`, and the recorded-history `why`
-//! questions — read `--project` as the project *root directory* instead.
+//! state or report project state — `status`, `awaken`, `capture`, `publish`,
+//! `reclaim`, and the recorded-history `why` questions — read `--project` as
+//! the project *root directory* instead. `status` is read-only and does not
+//! touch the project's durable state.
 //!
 //! A `--project` configuration whose Capture boundary is valid but has no
 //! effect is reported without failing: [`capture_warnings`] names each inert
 //! exclude entry and each include some exclude empties, human mode prints
 //! each as a `warning: <location>: <message>` line on stderr before the
 //! report, and `--json` carries them in the envelope's `warnings` array.
-//! Warnings never change an exit code and never enter any digest.
+//! These authored warnings do not change an exit code and never enter any
+//! digest.
 //!
-//! On failure, every command exits nonzero and prints the located error
-//! message to stderr; `--json` instead prints a
+//! On an ordinary command error, the command exits nonzero and prints the
+//! located error message to stderr; `--json` instead prints a
 //! [`giwri_protocol::MachineErrorEnvelope`] to stdout, carrying the stable
 //! code from [`error_code::code`] and the same `warnings` array, so that a
-//! warning about the invocation is not lost when the command fails. That
-//! `--json` envelope contract covers command *execution* errors only. A usage
-//! or argument-parse failure — an unknown subcommand, the Ritual document
-//! named neither or both ways, or a non-UTF-8 argument the OS itself hands
-//! the process before parsing can even begin — is always an exit-2 diagnostic
-//! on stderr, `--json` or not, matching how `clap` reports its own usage
-//! errors.
+//! warning about the invocation is not lost when the command fails. The
+//! completed `giwri ritual verify` and `giwri status` reports can also return
+//! exit 1 without being errors: `verify` found store problems, or `status`
+//! found unmapped roots under the effective `refuse` policy. Those reports
+//! remain success envelopes under `--json`. The `--json` error-envelope
+//! contract covers command *execution* errors only. A usage or argument-parse
+//! failure — an unknown subcommand, the Ritual document named neither or both
+//! ways, or a non-UTF-8 argument the OS itself hands the process before
+//! parsing can begin — is always an exit-2 diagnostic on stderr, `--json` or
+//! not, matching how `clap` reports its own usage errors.
 
 mod awaken_command;
 mod capture_command;
@@ -82,6 +95,7 @@ mod execute;
 mod identity_payload;
 mod init_command;
 mod inspect_command;
+mod local_config;
 mod project_resolution;
 mod provenance;
 mod publish_command;
@@ -89,6 +103,7 @@ mod publish_transition;
 mod reclaim_command;
 mod ritual_command;
 mod sandbox_warning_report;
+mod status_command;
 mod validate_command;
 mod why_command;
 mod why_execution_command;

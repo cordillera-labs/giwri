@@ -38,8 +38,8 @@
 use crate::exec_records::ActivationResolutionFacts;
 use crate::execution_specimen::{Project, shell};
 use crate::instance_recovery::{FrontierState, recorded_family};
-use giwri_definition::Disposition;
 use giwri_domain::{DigestDomain, RecordKind};
+use giwri_grammar::Disposition;
 use giwri_store::ContentStore;
 
 /// Every `ActivationResolution` the reopened project holds. A semantic value

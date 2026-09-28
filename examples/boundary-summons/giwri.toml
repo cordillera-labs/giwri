@@ -1,4 +1,4 @@
-giwri_schema = "0.4.0"
+giwri_schema = "0.5.0"
 
 [project]
 id = "0192b000-0000-7000-8000-00000000000b"
@@ -6,5 +6,12 @@ name = "boundary-summons"
 
 # The project Capture is the maximum mutable-state authority for this instance.
 # GraphInstance admission captures this scope once before any entry Activation.
+# `include` is the grant: a path no entry covers does not participate.
+#
+# The exclude is what this example is about. The `reobserve-source` Summon
+# below selects `source = "src"`, which is wider than this nested exclude and
+# still validates: a selection may not widen past the grant, and the excluded
+# subtree is pruned beneath whatever the selection names.
 [capture]
 include = ["src"]
+exclude = ["src/generated/"]

@@ -49,7 +49,7 @@
 //! locks disabled, so the refresh informs the answer and is then discarded.
 
 use crate::record_encoding::{BodyReader, RecordDecodeError};
-use giwri_definition::CanonicalJson;
+use giwri_domain::{CanonicalJson, GIT_DIRECTORY};
 use giwri_threshold::anchored_walk::{Directory, NodeState};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -551,7 +551,7 @@ fn observe_within(
     // one that has no provenance to offer, exactly as one without a `.git` has
     // none: absence is never a failure here.
     if !matches!(
-        root.observe(OsStr::new(".git")),
+        root.observe(OsStr::new(GIT_DIRECTORY)),
         Ok(state) if state != NodeState::Absent
     ) {
         return None;
@@ -836,13 +836,13 @@ mod tests {
 
         for provenance in [on_a_ref, detached, unrecorded] {
             let bytes = provenance.to_canonical_value().to_canonical_bytes();
-            let value = giwri_definition::CanonicalJson::parse(&bytes).expect("canonical");
+            let value = giwri_domain::CanonicalJson::parse(&bytes).expect("canonical");
             let reader = BodyReader::test_item("git", &value).expect("an object");
             assert_eq!(GitProvenance::decode(&reader).expect("decodes"), provenance);
         }
 
         // A head kind this build does not know is refused rather than guessed.
-        let bogus = giwri_definition::CanonicalJson::parse(
+        let bogus = giwri_domain::CanonicalJson::parse(
             br#"{"dirty":{"changed":0,"untracked":0},"head":{"kind":"floating"}}"#,
         )
         .expect("canonical");

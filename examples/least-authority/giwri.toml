@@ -1,5 +1,13 @@
-giwri_schema = "0.4.0"
+giwri_schema = "0.5.0"
 
 [project]
 id = "0192b000-0000-7000-8000-00000000000d"
 name = "least-authority"
+
+# The project Capture is the maximum mutable-state authority for this instance.
+# GraphInstance admission captures this scope once before any entry Activation.
+# `include` is the grant: a path no entry covers does not participate. This
+# file is always captured and is never listed; the Ritual document is listed
+# because this example binds no tracked alias for it.
+[capture]
+include = ["README.md", "ritual.toml"]

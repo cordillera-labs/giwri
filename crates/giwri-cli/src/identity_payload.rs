@@ -6,7 +6,7 @@
 //! still shared code so `validate` and `inspect` cannot drift into two
 //! different spellings of the same four digests.
 
-use giwri_definition::{DocumentIdentity, ValidatedRitual, elaborated_graph_digest};
+use giwri_ritual::{DocumentIdentity, ValidatedRitual, elaborated_graph_digest};
 use serde::{Deserialize, Serialize};
 
 /// The four content identities of one Ritual root document, rendered as
@@ -41,7 +41,7 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n",
+        "giwri_schema = \"0.5.0\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",

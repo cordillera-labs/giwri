@@ -53,10 +53,19 @@ examples/*/.giwri/
 # before `cargo deb` locally.
 /THIRD-PARTY-LICENSES.txt
 
-# The pinned npm tooling tree for scripts/duplication.sh. package.json and
-# package-lock.json are tracked; the installed tree is build output that
-# `npm ci --ignore-scripts` reproduces from the lock.
-/node_modules/
+# The pinned pnpm workspace tooling tree for scripts/duplication.sh and the
+# apps/giwri-desktop frontend. package.json and pnpm-lock.yaml are tracked;
+# the installed tree is build output that
+# `pnpm install --frozen-lockfile --ignore-scripts` reproduces from the lock.
+# Unlike npm's flat root-only tree, pnpm workspaces nest node_modules under
+# each package, so the entry is not anchored to the repository root.
+node_modules/
+
+# Frontend production build output and the Tauri satellite crate's own build
+# tree and generated platform scaffolding; none of it is tree content.
+apps/giwri-desktop/dist/
+apps/giwri-desktop/src-tauri/target/
+apps/giwri-desktop/src-tauri/gen/
 
 # Python bytecode caches from the repository check scripts.
 __pycache__/

@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 giwri-domain = { path = "../giwri-domain" }
-giwri-definition = { path = "../giwri-definition" }
+giwri-grammar = { path = "../giwri-grammar" }
 giwri-store = { path = "../giwri-store" }
 
 [dev-dependencies]

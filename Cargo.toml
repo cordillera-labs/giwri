@@ -1,7 +1,8 @@
 [workspace]
 members = [
     "crates/giwri-domain",
-    "crates/giwri-definition",
+    "crates/giwri-grammar",
+    "crates/giwri-ritual",
     "crates/giwri-store",
     "crates/giwri-history",
     "crates/giwri-engine",
@@ -15,7 +16,17 @@ members = [
 resolver = "3"
 # The dylint lint library builds under its own pinned nightly and is its own
 # workspace; see lints/giwri_lints and scripts/dylint.sh.
-exclude = ["lints/giwri_lints"]
+#
+# The desktop Tauri host is a satellite workspace for a different reason: its
+# graph is some 700 crates and its build needs the webkit2gtk, gtk3, and
+# libsoup3 development libraries. As a member it would drag all of that into
+# `cargo clippy --workspace`, `cargo test --workspace`, scripts/coverage.sh's
+# 100% gate, scripts/dylint.sh, scripts/portable-check.sh, the root
+# `cargo deny check`, and the release build the packaging job runs — and would
+# make every one of those jobs need those host libraries. It carries its own
+# deny.toml and its own copy of `[workspace.lints]` instead, and CI gates it as
+# its own job; see apps/giwri-desktop/README.md.
+exclude = ["lints/giwri_lints", "apps/giwri-desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

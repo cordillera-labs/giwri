@@ -32,7 +32,11 @@ Coverage is the floor, not a claim of test quality. Tests should be capable of f
 ./scripts/bootstrap-dev.sh
 ```
 
-This installs the repository Git hook path, ensures the required Rust components are present, and installs `cargo-llvm-cov` if needed.
+This installs the repository Git hook path, ensures the required Rust components are present, installs `cargo-llvm-cov` if needed, and installs the pinned node workspace with pnpm. It names the host requirements it cannot install for you: `rustup`, Node 22 with pnpm (the node graph is one pnpm workspace — the pinned jscpd behind the duplication check, and the desktop application under `apps/giwri-desktop`), a Git meeting the provenance floor, and, for the desktop application's Tauri host crate, the WebKitGTK development libraries:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
+```
 
 The pre-commit hook runs the aggregate repository check:
 
@@ -47,6 +51,14 @@ Run all checks manually with:
 ```bash
 ./scripts/check.sh
 ```
+
+That gate ends with the desktop leg:
+
+```bash
+./scripts/desktop-check.sh
+```
+
+`scripts/desktop-check.sh` is everything CI's `desktop` job runs — the pinned pnpm install, `svelte-check`, the lint, the production web build, `scripts/node-supply-chain.sh` (the node graph's analogue of `cargo deny`), and then the Tauri host crate's `cargo fmt`, clippy, tests, and `cargo deny` behind a preflight for the WebKitGTK libraries above. It can be run on its own while working on the desktop application, and `scripts/check.sh` runs it so the all-repository gate covers the desktop application too; see [`apps/giwri-desktop/README.md`](apps/giwri-desktop/README.md) for the day-to-day commands.
 
 The hook is a local feedback mechanism and can be bypassed. CI remains the merge authority.
 

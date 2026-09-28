@@ -260,7 +260,19 @@ What is left is guarded by review and by the crate existing — the weaker guard
 recorded here so that a later reader knows it is the guard rather than assuming
 the lint covers the class.
 
-### `giwri-threshold` names no GIWRI crate
+### Crate layering
+
+Four crates carry a written charter, and each may name only the GIWRI crates that charter allows. `scripts/rules-check.sh` holds the workspace to the table, delegating the manifest parsing to `scripts/crate-dependency-check.py`.
+
+| crate | may name | charter |
+|---|---|---|
+| `giwri-threshold` | nothing | the operating-system boundary, beside `giwri-domain` rather than beneath it |
+| `giwri-domain` | nothing | the recorded nouns, the invariants that hold them true, and the canonical bytes they are identified by |
+| `giwri-grammar` | `giwri-domain` | the two authored files as text, the relations over their tables, and the reserved vocabulary |
+| `giwri-ritual` | `giwri-domain`, `giwri-grammar` | what a parsed Ritual means: its graph, its plan, its boundary, its document identity |
+
+The threshold row is the oldest and its reasoning is the model for the rest.
+
 
 `giwri-threshold` sits beneath every consumer that reaches the operating
 system — Capture, Publish, and the sandbox helper all depend on it — which
@@ -286,28 +298,44 @@ matching Cargo's own precedence). A rule that stopped at the member manifest's
 own table would be walked past by exactly the same idiomatic renaming the
 platform-crate alias below already uses for `nix`/`posix`.
 
-The ban is scoped to `giwri-threshold` alone, deliberately. `giwri-domain` has
-a comparable property — no I/O at all — but that one is already enforced, by
-`scripts/portable-check.sh` compiling it for a foreign target: a crate that
-does not touch the operating system fails to build for a target with no
-matching filesystem or process model the moment it depends on one that does.
-Whether any other crate should carry a dependency ban of its own is a later
-question and not this rule's; see
-`agent-plans/2026-09-09-anchored-walk-to-threshold.md` (decision D11) for the
-scoping decision as made.
+**[Revised 2026-09-17]** The ban was scoped to `giwri-threshold` alone when it
+was written, on the reasoning that `giwri-domain`'s comparable property — no
+I/O at all — was already enforced by `scripts/portable-check.sh` compiling it
+for a foreign target: a crate that does not touch the operating system fails to
+build for a target with no matching filesystem or process model the moment it
+depends on one that does. (See
+`agent-plans/2026-09-09-anchored-walk-to-threshold.md`, decision D11, for the
+scoping decision as originally made.) That argument covers purity and nothing
+else, and the 2026-09-17 crate split needs the part it does not cover.
+`giwri-grammar` is itself pure — no `std::fs`, `std::io`, `std::process` or
+`std::net` anywhere in it — so `giwri-domain` depending on `giwri-grammar`
+would cross-compile perfectly cleanly and the foreign-target check would pass.
+Only a manifest check can refuse it, which is why the rule is now a table.
+
+Four rows is still the scope, deliberately: the three crates
+`docs/technical-spec.md` charters and the one that already carried a ban.
+Whether `giwri-store`, `giwri-history` or `giwri-engine` should carry a row is
+a later plan's question, because their charters are not written yet, and a
+layering rule over a crate whose responsibility nobody has stated would be a
+guess enforced as a law.
 
 `scripts/rules-check.test.sh` fixtures cover a direct dependency, a
 `dev-dependency`, a renamed dependency inside a target-gated table, and a
 `{ workspace = true }` dependency resolved through a workspace-level alias —
-each naming a GIWRI crate and each rejected. They also cover a
+each naming a GIWRI crate and each rejected. They cover each of the other three
+rows accepting its permitted set and refusing the crate above it, and a crate
+the table does not name going unchecked. They also cover a
 `giwri-threshold` manifest that is not valid TOML at all, which the checker
 reports as its own violation rather than reading as "no violations found"
 because nothing else could be evaluated, and an unexpected failure in the
 checker itself, which the surrounding script treats as a hard failure of the
 whole check rather than folding into a swallowed exit code.
 
-The current rule is enforced by `scripts/rules-check.sh`, which delegates the
-manifest parsing to `scripts/threshold-dependency-check.py`.
+Each row carries its own diagnostic sentence, so a contributor who trips one
+reads the charter they crossed rather than a generic layering message; the
+threshold row's sentence is unchanged from when the rule was that crate's
+alone. The current rule is enforced by `scripts/rules-check.sh`, which
+delegates the manifest parsing to `scripts/crate-dependency-check.py`.
 
 ## Supply-chain gate
 
@@ -344,6 +372,19 @@ dependency graph the repository builds is a dependency graph it answers for, and
 excluding a crate from the root workspace excludes it from the root gate rather
 than from the policy.
 
+`apps/giwri-desktop/src-tauri`, the desktop application's Tauri host crate, is
+the third such member and the largest: joining the root workspace would put the
+whole Tauri dependency graph under the root's clippy, tests, 100% coverage gate,
+dylint, portable check, packaging build, and `cargo deny`, and would make every
+one of those jobs need the WebKitGTK development libraries. It is a satellite
+workspace with its own `deny.toml`, narrowed to the licenses that graph actually
+carries, and `scripts/desktop-check.sh` (locally and in CI's `desktop` job) runs
+`cargo deny --manifest-path apps/giwri-desktop/src-tauri/Cargo.toml check`
+beside the other three. Its **node** dependencies are answered for separately,
+by `scripts/node-supply-chain.sh` (see the duplication section's account of the
+closed npm exemption): the rule above is about dependency graphs, not about
+which package manager resolves them.
+
 The permissive licenses those dependencies carry impose one obligation:
 attribution. `scripts/attributions.sh` (cargo-about, config in
 `packaging/about/`) generates `THIRD-PARTY-LICENSES.txt` — every shipped crate
@@ -366,7 +407,7 @@ This does **not** exempt any path, file, or crate wholesale. `crates/**/*.rs` re
 
 ## The authored grammar has one home
 
-`scripts/rules-check.sh` rejects a `TableReader::optional`/`required` call whose argument is a string literal anywhere under `crates/giwri-definition/src/` outside `grammar/`: an authored key spelled at the read site is a second definition of that key, and the one nobody thinks to update when the surface moves. The scan follows a call that `rustfmt` wrapped, so a literal on the line beneath `.required(` is caught the same as one beside it. It likewise rejects the project manifest's file name spelled in code anywhere under `crates/*/src/` outside `grammar/`, since that name is a document fact whose one home is `grammar::documents::PROJECT_MANIFEST`; prose may still name it, so comments are masked before that scan — both `//` lines, recognized only at line start or after whitespace so a `https://` scheme inside a string literal is still code, and `/* ... */` spans, across lines. Both rules walk the same file set through one helper and differ only in their content filter.
+`scripts/rules-check.sh` rejects a `TableReader::optional`/`required` call whose argument is a string literal anywhere under `crates/giwri-grammar/src/` outside `vocabulary/`: an authored key spelled at the read site is a second definition of that key, and the one nobody thinks to update when the surface moves. The scan follows a call that `rustfmt` wrapped, so a literal on the line beneath `.required(` is caught the same as one beside it. It likewise rejects the project manifest's file name spelled in code anywhere under `crates/*/src/` outside `vocabulary/`, since that name is a document fact whose one home is `vocabulary::documents::PROJECT_MANIFEST`; prose may still name it, so comments are masked before that scan — both `//` lines, recognized only at line start or after whitespace so a `https://` scheme inside a string literal is still code, and `/* ... */` spans, across lines. Both rules walk the same file set through one helper and differ only in their content filter.
 
 Both rules read a file's **production region** — every line above its first *top-level* `#[cfg(test)]` — because GIWRI's unit tests live in the same file as what they exercise and a fixture is authored prose, not a second definition. A file with no test module is production throughout, except one that is nothing but a test module (`tests.rs`, or anything under a `tests/` directory).
 
@@ -470,8 +511,13 @@ A successful check, a skipped check, and a check that never ran are distinct sta
 Diagnostics should identify the violated path/object/invariant whenever practical. `architecture violation` is weaker than `crates/giwri-domain/src/utils.rs: generic module name 'utils' is forbidden`.
 
 Host requirements are stated up front by the check that has them, not discovered
-by the failures they cause. Node is named by `scripts/bootstrap-dev.sh` and the
-duplication check's preflight; Git is held to a floor (currently 2.43, the
+by the failures they cause. Node and pnpm are named by
+`scripts/bootstrap-dev.sh` and by the duplication, node supply-chain, and
+desktop checks' preflights; the WebKitGTK development libraries the desktop
+application links against are named by `scripts/bootstrap-dev.sh` and by
+`scripts/desktop-check.sh`'s preflight, with the exact `apt install` line,
+because the alternative is discovering them inside `webkit2gtk-sys`'s build
+script after a long install and build; Git is held to a floor (currently 2.43, the
 provenance observer's `ATTRIBUTE_SOURCE_SINCE`) by `scripts/require-git-floor.sh`,
 run by `bootstrap-dev.sh`, `scripts/coverage.sh`, `scripts/check.sh`, and CI's
 `test` and `coverage` jobs before any build. The
@@ -490,6 +536,8 @@ The hook is the fast head of the gate, by construction rather than by assertion:
 
 The **checks** in that list are unconditional; the **witness harnesses** are not. A harness exists because a guard that silently stops recognizing its target is worse than no guard, and that risk arrives only when the guard itself is edited — so the hook runs a harness when its subject has changed, and everything else runs every time. `scripts/lib/pre-commit-witnesses.sh` is the mapping, a pure function of the changed paths that `scripts/pre-commit.test.sh` drives directly; editing the hook body or the mapping obliges all of them, since neither has a subject narrower than "the selection is still right". A change touching no checker pays about 8 s instead of 25 s. This narrows what a revision waits for, not what the repository is held to: `scripts/check.sh` passes `--all`, and CI runs every harness unconditionally, so nothing reaches `main` on the strength of a skipped witness.
 
+Two of those harnesses arrived with the desktop application: `scripts/node-supply-chain.test.sh` and `scripts/desktop-check.test.sh`. Both are in the `--all` set and in the path mapping, so a change to the node graph's manifest, lockfile, or either gate runs the one that witnesses it. `node-supply-chain.test.sh` judges the real installed graph's licenses (the only graph its allow-list describes), so it needs the workspace installed first, and it leaves the one registry round trip, the advisory audit, to the gate that follows it; `desktop-check.test.sh` drives only the host-library preflight, with `pkg-config` shadowed, and builds nothing. In CI they run in the `desktop` job, immediately before the checks they witness, rather than in the quality job's Repository-rules step: nothing is gained by running them twice per change.
+
 The hook also drops git's own environment before running anything. Git exports `GIT_DIR` and `GIT_INDEX_FILE` to its hooks — relative in a normal clone, but **absolute in a linked worktree** — and they outrank `git -C` on every nested invocation. The witness harnesses build scratch repositories and run `git add` inside them, so an inherited `GIT_INDEX_FILE` sends those writes into the developer's real index instead of the fixture's, after which the harness passes, the hook passes, and git records a tree nobody wrote. `scripts/pre-commit.sh` therefore unsets them at its head, and `scripts/pre-commit.test.sh` witnesses the property by running the hook with the absolute pair pointed at a scratch index and asserting that index is untouched. Anything else the hook grows must stay equally free of the invoking repository's environment.
 
 That witness runs `scripts/pre-commit.sh --witness rules-check.test.sh`, which runs exactly the named harness and nothing else. `rules-check.test.sh` is the only harness that runs nested git and so the only one that can exhibit the defect; a wider run would prove nothing further and would charge `check.sh` a second pass of the hook's whole body. Keeping it narrow also keeps the assertion about isolation alone, so an unrelated formatting diff or duplication verdict cannot surface under an isolation failure's name — and the run's output is reported when it fails, rather than discarded.
@@ -506,11 +554,35 @@ A change touching both docs and code is a code change; the fast path answers `tr
 
 A job skipped by an `if:` guard reports as skipped, which is the visible, distinct-from-passed state this section's opening paragraph asks for -- not silence, and not a lowered bar. The classifier itself fails safe: an unresolvable base revision, an unrecognized event, or a diff the script cannot compute all answer `docs_only=false`, and a `classify` job that fails outright (a bad SHA, a checkout error, a defect in the script) sends every Rust job to the full gate rather than skip it, because a skipped job that ought to have run would satisfy a required check on a revision that was never actually inspected.
 
+For a code change, CI runs the fast checks in `quality-preflight` before starting the build-heavy jobs: repository rules, the duplication witness and ratchet, and formatting. `quality`, `test`, `desktop`, and `coverage-library` all depend on that preflight, so a failure withholds their expensive work; the required `quality` check turns a failed preflight into a visible failure instead of being skipped. Once preflight passes, those jobs retain their independent parallelism. The docs-only route still runs repository rules in preflight and skips its Rust-only checks and build jobs.
+
 A second narrowing is deliberately excluded from this classification: which crates a code change's `test` job actually needs to re-run. Affected-crate incremental testing is a real further reduction of wasted work, but the workspace-wide coverage gate cannot be run over a subset without changing what it asserts, so it is deferred (see `DEFERRED.md`) rather than folded into this classifier.
 
 ### A superseded run releases its runner instead of finishing anyway
 
 The workflow's `concurrency` group is keyed by ref *and* event class, so a re-push to a pull-request branch cancels the run it superseded -- a run that no longer describes the tip of the branch is not worth finishing. `main`, a `release/**` branch, a `v*` tag, and a `workflow_dispatch` are exempt from cancellation: each of those runs is either the sole authority for what a ref actually is (`main`) or may be mid-upload of a release artifact, and losing that work to a second push would be a regression, not a speedup. The event class is the second half of that guarantee: GitHub decides cancellation from the arriving run's `cancel-in-progress`, never from the value of the run already holding the group, so a dispatched run is protected from another event only by not sharing a group with it -- `cancel-in-progress` alone cannot say "cancellable by my own kind, not by yours".
+
+### The all-repository gate includes the desktop leg, deliberately
+
+`scripts/check.sh` ends with `bash ./scripts/desktop-check.sh`, which is exactly
+what CI's `desktop` job runs: the pinned pnpm install, `svelte-check`, the lint,
+the production web build, `scripts/node-supply-chain.sh`, and then the Tauri
+host crate's `cargo fmt`, clippy, tests, and `cargo deny` behind a pkg-config
+preflight for the WebKitGTK libraries.
+
+This is a choice, not an oversight. Making the Tauri crate a satellite workspace
+keeps its dependency graph out of the root `cargo ... --workspace` commands,
+coverage, dylint, the portable check, packaging, and the root `cargo deny` —
+that isolation is about Cargo's workspace commands. It is not an exemption from
+the repository's top-level quality gate: once GIWRI has a first-class desktop
+application, the all-repository gate should fail when that application cannot
+pass its own checks. The cost is a host requirement, which is why
+`scripts/bootstrap-dev.sh` names Node 22, pnpm, and the WebKitGTK development
+packages, and why the preflight refuses a host that lacks them with the exact
+`apt install` line rather than through a build-script error. A host that
+intentionally works only on the root Rust workspace can still run the individual
+root Cargo and script gates directly; the canonical all-repository gate includes
+desktop.
 
 ### The local aggregate mirrors CI's git-floor preflight
 
@@ -679,23 +751,38 @@ They match the corpbook repository's jscpd settings deliberately, so the two
 repositories' numbers stay comparable; that comparability is a manual invariant
 to hold when touching them, not a checked one.
 
-jscpd is this repository's first npm dependency, and it arrives the way the Rust
-graph's tools do: a minimal `package.json` and `package-lock.json` at the
-repository root, installed with `npm ci --ignore-scripts`, invoking the local
-binary. A bare `npx --yes jscpd@X` is refused — it resolves its transitive tree
+jscpd was this repository's first npm dependency, and for a while it was the
+only one: a minimal `package.json` and lockfile at the repository root,
+installed with `--ignore-scripts`, invoking the local binary. A bare
+`npx --yes jscpd@X` was, and remains, refused — it resolves its transitive tree
 and platform binary from the network at check time with no integrity record.
-This is an explicit, justified exemption from the supply-chain section above: the
-npm graph carries no analogue of `cargo deny`, the graph is tiny (jscpd plus one
-platform binary), and **the lockfile is the integrity boundary**. Revisit it if
-that graph grows — and it is expected to: a future GIWRI website will likely be
-a SvelteKit application, the corpbook stack. When real node tooling arrives,
-adopt pnpm and a workspace at that point (its strict layout and shared store
-earn their keep on a real dependency tree, and one package manager should own
-the whole graph), fold this check's dependency into it, and give the grown graph
-a supply-chain gate analogous to `cargo deny` rather than extending this
-exemption. Node is a host requirement named by
-`scripts/bootstrap-dev.sh` and by the check's own preflight, rather than
-something CI discovers is missing.
+That arrangement carried an explicit, justified exemption from the supply-chain
+section above, on the evidence that the npm graph carried no analogue of
+`cargo deny`, that the graph was tiny (jscpd plus one platform binary), and that
+**the lockfile was the integrity boundary**. The exemption was written with its
+own expiry: revisit it when the graph grows, adopt pnpm and a workspace at that
+point, fold this check's dependency into it, and give the grown graph a
+supply-chain gate analogous to `cargo deny` rather than extending the exemption.
+
+That moment arrived with `apps/giwri-desktop` (the Svelte + Tauri desktop
+application), and the exemption is closed rather than extended. The node graph
+is now one pnpm workspace — `pnpm-workspace.yaml` at the root, the root
+`package.json` pinning an exact `packageManager`, `pnpm-lock.yaml` as the
+integrity boundary, and every gate installing with
+`pnpm install --frozen-lockfile --ignore-scripts`. jscpd is a member of it:
+`scripts/lib/duplication-scan.sh` reads jscpd's **exact** pin from the root
+`package.json` (a range is refused, because a range would let a routine install
+change the scanner and therefore the duplication numbers silently) and installs
+the locked tree with pnpm when what is in place diverges. The grown graph's gate
+is `scripts/node-supply-chain.sh`: it asserts the packageManager pin and the
+lockfile, refuses any license not on an allow-list that holds exactly what the
+installed graph carries, and fails on a high or critical `pnpm audit` advisory
+— with an unreachable registry a refusal rather than a pass, since an advisory
+gate that could not ask is not one that passed. It runs in CI's `desktop` job
+and from `scripts/check.sh` (through `scripts/desktop-check.sh`), with its own
+witness (`scripts/node-supply-chain.test.sh`) immediately before it. Node and
+pnpm are host requirements named by `scripts/bootstrap-dev.sh` and by each
+check's own preflight, rather than something CI discovers is missing.
 
 The CI step blocks, with its witness test (`scripts/duplication.test.sh`) run
 immediately before it, the way the repository rules check's pair runs, and the

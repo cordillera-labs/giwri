@@ -86,7 +86,7 @@ use crate::runtime_realization::{
     ProviderRefusal, ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization,
     UserspaceProjection,
 };
-use giwri_definition::{
+use giwri_grammar::{
     Name, NixRuntimeSource, OciDigest, OciReference, RuntimeDefinition, RuntimeSource,
 };
 use oci_client::Client;
@@ -883,10 +883,11 @@ pub(crate) mod tests {
     use crate::runtime_fixture::name as fixture_name;
     use crate::runtime_realization::RealizationStrength;
     use crate::runtime_resolution::{ResolutionRequest, record_runtime_resolution};
-    use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     };
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 
@@ -899,7 +900,7 @@ pub(crate) mod tests {
 
     pub(crate) fn bootstrap_graph() -> ValidatedRitual {
         graph(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n",
         )
@@ -907,7 +908,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sourced_graph(source: &str) -> ValidatedRitual {
         graph(&format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\n\
              runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
@@ -916,7 +917,7 @@ pub(crate) mod tests {
 
     pub(crate) fn nix_sourced_graph(installable: &str) -> ValidatedRitual {
         graph(&format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\n\
              runtime.local = {{ source = {{ nix = \"{installable}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
@@ -1182,9 +1183,9 @@ pub(crate) mod tests {
         let source = OciReference::parse("example.test/base:v1").expect("the fixture parses");
         assert_eq!(
             definition.source.as_ref(),
-            Some(&RuntimeSource::Oci(
-                giwri_definition::OciRuntimeSource::new(source.clone())
-            )),
+            Some(&RuntimeSource::Oci(giwri_grammar::OciRuntimeSource::new(
+                source.clone()
+            ))),
             "the fixture declares exactly this OCI source"
         );
         let long = format!("  {}\n\t", "x".repeat(PROVIDER_TEXT_LIMIT + 100));

@@ -61,19 +61,23 @@
 //! family, and this one has no opinion about it.
 
 use crate::capture_walk::{
-    CaptureBoundary, CaptureError, RefinedBoundary, preserve_root_at, preserve_subtree_at,
+    CaptureBoundary, CaptureError, Classification, RefinedBoundary, UnmatchedPattern,
+    classify_root_at, preserve_root_at, preserve_subtree_at, stage_root_at,
 };
 use crate::git_provenance::{GitProvenance, observe_git_at};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, record_identity, string_array,
 };
 use crate::reserved_name_policy::ReservedNamePolicy;
-use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
-    RefinementError, authority_envelope, read_authority_envelope, validate_refinement,
-};
 use giwri_domain::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
+};
+use giwri_domain::{
+    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+};
+use giwri_grammar::{
+    Capture, CaptureSummon, CaptureWarning, ProjectConfig, RefinementError, ReservedPaths,
+    UnmappedPolicy, validate_refinement,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -97,26 +101,35 @@ pub struct SourceRootEvidence {
     root: PathBuf,
     include: Option<Vec<String>>,
     exclude: Vec<String>,
+    reserved: Option<Vec<String>>,
 }
 
 impl SourceRootEvidence {
-    /// The evidence for observing `root` under `config`'s authored boundary.
+    /// The evidence for observing `root` under `config`'s authored boundary,
+    /// resolved against the project-reserved set `reserved` the walk used.
+    ///
+    /// `reserved` is taken rather than re-derived from `config` so that the
+    /// array a record carries is the set its own walk was given, by
+    /// construction rather than by two derivations agreeing.
     #[must_use]
-    pub fn new(root: impl Into<PathBuf>, config: &ProjectConfig) -> Self {
+    pub fn new(root: impl Into<PathBuf>, config: &ProjectConfig, reserved: &ReservedPaths) -> Self {
         Self {
             root: root.into(),
-            include: config.capture.include.as_ref().map(|patterns| {
-                patterns
+            include: Some(
+                config
+                    .capture
+                    .include
                     .iter()
-                    .map(giwri_definition::CapturePattern::to_authored)
-                    .collect()
-            }),
+                    .map(giwri_grammar::CapturePattern::to_authored)
+                    .collect(),
+            ),
             exclude: config
                 .capture
                 .exclude
                 .iter()
-                .map(giwri_definition::CapturePattern::to_authored)
+                .map(giwri_grammar::CapturePattern::to_authored)
                 .collect(),
+            reserved: Some(reserved.to_authored()),
         }
     }
 
@@ -126,12 +139,27 @@ impl SourceRootEvidence {
         &self.root
     }
 
-    /// The authored `include` entries, absent when `[capture]` omitted them and
-    /// the whole-root default applied. Absence and an empty list are different
-    /// boundaries and stay different here.
+    /// The authored `include` entries. Always present on a record written at
+    /// `0.5.0` or later, where `include` is the required grant; absent only on
+    /// a record written before it, whose author relied on the whole-root
+    /// default the surface no longer has. Absence and an empty list are
+    /// different boundaries and stay different here.
     #[must_use]
     pub fn include(&self) -> Option<&[String]> {
         self.include.as_deref()
+    }
+
+    /// The resolved project-reserved paths the walk always captured. In the
+    /// current project surface this is the fixed `giwri.toml` manifest; bound
+    /// Ritual documents are captured only through the explicit Capture grant.
+    ///
+    /// Always present on a record written at `0.5.0` or later, so a reader
+    /// re-derives the boundary from the record alone rather than from a
+    /// `giwri.toml` that may since have been edited. Absent on a record
+    /// written before the member existed.
+    #[must_use]
+    pub fn reserved(&self) -> Option<&[String]> {
+        self.reserved.as_deref()
     }
 
     /// The authored `exclude` entries.
@@ -157,14 +185,21 @@ impl SourceRootEvidence {
                 CanonicalJson::array(include.iter().map(CanonicalJson::string)),
             ));
         }
+        if let Some(reserved) = &self.reserved {
+            members.push((
+                "reserved".to_owned(),
+                CanonicalJson::array(reserved.iter().map(CanonicalJson::string)),
+            ));
+        }
         CanonicalJson::object_of_distinct_members(members)
     }
 
     /// The evidence one recorded `source` object states.
     ///
     /// Absence and an empty list stay different across the round trip, because
-    /// they are different boundaries: an omitted `include` is the whole-root
-    /// default, and an empty one authorizes nothing.
+    /// they are different boundaries: an absent `include` is a record written
+    /// before the allowlist, under the whole-root default the surface has
+    /// since retired, and an empty one authorizes nothing.
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         Ok(Self {
             root: PathBuf::from(reader.text("root")?),
@@ -173,6 +208,10 @@ impl SourceRootEvidence {
                 Some(_) => Some(string_array(reader, "include")?),
             },
             exclude: string_array(reader, "exclude")?,
+            reserved: match reader.optional_member("reserved") {
+                None => None,
+                Some(_) => Some(string_array(reader, "reserved")?),
+            },
         })
     }
 }
@@ -236,12 +275,12 @@ impl SelectionEvidence {
             include: summon
                 .include
                 .iter()
-                .map(giwri_definition::CapturePattern::to_authored)
+                .map(giwri_grammar::CapturePattern::to_authored)
                 .collect(),
             exclude: summon
                 .exclude
                 .iter()
-                .map(giwri_definition::CapturePattern::to_authored)
+                .map(giwri_grammar::CapturePattern::to_authored)
                 .collect(),
         }
     }
@@ -410,11 +449,57 @@ impl CaptureRecord {
     }
 }
 
+/// One observation of the *host* the walk made, rather than of the authored
+/// surface.
+///
+/// Separated from [`CaptureWarning`] by type because the two are answerable
+/// from different places: an authored narrowing is a fact about `giwri.toml`
+/// alone, and this is a fact about what was actually beneath the project root
+/// when the walk ran. A caller that merged them would be free to print a host
+/// observation about a node the host was never asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostWarning {
+    /// The shallowest node the project's Capture grant neither includes nor
+    /// excludes. It is the one root reported for that unmapped subtree.
+    /// Admission treats it as a leaf; the read-only classifier may list names
+    /// beneath it to resolve reachable grant entries, but never inspects or
+    /// captures that content.
+    UnmappedRoot {
+        /// The project-relative node, as the walk composed it.
+        path: String,
+    },
+    /// One reachable authored Capture pattern that has no matching host node.
+    UnmatchedPattern {
+        /// The authored table, index and entry that did not match.
+        entry: UnmatchedPattern,
+    },
+}
+
+impl Classification {
+    /// The host observations this report carries, in the same order as its
+    /// unmapped roots followed by its unmatched authored entries.
+    #[must_use]
+    pub fn host_warnings(&self) -> Vec<HostWarning> {
+        self.unmapped
+            .iter()
+            .cloned()
+            .map(|path| HostWarning::UnmappedRoot { path })
+            .chain(
+                self.unmatched
+                    .iter()
+                    .cloned()
+                    .map(|entry| HostWarning::UnmatchedPattern { entry }),
+            )
+            .collect()
+    }
+}
+
 /// What one completed Capture produced.
 #[derive(Debug, Clone)]
 pub struct CaptureOutcome {
     record: CaptureRecord,
     warnings: Vec<CaptureWarning>,
+    host_warnings: Vec<HostWarning>,
     finalized: Finalized,
 }
 
@@ -442,6 +527,19 @@ impl CaptureOutcome {
         &self.warnings
     }
 
+    /// Every observation of the host this Capture's own walk made.
+    ///
+    /// Derived from what the admission walk stopped at, never from the
+    /// configuration, which is why it is a separate family from
+    /// [`Self::warnings`]. An explicit Capture Summon derives none: a
+    /// selection conjoined with the grant answers `Excluded` wherever the
+    /// grant alone would answer `Unmapped`, so a classification of a selection
+    /// is not a thing and the empty list is the only honest value.
+    #[must_use]
+    pub fn host_warnings(&self) -> &[HostWarning] {
+        &self.host_warnings
+    }
+
     /// The registry admissions this Capture finalized.
     #[must_use]
     pub const fn finalized(&self) -> &Finalized {
@@ -467,6 +565,71 @@ pub enum CaptureFailure {
         /// The pathname that no longer names the anchored root.
         root: PathBuf,
     },
+}
+
+/// Why an **admission** Capture did not complete.
+///
+/// A superset of [`CaptureFailure`] by exactly one variant, and the type split
+/// is what keeps that variant off the explicit-Summon path: [`capture_within`]
+/// and [`capture_within_at`] keep returning [`CaptureFailure`], which cannot
+/// express a refusal, so a boundary Summon's catch-all can never be handed one
+/// to record as a durable `BoundaryFailure`.
+#[derive(Debug)]
+pub enum AdmissionCaptureFailure {
+    /// Every way a Capture of either family can fail.
+    Capture(CaptureFailure),
+    /// The effective unmapped policy is `refuse` and the grant left at least
+    /// one node beneath the project root unspoken for.
+    ///
+    /// The walk stages observed content in an unlinked temporary file until
+    /// this policy is known, so this refusal discards the staged bytes without
+    /// writing them to CAS or admitting a record.
+    UnmappedRefused {
+        /// The shallowest unmapped node of each unspoken subtree.
+        roots: Vec<String>,
+    },
+}
+
+impl fmt::Display for AdmissionCaptureFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Capture(error) => error.fmt(f),
+            Self::UnmappedRefused { roots } => write!(
+                f,
+                "the project's Capture grant neither includes nor excludes {} \
+                 ({}), and the effective unmapped policy is \"refuse\", so this \
+                 admission Capture was refused before observed content was \
+                 written to the object store or any record was admitted",
+                if roots.len() == 1 {
+                    "one node"
+                } else {
+                    "several nodes"
+                },
+                roots.join(", ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for AdmissionCaptureFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Capture(error) => Some(error),
+            Self::UnmappedRefused { .. } => None,
+        }
+    }
+}
+
+impl From<CaptureFailure> for AdmissionCaptureFailure {
+    fn from(error: CaptureFailure) -> Self {
+        Self::Capture(error)
+    }
+}
+
+impl From<CaptureError> for AdmissionCaptureFailure {
+    fn from(error: CaptureError) -> Self {
+        Self::Capture(CaptureFailure::Observation(error))
+    }
 }
 
 /// The spelling a durable refusal uses where a host pathname would otherwise go.
@@ -546,6 +709,14 @@ impl From<StoreError> for CaptureFailure {
 /// operation a person invokes over a manually edited project, and the same
 /// operation graph-instance initialization will call to obtain its `R0`.
 ///
+/// `unmapped` is the **already-resolved** effective policy for nodes the grant
+/// neither includes nor excludes, and it is the only answer this layer has:
+/// `config.capture.unmapped` is the project scope's *input* to a resolution the
+/// caller takes, and is never read here. The parameter is taken even though
+/// this entry has no production caller, because [`capture`] and [`capture_at`]
+/// are one pair and an asymmetric pair would make a policy bypass
+/// representable.
+///
 /// # Errors
 ///
 /// Returns [`CaptureFailure::Observation`] when the root cannot be observed
@@ -554,15 +725,17 @@ impl From<StoreError> for CaptureFailure {
 /// when the authority envelope has no canonical spelling, and
 /// [`CaptureFailure::Storage`] when preservation or admission did not complete.
 /// A useless authored narrowing is never among them: it is a warning on a
-/// Capture that succeeded.
-// clone-accepted: the anchor-open and its Unreadable translation are repeated in capture_within so each public entry reads root-to-outcome in one place; a shared open helper would leave the parallel generic signatures, which are the deliberate part, and hide which failure class an unreadable root lands in
+/// Capture that succeeded. Under [`UnmappedPolicy::Refuse`] an unmapped node is
+/// [`AdmissionCaptureFailure::UnmappedRefused`], raised before anything is
+/// recorded.
 pub fn capture<P, R>(
     root: &Path,
     config: &ProjectConfig,
+    unmapped: UnmappedPolicy,
     authority: AuthorityContext,
     content: &ContentStore<P>,
     registry: &R,
-) -> Result<CaptureOutcome, CaptureFailure>
+) -> Result<CaptureOutcome, AdmissionCaptureFailure>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
@@ -573,7 +746,7 @@ where
             source,
         })
     })?;
-    capture_at(&anchored, config, authority, content, registry)
+    capture_at(&anchored, config, unmapped, authority, content, registry)
 }
 
 /// One held project root, and the pathname it was opened by.
@@ -710,6 +883,27 @@ impl ProjectAnchor {
     }
 }
 
+/// Classifies the project root held by `anchored` against `config`'s Capture
+/// grant, deriving its reserved set exactly once at this boundary.
+///
+/// Keeping this adapter beside [`ProjectAnchor`] leaves the lower-level walk
+/// independent of project anchoring and configuration ownership.
+///
+/// # Errors
+///
+/// Returns the refusals [`classify_root_at`] returns.
+pub fn classify_project_at(
+    anchored: &ProjectAnchor,
+    config: &ProjectConfig,
+) -> Result<Classification, CaptureError> {
+    let reserved = ReservedPaths::from(config);
+    classify_root_at(
+        anchored.held(),
+        anchored.path(),
+        CaptureBoundary::new(&config.capture, &reserved),
+    )
+}
+
 /// [`capture`] against a project root the caller already holds.
 ///
 /// The caller that read `giwri.toml` and opened the engine substrate is the one
@@ -725,10 +919,11 @@ impl ProjectAnchor {
 pub fn capture_at<P, R>(
     anchored: &ProjectAnchor,
     config: &ProjectConfig,
+    unmapped: UnmappedPolicy,
     authority: AuthorityContext,
     content: &ContentStore<P>,
     registry: &R,
-) -> Result<CaptureOutcome, CaptureFailure>
+) -> Result<CaptureOutcome, AdmissionCaptureFailure>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
@@ -761,22 +956,48 @@ where
     // machine reads. Project-relative is the same rule `location` already
     // states for itself, and the observation itself runs through the held
     // descriptor, so nothing resolves this path.
-    let tree = preserve_root_at(
-        content,
-        anchored.held(),
-        Path::new(""),
-        CaptureBoundary::new(&config.capture),
-    )?;
-    record_observation(
+    // One derivation, here, for this grant-side boundary: the walk and the
+    // record take the same value, so the `reserved` array an observation
+    // carries is the set its own walk used rather than a second derivation
+    // that could disagree with it.
+    let reserved = ReservedPaths::from(config);
+    let boundary = CaptureBoundary::new(&config.capture, &reserved);
+    // The resolved policy is the only answer this layer consults;
+    // `config.capture.unmapped` was merely an input to the resolution above.
+    // A refusing walk stages to an unlinked temporary spool so even a late
+    // unmapped node cannot leave source bytes durably persisted in CAS or
+    // retain the complete selected tree in process memory.
+    let (tree, observed) = match unmapped {
+        UnmappedPolicy::Warn => {
+            preserve_root_at(content, anchored.held(), Path::new(""), boundary)?
+        }
+        UnmappedPolicy::Refuse => {
+            let (staged, observed) = stage_root_at(anchored.held(), Path::new(""), boundary)?;
+            if !observed.unmapped.is_empty() {
+                return Err(AdmissionCaptureFailure::UnmappedRefused {
+                    roots: observed.unmapped,
+                });
+            }
+            (staged.preserve(content)?, observed)
+        }
+    };
+
+    Ok(record_observation(
         root,
         config,
+        &reserved,
         git,
         tree.digest(),
         authority,
         content,
         registry,
         None,
-    )
+        observed
+            .unmapped
+            .into_iter()
+            .map(|path| HostWarning::UnmappedRoot { path })
+            .collect(),
+    )?)
 }
 
 /// Captures the node `selection` names beneath the mutable project state at
@@ -807,7 +1028,6 @@ where
 /// Returns [`CaptureFailure::Refinement`] when the selection would widen past
 /// the project grant — refused before the filesystem is touched at all — and
 /// otherwise the same failures as [`capture`].
-// clone-accepted: same anchor-open as capture; the whole-project and selected-subtree entries share a signature and an opening step on purpose so a caller can swap one for the other by name alone
 pub fn capture_within<P, R>(
     root: &Path,
     config: &ProjectConfig,
@@ -856,8 +1076,12 @@ where
     R: RecordRegistry,
 {
     let root = anchored.path();
+    // The grant's own reserved set, derived once for the grant-side half of
+    // the boundary below and handed to the record with it.
+    let reserved = ReservedPaths::from(config);
     validate_refinement(
         &config.capture,
+        &reserved,
         &selection.source,
         &selection.include,
         &selection.exclude,
@@ -869,14 +1093,14 @@ where
     // Summon with nothing to say — so the source stands in for the entries the
     // author did not need to write.
     let selected = Capture {
-        include: Some(if selection.include.is_empty() {
+        include: if selection.include.is_empty() {
             vec![selection.source.clone()]
         } else {
             selection.include.clone()
-        }),
+        },
         exclude: selection.exclude.clone(),
+        unmapped: UnmappedPolicy::default(),
     };
-
     // The same bracket, and the same reason, as the whole-project Capture: the
     // observation itself runs inside the held descriptor, and the confirmations
     // state that the pathname about to be *recorded* as the source root still
@@ -892,18 +1116,26 @@ where
         anchored.held(),
         Path::new(""),
         &selection.source,
-        RefinedBoundary::new(&config.capture, &selected),
+        RefinedBoundary::new(&config.capture, &reserved, &selected),
         ReservedNamePolicy::FirstSegment,
     )?;
     record_observation(
         root,
         config,
+        &reserved,
         git,
         tree.digest(),
         authority,
         content,
         registry,
         Some(SelectionEvidence::from_summon(selection)),
+        // Constructed empty rather than derived from the walk, because that is
+        // what a refined boundary means: `conjoin` collapses `Unmapped` to
+        // `Excluded` on either side, so the accumulator this walk filled is
+        // empty by construction. Saying so at the site is the design; deriving
+        // it would imply a classification of a *selection*, which is not a
+        // thing.
+        Vec::new(),
     )
 }
 
@@ -914,17 +1146,19 @@ where
 /// subtree Capture cannot drift into two record shapes.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the observed boundary fact's independent inputs stay explicit, so whole-root and refined Capture callers share one recording path"
+    reason = "the observed boundary fact's independent inputs stay explicit, so admission and refined Capture callers share one recording path; the derived host warnings join them as a value this function only carries, never decides"
 )]
 fn record_observation<P, R>(
     root: &Path,
     config: &ProjectConfig,
+    reserved: &ReservedPaths,
     git: Option<GitProvenance>,
     tree: ContentDigest,
     authority: AuthorityContext,
     content: &ContentStore<P>,
     registry: &R,
     selection: Option<SelectionEvidence>,
+    host_warnings: Vec<HostWarning>,
 ) -> Result<CaptureOutcome, CaptureFailure>
 where
     P: PhysicalObjectStore,
@@ -933,7 +1167,7 @@ where
     let mut record = CaptureRecord::new(
         CaptureObservationId::generate(),
         tree,
-        SourceRootEvidence::new(root, config),
+        SourceRootEvidence::new(root, config, reserved),
         git,
         authority,
     );
@@ -950,6 +1184,7 @@ where
     Ok(CaptureOutcome {
         record,
         warnings: config.capture.useless_narrowing(),
+        host_warnings,
         finalized,
     })
 }
@@ -1015,6 +1250,7 @@ mod anchoring {
 mod tests {
     use super::*;
     use crate::attribution_fixture::fixture_project;
+    use crate::capture_walk::PatternOrigin;
     use giwri_domain::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
     };
@@ -1044,9 +1280,27 @@ mod tests {
         )
     }
 
+    /// Every top-level entry this module's fixture roots build, as one grant.
+    ///
+    /// Under the allowlist there is no "everything", so the tests whose
+    /// subject is not the boundary say so once here. `project()` builds two
+    /// entries and individual tests add three more; `giwri.toml`, in the
+    /// swapped-root fixtures, is project-reserved and captured without being
+    /// listed. An include naming nothing on a given root is inert.
+    const EVERY_FIXTURE_ENTRY: &str = concat!(
+        "[capture]\ninclude = [",
+        "\"README.md\", \"linked\", \"secret\", \"socket\", \"src\"",
+        "]\n"
+    );
+
     fn config(capture: &str) -> ProjectConfig {
+        let capture = if capture.is_empty() {
+            EVERY_FIXTURE_ENTRY
+        } else {
+            capture
+        };
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}"
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}"
         ))
         .expect("the fixture configuration parses")
     }
@@ -1061,6 +1315,453 @@ mod tests {
         root
     }
 
+    /// A project whose manifest is real and which binds two tracked Ritual
+    /// documents, one nested beneath a directory that can be excluded except
+    /// for the explicitly granted file.
+    fn bound_project() -> TempDir {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("README.md"), b"readme\n").expect("written");
+        fs::create_dir(root.path().join("src")).expect("the fixture directory");
+        fs::write(root.path().join("src/lib.rs"), b"pub fn main() {}\n").expect("written");
+        fs::create_dir(root.path().join("rituals")).expect("the fixture directory");
+        fs::write(root.path().join("rituals/ci.toml"), b"# ci\n").expect("written");
+        fs::create_dir(root.path().join("rituals/notes")).expect("the fixture directory");
+        fs::write(root.path().join("rituals/notes/scratch"), b"notes\n").expect("written");
+        fs::write(root.path().join("giwri.toml"), b"# the manifest\n").expect("written");
+        fs::write(root.path().join("ritual.toml"), b"# root\n").expect("written");
+        root
+    }
+
+    /// The manifest is reserved; each bound document requires grant coverage.
+    fn bound_config(capture: &str) -> ProjectConfig {
+        ProjectConfig::parse(&format!(
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n"
+        ))
+        .expect("the fixture configuration parses")
+    }
+
+    fn entry_names(store: &Store, digest: &ContentDigest) -> Vec<String> {
+        store
+            .load_tree(digest)
+            .expect("the preserved tree loads")
+            .entries()
+            .iter()
+            .map(|entry| entry.name().to_owned())
+            .collect()
+    }
+
+    /// The manifest is reserved automatically, while each bound document is
+    /// captured only because the explicit grant covers it — including a
+    /// document beneath a parent that is traversed, and one whose sibling
+    /// subtree is excluded.
+    #[test]
+    fn bound_documents_are_captured_only_when_the_explicit_grant_names_them() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = bound_project();
+
+        let outcome = capture(
+            root.path(),
+            &bound_config(
+                "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\nexclude = [\"rituals/notes/\"]\n"
+            ),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+
+        let top = entry_names(&store, &outcome.tree());
+        assert_eq!(
+            top,
+            vec![
+                "giwri.toml".to_owned(),
+                "ritual.toml".to_owned(),
+                "rituals".to_owned(),
+                "src".to_owned(),
+            ]
+        );
+        let rituals = *store
+            .load_tree(&outcome.tree())
+            .expect("loads")
+            .lookup("rituals")
+            .expect("the traversed parent appears because an included file is beneath it")
+            .child();
+        assert_eq!(
+            entry_names(&store, &rituals),
+            vec!["ci.toml".to_owned()],
+            "the excluded sibling subtree stays excluded; only the explicitly granted bound document survives"
+        );
+    }
+
+    /// A directory-valued binding captures its subtree only when the authored
+    /// grant explicitly includes that directory scope.
+    #[test]
+    fn a_directory_valued_binding_does_not_widen_the_explicit_grant() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = bound_project();
+        let config = ProjectConfig::parse(
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/\"]\n[ritual.dir]\npath = \"rituals\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n",
+        )
+        .expect("the explicit directory grant authorizes this binding");
+
+        let admitted = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        let rituals = *store
+            .load_tree(&admitted.tree())
+            .expect("loads")
+            .lookup("rituals")
+            .expect("the explicitly granted subtree participates")
+            .child();
+        assert_eq!(
+            entry_names(&store, &rituals),
+            vec!["ci.toml".to_owned(), "notes".to_owned()],
+            "the explicit directory grant, not the binding, authorizes this subtree"
+        );
+
+        // A Summon reserves nothing, so one selecting `src/` takes none of it.
+        let narrow = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Summon completes");
+        assert_eq!(
+            entry_names(&store, &narrow.tree()),
+            vec!["lib.rs".to_owned()]
+        );
+
+        // And one selecting inside the explicitly granted subtree validates and takes it.
+        let inside = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("rituals/notes"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a selection inside the granted subtree validates");
+        assert_eq!(
+            entry_names(&store, &inside.tree()),
+            vec!["scratch".to_owned()]
+        );
+    }
+
+    /// A Summon reserves nothing of its own: a grant-authorized Ritual path is
+    /// observed only when the selection names it.
+    #[test]
+    fn a_summon_captures_a_granted_ritual_path_only_when_it_names_it() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = bound_project();
+        let config =
+            bound_config("[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n");
+
+        let narrow = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Summon completes");
+        assert_eq!(
+            entry_names(&store, &narrow.tree()),
+            vec!["lib.rs".to_owned()]
+        );
+
+        let named = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("rituals/ci.toml"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a selection naming a grant-authorized Ritual path validates and observes it");
+        assert_eq!(
+            entry_names(&store, &named.tree()),
+            vec!["ci.toml".to_owned()]
+        );
+    }
+
+    /// Only the manifest is reserved, and both admission and Summon records
+    /// carry that same set; Ritual bindings remain ordinary grant-authorized
+    /// paths.
+    #[test]
+    fn the_recorded_reserved_set_is_the_one_the_walk_used_on_both_recording_paths() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = bound_project();
+        let config =
+            bound_config("[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n");
+        let expected = ReservedPaths::from(&config).to_authored();
+        assert_eq!(expected, vec!["giwri.toml".to_owned()]);
+
+        let admission = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        assert_eq!(admission.record().source().reserved(), Some(&expected[..]));
+
+        let summon = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Summon completes");
+        assert_eq!(
+            summon.record().source().reserved(),
+            admission.record().source().reserved(),
+            "one fixed manifest exception, whichever recording path wrote it"
+        );
+    }
+
+    /// A `0.5.0` record re-derives its own boundary and reproduces its tree
+    /// byte-for-byte from the record alone — no `giwri.toml` is read, which is
+    /// what makes the evidence portable rather than a pointer at a file that
+    /// may since have changed.
+    #[test]
+    fn a_recorded_observation_replays_its_boundary_from_its_own_members() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = bound_project();
+
+        for capture_text in [
+            "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n",
+            "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\nexclude = [\"rituals/notes/\"]\n",
+        ] {
+            let config = bound_config(capture_text);
+            let outcome = capture(
+                root.path(),
+                &config,
+                UnmappedPolicy::Warn,
+                authority(),
+                &store,
+                &registry,
+            )
+            .expect("the Capture completes");
+            assert_eq!(
+                replay(&store, root.path(), outcome.record()),
+                outcome.tree()
+            );
+        }
+
+        // A Summon record replays through its own `selection` member, which is
+        // the side `RefinedBoundary` conjoined with the grant.
+        for selection in [
+            CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            CaptureSummon {
+                source: pattern("rituals"),
+                include: vec![pattern("rituals/ci.toml")],
+                exclude: Vec::new(),
+            },
+        ] {
+            let summoned = capture_within(
+                root.path(),
+                &bound_config(
+                    "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n",
+                ),
+                &selection,
+                authority(),
+                &store,
+                &registry,
+            )
+            .expect("the Summon completes");
+            assert_eq!(
+                replay(&store, root.path(), summoned.record()),
+                summoned.tree()
+            );
+        }
+
+        // And still after a further binding is added: the record carries the
+        // set it was taken under, not whatever the manifest says now.
+        let before = capture(
+            root.path(),
+            &bound_config(
+                "[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\"]\n",
+            ),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        let added = ProjectConfig::parse(
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\", \"rituals/notes/scratch\"]\n[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n[ritual.new]\npath = \"rituals/notes/scratch\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000002\"\n",
+        )
+        .expect("the widened manifest parses");
+        assert_eq!(
+            ReservedPaths::from(&added).to_authored(),
+            before
+                .record()
+                .source()
+                .reserved()
+                .expect("present")
+                .to_vec(),
+            "adding a Ritual binding does not add an automatic Capture exception"
+        );
+        assert_eq!(
+            replay(&store, root.path(), before.record()),
+            before.tree(),
+            "the record replays what it recorded, not what the manifest became"
+        );
+    }
+
+    /// Re-walks `root` under the boundary a record states, reading nothing but
+    /// the record.
+    fn replay(store: &Store, root: &Path, record: &CaptureRecord) -> ContentDigest {
+        let scopes = |entries: &[String]| -> Vec<giwri_grammar::CapturePattern> {
+            entries.iter().map(|entry| pattern(entry)).collect()
+        };
+        let grant = Capture {
+            include: scopes(
+                record
+                    .source()
+                    .include()
+                    .expect("a 0.5.0 record states its grant"),
+            ),
+            exclude: scopes(record.source().exclude()),
+            unmapped: UnmappedPolicy::default(),
+        };
+        let reserved = ReservedPaths::of(scopes(
+            record
+                .source()
+                .reserved()
+                .expect("a 0.5.0 record states its reserved set"),
+        ));
+        match record.selection() {
+            None => {
+                crate::preserve_root(store, root, crate::CaptureBoundary::new(&grant, &reserved))
+                    .expect("the replay walks")
+                    .digest()
+            }
+            Some(selection) => {
+                let source = pattern(selection.source());
+                let selected = Capture {
+                    include: if selection.include().is_empty() {
+                        vec![source.clone()]
+                    } else {
+                        scopes(selection.include())
+                    },
+                    exclude: scopes(selection.exclude()),
+                    unmapped: UnmappedPolicy::default(),
+                };
+                crate::preserve_subtree(
+                    store,
+                    root,
+                    &source,
+                    crate::RefinedBoundary::new(&grant, &reserved, &selected),
+                    ReservedNamePolicy::FirstSegment,
+                )
+                .expect("the replay walks")
+                .digest()
+            }
+        }
+    }
+
+    /// `unmapped` is a policy key, not a boundary key: it never reaches
+    /// recorded Capture evidence, so an author may change it without
+    /// re-identifying a single observation.
+    #[test]
+    fn the_unmapped_policy_changes_no_recorded_byte() {
+        let root = Path::new("/tmp/project");
+        let evidence = |policy: &str| {
+            let config = config(&format!("[capture]\ninclude = [\"src/\"]\n{policy}"));
+            let reserved = ReservedPaths::from(&config);
+            SourceRootEvidence::new(root, &config, &reserved)
+        };
+        let warn = evidence("unmapped = \"warn\"\n");
+        assert_eq!(evidence(""), warn);
+        assert_eq!(evidence("unmapped = \"refuse\"\n"), warn);
+    }
+
+    /// A record written before `0.5.0` carries neither member, and decodes
+    /// back to exactly the bytes it was. The shape is constructed here, in the
+    /// module that owns the private members, because no fixture written by an
+    /// earlier build exists in the workspace.
+    #[test]
+    fn a_record_written_before_the_allowlist_decodes_back_to_its_own_bytes() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let mut outcome = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src/\"]\n"),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+
+        for (include, reserved) in [
+            (None, None),
+            (Some(vec!["src/".to_owned()]), None),
+            (None, Some(vec!["giwri.toml".to_owned()])),
+        ] {
+            outcome.record.source.include = include;
+            outcome.record.source.reserved = reserved;
+            let bytes = outcome.record().to_canonical_bytes().expect("encodes");
+            let text = String::from_utf8(bytes.clone()).expect("UTF-8");
+            assert_eq!(
+                text.contains("\"reserved\""),
+                outcome.record.source.reserved.is_some(),
+                "{text}"
+            );
+            assert_eq!(
+                CaptureRecord::decode(&bytes).expect("decodes"),
+                outcome.record,
+                "absence survives the round trip as absence"
+            );
+        }
+    }
+
     /// A Capture body written before the project attribution existed is
     /// refused by the required member's own absence — the same refusal the
     /// history families report, because both read the envelope through the one
@@ -1070,8 +1771,15 @@ mod tests {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = project();
-        let outcome = capture(root.path(), &config(""), authority(), &store, &registry)
-            .expect("the Capture completes");
+        let outcome = capture(
+            root.path(),
+            &config(""),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
         let good = String::from_utf8(
             outcome
                 .record()
@@ -1101,8 +1809,15 @@ mod tests {
         let root = project();
         let config = config("");
 
-        let outcome = capture(root.path(), &config, authority(), &store, &registry)
-            .expect("the Capture completes");
+        let outcome = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
 
         // The tree is really there, and really is what was observed.
         let tree = store.load_tree(&outcome.tree()).expect("the tree loads");
@@ -1159,17 +1874,27 @@ mod tests {
     /// the authority envelope is read by the one canonical reader.
     #[test]
     fn every_recorded_observation_shape_decodes_back_to_the_record_it_was() {
-        let store = store();
-        let registry = MemoryRecordRegistry::new();
+        let (store, registry) = (store(), MemoryRecordRegistry::new());
         let root = project();
 
-        let plain = capture(root.path(), &config(""), authority(), &store, &registry)
-            .expect("the Capture completes");
-        assert!(plain.record().source().include().is_none());
+        let plain = capture(
+            root.path(),
+            &config(""),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        assert!(
+            plain.record().source().include().is_some(),
+            "a 0.5.0 record always states its grant"
+        );
 
         let narrowed = capture(
             root.path(),
             &config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/lib.rs\"]\n"),
+            UnmappedPolicy::Warn,
             authority(),
             &store,
             &registry,
@@ -1185,6 +1910,7 @@ mod tests {
         let caused = capture(
             root.path(),
             &config(""),
+            UnmappedPolicy::Warn,
             AuthorityContext::new(
                 ObservationTimestamp::new(7, ClockQuality::Unsynchronized),
                 PrincipalCandidates::none().select(),
@@ -1216,8 +1942,15 @@ mod tests {
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .status()
             .expect("the fixture needs a working git program");
-        let annotated = capture(root.path(), &config(""), authority(), &store, &registry)
-            .expect("the Capture completes");
+        let annotated = capture(
+            root.path(),
+            &config(""),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
         assert!(
             annotated.record().git().is_some(),
             "the fixture repository answers"
@@ -1271,12 +2004,33 @@ mod tests {
         let elsewhere = project();
         let config = config("");
 
-        let first = capture(root.path(), &config, authority(), &store, &registry)
-            .expect("the first Capture completes");
-        let second = capture(root.path(), &config, authority(), &store, &registry)
-            .expect("the second Capture completes");
-        let other_root = capture(elsewhere.path(), &config, authority(), &store, &registry)
-            .expect("a Capture of the same content somewhere else");
+        let first = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the first Capture completes");
+        let second = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the second Capture completes");
+        let other_root = capture(
+            elsewhere.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a Capture of the same content somewhere else");
 
         assert_eq!(first.tree(), second.tree(), "identical content converges");
         assert_eq!(
@@ -1316,8 +2070,8 @@ mod tests {
         assert!(verify(&store, &registry).is_clean());
     }
 
-    fn pattern(value: &str) -> giwri_definition::CapturePattern {
-        giwri_definition::CapturePattern::new(value).expect("a portable scope")
+    fn pattern(value: &str) -> giwri_grammar::CapturePattern {
+        giwri_grammar::CapturePattern::new(value).expect("a portable scope")
     }
 
     /// A Capture refusal names the entry the way the definition spells it, not
@@ -1339,8 +2093,15 @@ mod tests {
             std::os::unix::net::UnixListener::bind(root.path().join("socket")).expect("the socket");
         drop(listener);
 
-        let refused = capture(root.path(), &config, authority(), &store, &registry)
-            .expect_err("a socket is not a representable entry");
+        let refused = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("a socket is not a representable entry");
         let stated = refused.to_string();
 
         assert!(
@@ -1363,8 +2124,15 @@ mod tests {
         let root = project();
         let config = config("");
 
-        let whole = capture(root.path(), &config, authority(), &store, &registry)
-            .expect("the whole-project Capture completes");
+        let whole = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the whole-project Capture completes");
         let under_src = *store
             .load_tree(&whole.tree())
             .expect("loads")
@@ -1452,8 +2220,15 @@ mod tests {
         assert!(initialized.success(), "the fixture repository initializes");
 
         let config = config("");
-        let outcome = capture(root.path(), &config, authority(), &store, &registry)
-            .expect("the observation completes");
+        let outcome = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the observation completes");
         assert!(
             outcome.record().git().is_some(),
             "the repository was observed"
@@ -1551,7 +2326,7 @@ mod tests {
 
         let refused = capture_within(
             root.path(),
-            &config(""),
+            &config("[capture]\ninclude = [\"absent\"]\n"),
             &CaptureSummon {
                 source: pattern("absent"),
                 include: Vec::new(),
@@ -1577,16 +2352,17 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let root = project();
         let config = config("");
-        let selection = giwri_definition::Capture {
-            include: Some(vec![pattern("src")]),
+        let selection = giwri_grammar::Capture {
+            include: vec![pattern("src")],
             exclude: Vec::new(),
+            unmapped: giwri_grammar::UnmappedPolicy::Warn,
         };
 
         let preserved = crate::preserve_subtree(
             &store,
             root.path(),
             &pattern("src"),
-            crate::RefinedBoundary::new(&config.capture, &selection),
+            crate::RefinedBoundary::new(&config.capture, &ReservedPaths::from(&config), &selection),
             ReservedNamePolicy::FirstSegment,
         )
         .expect("the subtree preserves");
@@ -1678,7 +2454,8 @@ mod tests {
 
     /// Invariant 4 under interruption: the observation is admitted only after
     /// its content is durable, so an interrupted Capture leaves reclaimable
-    /// residue and never authority naming absent content.
+    /// residue and never authority naming absent content. This applies after
+    /// admission policy allows the walk to preserve its staged values.
     #[test]
     fn an_interrupted_capture_leaves_residue_rather_than_unsupported_authority() {
         let store = store();
@@ -1691,9 +2468,16 @@ mod tests {
         let interrupted =
             MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer.clone()));
 
-        let refused = capture(root.path(), &config, authority(), &store, &interrupted)
-            .expect_err("the observer stops the admission at its barrier");
-        assert_eq!(failure(&refused), "storage");
+        let refused = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &interrupted,
+        )
+        .expect_err("the observer stops the admission at its barrier");
+        assert_eq!(admission_failure(&refused), "storage");
         assert!(!refused.to_string().is_empty());
         assert!(
             observer
@@ -1711,8 +2495,15 @@ mod tests {
         assert!(verify(&store, &interrupted).is_clean());
 
         let registry = MemoryRecordRegistry::new();
-        let retried = capture(root.path(), &config, authority(), &store, &registry)
-            .expect("the retry completes");
+        let retried = capture(
+            root.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the retry completes");
         assert!(
             store.contains(&retried.tree()).expect("reads"),
             "the interrupted attempt's content was already there to be reused"
@@ -1730,8 +2521,15 @@ mod tests {
         let root = project();
         let refined = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n");
 
-        let outcome = capture(root.path(), &refined, authority(), &store, &registry)
-            .expect("the Capture completes");
+        let outcome = capture(
+            root.path(),
+            &refined,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
         let record = outcome.record();
         let encoded =
             String::from_utf8(record.to_canonical_bytes().expect("encodes")).expect("UTF-8");
@@ -1747,7 +2545,8 @@ mod tests {
                     r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}},"#,
                     r#""id":"{id}","#,
                     r#""schema":1,"#,
-                    r#""source":{{"exclude":["src/generated/"],"include":["src/"],"root":"{root}"}},"#,
+                    r#""source":{{"exclude":["src/generated/"],"include":["src/"],"#,
+                    r#""reserved":["giwri.toml"],"root":"{root}"}},"#,
                     r#""tree":"{tree}"}}"#
                 ),
                 id = record.id(),
@@ -1769,20 +2568,10 @@ mod tests {
         assert!(format!("{record:?}").contains("CaptureRecord"));
         assert_eq!(record.clone(), record.to_owned());
 
-        // The whole-root default spells its absence as a missing member rather
-        // than as an empty list, so omission and `include = []` stay different
-        // facts in the bytes as well as in the model.
-        let whole_root = capture(root.path(), &config(""), authority(), &store, &registry)
-            .expect("the Capture completes");
-        let default_body =
-            String::from_utf8(whole_root.record().to_canonical_bytes().expect("encodes"))
-                .expect("UTF-8");
-        assert!(!default_body.contains("include"), "{default_body}");
-        assert!(whole_root.record().source().include().is_none());
-
         let empty = capture(
             root.path(),
             &config("[capture]\ninclude = []\n"),
+            UnmappedPolicy::Warn,
             authority(),
             &store,
             &registry,
@@ -1802,19 +2591,36 @@ mod tests {
     fn git_provenance_rides_beside_content_identity_without_becoming_it() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
-        let config = config("[capture]\nexclude = [\"scratch/\"]\n");
+        // Both roots take one grant, which is what keeps the two identities
+        // comparable: the Capture is the same question asked of two roots.
+        let config =
+            config("[capture]\ninclude = [\"README.md\", \"src\"]\nexclude = [\"scratch/\"]\n");
 
         let plain = project();
-        let without = capture(plain.path(), &config, authority(), &store, &registry)
-            .expect("a Capture with no Git at all completes");
+        let without = capture(
+            plain.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a Capture with no Git at all completes");
         assert!(without.record().git().is_none());
 
         // The same content, in a repository. `.git` never participates, so the
         // Captured identity is the identity the plain root produced.
         let backed = project();
         run_git(backed.path(), &["init", "--quiet", "--initial-branch=main"]);
-        let with = capture(backed.path(), &config, authority(), &store, &registry)
-            .expect("a Capture of a Git-backed root completes");
+        let with = capture(
+            backed.path(),
+            &config,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a Capture of a Git-backed root completes");
         assert_eq!(
             with.tree(),
             without.tree(),
@@ -1858,7 +2664,8 @@ mod tests {
 
         let outcome = capture(
             root.path(),
-            &config("[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n"),
+            &config("[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n"),
+            UnmappedPolicy::Warn,
             authority(),
             &store,
             &registry,
@@ -1870,7 +2677,7 @@ mod tests {
         assert!(
             outcome.warnings()[0]
                 .to_string()
-                .contains("narrows nothing")
+                .contains("removes nothing further")
         );
         assert!(
             store.contains(&outcome.tree()).expect("reads"),
@@ -1895,9 +2702,16 @@ mod tests {
         )
         .expect("the fixture is made unreadable");
 
-        let refused = capture(root.path(), &config(""), authority(), &store, &registry)
-            .expect_err("a truncated tree is never handed back");
-        assert_eq!(failure(&refused), "observation");
+        let refused = capture(
+            root.path(),
+            &config(""),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("a truncated tree is never handed back");
+        assert_eq!(admission_failure(&refused), "observation");
         assert!(refused.to_string().contains("secret could not be read"));
         assert!(std::error::Error::source(&refused).is_some());
         assert!(registry.is_empty(), "nothing was recorded");
@@ -1919,9 +2733,16 @@ mod tests {
             fixture_project(),
         );
 
-        let refused = capture(root.path(), &config(""), impossible, &store, &registry)
-            .expect_err("2^63-1 has no exact JCS number");
-        assert_eq!(failure(&refused), "encoding");
+        let refused = capture(
+            root.path(),
+            &config(""),
+            UnmappedPolicy::Warn,
+            impossible,
+            &store,
+            &registry,
+        )
+        .expect_err("2^63-1 has no exact JCS number");
+        assert_eq!(admission_failure(&refused), "encoding");
         assert!(
             refused
                 .to_string()
@@ -1943,6 +2764,15 @@ mod tests {
         }
     }
 
+    /// The same naming for an admission Capture, whose failure type is the one
+    /// above plus the policy refusal.
+    fn admission_failure(error: &AdmissionCaptureFailure) -> &'static str {
+        match error {
+            AdmissionCaptureFailure::Capture(error) => failure(error),
+            AdmissionCaptureFailure::UnmappedRefused { .. } => "unmapped_refused",
+        }
+    }
+
     /// A Capture whose root pathname stops naming the directory it anchored
     /// itself to is refused rather than recorded.
     ///
@@ -1958,7 +2788,7 @@ mod tests {
         let held = project();
         fs::write(
             held.path().join("giwri.toml"),
-            b"giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            b"giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         )
         .expect("the fixture envelope");
         let anchored = ProjectAnchor::open(held.path()).expect("the root opens");
@@ -1981,9 +2811,16 @@ mod tests {
         // disagreement between two answers.
         for spelled in ["no-such-root", "also-no-such-root"] {
             let missing = held.path().join(spelled);
-            let absent = capture(&missing, &config(""), authority(), &store, &registry)
-                .expect_err("there is no such root");
-            assert_eq!(failure(&absent), "observation");
+            let absent = capture(
+                &missing,
+                &config(""),
+                UnmappedPolicy::Warn,
+                authority(),
+                &store,
+                &registry,
+            )
+            .expect_err("there is no such root");
+            assert_eq!(admission_failure(&absent), "observation");
 
             // The refined entry point opens its own anchor the same way, so a
             // root that is not there is the same ordinary refusal there too.
@@ -2003,9 +2840,16 @@ mod tests {
             assert_eq!(failure(&refined), "observation");
         }
 
-        let refused = capture_at(&anchored, &config(""), authority(), &store, &registry)
-            .expect_err("the anchor and the name are two directories");
-        assert_eq!(failure(&refused), "displaced");
+        let refused = capture_at(
+            &anchored,
+            &config(""),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("the anchor and the name are two directories");
+        assert_eq!(admission_failure(&refused), "displaced");
         assert!(
             refused.to_string().contains(PROJECT_ROOT_TOKEN),
             "the refusal still says which thing was displaced: {refused}"
@@ -2017,10 +2861,12 @@ mod tests {
             "and states it generically, because this reaches a durable, portable \
              record: {refused}"
         );
+        let capture_failure = std::error::Error::source(&refused)
+            .expect("the admission failure wraps the original Capture refusal");
         assert!(
-            std::error::Error::source(&refused).is_none(),
-            "there is no operating-system refusal underneath: nothing was refused, \
-             two answers disagreed"
+            capture_failure.source().is_none(),
+            "there is no operating-system refusal beneath the Capture refusal: \
+             nothing was refused, two answers disagreed"
         );
         assert!(registry.is_empty(), "nothing was recorded");
 
@@ -2034,6 +2880,18 @@ mod tests {
         assert_eq!(wrapped.to_string(), error.to_string());
         assert!(std::error::Error::source(&wrapped).is_some());
         assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+
+    #[test]
+    fn capture_failures_expose_their_observation_and_encoding_sources() {
+        let observed = CaptureFailure::from(CaptureError::from(StoreError::new(
+            "somewhere",
+            giwri_store::StoreErrorKind::MissingContent,
+        )));
+        assert!(std::error::Error::source(&observed).is_some());
+
+        let encoded = CaptureFailure::from(AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX));
+        assert!(std::error::Error::source(&encoded).is_some());
     }
 
     /// The subtree seam takes a file-valued source too, and records the
@@ -2144,5 +3002,253 @@ mod tests {
         assert_eq!(registry.len(), 1, "the refusal recorded nothing of its own");
 
         fs::remove_file(held.path()).expect("the fixture link is removed");
+    }
+
+    /// The unmapped root the grant left unspoken for reaches the operator
+    /// through its own accessor, and the authored family is untouched by it.
+    #[test]
+    fn an_unmapped_sibling_yields_one_host_warning_at_its_shallowest_node() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        fs::create_dir(root.path().join("vendor")).expect("the fixture directory");
+        fs::write(root.path().join("vendor/thing.c"), b"int main(void);\n").expect("written");
+
+        let outcome = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src\"]\n"),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("an unmapped node warns rather than refusing");
+
+        assert_eq!(
+            outcome.host_warnings(),
+            [
+                HostWarning::UnmappedRoot {
+                    path: "README.md".to_owned()
+                },
+                HostWarning::UnmappedRoot {
+                    path: "vendor".to_owned()
+                },
+            ],
+            "the shallowest node of each unspoken subtree, and nothing beneath one"
+        );
+        assert!(
+            outcome.warnings().is_empty(),
+            "the authored family carries no host-derived entry"
+        );
+        assert_eq!(
+            entry_names(&store, &outcome.tree()),
+            vec!["src".to_owned()],
+            "only the grant is captured"
+        );
+    }
+
+    #[test]
+    fn classification_host_warnings_are_derived_from_its_two_host_classes() {
+        let report = Classification {
+            included: Vec::new(),
+            excluded: Vec::new(),
+            unmapped: vec!["vendor".to_owned()],
+            unmatched: vec![UnmatchedPattern {
+                origin: PatternOrigin::Include(1),
+                entry: "src/typo.rs".to_owned(),
+            }],
+        };
+
+        assert_eq!(
+            report.host_warnings(),
+            vec![
+                HostWarning::UnmappedRoot {
+                    path: "vendor".to_owned(),
+                },
+                HostWarning::UnmatchedPattern {
+                    entry: UnmatchedPattern {
+                        origin: PatternOrigin::Include(1),
+                        entry: "src/typo.rs".to_owned(),
+                    },
+                },
+            ]
+        );
+    }
+
+    /// An explicit Capture Summon classifies nothing as unmapped and cannot be
+    /// refused by any policy: its error type has no variant for one.
+    #[test]
+    fn a_capture_summon_classifies_nothing_as_unmapped_and_cannot_be_refused() {
+        // The type-level pin. `capture_within`'s failure type is
+        // `CaptureFailure`, which cannot express a refusal, so the boundary
+        // Summon's catch-all can never be handed one to record.
+        #[expect(
+            clippy::type_complexity,
+            reason = "the full signature is the type-level assertion"
+        )]
+        let _: fn(
+            &Path,
+            &ProjectConfig,
+            &CaptureSummon,
+            AuthorityContext,
+            &Store,
+            &MemoryRecordRegistry,
+        ) -> Result<CaptureOutcome, CaptureFailure> = capture_within;
+
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let refusing = config("[capture]\ninclude = [\"src\"]\nunmapped = \"refuse\"\n");
+
+        let within = capture_within(
+            root.path(),
+            &refusing,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a Summon resolves normally under a refusing project scope");
+        assert!(
+            within.host_warnings().is_empty(),
+            "a classification of a selection is not a thing, so the list is empty"
+        );
+    }
+
+    /// A refusal discards the disk-backed staging area: neither an observation
+    /// nor any source bytes are admitted to durable storage.
+    #[test]
+    fn refusing_an_unmapped_node_writes_no_content_and_admits_nothing() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        fs::write(root.path().join("z-last.txt"), b"late unmapped content\n")
+            .expect("the late unmapped fixture is written");
+
+        let refused = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src\"]\n"),
+            UnmappedPolicy::Refuse,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("the effective policy refuses");
+
+        assert_eq!(admission_failure(&refused), "unmapped_refused");
+        assert!(matches!(
+            &refused,
+            AdmissionCaptureFailure::UnmappedRefused { roots }
+                if roots == &["README.md".to_owned(), "z-last.txt".to_owned()]
+        ));
+        assert!(std::error::Error::source(&refused).is_none());
+        assert!(
+            refused.to_string().contains("README.md"),
+            "the refusal names the node: {refused}"
+        );
+        assert!(
+            refused.to_string().contains("written to the object store"),
+            "and says that no source content was persisted: {refused}"
+        );
+        assert!(
+            registry.is_empty(),
+            "no record body is preserved and the registry admits nothing"
+        );
+        assert!(
+            store.physical_objects().is_empty(),
+            "even included files walked before the later unmapped node must not reach CAS"
+        );
+    }
+
+    /// A grant that maps the whole root succeeds under `refuse`; one that does
+    /// not succeeds under `warn`, carrying the warning.
+    #[test]
+    fn a_complete_mapping_succeeds_under_refuse_and_an_incomplete_one_warns() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let complete = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"README.md\", \"src\"]\n"),
+            UnmappedPolicy::Refuse,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a complete mapping has nothing to refuse");
+        assert!(complete.host_warnings().is_empty());
+        let project_tree = store
+            .load_tree(&complete.tree())
+            .expect("the staged tree is preserved after a clean walk");
+        let source_digest = *project_tree
+            .lookup("src")
+            .expect("the explicitly granted source directory is present")
+            .child();
+        let source_tree = store
+            .load_tree(&source_digest)
+            .expect("the staged source subtree loads");
+        let source_digest = *source_tree
+            .lookup("lib.rs")
+            .expect("the staged source file is present")
+            .child();
+        assert_eq!(
+            store.load(&source_digest).expect("the staged bytes load"),
+            b"pub fn main() {}\n",
+            "a successful Refuse-mode walk preserves the exact spooled payload"
+        );
+
+        let warned = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src\"]\n"),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("`warn` succeeds");
+        assert_eq!(warned.host_warnings().len(), 1);
+    }
+
+    /// The resolved parameter is the engine's only answer: the key on the
+    /// configuration is the project scope's input to a resolution taken above
+    /// this layer, and nothing here reads it.
+    #[test]
+    fn the_resolved_parameter_is_the_only_policy_the_engine_reads() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let refusing = config("[capture]\ninclude = [\"src\"]\nunmapped = \"refuse\"\n");
+        assert_eq!(refusing.capture.unmapped, UnmappedPolicy::Refuse);
+        let outcome = capture(
+            root.path(),
+            &refusing,
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("a `refuse` key under a `Warn` parameter still succeeds");
+        assert_eq!(outcome.host_warnings().len(), 1);
+
+        let warning = config("[capture]\ninclude = [\"src\"]\nunmapped = \"warn\"\n");
+        assert_eq!(warning.capture.unmapped, UnmappedPolicy::Warn);
+        assert!(
+            capture(
+                root.path(),
+                &warning,
+                UnmappedPolicy::Refuse,
+                authority(),
+                &store,
+                &registry,
+            )
+            .is_err(),
+            "a `warn` key under a `Refuse` parameter refuses"
+        );
     }
 }

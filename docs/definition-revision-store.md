@@ -68,6 +68,10 @@ A Grimoire is a portable historical entity. It floats across projects: a project
 **consumes** one and never owns its identity. The binding is therefore ordinary
 `giwri.toml` configuration rather than a history-authority record:
 
+The bound document remains ordinary project content: its path must also be
+covered by the effective `[capture].include` grant. Binding a history never
+expands the project's Capture authority.
+
 ```toml
 [ritual.ci]
 path = "rituals/ci.toml"
@@ -154,7 +158,8 @@ with `diverged_domains` either way, and callers branch on the domain list rather
 than on prose.
 
 Level 3 is reported, never silently absorbed into an invented revision. Nothing
-about `giwri ritual status` writes anything. For an unbound path, status may
+about `giwri ritual status` writes anything. For an unbound path,
+`giwri ritual status` may
 report the revision observations whose exact authored bytes match the working
 bytes. Those are correspondence candidates only, never an origin claim.
 

@@ -10,7 +10,8 @@ repository.workspace = true
 
 [dependencies]
 giwri-domain = { path = "../giwri-domain" }
-giwri-definition = { path = "../giwri-definition" }
+giwri-grammar = { path = "../giwri-grammar" }
+giwri-ritual = { path = "../giwri-ritual" }
 giwri-store = { path = "../giwri-store" }
 
 # The Waking lifecycle composes the sandbox rather than being composed by it:

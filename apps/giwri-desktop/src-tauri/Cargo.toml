@@ -1,0 +1,49 @@
+[package]
+name = "giwri-desktop"
+version = "0.1.0"
+# Spelled out rather than inherited: this crate is a satellite workspace (see
+# the `[workspace]` table at the bottom), so there is no parent to inherit
+# `[workspace.package]` from.
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "Apache-2.0"
+description = "Tauri host for the GIWRI desktop frontend: a thin shell over the GIWRI workspace libraries."
+
+[lib]
+# Library-first, binary-thin, the shape `giwri-cli` already uses: `main.rs` is
+# a one-line delegation and every testable line lives here.
+name = "giwri_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "giwri-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.11", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The only GIWRI crate this slice needs: the substrate probe is a linkage
+# witness that the satellite host can consume an established workspace fact.
+giwri-protocol = { path = "../../../crates/giwri-protocol" }
+
+[lints.rust]
+unsafe_code = "forbid"
+# Declared identically to the root `[workspace.lints]`, which a satellite
+# workspace cannot inherit. `dylint_lib` is the cfg the dylint driver sets;
+# see the root Cargo.toml for why the check-cfg entry exists.
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = "deny"
+pedantic = "deny"
+
+# A satellite workspace, like `lints/giwri_lints` and `tools/complexity`: the
+# ~700-crate Tauri graph stays out of the root workspace's clippy, test,
+# coverage, dylint, portable-check, packaging, and `cargo deny` runs, and the
+# root gates keep working on hosts with no webkit2gtk development libraries.
+[workspace]
