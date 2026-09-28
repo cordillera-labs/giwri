@@ -761,3 +761,426 @@
   letter-spacing: 0.15em;
 }
 
+/* ---- Shared Ritual machine grammar -------------------------------------
+ *
+ * Ritual is the canonical apparatus. Deranged starts from this exact machine
+ * grammar and destabilizes it in a later stylesheet rather than swapping to a
+ * parallel visual language.
+ */
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine {
+  display: block;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .field-chassis {
+  display: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-spine,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-ingress,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-egress {
+  fill: none;
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 62%,
+    var(--giwri-color-structure)
+  );
+  stroke-width: 1.65;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-spine.upper {
+  stroke-width: 2.1;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-spine.lower {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 44%,
+    var(--giwri-color-historical)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-ingress {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 38%,
+    var(--giwri-color-authority)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine
+  .machine-egress {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 32%,
+    var(--giwri-color-authority)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine-monument {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 8%,
+    transparent
+  );
+  stroke: none;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 78px;
+  font-weight: 900;
+  letter-spacing: 4px;
+  opacity: 0.82;
+  text-transform: uppercase;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine-kicker {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    var(--giwri-color-text-muted)
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 3.4px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine-title {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 88%,
+    var(--giwri-color-text)
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 25px;
+  font-weight: 900;
+  letter-spacing: 2.8px;
+  text-transform: uppercase;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-machine-subtitle {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 70%,
+    transparent
+  );
+  font:
+    6px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 1.4px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-rail-inscription {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 48%,
+    transparent
+  );
+  font:
+    5.8px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 1.55px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-rank-bus
+  path,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-rank-bus
+  circle {
+  fill: none;
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    var(--giwri-color-authority)
+  );
+  stroke-width: 0.9;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-rank-bus
+  > path:first-of-type {
+  stroke-dasharray: 1 8;
+  opacity: 0.72;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-rank-bus
+  .bus-cap {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 46%,
+    transparent
+  );
+  stroke-dasharray: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-rank-bus
+  circle {
+  fill: color-mix(in srgb, var(--giwri-color-field) 88%, transparent);
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 56%,
+    var(--giwri-color-authority)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .rank-monument {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 7%,
+    transparent
+  );
+  stroke: none;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 90px;
+  font-weight: 900;
+  letter-spacing: -5px;
+  opacity: 0.76;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .rank-inscription {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    var(--giwri-color-authority)
+  );
+  font:
+    6px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 1.05px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-node-cradle
+  path {
+  fill: none;
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 31%,
+    var(--giwri-color-inspection)
+  );
+  stroke-width: 0.95;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-node-cradle
+  .cradle-crown {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 52%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-node-cradle
+  circle {
+  fill: var(--giwri-color-field);
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 64%,
+    var(--giwri-color-inspection)
+  );
+  stroke-width: 1;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-aperture
+  circle,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-aperture
+  path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-aperture
+  > circle:first-child {
+  fill: color-mix(in srgb, var(--giwri-color-historical) 3.5%, transparent);
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 38%,
+    transparent
+  );
+  stroke-width: 1.2;
+  stroke-dasharray: 18 7 2 7;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-aperture
+  .aperture-inner {
+  fill: color-mix(in srgb, var(--giwri-color-inspection) 2%, transparent);
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 28%,
+    transparent
+  );
+  stroke-width: 0.9;
+  stroke-dasharray: 2 8;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-aperture
+  .aperture-diamond {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 42%,
+    var(--giwri-color-inspection)
+  );
+  stroke-width: 1.05;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .machine-aperture
+  .aperture-core {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    var(--giwri-color-field)
+  );
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 66%,
+    var(--giwri-color-historical)
+  );
+  stroke-width: 1;
+}
+
+/* The upper-right register is one instrument: projection is the durable
+ * selector, Field Camera hangs from it, and routing is its lower witness.
+ * Individual choices read as slots rather than a row of SaaS buttons. */
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor {
+  top: 12px;
+  right: 14px;
+  width: 348px;
+  min-height: 78px;
+  padding: 9px 14px 12px 34px;
+  overflow: visible;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0;
+  margin-top: 8px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 13%, transparent);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch
+  button {
+  min-height: 28px;
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+  padding: 5px 5px 4px;
+  background: transparent;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch
+  button:first-child {
+  border-left: 0;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch
+  button.active {
+  border-color: transparent;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--giwri-color-selected) 8%, transparent),
+    transparent
+  );
+  box-shadow: inset 0 -2px var(--giwri-color-selected);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument {
+  top: 82px;
+  right: 31px;
+  width: 270px;
+  padding: 8px 0 8px 18px;
+  border-left: 0;
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 86%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 44%, transparent) 78%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  > .eyebrow {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.25em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  > div:first-of-type {
+  grid-template-columns: 29px 1fr 29px 44px;
+  gap: 4px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  button {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 74%, transparent);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .trace-control {
+  margin-top: 7px;
+  padding-top: 6px;
+}
+
