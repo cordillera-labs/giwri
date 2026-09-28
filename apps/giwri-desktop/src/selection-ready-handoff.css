@@ -1,0 +1,183 @@
+/*
+ * Resolved Project -> tracked Ritual -> Viewer registration path.
+ *
+ * This layer visualizes state that already exists in App.svelte: canonical
+ * project resolution, an explicitly selected tracked Ritual binding, and the
+ * enabled continuation into the static Ritual Viewer. It adds no execution,
+ * readiness beyond those existing booleans, progress, health, or analysis.
+ * Cyan remains neutral inspection/data registration; gold is stable authored
+ * structure; green marks the current operator selection.
+ */
+
+.selection-surface:has(.choice.project.chosen) .choice.project {
+  position: relative;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
+  );
+}
+
+/* The resolved project exposes a short registration lead rather than a status
+ * animation. The line is deliberately static: it denotes an available binding
+ * relationship, never work in progress. */
+.selection-surface:has(.choice.project.chosen) .choice.project::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: clamp(24px, 4.5vh, 40px);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-selected) 72%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.24)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 34%),
+      transparent
+    );
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen) .resolution-stack {
+  position: fixed;
+}
+
+/* A matching inlet on the catalog chamber makes the project dependency read as
+ * one registered assembly even when the responsive gap between the two regions
+ * changes. The two short leads are preferable to a viewport-spanning wire that
+ * would imply a stronger runtime/dataflow semantic than the UI actually owns. */
+.selection-surface:has(.choice.project.chosen) .resolution-stack::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 1px;
+  height: clamp(24px, 4.5vh, 40px);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--giwri-color-authority) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* Once the host has resolved, the catalog is no longer a separate card waiting
+ * for input. Register it as the receiving half of the same physical instrument.
+ * The inscription names only facts already exposed by the host bridge: a
+ * resolved project and project-authored bindings. */
+.selection-surface:has(.choice.project.chosen) .ritual-availability {
+  position: relative;
+  padding-top: 22px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+}
+
+.selection-surface:has(.choice.project.chosen) .ritual-availability::before {
+  content: "RESOLVED PROJECT · AUTHORED BINDINGS";
+  position: absolute;
+  top: 2px;
+  left: 18px;
+  padding: 1px 7px 2px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
+  background: var(--giwri-color-field);
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    var(--giwri-color-text-muted) 24%
+  );
+  font:
+    0.46rem/1.3 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.14em;
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen)
+  .ritual-availability:has(.ritual-catalog button.selected) {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 38%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 36%,
+    transparent
+  );
+}
+
+/* The selected authored binding is the operator's durable detent in this
+ * assembly. Cyan marks the binding/register relation, green only the current
+ * selection, and the row stays static so it cannot be read as execution flow. */
+.selection-surface:has(.choice.project.chosen) .ritual-catalog button.selected {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    transparent
+  );
+  box-shadow:
+    inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 24%, transparent),
+    inset 0 1px
+      color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+}
+
+/* Native 1100x750 capture showed the pre-existing selected-Ritual spine ending
+ * in empty space well above the Viewer control. Extend that same static
+ * registration relation until it meets the receiving notch below; the mark is
+ * still a selection/handoff cue, not animated flow or execution progress. */
+.selection-surface:has(.choice.project.chosen)
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
+  height: clamp(82px, 13vh, 112px);
+}
+
+/* The existing selected-Ritual spine points toward this control. Give the
+ * enabled terminus a small receiving notch so the path lands on an instrument
+ * boundary instead of visually stopping in empty space. */
+.selection-surface .enter-workstation:not(:disabled)::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 13px;
+  height: 7px;
+  translate: -50% 0;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 68%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .choice.project::after,
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .resolution-stack::before {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .ritual-catalog
+  button.selected {
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
+}

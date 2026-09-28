@@ -1,0 +1,369 @@
+name: Desktop screenshot
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# Native GitHub media uploads deliberately reject GitHub App tokens, including
+# the Actions GITHUB_TOKEN. Inline screenshots therefore use an optional
+# SCREENSHOT_ATTACHMENT_TOKEN secret containing a fine-grained/classic PAT or
+# OAuth token with write access. Capture and the downloadable Actions artifact
+# remain useful when that user-token boundary is not configured.
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  # The job retires the screenshot artifacts its own upload supersedes, and
+  # deleting an artifact is an Actions write.
+  actions: write
+
+concurrency:
+  group: desktop-screenshot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  screenshot:
+    name: native-tauri-screenshot
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, linux]
+    env:
+      # Secrets cannot be referenced directly from a step-level `if`; expose
+      # only presence/value to this same-repository job and gate on env below.
+      SCREENSHOT_ATTACHMENT_TOKEN: ${{ secrets.SCREENSHOT_ATTACHMENT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Node for the desktop application
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: pnpm for the desktop application
+        uses: pnpm/action-setup@v4
+
+      - name: Install Rust toolchain
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+
+      - name: Python screenshot runtime
+        run: |
+          command -v uv >/dev/null 2>&1 || \
+            curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install GitHub CLI with attachment support
+        if: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
+        env:
+          GH_VERSION: '2.99.0'
+        run: |
+          set -euo pipefail
+          if command -v gh >/dev/null 2>&1; then
+            installed="$(gh version | head -n1 | awk '{print $3}' | sed 's/^v//')"
+            if [ -n "$installed" ] && [ "$(printf '%s\n%s\n' "$GH_VERSION" "$installed" | sort -V | tail -n1)" = "$installed" ]; then
+              gh version
+              exit 0
+            fi
+          fi
+          case "$(uname -m)" in
+            x86_64) gh_arch=amd64 ;;
+            aarch64|arm64) gh_arch=arm64 ;;
+            *) echo "Unsupported GitHub CLI architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          install_root="$(mktemp -d)"
+          archive="gh_${GH_VERSION}_linux_${gh_arch}.tar.gz"
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${archive}" -o "$install_root/$archive"
+          tar -xzf "$install_root/$archive" -C "$install_root"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$install_root/gh_${GH_VERSION}_linux_${gh_arch}/bin/gh" "$HOME/.local/bin/gh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/gh" version
+
+      - name: Install the pinned node workspace
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Require desktop host libraries
+        run: bash ./scripts/desktop-check.sh --preflight-only
+
+      - name: Build production desktop frontend
+        run: pnpm --filter giwri-desktop build
+
+      - name: Build native Tauri screenshot binary
+        run: |
+          CARGO_TARGET_DIR="$HOME/.cache/giwri-desktop-screenshot-target" CARGO_INCREMENTAL=0 \
+            pnpm --filter giwri-desktop tauri build --no-bundle
+          echo 'GIWRI_SCREENSHOT_SKIP_BUILD=1' >> "$GITHUB_ENV"
+
+      # Capture steps deliberately continue independently. Native WebKitGTK/Xvfb
+      # can occasionally lose one frame even though the application and the
+      # other target surfaces are healthy. Preserve every successful frame as
+      # review evidence, then fail the job explicitly after publication if any
+      # requested surface did not capture. This does not weaken acceptance: a
+      # missing frame still makes the workflow red.
+      - name: Capture first-run native Tauri surface
+        id: capture-first-run
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --first-run artifacts/giwri-first-run.png
+
+      - name: Capture Subdued first-run presentation
+        id: capture-first-run-subdued
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --first-run-subdued artifacts/giwri-first-run-subdued.png
+
+      - name: Capture Deranged first-run presentation
+        id: capture-first-run-deranged
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --first-run-deranged artifacts/giwri-first-run-deranged.png
+
+      - name: Capture Project / Ritual selection surface
+        id: capture-selection
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --selection artifacts/giwri-selection-surface.png
+
+      - name: Capture Subdued operational selection surface
+        id: capture-selection-subdued
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --selection-subdued artifacts/giwri-selection-subdued.png
+
+      - name: Capture unresolved project selection instrument
+        id: capture-selection-warning
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --selection-warning artifacts/giwri-selection-warning.png
+
+      - name: Capture canonical Ritual Viewer surface
+        id: capture-viewer
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --viewer artifacts/giwri-ritual-viewer.png
+
+      - name: Capture Subdued operational Viewer surface
+        id: capture-viewer-subdued
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --viewer-subdued artifacts/giwri-ritual-viewer-subdued.png
+
+      - name: Capture Deranged operational Viewer surface
+        id: capture-viewer-deranged
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --viewer-deranged artifacts/giwri-ritual-viewer-deranged.png
+
+      - name: Capture expanded Ritual Viewer inspector
+        id: capture-viewer-inspector
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --viewer-inspector artifacts/giwri-ritual-viewer-inspector.png
+
+      - name: Capture summoned Static Plan lens
+        id: capture-viewer-static-plan
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --viewer-static-plan artifacts/giwri-ritual-viewer-static-plan.png
+
+      - name: Retire older screenshot artifacts before upload
+        # Free stale copies before asking GitHub for more account-wide artifact
+        # storage. Quota recalculation is asynchronous, so this is preventive;
+        # native PR attachments remain the durable evidence path when available.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}"
+
+      - name: Upload Tauri screenshots
+        id: screenshot
+        if: ${{ always() }}
+        # With the attachment credential configured, native PR attachments are
+        # the acceptance evidence and an account-wide artifact-quota refusal is
+        # only a secondary-storage failure. Without that credential, the ZIP is
+        # the only durable evidence and remains gating.
+        continue-on-error: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}
+          path: |
+            artifacts/giwri-first-run.png
+            artifacts/giwri-first-run-subdued.png
+            artifacts/giwri-first-run-deranged.png
+            artifacts/giwri-selection-surface.png
+            artifacts/giwri-selection-subdued.png
+            artifacts/giwri-selection-warning.png
+            artifacts/giwri-ritual-viewer.png
+            artifacts/giwri-ritual-viewer-subdued.png
+            artifacts/giwri-ritual-viewer-deranged.png
+            artifacts/giwri-ritual-viewer-inspector.png
+            artifacts/giwri-ritual-viewer-static-plan.png
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish screenshots as native PR attachments
+        id: native-attachments
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          body="$(mktemp)"
+          cat > "$body" <<'EOF'
+          <!-- giwri-native-tauri-screenshot -->
+          ### Native Tauri screenshots
+
+          Captured from the real GIWRI Tauri/WebKitGTK window. These are native GitHub attachments, so they render inline for repository members even though GIWRI is private.
+
+          | First run — Subdued | First run — Ritual | First run — Deranged |
+          | --- | --- | --- |
+          | ![First-run presentation selector in Subdued posture](artifacts/giwri-first-run-subdued.png) | ![First-run presentation selector in Ritual posture](artifacts/giwri-first-run.png) | ![First-run presentation selector in Deranged posture](artifacts/giwri-first-run-deranged.png) |
+
+          | Selection — Ritual | Selection — Subdued | Unresolved project instrument |
+          | --- | --- | --- |
+          | ![Project and Ritual selection](artifacts/giwri-selection-surface.png) | ![Operational selection in Subdued posture](artifacts/giwri-selection-subdued.png) | ![Unresolved project warning instrument](artifacts/giwri-selection-warning.png) |
+
+          | Viewer — Ritual | Viewer — Subdued | Viewer — Deranged |
+          | --- | --- | --- |
+          | ![Canonical Ritual Viewer](artifacts/giwri-ritual-viewer.png) | ![Operational Viewer in Subdued posture](artifacts/giwri-ritual-viewer-subdued.png) | ![Operational Viewer in Deranged posture](artifacts/giwri-ritual-viewer-deranged.png) |
+
+          | Expanded inspector | Static Plan lens |
+          | --- | --- |
+          | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) |
+
+          First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary pointer controls.
+          EOF
+          if [[ -n "$SCREENSHOT_ARTIFACT_URL" ]]; then
+            printf '\n📎 [Download all eleven PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+              "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
+          else
+            printf '\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+              "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
+          fi
+          gh pr comment "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --body-file "$body" \
+            --attach artifacts/giwri-first-run-subdued.png \
+            --attach artifacts/giwri-first-run.png \
+            --attach artifacts/giwri-first-run-deranged.png \
+            --attach artifacts/giwri-selection-surface.png \
+            --attach artifacts/giwri-selection-subdued.png \
+            --attach artifacts/giwri-selection-warning.png \
+            --attach artifacts/giwri-ritual-viewer.png \
+            --attach artifacts/giwri-ritual-viewer-subdued.png \
+            --attach artifacts/giwri-ritual-viewer-deranged.png \
+            --attach artifacts/giwri-ritual-viewer-inspector.png \
+            --attach artifacts/giwri-ritual-viewer-static-plan.png
+
+      - name: Publish artifact-only screenshot comment when attachment credential is unavailable
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && steps.screenshot.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
+        uses: actions/github-script@v8
+        env:
+          SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
+        with:
+          script: |
+            const marker = '<!-- giwri-native-tauri-screenshot -->';
+            const body = `${marker}\n### Native Tauri screenshots captured\n\n` +
+              `All eleven native frames were captured successfully. Inline media publication needs the ` +
+              `repository secret \`SCREENSHOT_ATTACHMENT_TOKEN\`: GitHub's attachment API accepts OAuth, classic PAT, or fine-grained PAT credentials with repository write access, but rejects the GitHub App token issued to Actions.\n\n` +
+              `📎 [Download all eleven PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
+              `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
+              `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Keep only the newest native-attachment screenshot comment
+        if: ${{ steps.native-attachments.outcome == 'success' }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const marker = '<!-- giwri-native-tauri-screenshot -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const screenshotComments = comments
+              .filter((comment) => comment.body?.includes(marker))
+              .sort((a, b) => b.id - a.id);
+            for (const stale of screenshotComments.slice(1)) {
+              await github.rest.issues.deleteComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: stale.id,
+              });
+            }
+
+      - name: Fail when any native screenshot capture failed
+        if: ${{ always() }}
+        env:
+          FIRST_RUN: ${{ steps.capture-first-run.outcome }}
+          FIRST_RUN_SUBDUED: ${{ steps.capture-first-run-subdued.outcome }}
+          FIRST_RUN_DERANGED: ${{ steps.capture-first-run-deranged.outcome }}
+          SELECTION: ${{ steps.capture-selection.outcome }}
+          SELECTION_SUBDUED: ${{ steps.capture-selection-subdued.outcome }}
+          SELECTION_WARNING: ${{ steps.capture-selection-warning.outcome }}
+          VIEWER: ${{ steps.capture-viewer.outcome }}
+          VIEWER_SUBDUED: ${{ steps.capture-viewer-subdued.outcome }}
+          VIEWER_DERANGED: ${{ steps.capture-viewer-deranged.outcome }}
+          VIEWER_INSPECTOR: ${{ steps.capture-viewer-inspector.outcome }}
+          VIEWER_STATIC_PLAN: ${{ steps.capture-viewer-static-plan.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "first-run=$FIRST_RUN" \
+            "first-run-subdued=$FIRST_RUN_SUBDUED" \
+            "first-run-deranged=$FIRST_RUN_DERANGED" \
+            "selection=$SELECTION" \
+            "selection-subdued=$SELECTION_SUBDUED" \
+            "selection-warning=$SELECTION_WARNING" \
+            "viewer=$VIEWER" \
+            "viewer-subdued=$VIEWER_SUBDUED" \
+            "viewer-deranged=$VIEWER_DERANGED" \
+            "viewer-inspector=$VIEWER_INSPECTOR" \
+            "viewer-static-plan=$VIEWER_STATIC_PLAN"; do
+            printf '%s\n' "$pair"
+            if [[ "$pair" != *=success ]]; then
+              failed=1
+            fi
+          done
+          if ((failed)); then
+            echo 'One or more native screenshot captures failed; successful frames were preserved in the workflow artifact.' >&2
+            exit 1
+          fi
+
+      - name: Retire superseded screenshot artifacts
+        # The same rolling rule the native-attachment comment already follows,
+        # applied to the artifact. This name is a slot: every push to the pull
+        # request re-uploads it, and only the newest copy is worth keeping.
+        #
+        # `retention-days: 14` on the upload above bounds how long a copy lives
+        # but not how many exist, and 123 copies of this artifact reached 128 MB.
+        # Together with the benchmark reports and the packages they exhausted the
+        # account-wide Actions storage quota, which then failed the upload step
+        # of every workflow in every repository on the account.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "giwri-tauri-screenshots-pr-${{ github.event.pull_request.number }}"

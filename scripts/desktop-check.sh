@@ -100,7 +100,12 @@ fi
 # developer host or a runner.
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm --filter giwri-desktop check
-pnpm --filter giwri-desktop lint
+if ! pnpm --filter giwri-desktop lint; then
+    echo "desktop formatter/lint gate failed; formatter diff follows:" >&2
+    pnpm --filter giwri-desktop format
+    git diff -- apps/giwri-desktop >&2
+    exit 1
+fi
 pnpm --filter giwri-desktop build
 bash ./scripts/node-supply-chain.sh
 

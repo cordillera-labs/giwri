@@ -21,11 +21,59 @@ Rust libraries directly.
 
 ## Rendering architecture
 
-No graph, field, or effect rendering technology is chosen here. The
-direction this scaffold leaves open — DOM for text, controls, inspectors,
-and accessibility; SVG/Canvas/WebGPU/WebGL for graph, field, and effect
-surfaces — is fixed by `docs/gui-visual-design.md` §10 and is out of scope
-for this application shell.
+The current static Viewer uses DOM for text, controls, inspectors, and
+accessibility; SVG for the canonical graph and its derived schema geometry;
+and a separately mounted WebGL field where the presentation policy permits it.
+That hybrid boundary follows `docs/gui-visual-design.md` §10 and may evolve
+without changing which layer owns state.
+
+The host currently exposes a validated static definition only. Structure and
+Schema therefore provide interactive inspection, rank isolation, incident
+binding readouts, and analyzer-derived Expansion/Gather basins. Realized and
+Empirical remain visibly unavailable until a later host contract supplies
+authoritative execution and longitudinal evidence. The Viewer does not fill
+those projections with illustrative state from the design prototypes.
+
+### Presentation tokens
+
+`src/lib/presentation-tokens.ts` is the renderer-independent presentation
+contract. It defines foundation, semantic, material, and effect tokens for
+the Subdued, Ritual, and Deranged presentation profiles. The browser token
+runtime resolves the profile selected by Svelte and publishes its DOM/SVG
+values as `--giwri-*` custom properties; `src/presentation-tokens.css` maps
+those properties into the current implementation.
+
+All three profiles render one semantic UI tree and expose the same workflow
+state and interactions. The profile resolves only the final rendering contract:
+
+- **Subdued** keeps the GIWRI palette while using technical vocabulary, sparse
+  construction, and minimal functional motion.
+- **Ritual** is the default 4X-style command instrument. It uses rich hybrid
+  DOM/SVG construction and restrained state-bound effects. GPU rendering is
+  allowed for optional instruments such as the Hypillary when it is the useful
+  data display rather than ambient spectacle.
+- **Deranged** expresses the same geometry and state through the full field
+  vocabulary: particle materialization, registered energy, reactive loci,
+  bloom, and distortion where authoritative state or an explicit UI transition
+  justifies them.
+
+The render-policy tokens make those boundaries available to DOM, SVG, and GPU
+renderers without letting presentation intensity choose page composition or
+invent state.
+
+Future WebGPU/WebGL renderers must consume the same resolved profile through
+`resolveGpuPresentationTokens()` rather than duplicating colors, glow levels,
+noise, pulse, bloom, or distortion constants in shader-specific theme code.
+The GPU-facing effect values are presentation parameters only: they may
+control how a selected-node halo or traversed-edge pulse is rendered, but may
+not decide that a node is selected or that an edge was traversed. Semantic
+state remains owned by GIWRI/Svelte and is only projected through the token
+system.
+
+This separation deliberately makes reskinning compositional: a new profile
+changes the token set while DOM, SVG, and GPU renderers keep the same semantic
+bindings. Renderer-specific implementation details that are not design
+choices should not become tokens.
 
 ## Least-privilege Tauri posture
 

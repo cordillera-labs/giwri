@@ -1,0 +1,493 @@
+/*
+ * Ritual Viewer peripheral-density pass.
+ *
+ * The graph is the machine. Permanent orientation and camera instruments should
+ * remain available without competing with the canonical static graph for visual
+ * mass. These overrides only alter presentation geometry and contrast; they do
+ * not add, remove, or reinterpret workflow state.
+ */
+.profile-host .ritual-field {
+  inset: 5.8vh 2.8vw 6.4vh;
+}
+
+/* Keep project / Ritual identity legible, but make it an edge registration. */
+.profile-host .identity-anchor {
+  top: 16px;
+  left: 24px;
+  width: min(350px, 34vw);
+  min-height: 58px;
+  padding: 8px 54px 8px 10px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.profile-host .identity-anchor::after {
+  width: 62%;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 14%,
+    transparent
+  );
+}
+
+.profile-host .identity-anchor strong {
+  font-size: 0.91rem;
+  letter-spacing: 0.1em;
+}
+
+.profile-host .identity-anchor .back-seal {
+  scale: 0.86;
+  transform-origin: center;
+}
+
+/*
+ * Identity + return control form one upper-left orientation anchor.
+ *
+ * The back control already has one real meaning: return to Project / Ritual
+ * selection. Register it as the physical detent of the identity plate rather
+ * than leaving it as a generic button floating inside a header card. The gold
+ * rail is durable construction; the cyan witness is a static interaction locus.
+ * Neither carries project-resolution, execution, readiness, or history state.
+ */
+.profile-host .identity-anchor {
+  overflow: visible;
+  padding-left: 58px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 42%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+.profile-host .identity-anchor::before {
+  content: "";
+  position: absolute;
+  left: 35px;
+  top: 10px;
+  bottom: 10px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .identity-anchor > div::before {
+  content: "";
+  position: absolute;
+  left: 35px;
+  top: calc(50% - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 72%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.profile-host .identity-anchor .back-seal {
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  width: 38px;
+  min-height: 38px;
+  margin: 0;
+  translate: 0 -50%;
+  scale: 1;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 92%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 78%,
+    var(--giwri-color-text)
+  );
+  box-shadow: inset -3px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 9%, transparent);
+}
+
+.profile-host .identity-anchor .back-seal::before,
+.profile-host .identity-anchor .back-seal::after {
+  content: "";
+  position: absolute;
+  right: -9px;
+  width: 9px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 36%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .identity-anchor .back-seal::before {
+  top: 8px;
+}
+
+.profile-host .identity-anchor .back-seal::after {
+  bottom: 8px;
+}
+
+.profile-host .identity-anchor .back-seal:hover,
+.profile-host .identity-anchor .back-seal:focus-visible {
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    transparent
+  );
+  color: var(--giwri-color-inspection);
+}
+
+.profile-host[data-intensity="subdued"] .identity-anchor > div::before {
+  box-shadow: none;
+  opacity: 0.72;
+}
+
+/* Projection is a mode register, not a second title plate. */
+.profile-host .mode-anchor {
+  top: 19px;
+  right: 24px;
+  width: 294px;
+  padding: 7px 0 8px 34px;
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 52%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.profile-host .mode-anchor::after {
+  width: 70%;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 9%,
+    transparent
+  );
+}
+
+.profile-host .mode-switch button {
+  padding-block: 5px;
+  font-size: 0.5rem;
+}
+
+/* Camera remains directly usable while receding to true edge instrumentation. */
+.profile-host .camera-instrument {
+  top: 92px;
+  right: 24px;
+  width: 150px;
+  padding: 6px 0 6px 10px;
+  background: color-mix(in srgb, var(--giwri-color-field) 54%, transparent);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 18%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 23px 1fr 23px 33px;
+  gap: 3px;
+}
+
+.profile-host .camera-instrument button {
+  min-height: 24px;
+  padding-inline: 4px;
+}
+
+.profile-host .camera-instrument .eyebrow {
+  opacity: 0.82;
+}
+
+/* The legend remains discoverable but should register as peripheral notation. */
+.profile-host .legend-seal {
+  right: 24px;
+  bottom: 24px;
+  opacity: 0.58;
+  scale: 0.84;
+  transform-origin: right bottom;
+  background: color-mix(in srgb, var(--giwri-color-field) 48%, transparent);
+  box-shadow: none;
+}
+
+.profile-host .legend-seal:hover,
+.profile-host .legend-seal:focus-within {
+  opacity: 0.9;
+}
+
+/*
+ * The plotted construction field is orientation substrate, not authored Ritual
+ * structure. Keep it visible enough to preserve spatial registration while
+ * preventing the large orbital rings and micro-grid from becoming a second
+ * graph behind the real one. Schema geometry is excluded: when explicitly
+ * invoked, its rank projection is an authored-structure viewing mode.
+ */
+.profile-host .graph .micro-grid {
+  opacity: 0.56;
+}
+
+.profile-host .graph .scaffold {
+  opacity: 0.5;
+}
+
+.profile-host .graph .scaffold.ring {
+  opacity: 0.38;
+}
+
+/*
+ * Static authored Summons should read as solid constructed plates laid over the
+ * quieter field. This is material hierarchy only; node role and state remain
+ * exactly the host-backed definition already rendered by the graph.
+ */
+.profile-host .graph .node-plate {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-plate) 96%,
+    var(--giwri-color-field)
+  );
+}
+
+/* Subdued keeps the same hierarchy without regaining opaque shell mass. */
+.profile-host[data-intensity="subdued"] .identity-anchor,
+.profile-host[data-intensity="subdued"] .mode-anchor {
+  background: color-mix(in srgb, var(--giwri-color-plate) 72%, transparent);
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  background: color-mix(in srgb, var(--giwri-color-plate) 62%, transparent);
+}
+
+/*
+ * Projection + Field Camera form one upper-right workstation register.
+ *
+ * Both surfaces expose only explicit UI controls already owned by App.svelte:
+ * projection mode and graph-camera state. The cyan witness/rail below is static
+ * construction geometry that visually registers those related controls; it is
+ * not dataflow, activity, readiness, or execution state.
+ *
+ * Keep the mode register broad enough for legible disabled future projections,
+ * then hang the smaller camera mechanism from its inspection edge. The physical
+ * right rail provides stable registration while the cyan diamond reads as the
+ * functional handoff locus into the camera controls.
+ */
+.profile-host .mode-anchor {
+  width: 310px;
+  padding-left: 38px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+}
+
+.profile-host .mode-anchor::before {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: calc(100% - 1px);
+  width: 1px;
+  height: 22px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent)
+  );
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument {
+  top: 87px;
+  right: 24px;
+  width: 176px;
+  padding: 8px 0 7px 16px;
+  overflow: visible;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 10%, transparent);
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 78%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 42%, transparent) 76%,
+    transparent 100%
+  );
+}
+
+.profile-host .camera-instrument::before {
+  content: "";
+  position: absolute;
+  right: 9px;
+  top: -9px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: -18px;
+  height: 10px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 24px 1fr 24px 36px;
+}
+
+.profile-host .camera-instrument strong {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 78%,
+    var(--giwri-color-text)
+  );
+}
+
+.profile-host[data-intensity="subdued"] .mode-anchor::before,
+.profile-host[data-intensity="subdued"] .camera-instrument::after {
+  opacity: 0.52;
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument::before {
+  box-shadow: none;
+}
+
+/*
+ * KEY + STATIC PLAN + authored-structure notice form one lower analytical
+ * register. All three already expose explicit Viewer UI or host-backed static
+ * facts; the rail only makes their relationship legible as workstation
+ * instrumentation. It is deliberately motionless and carries no runtime,
+ * progress, health, traversal, or empirical meaning.
+ */
+.profile-host .schema-lens-seal {
+  left: 286px;
+  bottom: 24px;
+  min-width: 122px;
+  overflow: visible;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 36%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 68%, transparent);
+}
+
+.profile-host .schema-lens-seal::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 100%;
+  top: calc(50% - 0.5px);
+  width: calc(100vw - 502px);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 12%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .attention-rail {
+  bottom: 25px;
+  z-index: 11;
+  min-height: 34px;
+  padding: 0 13px;
+  gap: 8px;
+  background: color-mix(in srgb, var(--giwri-color-field) 90%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 10%, transparent);
+}
+
+.profile-host .attention-rail .status-gem {
+  flex: 0 0 auto;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 68%,
+    transparent
+  );
+  background: var(--giwri-color-field);
+}
+
+.profile-host .legend-seal {
+  right: 24px;
+  bottom: 24px;
+  min-height: 35px;
+  padding: 8px 12px;
+  opacity: 0.66;
+  scale: 1;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 34%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 82%, transparent);
+}
+
+.profile-host .legend-seal::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: calc(50% - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 62%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.profile-host .legend-seal:hover,
+.profile-host .legend-seal:focus-visible,
+.profile-host .legend-seal.active {
+  opacity: 0.94;
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens-seal::after {
+  opacity: 0.55;
+}
+
+.profile-host[data-intensity="subdued"] .legend-seal::before {
+  box-shadow: none;
+}

@@ -1,0 +1,277 @@
+/*
+ * Ritual Viewer summoned-lens materiality pass.
+ *
+ * The lower analytical controls already expose explicit Viewer UI state and
+ * host-backed static-definition facts. These rules make their expanded lenses
+ * appear to resolve from the corresponding lower register rather than reading
+ * as detached dashboard cards. The connectors are presentation-only geometry:
+ * they do not encode execution, traversal, readiness, health, or empirical
+ * state.
+ *
+ * Outer housing geometry belongs to frame-system.css. This file owns material,
+ * semantic accents, registration witnesses, and local interaction state only.
+ */
+.profile-host .schema-lens,
+.profile-host .legend {
+  overflow: visible;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 94%, transparent)
+  );
+}
+
+/*
+ * STATIC PLAN is a hybrid analytical instrument: a durable lower register
+ * summons a cyan projection above it. Keep the physical control generous
+ * enough to remain an intentional workstation target rather than a tiny seal,
+ * and keep the conjured surface explicitly on the instrument plane.
+ */
+.profile-host .schema-lens-seal {
+  z-index: 13;
+  min-width: 148px;
+  min-height: 40px;
+  padding: 6px 12px 6px 9px;
+}
+
+.profile-host .schema-lens-seal:focus-visible {
+  outline: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  outline-offset: 3px;
+}
+
+.profile-host .schema-lens-seal.active {
+  box-shadow:
+    inset 0 1px
+      color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent),
+    0 -5px 12px
+      color-mix(in srgb, var(--giwri-color-inspection) 5%, transparent);
+}
+
+/*
+ * STATIC PLAN is a cyan inspection lens hanging directly above the lower
+ * authored-structure register that summons it. Its witness point is fixed UI
+ * construction, not a status indicator. Keep the lens and its control on the
+ * same left registration so the expanded surface reads as one instrument
+ * rather than a detached card elsewhere on the field.
+ */
+.profile-host .schema-lens {
+  z-index: 12;
+  left: 286px;
+  bottom: 72px;
+  width: 250px;
+  padding: 10px 12px 11px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent),
+      transparent 34%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--giwri-color-plate) 91%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
+    );
+}
+
+.profile-host .schema-lens::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 100%;
+  height: 13px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .schema-lens::after {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: calc(100% + 11px);
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 68%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host .schema-lens .eyebrow {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 82%,
+    var(--giwri-color-text)
+  );
+}
+
+/*
+ * A rank button is not a dashboard filter. It is the control surface for a
+ * graph projection: activating one enters Schema and isolates the corresponding
+ * analyzer-derived rank. Keep the selected register visibly latched so the
+ * physical lens control and the conjured graph response read as one hybrid
+ * instrument. Green denotes current UI selection; cyan remains the analytical
+ * handoff into the projected geometry.
+ */
+.profile-host .schema-lens .rank-register button {
+  position: relative;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background 120ms ease;
+}
+
+.profile-host .schema-lens .rank-register button.active,
+.profile-host .schema-lens .rank-register button[aria-pressed="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 68%,
+    var(--giwri-color-selected)
+  );
+  color: var(--giwri-color-selected);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 7%,
+    var(--giwri-color-field)
+  );
+  box-shadow:
+    inset 3px 0 var(--giwri-color-selected),
+    inset 0 1px
+      color-mix(in srgb, var(--giwri-color-inspection) 15%, transparent),
+    0 0 9px color-mix(in srgb, var(--giwri-color-selected) 7%, transparent);
+}
+
+.profile-host .schema-lens .rank-register button.active::after,
+.profile-host .schema-lens .rank-register button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 4px;
+  height: 4px;
+  border: 1px solid var(--giwri-color-inspection);
+  rotate: 45deg;
+}
+
+.profile-host .schema-lens .rank-register button.active small,
+.profile-host .schema-lens .rank-register button[aria-pressed="true"] small {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 82%,
+    var(--giwri-color-text)
+  );
+}
+
+/*
+ * Once a rank register is latched, the whole hybrid instrument should admit
+ * that it is actively projecting into the graph. The physical rank detent stays
+ * green while the conjured aperture and registration witness move toward cyan.
+ * This is still local UI projection state only: no execution or empirical
+ * meaning is implied by the stronger field registration. The Ward perimeter
+ * itself remains unchanged.
+ */
+.profile-host .schema-lens:has(.rank-register button[aria-pressed="true"]) {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-selected) 6%, transparent),
+      color-mix(in srgb, var(--giwri-color-inspection) 3%, transparent) 30%,
+      transparent 62%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--giwri-color-plate) 91%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
+    );
+}
+
+.profile-host
+  .schema-lens:has(.rank-register button[aria-pressed="true"])::before {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 46%,
+    var(--giwri-color-inspection)
+  );
+}
+
+.profile-host
+  .schema-lens:has(.rank-register button[aria-pressed="true"])::after {
+  border-color: var(--giwri-color-inspection);
+  box-shadow: 0 0 7px
+    color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
+}
+
+/*
+ * KEY is notation/history-adjacent rather than live state, so violet carries
+ * the summon relation while gold remains the structural material of the shared
+ * Ward housing.
+ */
+.profile-host .legend {
+  right: 24px;
+  bottom: 72px;
+  width: 280px;
+  padding: 12px 13px 13px;
+}
+
+.profile-host .legend::before {
+  content: "";
+  position: absolute;
+  right: 17px;
+  bottom: -14px;
+  height: 13px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 38%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .legend::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  bottom: -18px;
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 66%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host .legend .instrument-heading {
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 16%,
+    transparent
+  );
+}
+
+.profile-host .legend .eyebrow {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 74%,
+    var(--giwri-color-text)
+  );
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens-seal.active {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .schema-lens
+  .rank-register
+  button.active,
+.profile-host[data-intensity="subdued"]
+  .schema-lens
+  .rank-register
+  button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--giwri-color-selected);
+}
+
+.profile-host[data-intensity="subdued"] .schema-lens::after,
+.profile-host[data-intensity="subdued"] .legend::after {
+  box-shadow: none;
+}

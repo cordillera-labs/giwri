@@ -1,0 +1,332 @@
+/*
+ * Interactive workflow projections adapted from the desktop design specimen.
+ *
+ * These surfaces consume only the canonical static definition already exposed
+ * by the host. Rank isolation, incident bindings, and Expansion/Gather basins
+ * are derived UI projections; no execution or empirical state is inferred.
+ */
+
+.profile-host .graph .schema-geometry path,
+.profile-host .graph .schema-geometry text,
+.profile-host .graph .expansion-basin,
+.profile-host .graph .node {
+  transition:
+    opacity var(--giwri-apparition-duration) ease,
+    filter var(--giwri-apparition-duration) ease;
+}
+
+.profile-host .graph .schema-geometry path.rank-focused {
+  fill: color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 76%,
+    var(--giwri-color-inspection)
+  );
+  stroke-dasharray: 12 4 2 4;
+}
+
+.profile-host .graph .schema-geometry path.rank-muted,
+.profile-host .graph .node.rank-muted {
+  opacity: 0.2;
+}
+
+.profile-host .graph .node.rank-focused {
+  filter: drop-shadow(
+    0 0 calc(2px + 5px * var(--giwri-active-edge-energy))
+      color-mix(in srgb, var(--giwri-color-authority) 24%, transparent)
+  );
+}
+
+.profile-host .graph .expansion-basin path {
+  fill: color-mix(in srgb, var(--giwri-color-historical) 2.5%, transparent);
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 56%, transparent);
+  stroke-width: 1.15;
+  stroke-dasharray: 9 4 2 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.profile-host .graph .expansion-basin .basin-inner {
+  fill: none;
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 7;
+}
+
+.profile-host .graph .expansion-basin text {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 72%,
+    var(--giwri-color-authority)
+  );
+  font:
+    8px ui-monospace,
+    monospace;
+  letter-spacing: 1.5px;
+}
+
+.profile-host .local-inspector .inspector-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.profile-host .local-inspector .inspector-actions .inspector-dismiss {
+  min-width: 25px;
+  padding-inline: 6px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+  color: var(--giwri-color-authority);
+}
+
+.profile-host .ritual-field .local-inspector.expanded {
+  left: clamp(18px, calc(var(--node-x) - 125px), calc(100% - 540px));
+  width: min(522px, 58vw);
+  min-height: 262px;
+}
+
+.profile-host .inspector-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 11px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+}
+
+.profile-host .local-inspector.expanded .inspector-tabs {
+  width: 226px;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout {
+  width: 260px;
+}
+
+.profile-host .inspector-tabs button {
+  border: 0;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+  padding: 7px 8px;
+  background: transparent;
+  color: var(--giwri-color-text-muted);
+  font-size: 0.49rem;
+  letter-spacing: 0.13em;
+  cursor: pointer;
+}
+
+.profile-host .inspector-tabs button:last-child {
+  border-right: 0;
+}
+
+.profile-host .inspector-tabs button.active {
+  color: var(--giwri-color-selected);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--giwri-color-selected) 7%, transparent),
+    transparent
+  );
+  box-shadow: inset 0 -1px var(--giwri-color-selected);
+}
+
+.profile-host .local-inspector .inspector-detail {
+  min-height: 120px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 56%,
+    transparent
+  );
+}
+
+.profile-host .inspector-detail dl {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 3px 8px;
+  margin: 4px 0 6px;
+  font:
+    0.51rem/1.35 ui-monospace,
+    monospace;
+}
+
+.profile-host .inspector-detail dt {
+  color: var(--giwri-color-text-muted);
+}
+
+.profile-host .inspector-detail dd {
+  margin: 0;
+  color: var(--giwri-color-text);
+  text-align: right;
+}
+
+.profile-host .binding-list {
+  display: grid;
+  max-height: 116px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.profile-host .binding-list p {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: center;
+  padding: 4px 0;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-text) 7%, transparent);
+}
+
+.profile-host .binding-list b {
+  color: var(--giwri-color-authority);
+  font-weight: 500;
+}
+
+.profile-host .binding-list span {
+  overflow: hidden;
+  color: var(--giwri-color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-host .binding-list i {
+  color: var(--giwri-color-inspection);
+  font-size: 0.44rem;
+  font-style: normal;
+  letter-spacing: 0.09em;
+}
+
+.profile-host .legend .sample.rank {
+  height: 15px;
+  border: 1px dashed var(--giwri-color-authority);
+}
+
+.profile-host .legend .sample.basin {
+  height: 15px;
+  border: 1px dashed var(--giwri-color-historical);
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%);
+}
+
+.profile-host .schema-lens {
+  width: min(342px, 34vw);
+  gap: 7px;
+}
+
+.profile-host .schema-lens > span {
+  color: var(--giwri-color-text-muted);
+  font:
+    0.52rem/1.45 ui-monospace,
+    monospace;
+}
+
+.profile-host .schema-lens > p {
+  margin: 1px 0 0;
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 84%, transparent);
+  font:
+    0.48rem/1.45 ui-monospace,
+    monospace;
+}
+
+.profile-host .rank-register {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(42px, 1fr));
+  gap: 3px;
+  margin-top: 3px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+  padding-top: 6px;
+}
+
+.profile-host .rank-register button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+  align-items: center;
+  min-height: 27px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+  background: color-mix(in srgb, var(--giwri-color-field) 80%, transparent);
+  color: var(--giwri-color-text-muted);
+  cursor: pointer;
+}
+
+.profile-host .rank-register button b {
+  color: var(--giwri-color-authority);
+  font-size: 0.48rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+.profile-host .rank-register button small {
+  color: var(--giwri-color-inspection);
+  font-size: 0.46rem;
+}
+
+.profile-host .rank-register button.active {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 62%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 7%,
+    var(--giwri-color-field)
+  );
+  box-shadow: inset 0 -1px var(--giwri-color-selected);
+}
+
+.profile-host .rank-register button.active b,
+.profile-host .rank-register button.active small {
+  color: var(--giwri-color-selected);
+}
+
+.profile-host .local-inspector,
+.profile-host .schema-lens,
+.profile-host .legend {
+  transform-origin: 16% 100%;
+  animation: giwri-instrument-apparition var(--giwri-apparition-duration) ease
+    both;
+}
+
+.profile-host .workstation[data-materialization="particles"] .local-inspector,
+.profile-host .workstation[data-materialization="particles"] .schema-lens,
+.profile-host .workstation[data-materialization="particles"] .legend {
+  filter: drop-shadow(
+    0 0 calc(5px + 8px * var(--giwri-active-edge-energy))
+      color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent)
+  );
+}
+
+@keyframes giwri-instrument-apparition {
+  from {
+    opacity: 0;
+    clip-path: polygon(0 0, 8% 0, 8% 2px, 0 2px);
+  }
+  58% {
+    opacity: 1;
+    clip-path: polygon(0 0, 100% 0, 100% 2px, 0 2px);
+  }
+  to {
+    opacity: 1;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-host .local-inspector,
+  .profile-host .schema-lens,
+  .profile-host .legend {
+    animation: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .profile-host .ritual-field .local-inspector.expanded {
+    width: 500px;
+  }
+
+  .profile-host .schema-lens {
+    width: 300px;
+  }
+}

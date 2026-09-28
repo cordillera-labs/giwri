@@ -1,0 +1,159 @@
+/*
+ * Ritual Viewer graph-plane emphasis.
+ *
+ * The desktop iteration brief makes the graph the primary conjured machine and
+ * keeps persistent anchors on the peripheral instrument plane. This stylesheet
+ * only adjusts presentation weight: node geometry, labels, and current UI
+ * selection remain projections of the same host-backed static Ritual facts.
+ * No execution, health, traversal, value, or empirical state is introduced.
+ */
+.profile-host .graph .node {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(1.12);
+  transition: opacity 120ms ease-out;
+}
+
+.profile-host .graph .node.selected {
+  transform: scale(1.18);
+}
+
+/*
+ * Selection is a graph-local UI event, not activity. Let the selected authored
+ * plate become the nearfield focus while keeping every conduit fully legible:
+ * the topology is still the machine and must not be mistaken for execution
+ * traversal. Native WebKitGTK capture showed that 78% compounded too strongly
+ * with the graph's already restrained text treatment, so attenuation stays
+ * deliberately shallow: unselected Summons remain first-class readable graph
+ * objects rather than collapsing into decorative background.
+ */
+.profile-host .graph:has(.node.selected) .node:not(.selected) {
+  opacity: 0.9;
+}
+
+.profile-host .graph .node.selected .node-chassis {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 48%,
+    var(--giwri-color-authority)
+  );
+  stroke-width: 1.35;
+}
+
+.profile-host .graph .node.selected .node-plate {
+  fill: color-mix(in srgb, #0d1112 92%, var(--giwri-color-selected));
+  stroke: var(--giwri-color-selected);
+}
+
+/*
+ * Occupied ports are already derived from canonical incident edge/relation
+ * counts. On the selected plate, let those real attachment loci become small
+ * structural witnesses: data cyan for inbound, authority gold for outbound.
+ * This strengthens the selected node's local connectivity without pretending
+ * an edge traversed or an Activation exists. Unoccupied ports remain quiet.
+ */
+.profile-host .graph .node.selected .node-port.occupied circle {
+  stroke-width: 1.35;
+}
+
+.profile-host .graph .node.selected .node-port.occupied path {
+  stroke-width: 1.8;
+}
+
+.profile-host .graph .node.selected .node-port.input.occupied circle,
+.profile-host .graph .node.selected .node-port.input.occupied path {
+  stroke: var(--giwri-color-data);
+}
+
+.profile-host .graph .node.selected .node-port.output.occupied circle,
+.profile-host .graph .node.selected .node-port.output.occupied path {
+  stroke: var(--giwri-color-authority);
+}
+
+.profile-host .graph .node.selected .node-port.input.occupied circle {
+  fill: color-mix(in srgb, var(--giwri-color-data) 36%, #0d1112);
+}
+
+.profile-host .graph .node.selected .node-port.output.occupied circle {
+  fill: color-mix(in srgb, var(--giwri-color-authority) 36%, #0d1112);
+}
+
+/*
+ * The existing port stems are the only safe nearfield segment to emphasize
+ * without annotating edge DOM with endpoint identity. Let those canonical
+ * occupied stems carry a restrained registration field toward the conduit.
+ * This is deliberately static and short-range: it says "attached here", not
+ * "flowing now". Subdued retains the geometry but removes the emitted field.
+ */
+.profile-host .graph .node.selected .node-port.input.occupied path {
+  filter: drop-shadow(
+    0 0 2px color-mix(in srgb, var(--giwri-color-data) 34%, transparent)
+  );
+}
+
+.profile-host .graph .node.selected .node-port.output.occupied path {
+  filter: drop-shadow(
+    0 0 2px color-mix(in srgb, var(--giwri-color-authority) 30%, transparent)
+  );
+}
+
+/*
+ * Keep authored Summon names registered inside their fixed construction
+ * plates. Native capture is the authority here: at 10.4px the longest checked
+ * fixture name, reobserve-source, still escaped the plate after group scaling.
+ * The plate retains its stronger nearfield scale; the mono label contracts just
+ * enough to remain object-bound, matching the prototype's compact annotation
+ * hierarchy rather than turning node names into free-floating graph text.
+ */
+.profile-host .graph .node-label {
+  font-size: 9.5px;
+  letter-spacing: 0.2px;
+}
+
+.profile-host .graph .node-role {
+  font-size: 7.4px;
+  letter-spacing: 1px;
+}
+
+.profile-host .graph .node-plate {
+  stroke-width: 1.9;
+}
+
+.profile-host .graph .node.selected .node-plate {
+  stroke-width: 2.15;
+}
+
+.profile-host .graph .outer-contour {
+  stroke-width: 2.25;
+  filter: drop-shadow(
+    0 0 3px color-mix(in srgb, var(--giwri-color-selected) 32%, transparent)
+  );
+}
+
+/*
+ * Conduits should remain continuous through the stronger nearfield; their
+ * semantics and paths are unchanged. Slightly heavier strokes keep authored
+ * topology visually coupled to the larger node plates without turning the
+ * graph into an execution/activity display.
+ */
+.profile-host .graph .edges .value-edge {
+  stroke-width: 2.7;
+}
+
+.profile-host .graph .edges .order-only {
+  stroke-width: 2.55;
+}
+
+.profile-host .graph .edges .structural-relation {
+  stroke-width: 1.4;
+  opacity: 0.8;
+}
+
+.profile-host[data-intensity="subdued"] .graph .outer-contour,
+.profile-host[data-intensity="subdued"]
+  .graph
+  .node.selected
+  .node-port.occupied
+  path {
+  filter: none;
+}

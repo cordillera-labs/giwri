@@ -1,0 +1,108 @@
+/*
+ * Shared presentation-token bridge.
+ *
+ * The values are authored in lib/presentation-tokens.ts and applied as custom
+ * properties to the current data-intensity root. This stylesheet maps those
+ * tokens into the existing DOM/SVG implementation. WebGPU must resolve the
+ * same profile from presentation-tokens.ts rather than sampling CSS.
+ */
+
+[data-intensity] {
+  --ink: var(--giwri-color-text);
+  --muted: var(--giwri-color-text-muted);
+  --green: var(--giwri-color-selected);
+  --violet: var(--giwri-color-historical);
+  --gold: var(--giwri-color-authority);
+  --cyan: var(--giwri-color-data);
+  --refusal: var(--giwri-color-severe);
+}
+
+#app .profile-host[data-intensity] .workstation,
+#app .intensity-shell[data-intensity] {
+  --ink: var(--giwri-color-text);
+  --muted: var(--giwri-color-text-muted);
+  --green: var(--giwri-color-selected);
+  --violet: var(--giwri-color-historical);
+  --gold: var(--giwri-color-authority);
+  --cyan: var(--giwri-color-data);
+  --refusal: var(--giwri-color-severe);
+  background: var(--giwri-surface-background);
+}
+
+#app .profile-host[data-intensity] .ambient-grid,
+#app .intensity-shell[data-intensity] .ambient-grid {
+  opacity: var(--giwri-ambient-grid-opacity);
+}
+
+#app .profile-host[data-intensity] .orbit {
+  opacity: var(--giwri-orbit-opacity);
+  filter: drop-shadow(
+    0 0 12px rgb(170 124 255 / var(--giwri-orbit-halo-alpha))
+  );
+}
+
+#app .profile-host[data-intensity] .axis-mark,
+#app .profile-host[data-intensity] .selection-sigil {
+  display: var(--giwri-ornament-display);
+}
+
+#app .profile-host[data-intensity] .instrument,
+#app .intensity-shell[data-intensity] .instrument {
+  border-color: rgb(213 184 107 / var(--giwri-instrument-border-alpha));
+  box-shadow:
+    inset 0 0 0 1px rgb(232 226 207 / var(--giwri-instrument-inset-alpha)),
+    0 14px 34px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha)),
+    0 0 18px rgb(170 124 255 / var(--giwri-instrument-halo-alpha));
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--giwri-chamfer-size)) 0,
+    100% var(--giwri-chamfer-size),
+    100% 100%,
+    0 100%
+  );
+}
+
+#app .intensity-shell[data-intensity] .field {
+  opacity: var(--giwri-ambient-field-opacity);
+}
+
+#app .profile-host[data-intensity] .graph .node-plate {
+  fill: var(--giwri-color-plate);
+  stroke: var(--giwri-color-structure);
+}
+
+#app .profile-host[data-intensity] .graph .node.selected .node-plate {
+  stroke: var(--giwri-color-authority);
+  filter: drop-shadow(
+    0 0 var(--giwri-selection-halo-radius)
+      rgb(180 240 74 / var(--giwri-selection-halo-alpha))
+  );
+}
+
+#app .profile-host[data-intensity] .graph .outer-contour {
+  stroke: var(--giwri-color-selected);
+  filter: drop-shadow(
+    0 0 var(--giwri-selection-halo-radius)
+      rgb(180 240 74 / var(--giwri-selection-halo-alpha))
+  );
+}
+
+#app .profile-host[data-intensity] .graph .edges .value-edge {
+  stroke: var(--giwri-color-data);
+  filter: drop-shadow(
+    0 0 3px rgb(101 217 223 / var(--giwri-value-edge-halo-alpha))
+  );
+}
+
+#app .profile-host[data-intensity] .graph .edges .order-only {
+  stroke: var(--giwri-color-authority);
+  filter: drop-shadow(
+    0 0 3px rgb(213 184 107 / var(--giwri-control-edge-halo-alpha))
+  );
+}
+
+#app .profile-host[data-intensity="subdued"] .choice,
+#app .profile-host[data-intensity="subdued"] .enter-workstation {
+  clip-path: none;
+  box-shadow: none;
+}
