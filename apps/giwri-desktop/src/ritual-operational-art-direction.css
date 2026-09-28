@@ -1184,3 +1184,127 @@
   padding-top: 6px;
 }
 
+/* Shared authored identity: Deranged begins with the same Ritual title mass and
+ * exact machine witness before displacing it. */
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .identity-anchor {
+  top: 11px;
+  left: 14px;
+  width: min(520px, 48vw);
+  min-height: 94px;
+  padding: 10px 64px 11px 62px;
+  overflow: visible;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .identity-anchor
+  .identity-copy {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .identity-anchor
+  .eyebrow {
+  position: relative;
+  z-index: 2;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.55rem;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .identity-anchor
+  strong {
+  position: relative;
+  z-index: 2;
+  margin-top: -1px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 91%,
+    var(--giwri-color-text)
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: clamp(2rem, 3.3vw, 3.05rem);
+  font-weight: 900;
+  line-height: 0.82;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  transform: scaleX(0.86);
+  transform-origin: left center;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .identity-anchor
+  .machine {
+  position: relative;
+  z-index: 2;
+  margin-top: 5px;
+  max-width: 310px;
+  font-size: 0.5rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-identity-serial {
+  position: relative;
+  z-index: 2;
+  display: block;
+  margin-top: 3px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 66%,
+    var(--giwri-color-text-muted)
+  );
+  font:
+    0.38rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-identity-serial::after {
+  content: "  // RITUAL / STATIC / AUTHORED";
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 48%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-overprint {
+  position: absolute;
+  z-index: 1;
+  left: 112px;
+  top: 18px;
+  display: block;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 9%,
+    transparent
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: clamp(2.8rem, 5.2vw, 4.7rem);
+  font-weight: 900;
+  line-height: 0.76;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  opacity: 0.78;
+  pointer-events: none;
+  transform: scaleX(0.72);
+  transform-origin: left center;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .attention-rail {
+  left: 43%;
+  min-width: min(470px, 48vw);
+}
+
