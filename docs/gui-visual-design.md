@@ -374,13 +374,13 @@ Typography should carry more of the worldbuilding than literal props.
 Use a three-level system:
 
 1. **Display / ceremonial heading**  
-   severe and highly authored; reserved for a small number of major surface identities. It may be maximal in scale, layering, cropping, and composition while remaining sparse in vocabulary.
+   severe, sans-serif, and highly authored; reserved for a small number of major surface identities. It may be maximal in scale, weight, compression, layering, cropping, and composition while remaining sparse in vocabulary. Dominant Ritual typography should not rely on serif type as shorthand for ceremony or occult character.
 
 2. **Condensed technical UI face**  
-   panel labels, navigation, table headings, action labels, structural captions, and secondary inscriptions.
+   the primary operational family for Ritual and Subdued: panel labels, navigation, node names, table headings, action labels, structural captions, secondary inscriptions, and most instrument titles. Weight, width, tracking, orientation, and scale should create hierarchy before switching type genre.
 
 3. **Monospace / machine text**  
-   record identities, exact values, commands, digests, timestamps, schema details, and tiny instrument marginalia.
+   record identities, exact values, commands, digests, timestamps, schema details, routing facts, and tiny instrument marginalia.
 
 Typography is not merely content placed inside the instrument. In Ritual presentation it may participate in the instrument's construction.
 
@@ -395,12 +395,15 @@ Useful characteristics:
 - microtext belts attached to conduits, frames, apertures, and instrument edges;
 - split ceremonial/technical labeling: mnemonic name at display scale with exact identity nearby in machine text;
 - controlled registration-offset copies or overprint layers that read as plotted/printed construction rather than glow;
+- background display type treated as **mass rather than contour**: fill-only, faint or translucent, never outlined merely for effect and never given generic neon glow;
 - typographic rules, brackets, and baselines that complete frame geometry;
 - no arbitrary fantasy alphabet replacing readable copy.
 
 > **Ceremonial typography may be maximal in scale, layering, and composition while remaining sparse in vocabulary.**
 
-Subdued should remain comparatively conventional: horizontal baselines, restrained scale contrast, condensed technical labels, and monospace exact values. Ritual should use type as structural geometry. Deranged may spatially displace or fracture that Ritual grammar without obscuring exact machine-readable identities.
+> **Dominant Ritual typography is sans-serif. Maximalism comes from scale, compression, weight, spacing, layering, orientation, and composition—not from switching to a decorative type genre.**
+
+Subdued should remain comparatively conventional: horizontal baselines, restrained scale contrast, condensed technical labels, and monospace exact values. Ritual should use type as structural geometry. Deranged may spatially displace, crop, phase, or register-offset that same sans-serif grammar without obscuring exact machine-readable identities. Any shimmer, pulse, phase motion, or other temporal treatment must still obey the motion doctrine: it requires an explicit displayed-state or transition source rather than idle decorative animation.
 
 Runic/sigil notation should behave like engineering notation: repeatable, learnable, and sparse.
 
