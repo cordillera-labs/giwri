@@ -285,18 +285,29 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         field_bottom = graph_geo.height - 58
         local_left = max(field_x + 18, min(node_x - 110, field_right - 238))
         local_top = max(field_y + 84, min(node_y - 158, field_bottom - 150))
+        pinned_right = field_right - 14
+        pinned_top = field_y + 72
+        pinned_band = (
+            max(0, pinned_right - 316),
+            pinned_top,
+            max(1, pinned_right - 222),
+            min(graph_geo.height, pinned_top + 180),
+        )
         click(local_left + 117, local_top + 22, settle=0.2)
-        inspector_box=(600,70,min(1095,graph_geo.width),620)
         _, pinned_inspector = wait_for_frame(
-            lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=3000,
+            lambda image: changed_pixels(selected_right_edge,image,pinned_band)>=1000,
             "pinned right-edge Viewer inspector",
             4.0,
         )
-        pinned_right = field_right - 14
-        pinned_top = field_y + 72
+        expanded_band = (
+            max(0, pinned_right - 430),
+            pinned_top,
+            max(1, pinned_right - 320),
+            min(graph_geo.height, pinned_top + 250),
+        )
         click(pinned_right - 52, pinned_top + 20, settle=0.2)
         wait_for_frame(
-            lambda image: changed_pixels(pinned_inspector,image,inspector_box)>=3000,
+            lambda image: changed_pixels(pinned_inspector,image,expanded_band)>=1200,
             "expanded pinned Viewer inspector",
             4.0,
         )
