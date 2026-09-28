@@ -275,25 +275,28 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         _, selected_right_edge = wait_for_frame(
             lambda image: changed_pixels(compact_baseline,image,(600,120,min(1095,graph_geo.width),520))>=600,
             "selected right-edge Viewer node and compact inspector",4.0)
-        # The first inspector action is PIN. Exercise the prototype behavior
-        # explicitly, then deepen the now-durable Ward rather than accidentally
-        # treating pinning alone as expanded inspection.
-        press_key("Tab"); press_key("Return",settle=0.2)
+        # Exercise both state transitions by pointer from their authored
+        # presentation geometry. This avoids relying on focus retention across
+        # Svelte state changes and proves LOCAL -> PINNED -> EXPANDED rather
+        # than accepting a changed button label as sufficient evidence.
+        field_x = 48 if graph_geo.width <= 1180 else 56
+        field_y = 72
+        field_right = graph_geo.width - field_x
+        field_bottom = graph_geo.height - 58
+        local_left = max(field_x + 18, min(node_x - 110, field_right - 238))
+        local_top = max(field_y + 84, min(node_y - 158, field_bottom - 150))
+        click(local_left + 117, local_top + 22, settle=0.2)
         inspector_box=(600,70,min(1095,graph_geo.width),620)
         _, pinned_inspector = wait_for_frame(
-            lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=1400,
+            lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=3000,
             "pinned right-edge Viewer inspector",
             4.0,
         )
-        # Pinning re-registers the instrument at a deterministic field-edge
-        # position. Activate DEEPEN by pointer from that actual geometry rather
-        # than relying on focus retention across the Svelte state transition.
-        field_x = 48 if graph_geo.width <= 1180 else 56
-        pinned_right = graph_geo.width - field_x - 14
-        pinned_top = 72 + 72
+        pinned_right = field_right - 14
+        pinned_top = field_y + 72
         click(pinned_right - 52, pinned_top + 20, settle=0.2)
         wait_for_frame(
-            lambda image: changed_pixels(pinned_inspector,image,inspector_box)>=1200,
+            lambda image: changed_pixels(pinned_inspector,image,inspector_box)>=3000,
             "expanded pinned Viewer inspector",
             4.0,
         )
