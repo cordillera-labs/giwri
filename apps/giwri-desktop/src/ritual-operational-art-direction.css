@@ -409,3 +409,347 @@
     inset: 80px 40px 52px 28px;
   }
 }
+
+/* ---- Typography as structural geometry -------------------------------- */
+
+.profile-host .ritual-identity-serial,
+.profile-host .ritual-overprint {
+  display: none;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-machine-monument {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 7%,
+    transparent
+  );
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 18%,
+    transparent
+  );
+  stroke-width: 0.9;
+  paint-order: stroke fill;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 74px;
+  font-weight: 800;
+  letter-spacing: 6px;
+  text-transform: uppercase;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-machine-kicker {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 3.4px;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-machine-title {
+  font-family: Georgia, serif;
+  font-size: 23px;
+  font-weight: 400;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-machine-subtitle {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 70%,
+    transparent
+  );
+  font:
+    6px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 1.55px;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-rail-inscription {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 48%,
+    transparent
+  );
+  font:
+    5.8px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 1.7px;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-rail-inscription.egress-copy {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 46%,
+    var(--giwri-color-inspection)
+  );
+}
+
+.profile-host[data-intensity="ritual"] .rank-monument {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 5.5%,
+    transparent
+  );
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 10%,
+    transparent
+  );
+  stroke-width: 0.6;
+  paint-order: stroke fill;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 86px;
+  font-weight: 800;
+  letter-spacing: -4px;
+}
+
+.profile-host[data-intensity="ritual"] .rank-inscription {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    var(--giwri-color-authority)
+  );
+  font:
+    5.4px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 1.35px;
+}
+
+.profile-host[data-intensity="ritual"] .identity-anchor {
+  min-height: 94px;
+  width: min(520px, 48vw);
+  padding: 10px 64px 11px 62px;
+  overflow: visible;
+}
+
+.profile-host[data-intensity="ritual"] .identity-anchor .identity-copy {
+  position: relative;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.profile-host[data-intensity="ritual"] .identity-anchor .eyebrow {
+  position: relative;
+  z-index: 2;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.55rem;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+}
+
+.profile-host[data-intensity="ritual"] .identity-anchor strong {
+  position: relative;
+  z-index: 2;
+  margin-top: -1px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 91%,
+    var(--giwri-color-text)
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: clamp(2rem, 3.3vw, 3.05rem);
+  font-weight: 800;
+  line-height: 0.82;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  transform: scaleX(0.86);
+  transform-origin: left center;
+}
+
+.profile-host[data-intensity="ritual"] .identity-anchor .machine {
+  position: relative;
+  z-index: 2;
+  margin-top: 5px;
+  max-width: 310px;
+  font-size: 0.5rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-identity-serial {
+  position: relative;
+  z-index: 2;
+  display: block;
+  margin-top: 3px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 66%,
+    var(--giwri-color-text-muted)
+  );
+  font:
+    0.38rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.profile-host[data-intensity="ritual"] .ritual-overprint {
+  position: absolute;
+  z-index: 1;
+  left: 112px;
+  top: 18px;
+  display: block;
+  color: transparent;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: clamp(2.8rem, 5.2vw, 4.7rem);
+  font-weight: 900;
+  line-height: 0.76;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  -webkit-text-stroke: 1px
+    color-mix(in srgb, var(--giwri-color-historical) 22%, transparent);
+  opacity: 0.52;
+  pointer-events: none;
+  transform: scaleX(0.72);
+  transform-origin: left center;
+}
+
+.profile-host[data-intensity="ritual"] .identity-anchor::before {
+  content: "RITUAL // STATIC // AUTHORED";
+  position: absolute;
+  left: 8px;
+  top: 82px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 44%,
+    transparent
+  );
+  font:
+    0.34rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+}
+
+.profile-host[data-intensity="ritual"] .mode-anchor {
+  min-height: 72px;
+  padding-left: 29px;
+}
+
+.profile-host[data-intensity="ritual"] .mode-anchor > .eyebrow {
+  position: absolute;
+  left: 7px;
+  top: 9px;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    var(--giwri-color-authority)
+  );
+  font-size: 0.42rem;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+}
+
+.profile-host[data-intensity="ritual"] .mode-switch button {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.48rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+}
+
+.profile-host[data-intensity="ritual"] .camera-instrument::before {
+  content: "VIEW / TRACE / PAN";
+  position: absolute;
+  left: -13px;
+  top: 16px;
+  width: auto;
+  height: auto;
+  border: 0;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+  font:
+    0.31rem ui-monospace,
+    monospace;
+  letter-spacing: 0.13em;
+  writing-mode: vertical-rl;
+  transform: none;
+}
+
+.profile-host[data-intensity="ritual"] .attention-rail strong {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 84%,
+    var(--giwri-color-text)
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+}
+
+.profile-host[data-intensity="ritual"] .attention-rail > span:last-child {
+  font:
+    0.39rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.profile-host[data-intensity="ritual"] .graph .node-label {
+  font-family: Georgia, serif;
+  font-size: 10px;
+  letter-spacing: 0.35px;
+}
+
+.profile-host[data-intensity="ritual"] .graph .node-role,
+.profile-host[data-intensity="ritual"] .graph .node-ports {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+}
+
+.profile-host[data-intensity="ritual"] .schema-lens-seal strong,
+.profile-host[data-intensity="ritual"] .legend-seal {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.profile-host[data-intensity="ritual"] .local-inspector > strong,
+.profile-host[data-intensity="ritual"] .schema-lens > strong {
+  font-family: Georgia, serif;
+  font-weight: 400;
+  letter-spacing: 0.045em;
+}
+
+@media (max-width: 1180px) {
+  .profile-host[data-intensity="ritual"] .identity-anchor {
+    width: min(470px, 46vw);
+  }
+
+  .profile-host[data-intensity="ritual"] .identity-anchor strong {
+    font-size: clamp(1.75rem, 3vw, 2.6rem);
+  }
+
+  .profile-host[data-intensity="ritual"] .ritual-overprint {
+    font-size: clamp(2.5rem, 4.8vw, 4.2rem);
+  }
+}
+
