@@ -24,6 +24,7 @@ import "./workstation-materiality.css";
 import "./viewer-workflow-instruments.css";
 import "./viewer-schema-handoff.css";
 import "./frame-system.css";
+import "./prototype-convergence.css";
 
 const target = document.getElementById("app");
 if (!target) {
