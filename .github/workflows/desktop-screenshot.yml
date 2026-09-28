@@ -204,15 +204,21 @@ jobs:
 
       - name: Publish screenshots as native PR attachments
         id: native-attachments
-        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
+        # Publish the core review set even when a supplemental witness such as
+        # the expanded inspector flakes. The final witness gate below still
+        # fails the job, so publication resilience does not weaken acceptance.
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ env.SCREENSHOT_ATTACHMENT_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
+          INSPECTOR_OUTCOME: ${{ steps.capture-viewer-inspector.outcome }}
+          STATIC_PLAN_OUTCOME: ${{ steps.capture-viewer-static-plan.outcome }}
         run: |
           set -euo pipefail
           body="$(mktemp)"
+
           cat > "$body" <<'EOF'
           <!-- giwri-native-tauri-screenshot -->
           ### Native Tauri screenshots
@@ -230,37 +236,83 @@ jobs:
           | Viewer — Ritual | Viewer — Subdued | Viewer — Deranged |
           | --- | --- | --- |
           | ![Canonical Ritual Viewer](artifacts/giwri-ritual-viewer.png) | ![Operational Viewer in Subdued posture](artifacts/giwri-ritual-viewer-subdued.png) | ![Operational Viewer in Deranged posture](artifacts/giwri-ritual-viewer-deranged.png) |
+          EOF
+
+          attach_args=(
+            --attach artifacts/giwri-first-run-subdued.png
+            --attach artifacts/giwri-first-run.png
+            --attach artifacts/giwri-first-run-deranged.png
+            --attach artifacts/giwri-selection-surface.png
+            --attach artifacts/giwri-selection-subdued.png
+            --attach artifacts/giwri-selection-warning.png
+            --attach artifacts/giwri-ritual-viewer.png
+            --attach artifacts/giwri-ritual-viewer-subdued.png
+            --attach artifacts/giwri-ritual-viewer-deranged.png
+          )
+
+          inspector_available=0
+          static_plan_available=0
+          if [[ "$INSPECTOR_OUTCOME" == "success" && -f artifacts/giwri-ritual-viewer-inspector.png ]]; then
+            inspector_available=1
+            attach_args+=(--attach artifacts/giwri-ritual-viewer-inspector.png)
+          fi
+          if [[ "$STATIC_PLAN_OUTCOME" == "success" && -f artifacts/giwri-ritual-viewer-static-plan.png ]]; then
+            static_plan_available=1
+            attach_args+=(--attach artifacts/giwri-ritual-viewer-static-plan.png)
+          fi
+
+          if ((inspector_available && static_plan_available)); then
+            cat >> "$body" <<'EOF'
 
           | Expanded inspector | Static Plan lens |
           | --- | --- |
           | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) |
-
-          First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path; inspector and Static Plan states are reached through ordinary pointer controls.
           EOF
+          elif ((inspector_available)); then
+            cat >> "$body" <<'EOF'
+
+          | Supplemental witness |
+          | --- |
+          | ![Expanded Ritual Viewer inspector](artifacts/giwri-ritual-viewer-inspector.png) |
+
+          ⚠️ Static Plan witness did not capture on this run; the workflow remains red.
+          EOF
+          elif ((static_plan_available)); then
+            cat >> "$body" <<'EOF'
+
+          | Supplemental witness |
+          | --- |
+          | ![Summoned Static Plan lens](artifacts/giwri-ritual-viewer-static-plan.png) |
+
+          ⚠️ Expanded inspector witness did not capture on this run; the workflow remains red.
+          EOF
+          else
+            cat >> "$body" <<'EOF'
+
+          ⚠️ Supplemental inspector and Static Plan witnesses did not capture on this run; the workflow remains red.
+          EOF
+          fi
+
+          cat >> "$body" <<'EOF'
+
+          First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path. Supplemental witness failures remain acceptance failures but do not suppress the successfully captured core visual review set.
+          EOF
+
           if [[ -n "$SCREENSHOT_ARTIFACT_URL" ]]; then
-            printf '\n📎 [Download all eleven PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
+            printf '\n📎 [Download captured PNG artifacts](%s)\n\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
               "$SCREENSHOT_ARTIFACT_URL" "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
           else
             printf '\nCommit: `%s` · [workflow run](%s/%s/actions/runs/%s)\n' \
               "${HEAD_SHA:0:12}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
           fi
+
           gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
             --body-file "$body" \
-            --attach artifacts/giwri-first-run-subdued.png \
-            --attach artifacts/giwri-first-run.png \
-            --attach artifacts/giwri-first-run-deranged.png \
-            --attach artifacts/giwri-selection-surface.png \
-            --attach artifacts/giwri-selection-subdued.png \
-            --attach artifacts/giwri-selection-warning.png \
-            --attach artifacts/giwri-ritual-viewer.png \
-            --attach artifacts/giwri-ritual-viewer-subdued.png \
-            --attach artifacts/giwri-ritual-viewer-deranged.png \
-            --attach artifacts/giwri-ritual-viewer-inspector.png \
-            --attach artifacts/giwri-ritual-viewer-static-plan.png
+            "${attach_args[@]}"
 
       - name: Publish artifact-only screenshot comment when attachment credential is unavailable
-        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.capture-viewer-inspector.outcome == 'success' && steps.capture-viewer-static-plan.outcome == 'success' && steps.screenshot.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' && steps.capture-selection.outcome == 'success' && steps.capture-selection-subdued.outcome == 'success' && steps.capture-selection-warning.outcome == 'success' && steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' && steps.screenshot.outcome == 'success' && env.SCREENSHOT_ATTACHMENT_TOKEN == '' }}
         uses: actions/github-script@v8
         env:
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
@@ -268,9 +320,9 @@ jobs:
           script: |
             const marker = '<!-- giwri-native-tauri-screenshot -->';
             const body = `${marker}\n### Native Tauri screenshots captured\n\n` +
-              `All eleven native frames were captured successfully. Inline media publication needs the ` +
+              `The core native review frames were captured successfully. Inline media publication needs the ` +
               `repository secret \`SCREENSHOT_ATTACHMENT_TOKEN\`: GitHub's attachment API accepts OAuth, classic PAT, or fine-grained PAT credentials with repository write access, but rejects the GitHub App token issued to Actions.\n\n` +
-              `📎 [Download all eleven PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
+              `📎 [Download captured PNG artifacts](${process.env.SCREENSHOT_ARTIFACT_URL}) · ` +
               `Commit: \`${context.payload.pull_request.head.sha.slice(0, 12)}\` · ` +
               `[workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
             const comments = await github.paginate(github.rest.issues.listComments, {
