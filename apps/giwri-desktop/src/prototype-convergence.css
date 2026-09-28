@@ -538,10 +538,7 @@
   width: 200px;
 }
 
-.profile-host
-  .ritual-field
-  .local-inspector.pinned.expanded
-  .static-readout {
+.profile-host .ritual-field .local-inspector.pinned.expanded .static-readout {
   left: 226px;
   width: calc(100% - 226px);
 }
@@ -655,11 +652,7 @@
     var(--giwri-color-authority) 24%,
     transparent
   );
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 82%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 82%, transparent);
 }
 
 .profile-host .attention-rail strong {
