@@ -1,0 +1,139 @@
+{
+  "schema": "plan-review-round/1",
+  "process": "plan-review/1",
+  "round": 3,
+  "previous_round_hash": "sha256:f80373b5290770e35117487a7dd3fb833d2506acc3e63a4c52253bc9a3cbfa11",
+  "reviewed_snapshot": {
+    "project_capture": null,
+    "git_revision": "189d75bc4f6aa84cb08dd02ff1ef8e608ea209ca"
+  },
+  "plan": {
+    "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+    "content_hash": "sha256:8ec6ac5e2ad5d1a65ea7ba9786bff1be6723bd5127981d2e99aa7649586ab3e7",
+    "review_content_hash": "sha256:c658b9f70f4a6c897368be5995b6ca2921d630bf0034f3b949c0565c5618ceca"
+  },
+  "reviewer": {
+    "kind": "agent",
+    "reported_agent": "Codex",
+    "reported_model": "exact model not exposed in this session",
+    "waking": null
+  },
+  "verdict": "findings",
+  "transitions": [
+    {
+      "finding": "r2-f1",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 47,
+          "quote": "a zero-incoming root records the pinned entry-selection decision (selected or not, including explicit versus automatic sole-entry selection)"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 57,
+          "quote": "explicit multi-entry selection with an unselected root that is durably skipped"
+        }
+      ]
+    },
+    {
+      "finding": "r2-f2",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "after admission Capture succeeds, store them under the existing `DefinitionText` identity"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 71,
+          "quote": "No CAS preserve of run/source state may precede successful Capture."
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 56,
+          "quote": "writes no CAS objects—including the source `DefinitionText` value"
+        }
+      ]
+    },
+    {
+      "finding": "r2-f3",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "record whether the path is represented in the admission Capture tree"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "whether its bytes match the loaded `DefinitionText`"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 79,
+          "quote": "its captured/absent/different-byte relation"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "r3-f1",
+      "severity": "should-fix",
+      "summary": "ProjectId is assigned to both GraphInstance and its admission Capture without a canonical ownership/equality rule.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "the project identity, the admission Capture observation/tree"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 39,
+          "quote": "initiating principal/invocation/executor authority context | Admission `CaptureRecord`"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 40,
+          "quote": "Project identity, effective selected entries"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/principal-and-invocation-provenance.md",
+          "section": "Project attribution is a fifth, independent dimension",
+          "quote": "It is a required member of `AuthorityContext`, the shared provenance envelope"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/principal-and-invocation-provenance.md",
+          "section": "Project attribution is a fifth, independent dimension",
+          "quote": "Recovering a run's project is therefore a join, not a member read"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Make the admission Capture's required `AuthorityContext.project` the canonical ProjectId owner. The GraphInstance already carries the exact Capture observation reference, so `why graph-instance` can report project attribution through that join without duplicating the member. If a direct GraphInstance copy is required for indexing, label it as a denormalized copy and freeze an equality/integrity invariant plus a disagreement test rather than claiming both records independently own the value."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "question": "Should the run root optionally reference a RitualRevision when a project binding authoritatively selects one, while always pinning the exact loaded source and elaborated identities independently?",
+      "context": "The definition-bundling model depicts GraphInstance as pinning a RitualRevision, while lineage rules permit execution with unbound lineage if the definition itself is preserved and forbid treating digest equality as origin. This draft keeps lineage unclaimed; its schema should make clear whether an explicit selected-revision reference is retained when available, without requiring an auto-import or a Bloodline advance.",
+      "recommendation": "Allow a typed selected-revision reference only when derived from the project's explicit history binding/selection and validated against the loaded semantics; keep source bytes and semantic identities as the execution pins, and report no revision link when that authority is absent or diverged. Never infer revision ancestry or source origin from matching digests."
+    }
+  ]
+}
