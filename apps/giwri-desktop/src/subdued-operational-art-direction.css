@@ -92,3 +92,100 @@
 .profile-host[data-intensity="subdued"] .local-inspector {
   border-color: rgba(143, 199, 202, 0.22);
 }
+
+/* Major mode-differentiation pass.
+ *
+ * Subdued is not Ritual with dimmer effects. It is the same canonical graph
+ * rendered as a live engineering drawing: orthogonal registration, hard
+ * housings, explicit datums, and very little ceremonial enclosure.
+ */
+.profile-host[data-intensity="subdued"] .field-chassis {
+  display: none;
+}
+
+.profile-host[data-intensity="subdued"] .subdued-registration {
+  display: block;
+}
+
+.profile-host[data-intensity="subdued"] .subdued-registration .technical-frame {
+  fill: rgba(5, 10, 12, 0.2);
+  stroke: rgba(143, 199, 202, 0.22);
+  stroke-width: 1;
+}
+
+.profile-host[data-intensity="subdued"] .subdued-registration .technical-datum {
+  fill: none;
+  stroke: rgba(143, 199, 202, 0.12);
+  stroke-width: 1;
+  stroke-dasharray: 2 8;
+}
+
+.profile-host[data-intensity="subdued"] .subdued-registration .technical-rank path {
+  fill: none;
+  stroke: rgba(143, 199, 202, 0.095);
+  stroke-width: 1;
+  stroke-dasharray: 1 9;
+}
+
+.profile-host[data-intensity="subdued"] .subdued-registration .technical-rank text {
+  fill: rgba(143, 199, 202, 0.42);
+  font:
+    7px ui-monospace,
+    monospace;
+  letter-spacing: 1.4px;
+}
+
+.profile-host[data-intensity="subdued"] .graph .scaffold {
+  opacity: 0.12;
+}
+
+.profile-host[data-intensity="subdued"] .graph .node-chassis {
+  fill: rgba(5, 10, 12, 0.9);
+  stroke: rgba(143, 199, 202, 0.2);
+}
+
+.profile-host[data-intensity="subdued"] .graph .node-engraving {
+  stroke: rgba(143, 199, 202, 0.16);
+  stroke-dasharray: 2 4;
+}
+
+.profile-host[data-intensity="subdued"] .graph .node-role,
+.profile-host[data-intensity="subdued"] .graph .node-ports {
+  fill: rgba(143, 199, 202, 0.55);
+}
+
+.profile-host[data-intensity="subdued"] .viewer-peripheral-rail .rail-spine {
+  border-right-color: rgba(143, 199, 202, 0.14);
+}
+
+.profile-host[data-intensity="subdued"] .viewer-peripheral-rail .rail-locus {
+  rotate: 0deg;
+  border-color: rgba(143, 199, 202, 0.34);
+  background: #070a0c;
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  width: 238px;
+  border-left: 1px solid rgba(143, 199, 202, 0.22);
+  background: rgba(5, 10, 12, 0.9);
+}
+
+.profile-host[data-intensity="subdued"] .trace-control button {
+  border-radius: 0;
+}
+
+.profile-host[data-intensity="subdued"] .attention-rail {
+  border-top: 1px solid rgba(143, 199, 202, 0.18);
+  border-bottom: 1px solid rgba(143, 199, 202, 0.12);
+  background: rgba(5, 10, 12, 0.72);
+}
+
+.profile-host[data-intensity="subdued"] .attention-rail .status-gem {
+  rotate: -45deg;
+  border-color: rgba(143, 199, 202, 0.52);
+}
+
+.profile-host[data-intensity="subdued"] .ritual-field::before,
+.profile-host[data-intensity="subdued"] .ritual-field::after {
+  display: none;
+}
