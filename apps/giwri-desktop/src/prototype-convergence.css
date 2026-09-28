@@ -806,3 +806,11 @@
 .profile-host .graph[data-edge-style="free"] .edge-channel {
   stroke-linejoin: round;
 }
+
+/* Entry wards are opt-in presentation geometry. Without an intensity-specific
+ * stroke they must remain invisible rather than inheriting SVG's black fill. */
+.profile-host .graph .entry-ward {
+  fill: none;
+  stroke: none;
+}
+
