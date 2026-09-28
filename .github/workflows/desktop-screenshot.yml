@@ -148,6 +148,13 @@ jobs:
         continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-deranged artifacts/giwri-ritual-viewer-deranged.png
 
+      - name: Require blurred Viewer mode differentiation
+        id: mode-differentiation
+        if: ${{ steps.capture-viewer.outcome == 'success' && steps.capture-viewer-subdued.outcome == 'success' && steps.capture-viewer-deranged.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          uv run --quiet --with 'pillow==11.3.0' python             ./scripts/check-viewer-mode-differentiation.py             artifacts/giwri-ritual-viewer.png             artifacts/giwri-ritual-viewer-subdued.png             artifacts/giwri-ritual-viewer-deranged.png
+
       - name: Capture expanded Ritual Viewer inspector
         id: capture-viewer-inspector
         continue-on-error: true
@@ -324,6 +331,7 @@ jobs:
           VIEWER: ${{ steps.capture-viewer.outcome }}
           VIEWER_SUBDUED: ${{ steps.capture-viewer-subdued.outcome }}
           VIEWER_DERANGED: ${{ steps.capture-viewer-deranged.outcome }}
+          MODE_DIFFERENTIATION: ${{ steps.mode-differentiation.outcome }}
           VIEWER_INSPECTOR: ${{ steps.capture-viewer-inspector.outcome }}
           VIEWER_STATIC_PLAN: ${{ steps.capture-viewer-static-plan.outcome }}
         run: |
@@ -339,6 +347,7 @@ jobs:
             "viewer=$VIEWER" \
             "viewer-subdued=$VIEWER_SUBDUED" \
             "viewer-deranged=$VIEWER_DERANGED" \
+            "mode-differentiation=$MODE_DIFFERENTIATION" \
             "viewer-inspector=$VIEWER_INSPECTOR" \
             "viewer-static-plan=$VIEWER_STATIC_PLAN"; do
             printf '%s\n' "$pair"
@@ -347,7 +356,7 @@ jobs:
             fi
           done
           if ((failed)); then
-            echo 'One or more native screenshot captures failed; successful frames were preserved in the workflow artifact.' >&2
+            echo 'One or more native screenshot witnesses failed, including capture or blurred mode differentiation; successful frames were preserved.' >&2
             exit 1
           fi
 
