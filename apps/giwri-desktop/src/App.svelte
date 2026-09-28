@@ -917,6 +917,82 @@
               d={`M48 ${graphLayout.height * 0.73}L${graphLayout.width * 0.37} ${graphLayout.height * 0.32}M${graphLayout.width * 0.54} ${graphLayout.height * 0.66}L${graphLayout.width - 38} ${graphLayout.height * 0.2}`}
             />
           </g>
+          <g class="ritual-machine" aria-hidden="true">
+            <text class="ritual-machine-kicker" x="76" y="82">
+              STATIC RITUAL INSTRUMENT
+            </text>
+            <text class="ritual-machine-title" x="76" y="104">
+              {ritualDefinition.alias.toUpperCase()}
+            </text>
+
+            <path
+              class="machine-spine upper"
+              d={`M48 148H${graphLayout.width * 0.2}l24 -24H${graphLayout.width * 0.44}l18 -18H${graphLayout.width * 0.7}l22 20H${graphLayout.width - 52}`}
+            />
+            <path
+              class="machine-spine lower"
+              d={`M86 ${graphLayout.height - 122}H${graphLayout.width * 0.31}l26 20H${graphLayout.width * 0.55}l18 -14H${graphLayout.width * 0.78}l24 -24H${graphLayout.width - 74}`}
+            />
+            <path
+              class="machine-ingress"
+              d={`M48 148v82l18 18v${graphLayout.height * 0.18}l-18 18v74`}
+            />
+            <path
+              class="machine-egress"
+              d={`M${graphLayout.width - 52} 126v66l18 18v${graphLayout.height * 0.24}l-18 18v84`}
+            />
+
+            <g class="machine-aperture">
+              <circle
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r={Math.min(graphLayout.width, graphLayout.height) * 0.19}
+              />
+              <circle
+                class="aperture-inner"
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r={Math.min(graphLayout.width, graphLayout.height) * 0.115}
+              />
+              <path
+                class="aperture-diamond"
+                d={`M${graphLayout.width / 2} ${graphLayout.height / 2 - 62}l62 62l-62 62l-62 -62Z`}
+              />
+              <circle
+                class="aperture-core"
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r="6"
+              />
+            </g>
+
+            {#each rankColumns as column (column.rank)}
+              <g class="machine-rank-bus">
+                <path
+                  d={`M${column.x} 132V${graphLayout.height - 116}`}
+                />
+                <path
+                  class="bus-cap"
+                  d={`M${column.x - 18} 132h10l8 -8l8 8h10M${column.x - 14} ${graphLayout.height - 116}h28`}
+                />
+                <circle cx={column.x} cy="124" r="3.5" />
+              </g>
+            {/each}
+
+            {#each graphNodes as node (node.name)}
+              <g class="machine-node-cradle">
+                <path
+                  d={`M${node.x - 82} ${node.y - 34}h-12v68h12M${node.x + 82} ${node.y - 34}h12v68h-12`}
+                />
+                <path
+                  class="cradle-crown"
+                  d={`M${node.x - 38} ${node.y - 54}v-9h76v9M${node.x - 28} ${node.y + 54}v9h56v-9`}
+                />
+                <circle cx={node.x} cy={node.y - 63} r="2.5" />
+              </g>
+            {/each}
+          </g>
+
           <g class="field-chassis" aria-hidden="true">
             <path
               class="chassis-outline"
@@ -1080,10 +1156,16 @@
                   node.name,
                 )}</text
               >
-              {#if node.is_entry}<path
+              {#if node.is_entry}
+                <path
+                  class="entry-ward"
+                  d={`M${node.x - 82} ${node.y - 42}h-12v84h12M${node.x - 94} ${node.y - 18}h-10v36h10`}
+                />
+                <path
                   class="entry-mark"
                   d={`M${node.x - 52} ${node.y - 29}h8v8h-8z`}
-                />{/if}
+                />
+              {/if}
             </g>
           {/each}
         </svg>
