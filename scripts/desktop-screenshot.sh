@@ -285,7 +285,13 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
             "pinned right-edge Viewer inspector",
             4.0,
         )
-        press_key("Tab"); press_key("Return",settle=0.2)
+        # Pinning re-registers the instrument at a deterministic field-edge
+        # position. Activate DEEPEN by pointer from that actual geometry rather
+        # than relying on focus retention across the Svelte state transition.
+        field_x = 48 if graph_geo.width <= 1180 else 56
+        pinned_right = graph_geo.width - field_x - 14
+        pinned_top = 72 + 72
+        click(pinned_right - 52, pinned_top + 20, settle=0.2)
         wait_for_frame(
             lambda image: changed_pixels(pinned_inspector,image,inspector_box)>=1200,
             "expanded pinned Viewer inspector",
