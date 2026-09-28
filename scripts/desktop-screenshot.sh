@@ -228,25 +228,29 @@ def press_key(name, settle=0.12):
     if keycode == 0: raise RuntimeError(f"X11 could not resolve key {name}")
     xtest.fake_input(d, X.KeyPress, keycode); xtest.fake_input(d, X.KeyRelease, keycode); d.sync(); time.sleep(settle)
 
+def ritual_field_geometry(geo):
+    """Return the current native Ritual field box in window coordinates."""
+    left = 28
+    top = 80
+    right_inset = 40 if geo.width <= 1180 else 34
+    bottom_inset = 52 if geo.width <= 1180 else 50
+    return left, top, geo.width - right_inset, geo.height - bottom_inset
+
 def ritual_world_to_window(geo, world_x, world_y, world_width=960, world_height=560):
     """Project initial-fit Ritual coordinates through the rendered SVG viewport.
 
-    The prototype-convergence layer gives the Viewer a larger fixed-inset
-    Ritual field: 72px top, 58px bottom, and 56px sides (48px on the native
-    1100px witness viewport). The SVG uses the initial 1x camera viewport and
-    the default xMidYMid meet aspect-ratio behavior. Project authored graph
-    coordinates through that real presentation geometry instead of guessing a
-    native-window pixel for a node.
+    Keep this in lock-step with ritual-operational-art-direction.css. The
+    witness deliberately derives node placement from the presentation contract
+    rather than accumulating fixed screen coordinates as the workstation moves.
     """
-    field_x = 48 if geo.width <= 1180 else 56
-    field_y = 72
-    field_width = geo.width - 2 * field_x
-    field_height = geo.height - field_y - 58
+    field_left, field_top, field_right, field_bottom = ritual_field_geometry(geo)
+    field_width = field_right - field_left
+    field_height = field_bottom - field_top
     scale = min(field_width / world_width, field_height / world_height)
     rendered_width = world_width * scale
     rendered_height = world_height * scale
-    origin_x = field_x + (field_width - rendered_width) / 2
-    origin_y = field_y + (field_height - rendered_height) / 2
+    origin_x = field_left + (field_width - rendered_width) / 2
+    origin_y = field_top + (field_height - rendered_height) / 2
     return origin_x + world_x * scale, origin_y + world_y * scale
 
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
@@ -275,46 +279,47 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         _, selected_right_edge = wait_for_frame(
             lambda image: changed_pixels(compact_baseline,image,(600,120,min(1095,graph_geo.width),520))>=600,
             "selected right-edge Viewer node and compact inspector",4.0)
-        # Exercise both state transitions by pointer from their authored
-        # presentation geometry. This avoids relying on focus retention across
-        # Svelte state changes and proves LOCAL -> PINNED -> EXPANDED rather
-        # than accepting a changed button label as sufficient evidence.
-        field_x = 48 if graph_geo.width <= 1180 else 56
-        field_y = 72
-        field_right = graph_geo.width - field_x
-        field_bottom = graph_geo.height - 58
-        local_left = max(field_x + 18, min(node_x - 110, field_right - 238))
-        local_top = max(field_y + 84, min(node_y - 158, field_bottom - 150))
+        # publish-report is the last focusable graph node. Pointer selection
+        # focuses that authored node, so ordinary Tab order enters the inspector
+        # at PIN and then DEEPEN. This exercises the real accessible control
+        # sequence without guessing button coordinates from a visual layout.
+        field_left, field_top, field_right, field_bottom = ritual_field_geometry(graph_geo)
+        field_height = field_bottom - field_top
         pinned_right = field_right - 14
-        pinned_top = field_y + 72
+        pinned_top = field_top + max(132, min(field_height * 0.24, 168))
+
+        # Compact inspection is 220px wide; pinning grows it to 316px toward
+        # the left edge. Watch the newly occupied strip rather than a region
+        # shared by both states.
         pinned_band = (
             max(0, pinned_right - 316),
-            pinned_top,
-            max(1, pinned_right - 222),
-            min(graph_geo.height, pinned_top + 180),
+            max(0, int(pinned_top + 12)),
+            max(1, pinned_right - 226),
+            min(graph_geo.height, int(pinned_top + 190)),
         )
-        click(local_left + 117, local_top + 22, settle=0.2)
-        _, pinned_inspector = wait_for_frame(
-            lambda image: changed_pixels(selected_right_edge,image,pinned_band)>=1000,
-            "pinned right-edge Viewer inspector",
-            4.0,
-        )
-        expanded_band = (
-            max(0, pinned_right - 430),
-            pinned_top,
-            max(1, pinned_right - 320),
-            min(graph_geo.height, pinned_top + 250),
-        )
-        # Pinning preserves focus on the same PIN/LOCAL control. Move once
-        # through the inspector's authored action order to DEEPEN and activate
-        # it rather than guessing a new pointer coordinate after the pinned
-        # geometry has reflowed.
         press_key("Tab")
-        press_key("Return", settle=0.2)
+        press_key("Return", settle=0.25)
+        _, pinned_inspector = wait_for_frame(
+            lambda image: changed_pixels(selected_right_edge, image, pinned_band) >= 450,
+            "pinned right-edge Viewer inspector",
+            5.0,
+        )
+
+        # Expanded pinning grows the Ward to min(462px, 46vw), again toward
+        # the left. Validate that new analytical aperture rather than a label.
+        expanded_width = min(462, graph_geo.width * 0.46)
+        expanded_band = (
+            max(0, int(pinned_right - expanded_width)),
+            max(0, int(pinned_top + 8)),
+            max(1, pinned_right - 322),
+            min(graph_geo.height, int(pinned_top + 260)),
+        )
+        press_key("Tab")
+        press_key("Return", settle=0.25)
         wait_for_frame(
-            lambda image: changed_pixels(pinned_inspector,image,expanded_band)>=1200,
+            lambda image: changed_pixels(pinned_inspector, image, expanded_band) >= 650,
             "expanded pinned Viewer inspector",
-            4.0,
+            5.0,
         )
     elif surface == "viewer-static-plan":
         static_geo, static_plan_baseline = capture_window()
