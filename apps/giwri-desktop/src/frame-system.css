@@ -119,7 +119,9 @@
  * to a graph object rather than a durable housing. */
 :where(
   .frame-rail,
-  .profile-host .ritual-field .local-inspector.instrument:not(.expanded):not(.pinned)
+  .profile-host
+    .ritual-field
+    .local-inspector.instrument:not(.expanded):not(.pinned)
 ) {
   border-width: 0 1px;
   border-style: solid;
@@ -165,7 +167,9 @@
   );
 }
 
-.profile-host .ritual-field .local-inspector.instrument:not(.expanded):not(.pinned) {
+.profile-host
+  .ritual-field
+  .local-inspector.instrument:not(.expanded):not(.pinned) {
   border-left-color: color-mix(
     in srgb,
     var(--giwri-color-selected) 82%,
