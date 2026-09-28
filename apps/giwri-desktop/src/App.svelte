@@ -46,6 +46,7 @@
   let schemaLensVisible = $state(false);
   let inspectorVisible = $state(true);
   let inspectorExpanded = $state(false);
+  let inspectorPinned = $state(false);
   let inspectorTab: InspectorTab = $state("why");
   let focusedRank: number | undefined = $state(undefined);
   let graphCamera: RitualCameraState = $state({
@@ -90,6 +91,11 @@
     selected
       ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
       : undefined,
+  );
+  const inspectorSide = $derived.by(() =>
+    selectedViewportPosition && selectedViewportPosition.x > 62
+      ? "left"
+      : "right",
   );
   const selectedIncomingEdges = $derived(
     selected
@@ -187,6 +193,7 @@
     schemaLensVisible = false;
     inspectorVisible = true;
     inspectorExpanded = false;
+    inspectorPinned = false;
     inspectorTab = "why";
     focusedRank = undefined;
     graphDrag = undefined;
@@ -625,7 +632,7 @@
       <p>Nothing is founded implicitly.</p>
     </aside>
   {:else}
-    <header class="identity-anchor instrument">
+    <header class="identity-anchor instrument frame-rail">
       <button
         class="back-seal"
         type="button"
@@ -648,7 +655,7 @@
     </header>
 
     <section
-      class="mode-anchor instrument"
+      class="mode-anchor instrument frame-temple"
       aria-label={groundedVocabulary
         ? "Workflow view mode"
         : "Ritual view mode"}
@@ -928,6 +935,8 @@
           <div
             class="local-inspector instrument"
             class:expanded={inspectorExpanded}
+            class:pinned={inspectorPinned}
+            data-side={inspectorSide}
             style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
           >
             <div class="instrument-heading">
@@ -935,6 +944,13 @@
                 >STATIC DEFINITION / RANK {selected.rank}</span
               >
               <div class="inspector-actions">
+                <button
+                  class:active={inspectorPinned}
+                  type="button"
+                  aria-pressed={inspectorPinned}
+                  onclick={() => (inspectorPinned = !inspectorPinned)}
+                  >{inspectorPinned ? "LOCAL" : "PIN"}</button
+                >
                 <button
                   type="button"
                   onclick={() => (inspectorExpanded = !inspectorExpanded)}
@@ -1036,8 +1052,15 @@
       {/if}
     </section>
 
+    <div class="viewer-peripheral-rail" aria-hidden="true">
+      <i class="rail-spine"></i>
+      <i class="rail-locus locus-camera"></i>
+      <i class="rail-locus locus-plan"></i>
+      <i class="rail-locus locus-key"></i>
+    </div>
+
     <aside
-      class="camera-instrument instrument"
+      class="camera-instrument instrument frame-rail"
       aria-label={groundedVocabulary
         ? "Workflow graph camera"
         : "Ritual graph camera"}
@@ -1070,7 +1093,7 @@
       onclick={() => (legendVisible = !legendVisible)}><span>◇</span>KEY</button
     >
     {#if legendVisible}
-      <aside class="legend instrument">
+      <aside class="legend instrument frame-ward">
         <div class="instrument-heading">
           <span class="eyebrow">
             {groundedVocabulary
@@ -1128,7 +1151,7 @@
       <small>{mode === "schema" ? "RANKS" : "STRUCTURE"}</small>
     </button>
     {#if schemaLensVisible}
-      <aside class="schema-lens instrument" id="static-plan-lens">
+      <aside class="schema-lens instrument frame-ward" id="static-plan-lens">
         <div class="instrument-heading">
           <span class="eyebrow">LENS / STATIC PLAN</span>
           <button type="button" onclick={() => (schemaLensVisible = false)}
@@ -1188,7 +1211,7 @@
       </span>
       <b>LATENT</b>
     </button>
-    <aside class="attention-rail">
+    <aside class="attention-rail frame-split">
       <span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span
         >execution + empirical state intentionally absent</span
       >
