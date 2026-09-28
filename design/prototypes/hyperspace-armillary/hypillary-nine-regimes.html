@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hypillary Sphere</title>
+<style>
+:root{color-scheme:dark;--bg:#07070b;--panel:#101018;--text:#eeeaf7;--muted:#9d95ad;--border:#302a3b;--gold:#f0c86b}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}
+body{padding:18px;min-height:100vh;background:radial-gradient(circle at 50% -20%,#181126 0,transparent 42%),#07070b}
+header{display:flex;justify-content:space-between;gap:18px;align-items:end;margin:0 auto 14px;max-width:1500px}
+h1{margin:0;font-size:22px;letter-spacing:.12em;font-weight:650}
+header p{margin:3px 0 0;color:var(--muted)}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+button,select{border:1px solid #40364e;background:#17131f;color:var(--text);border-radius:7px;padding:8px 10px;min-height:38px}
+button:hover{border-color:#74608e}
+button.primary{border-color:#7c6750;color:#fff6df;background:#241d13}
+button.active{border-color:var(--gold)}
+#grid{max-width:1500px;margin:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.card{border:1px solid var(--border);background:linear-gradient(180deg,#101019,#0b0a10);border-radius:12px;overflow:hidden;min-width:0;transition:border-color .15s}
+.card.selected{border-color:var(--gold)}
+.visual{height:230px;position:relative;background:radial-gradient(circle at 50% 44%,rgba(104,69,157,.18),transparent 40%),#09080d}
+canvas{width:100%;height:100%;display:block}
+.badge{position:absolute;top:10px;left:10px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#d9d0e8;background:rgba(8,7,12,.72);border:1px solid #342d40;border-radius:999px;padding:4px 7px;pointer-events:none}
+.body{padding:11px 12px 12px}
+.titleline{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.titleline h2{margin:0;font-size:14px}
+.perf{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.metrics{margin-top:8px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.metric{min-width:0;border-top:1px solid #272330;padding-top:6px}
+.k{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.v{font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums}
+#editor{max-width:1500px;margin:12px auto 0;border:1px solid var(--border);background:#0e0d14;border-radius:12px;padding:12px}
+.edit-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.edit-head strong{font-size:13px}
+.hint{font-size:11px;color:var(--muted)}
+.sliders{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.slider label{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#d8d1e2}
+.slider output{font-variant-numeric:tabular-nums;color:#fff}
+.slider input{width:100%;margin-top:4px}
+#videoStatus{max-width:1500px;margin:8px auto 0;min-height:20px;font-size:12px;color:var(--muted)}
+#download{color:#ffe9a6}
+button:active{transform:translateY(1px);filter:brightness(1.15)}
+button.busy{cursor:progress;opacity:.88}
+.render-panel{display:none;max-width:1500px;margin:10px auto 0;border:1px solid var(--border);background:#0e0d14;border-radius:10px;padding:10px 12px}
+.render-panel.show{display:block}
+.render-row{display:flex;align-items:center;gap:10px}
+.spinner{width:18px;height:18px;border:2px solid #3a3345;border-top-color:var(--gold);border-radius:50%;animation:spin .8s linear infinite;flex:0 0 auto}
+.progress{height:7px;background:#201c27;border-radius:999px;overflow:hidden;margin-top:8px}
+.progress>div{height:100%;width:0;background:linear-gradient(90deg,#8b6ac4,#f0c86b);transition:width .08s linear}
+.render-meta{font-variant-numeric:tabular-nums;color:#cfc6dc}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:1050px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}.sliders{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){body{padding:10px}header{align-items:start;flex-direction:column}#grid{grid-template-columns:1fr}.visual{height:300px}.sliders{grid-template-columns:1fr 1fr}.actions{justify-content:flex-start}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>HYPILLARY SPHERE</h1>
+    <p>Nine telemetry regimes · compute composition in colour · memory pressure at the boundary</p>
+  </div>
+  <div class="actions">
+    <button id="pause" type="button">Pause</button>
+    <select id="duration" aria-label="Video duration">
+      <option value="6">6s video</option>
+      <option value="10" selected>10s video</option>
+      <option value="15">15s video</option>
+    </select>
+    <button id="renderVideo" class="primary" type="button">Render video</button>
+  </div>
+</header>
+
+<main id="grid"></main>
+
+<section id="editor">
+  <div class="edit-head">
+    <strong id="editTitle">Selected regime</strong>
+    <span class="hint">Click a panel, then tune its telemetry.</span>
+  </div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin:0 0 10px;font-size:11px;color:var(--muted)">
+    <span><b style="color:hsl(114 96% 58%)">●</b> GPU-dominant</span>
+    <span><b style="color:hsl(193 96% 57%)">●</b> Balanced</span>
+    <span><b style="color:hsl(233 96% 57%)">●</b> CPU-dominant</span>
+    <span><b style="color:hsl(65 98% 67%)">●</b> GPU warning</span>
+    <span><b style="color:hsl(348 98% 65%)">●</b> CPU warning</span>
+    <span><b style="color:#fff">●</b> Joint white-hot</span>
+    <span><b style="color:#f0c86b">○</b> Memory envelope</span>
+    <span>Memory overload = boundary crossing + inversion + transition loci</span>
+    <span>Network = travelling deformation</span>
+  </div>
+  <div class="sliders">
+    <div class="slider"><label>Workers <output id="workersOut"></output></label><input id="workers" type="range" min="1" max="128" step="1"></div>
+    <div class="slider"><label>CPU <output id="cpuOut"></output></label><input id="cpu" type="range" min="0" max="100" step="1"></div>
+    <div class="slider"><label>Memory <output id="memoryOut"></output></label><input id="memory" type="range" min="0" max="100" step="1"></div>
+    <div class="slider"><label>Network <output id="networkOut"></output></label><input id="network" type="range" min="0" max="100" step="1"></div>
+    <div class="slider"><label>GPU <output id="gpuOut"></output></label><input id="gpu" type="range" min="0" max="100" step="1"></div>
+  </div>
+</section>
+<div id="videoStatus" aria-live="polite"></div>
+<div id="renderPanel" class="render-panel" aria-live="polite">
+  <div class="render-row">
+    <div id="renderSpinner" class="spinner" aria-hidden="true"></div>
+    <div>
+      <div id="renderLabel">Preparing render…</div>
+      <div id="renderMeta" class="render-meta"></div>
+    </div>
+  </div>
+  <div class="progress" aria-label="Render progress"><div id="renderProgress"></div></div>
+</div>
+
+<script>
+(()=>{
+const regimes=[
+  {key:'quiet',name:'Quiet',tag:'minimal activity',workers:22,cpu:7,memory:18,network:3,gpu:0},
+  {key:'balanced',name:'Balanced',tag:'steady mixed load',workers:22,cpu:46,memory:48,network:34,gpu:28},
+  {key:'network',name:'Network heavy',tag:'high connectivity',workers:22,cpu:34,memory:42,network:96,gpu:8},
+
+  {key:'gpu-dominant',name:'GPU dominant',tag:'cool accelerator bias',workers:22,cpu:22,memory:42,network:14,gpu:62},
+  {key:'cpu-dominant',name:'CPU dominant',tag:'cool compute bias',workers:22,cpu:64,memory:44,network:12,gpu:18},
+  {key:'memory',name:'Memory bound',tag:'capacity envelope breach',workers:22,cpu:52,memory:98,network:16,gpu:48},
+
+  {key:'gpu',name:'GPU heavy',tag:'accelerator warning',workers:22,cpu:42,memory:68,network:18,gpu:97},
+  {key:'cpu',name:'CPU heavy',tag:'compute warning',workers:22,cpu:98,memory:58,network:9,gpu:45},
+  {key:'full',name:'Full throttle',tag:'joint saturation',workers:22,cpu:96,memory:88,network:82,gpu:91}
+];
+const grid=document.getElementById('grid');
+for(const s of regimes){
+  const card=document.createElement('section');
+  card.className='card';card.dataset.key=s.key;
+  card.innerHTML=`<div class="visual"><canvas></canvas><div class="badge">${s.tag}</div></div>
+    <div class="body"><div class="titleline"><h2>${s.name}</h2><div class="perf" data-perf>—</div></div>
+    <div class="metrics">
+      <div class="metric"><div class="k">Workers</div><div class="v" data-m="workers"></div></div>
+      <div class="metric"><div class="k">CPU</div><div class="v" data-m="cpu"></div></div>
+      <div class="metric"><div class="k">Memory</div><div class="v" data-m="memory"></div></div>
+      <div class="metric"><div class="k">Network</div><div class="v" data-m="network"></div></div>
+      <div class="metric"><div class="k">GPU</div><div class="v" data-m="gpu"></div></div>
+    </div></div>`;
+  grid.append(card);
+}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),mix=(a,b,t)=>a+(b-a)*t;
+const samples=52,sampleCount=samples+1,pi=Math.PI,halfPi=pi*.5,tau=pi*2,twoOverPi=2/pi,thirdTau=tau/3,halfThirdTau=thirdTau*.5,invWaveRadius=1/.62;
+const waveLutSize=2048,waveLutScale=waveLutSize/thirdTau;
+const sampleT=new Float64Array(sampleCount),sampleCos=new Float64Array(sampleCount),sampleSin=new Float64Array(sampleCount);
+for(let j=0;j<sampleCount;j++){const t=j/samples*tau;sampleT[j]=t;sampleCos[j]=Math.cos(t);sampleSin[j]=Math.sin(t)}
+const triangleFast=x=>{let y=(x+pi)%tau;if(y<0)y+=tau;y-=pi;const ay=Math.abs(y),q=ay<=halfPi?ay:pi-ay;return twoOverPi*(y<0?-q:q)};
+function makeGlowSprite(size=24){
+  const c=document.createElement('canvas');c.width=c.height=size;
+  const g=c.getContext('2d'),r=size*.5;
+  const grad=g.createRadialGradient(r,r,0,r,r,r);
+  grad.addColorStop(0,'rgba(255,255,246,1)');
+  grad.addColorStop(.18,'rgba(255,239,188,.82)');
+  grad.addColorStop(.46,'rgba(255,220,132,.30)');
+  grad.addColorStop(1,'rgba(255,210,110,0)');
+  g.fillStyle=grad;g.fillRect(0,0,size,size);
+  return c;
+}
+const glowSprite=makeGlowSprite();
+
+function fillWaveTrigLut(alpha,networkScale,cosLut,sinLut){
+  for(let i=0;i<=waveLutSize;i++){
+    const phase=i/waveLutSize*thirdTau,delta=phase>halfThirdTau?phase-thirdTau:phase,ad=Math.abs(delta);
+    let wave=0;
+    if(ad<.62){const env=1-ad*invWaveRadius;wave=Math.pow(env,1.35)*triangleFast(delta*6.5)}
+    let a=alpha+networkScale*wave;
+    if(a<.06)a=.06;else if(a>halfPi-.06)a=halfPi-.06;
+    cosLut[i]=Math.cos(a);sinLut[i]=Math.sin(a)
+  }
+}
+function insertionSortDepth(items){
+  for(let i=1;i<items.length;i++){
+    const item=items[i];let j=i-1;
+    while(j>=0&&items[j].z>item.z){items[j+1]=items[j];j--}
+    items[j+1]=item
+  }
+}
+function fillRotationTrig(a,r){
+  r[0]=Math.cos(a.xy);r[1]=Math.sin(a.xy);r[2]=Math.cos(a.xz);r[3]=Math.sin(a.xz);
+  r[4]=Math.cos(a.yz);r[5]=Math.sin(a.yz);r[6]=Math.cos(a.xw);r[7]=Math.sin(a.xw);
+  r[8]=Math.cos(a.yw);r[9]=Math.sin(a.yw);r[10]=Math.cos(a.zw);r[11]=Math.sin(a.zw)
+}
+class Scene{
+  constructor(card,state){
+    this.card=card;this.canvas=card.querySelector('canvas');this.ctx=this.canvas.getContext('2d');this.s=state;
+    this.ang={xy:0,xz:0,yz:0,xw:0,yw:0,zw:0};this.rot=new Float64Array(12);this.wave=0;this.last=performance.now();
+    this.drawable=[];this.times=[];this.yaw=.34;this.pitch=-.27;
+    this.rebuild();
+    this.ro=new ResizeObserver(()=>this.resize());this.ro.observe(this.canvas.parentElement);
+    this.resize();this.syncText();
+  }
+  syncText(){
+    for(const k of ['workers','cpu','memory','network','gpu'])
+      this.card.querySelector(`[data-m="${k}"]`).textContent=k==='workers'?this.s[k]:`${this.s[k]}%`
+  }
+  color(i,n,a){
+    const cpu=this.s.cpu/100,gpu=this.s.gpu/100;
+
+    // Canonical Hypillary CPU/GPU colour mapping.
+    // Frozen from the projection mapping tool.
+    const P={
+      gpuCool:114,balanced:193,cpuCool:233,curve:.8,
+      warnStart:.76,warnSoft:.5,
+      cpuWarn:348,cpuMid:316,gpuWarn:65,gpuMid:26,
+      owner:10,chromaKeep:1,
+      whiteStart:.83,whiteSoft:.3,whiteLight:98
+    };
+
+    const normHue=h=>((h%360)+360)%360;
+    const smooth=t=>t*t*(3-2*t);
+    const smoother=t=>t*t*t*(t*(t*6-15)+10);
+    const sigmoid=x=>1/(1+Math.exp(-x));
+    const softSign=(x,k)=>.5+.5*Math.tanh(x*k*.5);
+    const hslToRgb=(h,s,l)=>{
+      h=normHue(h);s/=100;l/=100;
+      const C=(1-Math.abs(2*l-1))*s,H=h/60,X=C*(1-Math.abs(H%2-1));
+      let r=0,g=0,b=0;
+      if(H<1){r=C;g=X}else if(H<2){r=X;g=C}else if(H<3){g=C;b=X}
+      else if(H<4){g=X;b=C}else if(H<5){r=X;b=C}else{r=C;b=X}
+      const m=l-C/2;
+      return[(r+m)*255,(g+m)*255,(b+m)*255];
+    };
+    const srgbToOklab=rgb=>{
+      let [r,g,b]=rgb.map(v=>{v=clamp(v/255,0,1);return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)});
+      const l=.4122214708*r+.5363325363*g+.0514459929*b;
+      const m=.2119034982*r+.6806995451*g+.1073969566*b;
+      const s=.0883024619*r+.2817188376*g+.6299787005*b;
+      const l_=Math.cbrt(l),m_=Math.cbrt(m),s_=Math.cbrt(s);
+      return[
+        .2104542553*l_+.793617785*m_-.0040720468*s_,
+        1.9779984951*l_-2.428592205*m_+.4505937099*s_,
+        .0259040371*l_+.7827717662*m_-.808675766*s_
+      ];
+    };
+    const oklabToSrgb=lab=>{
+      const [L,aa,b]=lab;
+      const l_=L+.3963377774*aa+.2158037573*b;
+      const m_=L-.1055613458*aa-.0638541728*b;
+      const s_=L-.0894841775*aa-1.291485548*b;
+      const l=l_**3,m=m_**3,s=s_**3;
+      let r=4.0767416621*l-3.3077115913*m+.2309699292*s;
+      let g=-1.2684380046*l+2.6097574011*m-.3413193965*s;
+      let bl=-.0041960863*l-.7034186147*m+1.707614701*s;
+      const enc=v=>{v=clamp(v,0,1);return 255*(v<=.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-.055)};
+      return[enc(r),enc(g),enc(bl)];
+    };
+    const labMix=(x,y,t)=>[mix(x[0],y[0],t),mix(x[1],y[1],t),mix(x[2],y[2],t)];
+    const labChroma=c=>Math.hypot(c[1],c[2]);
+    const labWeighted=items=>{
+      let L=0,A=0,B=0,w=0;
+      for(const [c,ww] of items){L+=c[0]*ww;A+=c[1]*ww;B+=c[2]*ww;w+=ww}
+      return w?[L/w,A/w,B/w]:[0,0,0];
+    };
+    const smoothWindow=(v,start,soft)=>{
+      const half=Math.max(.001,soft*.5);
+      const t=clamp((v-(start-half))/(2*half),0,1);
+      return t*t*t*(t*(t*6-15)+10);
+    };
+    const shortestHue=(x,y,t)=>{
+      const d=((normHue(y)-normHue(x)+540)%360)-180;
+      return normHue(x+d*t);
+    };
+
+    // Base composition projection: green -> cyan -> blue.
+    const sum=cpu+gpu,d=sum>.0001?(cpu-gpu)/sum:0,t=(d+1)/2;
+    const G=srgbToOklab(hslToRgb(P.gpuCool,96,58));
+    const C=srgbToOklab(hslToRgb(P.balanced,96,57));
+    const B=srgbToOklab(hslToRgb(P.cpuCool,96,57));
+    let base;
+    if(t<=.5){
+      const u=Math.pow(t*2,P.curve);
+      base=labMix(G,C,smooth(u));
+    }else{
+      const u=Math.pow((t-.5)*2,P.curve);
+      base=labMix(C,B,smooth(u));
+    }
+
+    // Warning projections.
+    const cpuComp=smooth(clamp(gpu/.72,0,1));
+    const gpuComp=smooth(clamp(cpu/.72,0,1));
+    const cpuHue=shortestHue(P.cpuWarn,P.cpuMid,cpuComp);
+    const gpuHue=shortestHue(P.gpuWarn,P.gpuMid,gpuComp);
+    const cpuProj=srgbToOklab(hslToRgb(cpuHue,98,65));
+    const gpuProj=srgbToOklab(hslToRgb(gpuHue,98,67));
+    const whiteProj=srgbToOklab(hslToRgb(0,0,P.whiteLight));
+
+    // Independent smooth warning weights with self-resource gating.
+    const cpuHigh=smoothWindow(cpu,P.warnStart,P.warnSoft);
+    const gpuHigh=smoothWindow(gpu,P.warnStart,P.warnSoft);
+    const warningAmount=1-(1-cpuHigh)*(1-gpuHigh);
+    const cpuOwner=softSign(cpu-gpu,P.owner);
+    const cpuRaw=cpuHigh*(.25+.75*cpuOwner);
+    const gpuRaw=gpuHigh*(.25+.75*(1-cpuOwner));
+    const rawSum=cpuRaw+gpuRaw;
+    let cpuW=rawSum>1e-8?warningAmount*(cpuRaw/rawSum):0;
+    let gpuW=rawSum>1e-8?warningAmount*(gpuRaw/rawSum):0;
+    let baseW=1-warningAmount;
+
+    // White-hot projection.
+    const whiteW=smoothWindow(Math.min(cpu,gpu),P.whiteStart,P.whiteSoft);
+    const retain=1-whiteW;
+    baseW*=retain;cpuW*=retain;gpuW*=retain;
+
+    // Branch-free OKLab blend + chroma restoration.
+    let lab=labWeighted([
+      [base,baseW],[cpuProj,cpuW],[gpuProj,gpuW],[whiteProj,whiteW]
+    ]);
+    const chromaticWeight=baseW+cpuW+gpuW;
+    if(chromaticWeight>1e-7){
+      const sourceC=(
+        labChroma(base)*baseW+
+        labChroma(cpuProj)*cpuW+
+        labChroma(gpuProj)*gpuW
+      )/chromaticWeight;
+      const currentC=Math.hypot(lab[1],lab[2]);
+      const targetC=sourceC*(1-whiteW);
+      const desired=mix(currentC,targetC,P.chromaKeep);
+      if(currentC>1e-6){
+        const scale=Math.min(2.5,desired/currentC);
+        lab=[lab[0],lab[1]*scale,lab[2]*scale];
+      }
+    }
+
+    const rgb=oklabToSrgb(lab);
+    const r=Math.round(rgb[0]),g=Math.round(rgb[1]),b=Math.round(rgb[2]);
+    const alpha=a;
+
+    // Breach colour remains the intentional high-contrast complement of the
+    // canonical inside colour for memory-envelope excursions.
+    const or=255-r,og=255-g,ob=255-b;
+    return{
+      inside:`rgb(${r} ${g} ${b} / ${alpha})`,
+      outside:`rgb(${or} ${og} ${ob} / ${Math.min(1,alpha+.16)})`
+    };
+  }
+
+  rebuild(){
+    const m=this.s,count=Math.round(clamp(3+m.workers*1.18,4,160)),net=m.network/100,gpu=m.gpu/100,networkScale=.24*net;
+    const alpha=.38+.34*clamp(m.cpu/100*.55+net*.20+gpu*.25,0,1),width=.72+Math.min(1.05,gpu*.65+m.cpu/100*.25),next=new Array(count);
+    for(let li=0;li<count;li++){
+      const f=count<=1?.5:li/(count-1),a=.18+f*(halfPi-.36),beta=li*2.3999632297,gpuTwistBase=gpu*4.2*(f-.5),gpuWavePhase=f*tau;
+      const zwCos=new Float32Array(sampleCount),zwSin=new Float32Array(sampleCount),wavePhase=new Float32Array(sampleCount),waveCos=new Float32Array(waveLutSize+1),waveSin=new Float32Array(waveLutSize+1);
+      fillWaveTrigLut(a,networkScale,waveCos,waveSin);
+      for(let j=0;j<sampleCount;j++){
+        const t=sampleT[j],twisted=beta+gpuTwistBase+gpu*.95*Math.sin(t*2+gpuWavePhase),zw=t+twisted;
+        zwCos[j]=Math.cos(zw);zwSin[j]=Math.sin(zw);
+        let wp=(t-f*.42)%thirdTau;if(wp<0)wp+=thirdTau;wavePhase[j]=wp
+      }
+      const colors=this.color(li,count,alpha);
+      next[li]={zwCos,zwSin,wavePhase,waveCos,waveSin,z:0,pts:new Float32Array(sampleCount*2),stroke:colors.inside,outsideStroke:colors.outside,width};
+    }
+    this.drawable=next;this.syncText();
+  }
+  resize(){
+    const r=this.canvas.parentElement.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.5);
+    this.w=Math.max(1,r.width);this.h=Math.max(1,r.height);
+    this.canvas.width=Math.round(this.w*dpr);this.canvas.height=Math.round(this.h*dpr);
+    this.ctx.setTransform(dpr,0,0,dpr,0,0);this.ctx.lineJoin='round';this.ctx.lineCap='round';
+    this.cx=this.w*.5;this.cy=this.h*.52;this.scale=Math.min(this.w,this.h)*.56;this.ringRadius=Math.min(this.w,this.h)*.34
+  }
+  draw(now,forcedDt=null){
+    const start=performance.now(),s=this.s,cpu=s.cpu/100,mem=s.memory/100,net=s.network/100,gpu=s.gpu/100,cpu2=cpu*cpu;
+    let dt=forcedDt??clamp((now-this.last)/1000,0,.05);this.last=now;if(paused&&forcedDt===null)dt=0;
+    const speedXY=.035+cpu*.42+cpu2*1.35,speedXZ=cpu*.24+cpu2*.95,speedYZ=cpu*.15+cpu2*.68+s.workers/16*.1;
+    const speedXW=mem*.72,speedYW=mem*.08,speedZW=gpu*1.55,waveSpeed=(.20+net*4.8)*net,d=2.55-.55*mem;
+    this.ang.xy+=dt*speedXY;this.ang.xz+=dt*speedXZ;this.ang.yz+=dt*speedYZ;this.ang.xw+=dt*speedXW;this.ang.yw+=dt*speedYW;this.ang.zw+=dt*speedZW;this.wave+=dt*waveSpeed;
+    const ctx=this.ctx;ctx.clearRect(0,0,this.w,this.h);fillRotationTrig(this.ang,this.rot);
+    const frameScale=this.scale*(.92+.38*mem*mem);
+    const r=this.rot,r0=r[0],r1=r[1],r2=r[2],r3=r[3],r4=r[4],r5=r[5],r6=r[6],r7=r[7],r8=r[8],r9=r[9],r10=r[10],r11=r[11];
+    const cyaw=Math.cos(this.yaw),syaw=Math.sin(this.yaw),cpitch=Math.cos(this.pitch),spitch=Math.sin(this.pitch),hasZw=speedZW!==0;
+    let nw=this.wave%thirdTau;if(nw<0)nw+=thirdTau;
+    const items=this.drawable;
+    for(let ci=0;ci<items.length;ci++){
+      const curve=items[ci],pts=curve.pts,zwCos=curve.zwCos,zwSin=curve.zwSin,wavePhase=curve.wavePhase,waveCos=curve.waveCos,waveSin=curve.waveSin;
+      let zsum=0;
+      for(let j=0;j<sampleCount;j++){
+        let ph=wavePhase[j]-nw;if(ph<0)ph+=thirdTau;
+        const lp=ph*waveLutScale,li=lp|0,fr=lp-li,ca=waveCos[li]+(waveCos[li+1]-waveCos[li])*fr,sa=waveSin[li]+(waveSin[li+1]-waveSin[li])*fr;
+        let x=ca*sampleCos[j],y=ca*sampleSin[j],z=sa*zwCos[j],q=sa*zwSin[j],u,v;
+        u=x;v=y;x=u*r0-v*r1;y=u*r1+v*r0;
+        u=x;v=z;x=u*r2-v*r3;z=u*r3+v*r2;
+        u=y;v=z;y=u*r4-v*r5;z=u*r5+v*r4;
+        u=x;v=q;x=u*r6-v*r7;q=u*r7+v*r6;
+        u=y;v=q;y=u*r8-v*r9;q=u*r9+v*r8;
+        if(hasZw){u=z;v=q;z=u*r10-v*r11;q=u*r11+v*r10}
+        const den=d-q,inv=1/(den>.12?den:.12);x*=inv;y*=inv;z*=inv;
+        const rx=x*cyaw-z*syaw;z=x*syaw+z*cyaw;x=rx;
+        const ry=y*cpitch-z*spitch;z=y*spitch+z*cpitch;y=ry;
+        const off=j*2;pts[off]=this.cx+x*frameScale;pts[off+1]=this.cy-y*frameScale;zsum+=z
+      }
+      curve.z=zsum/sampleCount
+    }
+    insertionSortDepth(items);
+    const rr=this.ringRadius*this.ringRadius,cx=this.cx,cy=this.cy;
+    const transitionBand=7;
+    const transitionBand2=transitionBand*transitionBand;
+    const loci=[];
+    let lw=-1;
+    for(let ci=0;ci<items.length;ci++){
+      const curve=items[ci],pts=curve.pts;
+      const insidePath=new Path2D(),outsidePath=new Path2D(),transitionPath=new Path2D();
+      let ix=pts[0],iy=pts[1],prevR2=(ix-cx)*(ix-cx)+(iy-cy)*(iy-cy),prevOut=prevR2>rr;
+      (prevOut?outsidePath:insidePath).moveTo(ix,iy);
+
+      for(let o=2;o<pts.length;o+=2){
+        const x=pts[o],y=pts[o+1];
+        const r2=(x-cx)*(x-cx)+(y-cy)*(y-cy);
+        const out=r2>rr;
+        const dx=x-ix,dy=y-iy,fx=ix-cx,fy=iy-cy;
+        const A=dx*dx+dy*dy,B=2*(fx*dx+fy*dy),C=fx*fx+fy*fy-rr;
+
+        if(out===prevOut){
+          (out?outsidePath:insidePath).lineTo(x,y);
+          // Add a soft transition segment whenever a fast-moving segment rides
+          // close to the envelope, even if it does not cross between samples.
+          const midx=(ix+x)*.5,midy=(iy+y)*.5;
+          const dr=Math.abs(Math.hypot(midx-cx,midy-cy)-this.ringRadius);
+          if(dr<transitionBand){
+            transitionPath.moveTo(ix,iy);
+            transitionPath.lineTo(x,y);
+          }
+        }else{
+          // Solve the segment-circle intersection so the color inversion
+          // begins exactly at the memory envelope.
+          const disc=Math.max(0,B*B-4*A*C),root=Math.sqrt(disc);
+          let t=(-B+(prevOut?-root:root))/(2*A);
+          if(!(t>=0&&t<=1))t=(-B+(prevOut?root:-root))/(2*A);
+          t=clamp(t,0,1);
+          const qx=ix+dx*t,qy=iy+dy*t;
+
+          (prevOut?outsidePath:insidePath).lineTo(qx,qy);
+          (out?outsidePath:insidePath).moveTo(qx,qy);
+          (out?outsidePath:insidePath).lineTo(x,y);
+
+          // Smooth crossover band centered on the exact intersection.
+          // The short path overlays both colors so rapid crossings read as
+          // a continuous phase change instead of a hard one-frame flip.
+          const segLen=Math.hypot(dx,dy)||1;
+          const ux=dx/segLen,uy=dy/segLen,band=Math.min(transitionBand,segLen*.45);
+          transitionPath.moveTo(qx-ux*band,qy-uy*band);
+          transitionPath.lineTo(qx+ux*band,qy+uy*band);
+
+          // Store a transition locus; brightness scales mildly with memory
+          // pressure so true overloads become increasingly unmistakable.
+          const sev=clamp((mem-.68)/.32,0,1);const eased=sev*sev*(3-2*sev);loci.push({x:qx,y:qy,a:.07+.72*eased});
+          prevOut=out;
+        }
+        ix=x;iy=y;prevR2=r2;
+      }
+
+      if(curve.width!==lw){lw=curve.width;ctx.lineWidth=lw}
+      ctx.strokeStyle=curve.stroke;ctx.stroke(insidePath);
+      ctx.strokeStyle=curve.outsideStroke;ctx.stroke(outsidePath);
+
+      // Soft luminous bridge across the inversion boundary.
+      // Severity is intentionally nonlinear: early crossings are subtle,
+      // severe memory pressure ramps brightness sharply.
+      const memSeverity=clamp((mem-.68)/.32,0,1);
+      const glowSeverity=memSeverity*memSeverity*(3-2*memSeverity);
+      if(glowSeverity>.002){
+        ctx.save();
+        ctx.globalCompositeOperation='lighter';
+        ctx.lineWidth=curve.width+1.2+1.2*glowSeverity;
+        ctx.strokeStyle=`rgba(255,240,205,${.028+.11*glowSeverity})`;
+        ctx.stroke(transitionPath);
+        ctx.restore();
+      }
+    }
+
+    // Bright transition loci, rendered from one cached glow sprite.
+    // This avoids a radial-gradient allocation + shadow blur per crossing.
+    if(loci.length){
+      ctx.save();
+      ctx.globalCompositeOperation='lighter';
+      for(let i=0;i<loci.length;i++){
+        const p=loci[i],size=10+10*p.a;
+        ctx.globalAlpha=p.a;
+        ctx.drawImage(glowSprite,p.x-size*.5,p.y-size*.5,size,size);
+      }
+      ctx.globalAlpha=1;
+      ctx.restore();
+    }
+
+    // The envelope is now semantically meaningful: a fixed memory-capacity boundary.
+    ctx.strokeStyle='rgba(240,200,107,.40)';ctx.lineWidth=.9;ctx.beginPath();ctx.arc(this.cx,this.cy,this.ringRadius,0,tau);ctx.stroke();
+    const elapsed=performance.now()-start;this.times.push(elapsed);if(this.times.length>120)this.times.shift();
+  }
+  stats(){
+    if(!this.times.length)return{mean:0,p95:0};
+    const a=this.times.slice().sort((x,y)=>x-y);
+    return{mean:this.times.reduce((x,y)=>x+y,0)/this.times.length,p95:a[Math.min(a.length-1,Math.floor((a.length-1)*.95))]}
+  }
+}
+let paused=false;
+const scenes=[...document.querySelectorAll('.card')].map((card,i)=>new Scene(card,regimes[i]));
+let selected=0;
+function select(i){
+  selected=i;
+  document.querySelectorAll('.card').forEach((c,j)=>c.classList.toggle('selected',j===i));
+  const s=regimes[i];
+  document.getElementById('editTitle').textContent=`Selected: ${s.name}`;
+  for(const k of ['workers','cpu','memory','network','gpu']){
+    document.getElementById(k).value=s[k];
+    document.getElementById(k+'Out').textContent=k==='workers'?s[k]:`${s[k]}%`
+  }
+}
+document.querySelectorAll('.card').forEach((c,i)=>c.addEventListener('click',()=>select(i)));
+for(const k of ['workers','cpu','memory','network','gpu']){
+  document.getElementById(k).addEventListener('input',e=>{
+    const v=+e.target.value;regimes[selected][k]=v;
+    document.getElementById(k+'Out').textContent=k==='workers'?v:`${v}%`;
+    scenes[selected].rebuild()
+  })
+}
+document.getElementById('pause').addEventListener('click',e=>{paused=!paused;e.currentTarget.textContent=paused?'Resume':'Pause'});
+select(0);
+let lastPerf=0,exportingVideo=false;
+function frame(now){
+  requestAnimationFrame(frame);
+  if(exportingVideo)return;
+  for(const s of scenes)s.draw(now);
+  if(now-lastPerf>400){
+    lastPerf=now;
+    scenes.forEach(s=>{const q=s.stats();s.card.querySelector('[data-perf]').textContent=`${q.mean.toFixed(2)} ms · p95 ${q.p95.toFixed(2)}`})
+  }
+}
+requestAnimationFrame(frame);
+
+const videoStatus=document.getElementById('videoStatus'),renderBtn=document.getElementById('renderVideo');
+const renderPanel=document.getElementById('renderPanel'),renderProgress=document.getElementById('renderProgress');
+const renderLabel=document.getElementById('renderLabel'),renderMeta=document.getElementById('renderMeta'),renderSpinner=document.getElementById('renderSpinner');
+
+function setRenderUI(active,label='',fraction=0,meta=''){
+  renderPanel.classList.toggle('show',active);
+  renderSpinner.style.display=active?'block':'none';
+  renderLabel.textContent=label;
+  renderMeta.textContent=meta;
+  renderProgress.style.width=`${Math.max(0,Math.min(1,fraction))*100}%`;
+  renderBtn.classList.toggle('busy',active);
+  renderBtn.disabled=active;
+  renderBtn.textContent=active?'Rendering…':'Render video';
+}
+
+function drawImageContain(ctx,src,x,y,w,h){
+  const sw=src.width||1,sh=src.height||1;
+  const scale=Math.min(w/sw,h/sh);
+  const dw=sw*scale,dh=sh*scale;
+  const dx=x+(w-dw)*.5,dy=y+(h-dh)*.5;
+  ctx.drawImage(src,dx,dy,dw,dh);
+}
+
+function makeShowcaseFrame(oc,out,frameDt){
+  const syntheticNow=performance.now();
+  for(const s of scenes)s.draw(syntheticNow,frameDt);
+
+  oc.fillStyle='#07070b';oc.fillRect(0,0,out.width,out.height);
+  const grad=oc.createRadialGradient(960,0,40,960,0,900);
+  grad.addColorStop(0,'#1b1230');grad.addColorStop(1,'#07070b');
+  oc.fillStyle=grad;oc.fillRect(0,0,out.width,out.height);
+  oc.fillStyle='#eeeaf7';oc.font='600 34px system-ui';oc.fillText('HYPILLARY SPHERE',30,48);
+  oc.fillStyle='#9d95ad';oc.font='16px system-ui';oc.fillText('CPU/GPU COMPOSITION + WARNING = COLOUR · MEMORY = ENVELOPE · NETWORK = WAVES',31,73);
+
+  const tileW=620,tileH=310,gap=20,left=20,top=88;
+  scenes.forEach((s,i)=>{
+    const col=i%3,row=Math.floor(i/3),x=left+col*(tileW+gap),y=top+row*(tileH+gap),state=regimes[i];
+    oc.fillStyle='#0d0c12';oc.fillRect(x,y,tileW,tileH);
+    oc.strokeStyle='#302a3b';oc.strokeRect(x+.5,y+.5,tileW-1,tileH-1);
+    drawImageContain(oc,s.canvas,x+8,y+8,tileW-16,205);
+    oc.fillStyle='#eeeaf7';oc.font='600 17px system-ui';oc.fillText(state.name,x+16,y+236);
+    oc.fillStyle='#9d95ad';oc.font='12px system-ui';
+    oc.fillText(`workers ${state.workers} · CPU ${state.cpu}% · memory ${state.memory}% · network ${state.network}% · GPU ${state.gpu}%`,x+16,y+258);
+    const q=s.stats();oc.fillStyle='#cfc6dc';oc.fillText(`draw ${q.mean.toFixed(2)} ms mean · ${q.p95.toFixed(2)} ms p95`,x+16,y+280);
+  });
+}
+
+async function renderVideo(){
+  setRenderUI(true,'Checking video support…',0,'');
+  videoStatus.textContent='';
+  await new Promise(r=>requestAnimationFrame(r));
+
+  if(!HTMLCanvasElement.prototype.captureStream){
+    setRenderUI(false);
+    videoStatus.textContent='This browser cannot capture a canvas to video. On mobile, try opening the page through a normal http(s) server rather than directly from a local file, or use desktop Chrome/Edge.';
+    return;
+  }
+  if(!window.MediaRecorder){
+    setRenderUI(false);
+    videoStatus.textContent='This browser does not expose MediaRecorder, so it cannot encode the showcase locally.';
+    return;
+  }
+
+  const seconds=+document.getElementById('duration').value;
+  const out=document.createElement('canvas');
+  out.width=1920;out.height=1080;
+  const oc=out.getContext('2d',{alpha:false});
+  const fps=30;
+  // Prefer manual canvas-frame capture when the browser supports it. This
+  // prevents captureStream's independent sampler from duplicating/dropping
+  // frames when rendering work lands between its ticks.
+  let stream=out.captureStream(0);
+  let videoTrack=stream.getVideoTracks()[0];
+  const manualFrames=!!(videoTrack&&typeof videoTrack.requestFrame==='function');
+  if(!manualFrames){
+    stream.getTracks().forEach(t=>t.stop());
+    stream=out.captureStream(fps);
+    videoTrack=stream.getVideoTracks()[0];
+  }
+  const candidates=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+  const mime=candidates.find(t=>MediaRecorder.isTypeSupported(t));
+  if(!mime){
+    stream.getTracks().forEach(t=>t.stop());
+    setRenderUI(false);
+    videoStatus.textContent='Video recording exists, but this browser reports no supported WebM encoder.';
+    return;
+  }
+
+  let rec;
+  try{
+    rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:10000000});
+  }catch(err){
+    stream.getTracks().forEach(t=>t.stop());
+    setRenderUI(false);
+    videoStatus.textContent=`Could not start the video encoder: ${err.message||err}`;
+    return;
+  }
+
+  const chunks=[];
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  const done=new Promise((resolve,reject)=>{
+    rec.onstop=resolve;
+    rec.onerror=e=>reject(e.error||new Error('MediaRecorder error'));
+  });
+
+  rec.start(500);
+  const totalFrames=Math.max(1,Math.round(seconds*fps));
+  setRenderUI(true,'Rendering 30 fps showcase…',0,`0 / ${totalFrames} frames`);
+
+  // Render one deterministic simulation step for each output frame. Pace those
+  // frames against wall time so MediaRecorder receives a genuine 30fps stream
+  // rather than a 60Hz rAF stream sampled irregularly at 30Hz.
+  exportingVideo=true;
+  const frameDuration=1000/fps;
+  const renderStarted=performance.now();
+  try{
+    for(let frameNo=0;frameNo<totalFrames;frameNo++){
+      const target=renderStarted+frameNo*frameDuration;
+      const wait=target-performance.now();
+      if(wait>1) await new Promise(r=>setTimeout(r,wait));
+
+      makeShowcaseFrame(oc,out,1/fps);
+      if(manualFrames&&videoTrack) videoTrack.requestFrame();
+
+      const fraction=(frameNo+1)/totalFrames;
+      setRenderUI(true,'Rendering 30 fps showcase…',fraction,`${frameNo+1} / ${totalFrames} frames`);
+
+      // Yield periodically even on fast machines so the encoder/UI can drain.
+      if((frameNo&7)===7) await new Promise(r=>setTimeout(r,0));
+    }
+
+    // Give the final frame one frame interval to reach MediaRecorder.
+    await new Promise(r=>setTimeout(r,frameDuration));
+  }finally{
+    exportingVideo=false;
+  }
+
+  setRenderUI(true,'Finalizing video…',1,'Encoding WebM');
+  rec.stop();
+
+  try{
+    await done;
+  }catch(err){
+    stream.getTracks().forEach(t=>t.stop());
+    setRenderUI(false);
+    videoStatus.textContent=`Video encoding failed: ${err.message||err}`;
+    return;
+  }
+  stream.getTracks().forEach(t=>t.stop());
+
+  const blob=new Blob(chunks,{type:mime});
+  if(!blob.size){
+    setRenderUI(false);
+    videoStatus.textContent='The browser created an empty recording. This can happen with local-file playback on some mobile browsers.';
+    return;
+  }
+
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.id='download';a.href=url;a.download=`hypillary-sphere-${seconds}s.webm`;
+  a.textContent=`Download ${seconds}s WebM (${(blob.size/1048576).toFixed(1)} MB)`;
+  setRenderUI(false);
+  videoStatus.replaceChildren(a);
+}
+renderBtn.addEventListener('pointerdown',()=>{if(!renderBtn.disabled)renderBtn.style.filter='brightness(1.18)'});
+renderBtn.addEventListener('pointerup',()=>{renderBtn.style.filter=''});
+renderBtn.addEventListener('pointercancel',()=>{renderBtn.style.filter=''});
+renderBtn.addEventListener('click',renderVideo);
+})();
+</script>
+</body>
+</html>

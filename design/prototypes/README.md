@@ -11,6 +11,7 @@ Current representative prototypes:
 - `desktop-ritual-viewer/index.html` — current desktop **conjured workstation** specimen: the Ritual graph is the primary suspended object, with compact peripheral anchors, contextual floating inspection, summonable Schema/Empirical lenses, apparition-style instrument behavior, and the newer mobile-derived graph grammar preserved.
 - `desktop-ritual-viewer/ITERATION-BRIEF.md` — design brief that drove the current conjured-workstation pass, including floating instruments, contextual lenses, apparition motion, and VR-compatible spatial logic.
 - `astronomical-flavor-instruments/moon-xviii/index.html` — self-contained interactive Moon XVIII lunar ephemeris and border-grammar study with display-clock playback, phase/node/eclipse instrumentation, and reusable ornamental frame experiments.
+- `hyperspace-armillary/index.html` — standalone 4D armillary study using linked Hopf-like circles on S³, true 4D plane rotations, and perspective projection into 3D; a candidate geometric language for higher-intensity ambient/instrument rendering rather than workflow semantics.
 
 The design doctrine that these prototypes explore lives in [`docs/gui-visual-design.md`](../../docs/gui-visual-design.md).
 

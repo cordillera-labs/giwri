@@ -1,0 +1,212 @@
+name: Armillary stress benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'design/prototypes/hyperspace-armillary/**'
+      - 'scripts/armillary-benchmark.cjs'
+      - '.github/workflows/armillary-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # This workflow retires benchmark artifacts superseded by newer runs.
+  actions: write
+
+# Benchmark work is deliberately disposable on pull requests: a newer push to
+# the same PR supersedes the old render and should release the self-hosted
+# runner immediately. Manual dispatches are kept separate and are not
+# cancelled by PR activity.
+concurrency:
+  group: armillary-benchmark-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('dispatch-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  four-panel:
+    name: four-panel render benchmark (${{ matrix.renderer }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the software renderer as a real fallback benchmark. The
+        # hardware lane disables software rasterization, so an old or
+        # unavailable runner GPU is reported as unavailable instead of being
+        # silently measured through SwiftShader.
+        renderer: [hardware, software]
+    # Do not require AVX here. This benchmark can probe any Linux runner and
+    # report browser/GPU incompatibility as evidence rather than excluding
+    # older machines such as Zebes before they are tested.
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 20
+    env:
+      BENCH_FRAMES: '360'
+      BENCH_DT: '0.016666666666666666'
+      BENCH_WIDTH: '1920'
+      BENCH_HEIGHT: '1080'
+      BENCH_RENDERER: ${{ matrix.renderer }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pinned headless-browser benchmark dependencies
+        run: |
+          deps="$RUNNER_TEMP/armillary-bench-deps"
+          rm -rf "$deps"
+          mkdir -p "$deps"
+          npm install --prefix "$deps" --no-save \
+            playwright@1.63.0 \
+            ffmpeg-static@5.2.0
+          # Do not use --with-deps on self-hosted runners: Playwright's
+          # distro fallback tries to invoke sudo/apt, which CI does not have.
+          # Install only the pinned Chromium payload and let the launch step
+          # tell us whether the runner is missing a concrete shared library.
+          "$deps/node_modules/.bin/playwright" install chromium
+          echo "BENCH_NODE_MODULES=$deps/node_modules" >> "$GITHUB_ENV"
+
+      - name: Probe headless graphics access
+        run: |
+          echo "runner: $RUNNER_NAME"
+          echo "machine: $(hostname)"
+          echo "kernel: $(uname -srmo)"
+          echo "user: $(id)"
+          echo
+
+          echo "/dev/dri:"
+          ls -la /dev/dri 2>/dev/null || true
+          echo "render nodes:"
+          for n in /dev/dri/renderD*; do
+            [ -e "$n" ] || continue
+            ls -l "$n"
+            if [ -r "$n" ] && [ -w "$n" ]; then
+              echo "$n: rw"
+            else
+              echo "$n: inaccessible to runner"
+            fi
+          done
+          echo
+
+          echo "PCI display devices:"
+          if command -v lspci >/dev/null 2>&1; then
+            lspci -nnk | awk '
+              /^[0-9a-fA-F:.]+ (VGA compatible controller|3D controller|Display controller)/ { show=1 }
+              show { print }
+              show && NF==0 { show=0 }
+            ' || true
+          else
+            echo "lspci unavailable"
+          fi
+          echo
+
+          echo "DRM sysfs devices:"
+          for card in /sys/class/drm/card[0-9]*; do
+            [ -e "$card" ] || continue
+            device="$card/device"
+            # Connector entries such as card0-DP-1 also match card[0-9]*.
+            # Only report actual DRM card devices with PCI/vendor metadata.
+            [ -f "$device/vendor" ] || continue
+            echo "$(basename "$card"):"
+            for field in vendor device subsystem_vendor subsystem_device revision; do
+              if [ -f "$device/$field" ] && [ -r "$device/$field" ]; then
+                echo "  $field: $(cat "$device/$field")"
+              fi
+            done
+            if [ -L "$device/driver" ]; then
+              echo "  driver: $(basename "$(readlink -f "$device/driver")")"
+            fi
+            if [ -f "$device/uevent" ] && [ -r "$device/uevent" ]; then
+              sed -n 's/^DRIVER=/  kernel_driver: /p; s/^PCI_ID=/  pci_id: /p; s/^PCI_SUBSYS_ID=/  pci_subsys_id: /p' "$device/uevent"
+            fi
+          done
+          echo
+
+          echo "loaded graphics modules:"
+          if command -v lsmod >/dev/null 2>&1; then
+            lsmod | grep -E '^(amdgpu|radeon|i915|xe|nouveau|nvidia)\b' || true
+          else
+            echo "lsmod unavailable"
+          fi
+          echo
+
+          echo "Vulkan summary:"
+          if command -v vulkaninfo >/dev/null 2>&1; then
+            vulkaninfo --summary || true
+          else
+            echo "vulkaninfo unavailable"
+          fi
+
+      - name: Serve prototype
+        run: |
+          python3 -m http.server 4173 --bind 127.0.0.1 >"$RUNNER_TEMP/armillary-http.log" 2>&1 &
+          echo $! >"$RUNNER_TEMP/armillary-http.pid"
+          for _ in $(seq 1 30); do
+            if curl --fail --silent \
+              http://127.0.0.1:4173/design/prototypes/hyperspace-armillary/example-states.html \
+              >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/armillary-http.log"
+          exit 1
+
+      - name: Render deterministic frames and benchmark capture pipeline
+        run: |
+          output="artifacts/armillary-benchmark-${BENCH_RENDERER}"
+          rm -rf "$output"
+          node scripts/armillary-benchmark.cjs \
+            --url http://127.0.0.1:4173/design/prototypes/hyperspace-armillary/example-states.html \
+            --renderer "$BENCH_RENDERER" \
+            --frames "$BENCH_FRAMES" \
+            --dt "$BENCH_DT" \
+            --width "$BENCH_WIDTH" \
+            --height "$BENCH_HEIGHT" \
+            --output "$output"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop prototype server
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/armillary-http.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/armillary-http.pid")" 2>/dev/null || true
+          fi
+
+      - name: Retire older benchmark reports before upload
+        # Free any stale copies before asking GitHub for more artifact storage.
+        # GitHub's account-wide quota is recalculated asynchronously, so this is
+        # preventive rather than a guarantee that a currently-full quota clears.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"
+
+      - name: Upload benchmark report and video
+        # Artifact persistence is useful evidence, but account-wide Actions
+        # storage exhaustion must not turn a successful renderer benchmark into
+        # a false product failure. The render step above remains gating.
+        if: ${{ always() && hashFiles(format('artifacts/armillary-benchmark-{0}/**', matrix.renderer)) != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}
+          path: |
+            artifacts/armillary-benchmark-${{ matrix.renderer }}/benchmark.json
+            artifacts/armillary-benchmark-${{ matrix.renderer }}/summary.md
+            artifacts/armillary-benchmark-${{ matrix.renderer }}/*.mp4
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Retire superseded benchmark reports
+        # Each renderer/PR artifact name is a rolling slot. Keep the newest
+        # occupant and retire older copies so repeated visual benchmarking
+        # cannot refill the shared Actions artifact quota.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"

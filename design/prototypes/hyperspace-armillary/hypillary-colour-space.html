@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hypillary Colour Space — Canonical Projection Mapping</title>
+<style>
+:root{color-scheme:dark;--bg:#07070b;--panel:#0f0e15;--text:#f2eef5;--muted:#aaa1b1;--line:#302938}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}
+main{max-width:1280px;margin:auto}
+h1{font-size:20px;letter-spacing:.11em;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 14px}
+.layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(320px,.7fr);gap:14px}
+.panel{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px}
+.main-wrap{position:relative;aspect-ratio:1/1}
+canvas{display:block;width:100%;height:100%;border-radius:8px}
+.axis-x,.axis-y{position:absolute;color:#eee;font-size:11px;pointer-events:none;text-shadow:0 1px 3px #000}
+.axis-x{bottom:7px;left:50%;transform:translateX(-50%)}
+.axis-y{left:-2px;top:50%;transform:translate(-40%,-50%) rotate(-90deg)}
+.corner{position:absolute;font-size:10px;color:#fff;background:rgba(0,0,0,.48);padding:3px 5px;border-radius:4px;pointer-events:none}
+.c00{left:8px;bottom:8px}.c10{right:8px;bottom:8px}.c01{left:8px;top:8px}.c11{right:8px;top:8px}
+.readout{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#0a0910}
+.code{font:11px/1.45 ui-monospace,monospace;color:#d7cfdf;margin-top:5px}
+.hint{font-size:11px;color:var(--muted);margin-top:8px}
+.projections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.proj{border:1px solid var(--line);border-radius:9px;padding:8px;background:#0a0910}
+.proj canvas{aspect-ratio:1/1}
+.proj-title{font-size:11px;font-weight:700;letter-spacing:.05em;margin-bottom:5px}
+.proj-note{font-size:10px;color:var(--muted);margin-top:5px}
+.controls{display:grid;gap:11px}
+.group{padding-top:9px;border-top:1px solid #25202c}
+.group:first-child{padding-top:0;border-top:0}
+.group-title{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#d1c8d9;margin-bottom:8px}
+.control{margin-bottom:9px}
+label{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+output{font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;margin-top:5px}
+.small{font-size:10px;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button{min-height:40px;border:1px solid #41384b;background:#17131f;color:var(--text);border-radius:7px;padding:8px 10px}
+@media(max-width:850px){body{padding:10px}.layout{grid-template-columns:1fr}.projections{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>HYPILLARY COLOUR SPACE — CANONICAL PROJECTION MAPPING</h1>
+<p class="sub">Canonical Hypillary CPU/GPU colour mapping. Four semantic projections establish the topology; a branch-free chroma-preserving OKLab blend turns them into one continuous colour space.</p>
+
+<div class="readout" style="margin-bottom:10px"><strong>CANONICAL / FROZEN</strong><div class="code">gpuCool=114; balanced=193; cpuCool=233; curve=0.8; warnStart=0.76; warnSoft=0.5; cpuWarn=348; cpuMid=316; gpuWarn=65; gpuMid=26; owner=10; chromaKeep=1; whiteStart=0.83; whiteSoft=0.3; whiteLight=98;</div></div>
+<div class="layout">
+<section class="panel">
+  <div class="main-wrap">
+    <canvas id="final" width="280" height="280"></canvas>
+    <div class="axis-x">CPU utilization →</div>
+    <div class="axis-y">GPU utilization →</div>
+    <div class="corner c00">quiet</div>
+    <div class="corner c10">CPU warning</div>
+    <div class="corner c01">GPU warning</div>
+    <div class="corner c11">white hot</div>
+  </div>
+  <div class="hint">Tap/click to inspect a point. The final field uses a branch-free continuous blend.</div>
+  <div class="readout">
+    <strong id="pointLabel">Selected: CPU 50% · GPU 50%</strong>
+    <div class="code" id="pointCode"></div>
+  </div>
+
+  <div class="projections">
+    <div class="proj"><div class="proj-title">BASE COMPOSITION</div><canvas id="base" width="104" height="104"></canvas><div class="proj-note">Curved green → cyan → blue manifold. Weight falls as warning load takes over.</div></div>
+    <div class="proj"><div class="proj-title">CPU WARNING</div><canvas id="cpuP" width="104" height="104"></canvas><div class="proj-note">Red → magenta/violet as companion GPU load rises.</div></div>
+    <div class="proj"><div class="proj-title">GPU WARNING</div><canvas id="gpuP" width="104" height="104"></canvas><div class="proj-note">Yellow → orange as companion CPU load rises.</div></div>
+    <div class="proj"><div class="proj-title">WHITE HOT</div><canvas id="whiteP" width="104" height="104"></canvas><div class="proj-note">Driven only by joint utilization; strongest near 100/100.</div></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="controls">
+    <div class="group">
+      <div class="group-title">Base curved manifold</div>
+      <div class="control"><label>GPU green hue <output id="gpuCoolOut"></output></label><input id="gpuCool" type="range" min="105" max="170" step="1" value="114" disabled aria-disabled="true"></div>
+      <div class="control"><label>Balanced cyan hue <output id="balancedOut"></output></label><input id="balanced" type="range" min="175" max="200" step="1" value="193" disabled aria-disabled="true"></div>
+      <div class="control"><label>CPU blue hue <output id="cpuCoolOut"></output></label><input id="cpuCool" type="range" min="205" max="255" step="1" value="233" disabled aria-disabled="true"></div>
+      <div class="control"><label>Balance curvature <output id="curveOut"></output></label><input id="curve" type="range" min="0.45" max="2.40" step="0.05" value="0.8" disabled aria-disabled="true"><div class="small">Higher = green/blue dominance persists longer before bending into cyan.</div></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Warning projections</div>
+      <div class="control"><label>Warning start <output id="warnStartOut"></output></label><input id="warnStart" type="range" min="0.55" max="0.90" step="0.01" value="0.76" disabled aria-disabled="true"></div>
+      <div class="control"><label>Warning blend width <output id="warnSoftOut"></output></label><input id="warnSoft" type="range" min="0.08" max="0.50" step="0.01" value="0.5" disabled aria-disabled="true"></div>
+      <div class="control"><label>CPU red hue <output id="cpuWarnOut"></output></label><input id="cpuWarn" type="range" min="340" max="380" step="1" value="348" disabled aria-disabled="true"></div>
+      <div class="control"><label>CPU + GPU hue <output id="cpuMidOut"></output></label><input id="cpuMid" type="range" min="280" max="330" step="1" value="316" disabled aria-disabled="true"></div>
+      <div class="control"><label>GPU yellow hue <output id="gpuWarnOut"></output></label><input id="gpuWarn" type="range" min="42" max="70" step="1" value="65" disabled aria-disabled="true"></div>
+      <div class="control"><label>GPU + CPU hue <output id="gpuMidOut"></output></label><input id="gpuMid" type="range" min="10" max="42" step="1" value="26" disabled aria-disabled="true"></div>
+      <div class="control"><label>Warning ownership sharpness <output id="ownerOut"></output></label><input id="owner" type="range" min="1" max="18" step="0.5" value="10" disabled aria-disabled="true"><div class="small">Controls how strongly the more-loaded resource keeps ownership of the warning hue.</div></div>
+      <div class="control"><label>Chroma preservation <output id="chromaKeepOut"></output></label><input id="chromaKeep" type="range" min="0" max="1.35" step="0.05" value="1" disabled aria-disabled="true"><div class="small">Restores saturation lost when chromatic projections cancel in OKLab. White-hot is excluded so it can still desaturate naturally.</div></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">White-hot projection</div>
+      <div class="control"><label>White-hot start <output id="whiteStartOut"></output></label><input id="whiteStart" type="range" min="0.60" max="0.92" step="0.01" value="0.83" disabled aria-disabled="true"></div>
+      <div class="control"><label>White-hot blend width <output id="whiteSoftOut"></output></label><input id="whiteSoft" type="range" min="0.08" max="0.50" step="0.01" value="0.3" disabled aria-disabled="true"></div>
+      <div class="control"><label>White lightness <output id="whiteLightOut"></output></label><input id="whiteLight" type="range" min="92" max="100" step="1" value="98" disabled aria-disabled="true"></div>
+    </div>
+
+    <div class="row"><button id="reset" type="button" disabled aria-disabled="true">Canonical mapping frozen</button></div>
+    <div class="readout"><strong>Current constants</strong><div class="code" id="constants"></div></div>
+  </div>
+</section>
+</div>
+</main>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const canvases={final:$('final'),base:$('base'),cpuP:$('cpuP'),gpuP:$('gpuP'),whiteP:$('whiteP')};
+const controls={
+  gpuCool:$('gpuCool'),balanced:$('balanced'),cpuCool:$('cpuCool'),curve:$('curve'),
+  warnStart:$('warnStart'),warnSoft:$('warnSoft'),cpuWarn:$('cpuWarn'),cpuMid:$('cpuMid'),
+  gpuWarn:$('gpuWarn'),gpuMid:$('gpuMid'),owner:$('owner'),chromaKeep:$('chromaKeep'),
+  whiteStart:$('whiteStart'),whiteSoft:$('whiteSoft'),whiteLight:$('whiteLight')
+};
+const defaults={gpuCool:114,balanced:193,cpuCool:233,curve:0.8,warnStart:0.76,warnSoft:0.5,cpuWarn:348,cpuMid:316,gpuWarn:65,gpuMid:26,owner:10,chromaKeep:1,whiteStart:0.83,whiteSoft:0.3,whiteLight:98};
+let selected={cpu:.5,gpu:.5};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mix=(a,b,t)=>a+(b-a)*t;
+const smooth=t=>t*t*(3-2*t);
+const softSign=(x,k)=>.5+.5*Math.tanh(x*k*.5);
+const normHue=h=>((h%360)+360)%360;
+
+function hslToRgb(h,s,l){
+  h=normHue(h);s/=100;l/=100;
+  const C=(1-Math.abs(2*l-1))*s,H=h/60,X=C*(1-Math.abs(H%2-1));
+  let r=0,g=0,b=0;
+  if(H<1){r=C;g=X}else if(H<2){r=X;g=C}else if(H<3){g=C;b=X}
+  else if(H<4){g=X;b=C}else if(H<5){r=X;b=C}else{r=C;b=X}
+  const m=l-C/2;return[(r+m)*255,(g+m)*255,(b+m)*255];
+}
+function srgbToOklab(rgb){
+  let [r,g,b]=rgb.map(v=>{v=clamp(v/255,0,1);return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)});
+  const l=.4122214708*r+.5363325363*g+.0514459929*b;
+  const m=.2119034982*r+.6806995451*g+.1073969566*b;
+  const s=.0883024619*r+.2817188376*g+.6299787005*b;
+  const l_=Math.cbrt(l),m_=Math.cbrt(m),s_=Math.cbrt(s);
+  return [.2104542553*l_+.793617785*m_-.0040720468*s_,1.9779984951*l_-2.428592205*m_+.4505937099*s_,.0259040371*l_+.7827717662*m_-.808675766*s_];
+}
+function oklabToSrgb([L,a,b]){
+  const l_=L+.3963377774*a+.2158037573*b,m_=L-.1055613458*a-.0638541728*b,s_=L-.0894841775*a-1.291485548*b;
+  const l=l_**3,m=m_**3,s=s_**3;
+  let r=4.0767416621*l-3.3077115913*m+.2309699292*s;
+  let g=-1.2684380046*l+2.6097574011*m-.3413193965*s;
+  let bl=-.0041960863*l-.7034186147*m+1.707614701*s;
+  const enc=v=>255*(clamp(v,0,1)<=.0031308?12.92*clamp(v,0,1):1.055*Math.pow(clamp(v,0,1),1/2.4)-.055);
+  return[enc(r),enc(g),enc(bl)];
+}
+function labMix(a,b,t){return[mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t)]}
+function labChroma(c){return Math.hypot(c[1],c[2])}
+function labWeighted(items){
+  let L=0,a=0,b=0,w=0;
+  for(const [c,ww] of items){L+=c[0]*ww;a+=c[1]*ww;b+=c[2]*ww;w+=ww}
+  return w?[L/w,a/w,b/w]:[0,0,0];
+}
+function smoothWindow(v,start,soft){
+  const half=Math.max(.001,soft*.5);
+  const t=clamp((v-(start-half))/(2*half),0,1);
+  return t*t*t*(t*(t*6-15)+10);
+}
+function shortestHue(a,b,t){
+  const d=((normHue(b)-normHue(a)+540)%360)-180;
+  return normHue(a+d*t);
+}
+function params(){return Object.fromEntries(Object.entries(controls).map(([k,e])=>[k,+e.value]))}
+
+function projections(cpu,gpu,p){
+  const sum=cpu+gpu,d=sum>.0001?(cpu-gpu)/sum:0;
+  const t=(d+1)/2;
+
+  const G=srgbToOklab(hslToRgb(p.gpuCool,96,58));
+  const C=srgbToOklab(hslToRgb(p.balanced,96,57));
+  const B=srgbToOklab(hslToRgb(p.cpuCool,96,57));
+  let base;
+  if(t<=.5){
+    const u=Math.pow(t*2,p.curve);
+    base=labMix(G,C,smooth(u));
+  }else{
+    const u=Math.pow((t-.5)*2,p.curve);
+    base=labMix(C,B,smooth(u));
+  }
+
+  const cpuComp=smooth(clamp(gpu/.72,0,1));
+  const gpuComp=smooth(clamp(cpu/.72,0,1));
+  const cpuHue=shortestHue(p.cpuWarn,p.cpuMid,cpuComp);
+  const gpuHue=shortestHue(p.gpuWarn,p.gpuMid,gpuComp);
+  const cpuProj=srgbToOklab(hslToRgb(cpuHue,98,65));
+  const gpuProj=srgbToOklab(hslToRgb(gpuHue,98,67));
+  const whiteProj=srgbToOklab(hslToRgb(0,0,p.whiteLight));
+
+  const cpuHigh=smoothWindow(cpu,p.warnStart,p.warnSoft);
+  const gpuHigh=smoothWindow(gpu,p.warnStart,p.warnSoft);
+  const warningAmount=1-(1-cpuHigh)*(1-gpuHigh);
+
+  const cpuOwner=softSign(cpu-gpu,p.owner);
+  const cpuRaw=cpuHigh*(.25+.75*cpuOwner);
+  const gpuRaw=gpuHigh*(.25+.75*(1-cpuOwner));
+  const rawSum=cpuRaw+gpuRaw;
+  let cpuW=rawSum>1e-8?warningAmount*(cpuRaw/rawSum):0;
+  let gpuW=rawSum>1e-8?warningAmount*(gpuRaw/rawSum):0;
+  let baseW=1-warningAmount;
+
+  const whiteW=smoothWindow(Math.min(cpu,gpu),p.whiteStart,p.whiteSoft);
+  const retain=1-whiteW;
+  baseW*=retain;cpuW*=retain;gpuW*=retain;
+
+  return {base,cpuProj,gpuProj,whiteProj,weights:{base:baseW,cpu:cpuW,gpu:gpuW,white:whiteW}};
+}
+function finalColor(cpu,gpu,p){
+  const q=projections(cpu,gpu,p),w=q.weights;
+  let lab=labWeighted([[q.base,w.base],[q.cpuProj,w.cpu],[q.gpuProj,w.gpu],[q.whiteProj,w.white]]);
+
+  const chromaticWeight=w.base+w.cpu+w.gpu;
+  if(chromaticWeight>1e-7){
+    const sourceC=(labChroma(q.base)*w.base+labChroma(q.cpuProj)*w.cpu+labChroma(q.gpuProj)*w.gpu)/chromaticWeight;
+    const currentC=Math.hypot(lab[1],lab[2]);
+    const targetC=sourceC*(1-w.white);
+    const desired=mix(currentC,targetC,p.chromaKeep);
+    if(currentC>1e-6){
+      const scale=Math.min(2.5,desired/currentC);
+      lab=[lab[0],lab[1]*scale,lab[2]*scale];
+    }
+  }
+  return {rgb:oklabToSrgb(lab),...q};
+}
+
+function drawCanvas(canvas,mode,p){
+  const ctx=canvas.getContext('2d',{alpha:false}),w=canvas.width,h=canvas.height,img=ctx.createImageData(w,h),data=img.data;
+  for(let y=0;y<h;y++){
+    const gpu=1-y/(h-1);
+    for(let x=0;x<w;x++){
+      const cpu=x/(w-1);
+      let rgb,alpha=1;
+      if(mode==='final'){
+        rgb=finalColor(cpu,gpu,p).rgb;
+      }else{
+        const q=projections(cpu,gpu,p);
+        if(mode==='base'){rgb=oklabToSrgb(q.base);alpha=q.weights.base}
+        else if(mode==='cpu'){rgb=oklabToSrgb(q.cpuProj);alpha=q.weights.cpu}
+        else if(mode==='gpu'){rgb=oklabToSrgb(q.gpuProj);alpha=q.weights.gpu}
+        else {rgb=oklabToSrgb(q.whiteProj);alpha=q.weights.white}
+        const bg=8;
+        rgb=rgb.map(v=>mix(bg,v,alpha));
+      }
+      const i=(y*w+x)*4;data[i]=rgb[0];data[i+1]=rgb[1];data[i+2]=rgb[2];data[i+3]=255;
+    }
+  }
+  ctx.putImageData(img,0,0);
+  if(mode==='final'){
+    const px=selected.cpu*w,py=(1-selected.gpu)*h;
+    ctx.strokeStyle='white';ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,4,0,Math.PI*2);ctx.stroke();
+    ctx.strokeStyle='rgba(0,0,0,.75)';ctx.lineWidth=1;ctx.beginPath();ctx.arc(px,py,6,0,Math.PI*2);ctx.stroke();
+  }
+}
+
+function sync(p=params()){
+  for(const [k,e] of Object.entries(controls)){
+    const o=$(k+'Out');if(o)o.textContent=(+e.value).toFixed(k.includes('Cool')||k==='balanced'||k.includes('Warn')||k.includes('Mid')||k==='owner'||k==='whiteLight'?0:2);
+  }
+  const q=finalColor(selected.cpu,selected.gpu,p),w=q.weights;
+  $('pointLabel').textContent=`Selected: CPU ${Math.round(selected.cpu*100)}% · GPU ${Math.round(selected.gpu*100)}%`;
+  $('pointCode').textContent=`weights · base ${(w.base*100).toFixed(1)}% · CPU warn ${(w.cpu*100).toFixed(1)}% · GPU warn ${(w.gpu*100).toFixed(1)}% · white ${(w.white*100).toFixed(1)}%`;
+  $('constants').textContent=Object.entries(p).map(([k,v])=>`${k}=${v}`).join('; ')+';';
+}
+function renderAll(){
+  const p=params();
+  drawCanvas(canvases.final,'final',p);
+  drawCanvas(canvases.base,'base',p);
+  drawCanvas(canvases.cpuP,'cpu',p);
+  drawCanvas(canvases.gpuP,'gpu',p);
+  drawCanvas(canvases.whiteP,'white',p);
+  sync(p);
+}
+canvases.final.addEventListener('pointerdown',ev=>{
+  const r=canvases.final.getBoundingClientRect();
+  selected.cpu=clamp((ev.clientX-r.left)/r.width,0,1);
+  selected.gpu=clamp(1-(ev.clientY-r.top)/r.height,0,1);
+  renderAll();
+});
+renderAll();
+})();
+</script>
+</body>
+</html>
