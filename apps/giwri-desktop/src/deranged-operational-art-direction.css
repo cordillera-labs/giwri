@@ -261,3 +261,61 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
       rgba(4, 8, 11, 0.84)
     );
 }
+
+/* Typography inherits Ritual's sans-serif visual culture but becomes more
+ * spatially displaced. Background type remains fill-only: Deranged may phase
+ * or shimmer only when a real displayed-state source exists. */
+.profile-host[data-intensity="deranged"] .identity-anchor strong,
+.profile-host[data-intensity="deranged"] .selection-field h1,
+.profile-host[data-intensity="deranged"] .choice-copy strong,
+.profile-host[data-intensity="deranged"] .ritual-catalog button span,
+.profile-host[data-intensity="deranged"] .graph .node-label,
+.profile-host[data-intensity="deranged"] .local-inspector > strong,
+.profile-host[data-intensity="deranged"] .schema-lens > strong,
+.profile-host[data-intensity="deranged"] .definition-state strong,
+.profile-host[data-intensity="deranged"] .instrument-heading > strong {
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+}
+
+.profile-host[data-intensity="deranged"] .identity-anchor strong,
+.profile-host[data-intensity="deranged"] .selection-field h1 {
+  font-weight: 900;
+  text-shadow: none;
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-label {
+  font-weight: 800;
+  letter-spacing: 0.055em;
+}
+
+.profile-host[data-intensity="deranged"] .local-inspector > strong,
+.profile-host[data-intensity="deranged"] .schema-lens > strong,
+.profile-host[data-intensity="deranged"] .definition-state strong {
+  font-weight: 900;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-overprint {
+  position: absolute;
+  z-index: 1;
+  left: 108px;
+  top: 16px;
+  display: block;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 11%,
+    transparent
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: clamp(3rem, 5.5vw, 5rem);
+  font-weight: 900;
+  line-height: 0.74;
+  letter-spacing: -0.035em;
+  text-transform: uppercase;
+  opacity: 0.76;
+  pointer-events: none;
+  transform: translate(7px, -2px) rotate(-1.2deg) scaleX(0.7);
+  transform-origin: left center;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
