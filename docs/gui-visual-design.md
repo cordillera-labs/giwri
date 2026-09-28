@@ -101,9 +101,11 @@ Their defaults should remain visibly distinct at the level of composition:
 
 - **Subdued** — grounded technical registration: orthogonal geometry, restrained drafting marks, explicit datums, hard housings, and minimal ceremonial field structure;
 - **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, circuit-like authored conduits, hybrid frames, and peripheral seals that summon instruments;
-- **Deranged** — aggressively spatial/conjured projection: off-axis containment, asymmetrical plates, stronger field-defined geometry, and more visibly suspended instrumentation.
+- **Deranged** — Ritual's apparatus under deliberate spatial destabilization: the same machine skeleton, authored identity, rank buses, cradles, and instrument registers remain recognizable, while alignment, containment, registration, and field geometry become displaced, broken, or more strongly suspended. Deranged should build on Ritual rather than replace it with a parallel theme.
 
 The profiles may share exact node positions, graph connectivity, ports, identities, and host-backed facts. Their presentation geometry may differ so long as it remains semantically inert and inspectable as presentation.
+
+Ritual is the canonical high-authorship machine grammar. Deranged should inherit that grammar first and then deform it. A user moving from Ritual to Deranged should still recognize the same authored apparatus beneath the added displacement, broken registration, dissolved containment, and stronger spatial field. This preserves learned visual structure while giving Deranged permission to become substantially less stable.
 
 A useful acceptance test is deliberately coarse:
 
