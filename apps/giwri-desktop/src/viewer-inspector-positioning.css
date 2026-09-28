@@ -6,7 +6,7 @@
  * Ritual field at either edge. This is presentation geometry only; it does not
  * introduce execution, history, empirical, or analytical state.
  */
-.profile-host .ritual-field .local-inspector.expanded:not(.pinned) {
+.profile-host .ritual-field .local-inspector.expanded:not([data-pinned="true"]) {
   left: clamp(18px, calc(var(--node-x) + 5%), calc(100% - 438px));
   top: clamp(18px, calc(var(--node-y) - 8%), calc(100% - 250px));
   translate: 0;
