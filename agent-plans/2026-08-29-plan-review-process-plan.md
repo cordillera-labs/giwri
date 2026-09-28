@@ -623,10 +623,10 @@ For a GIWRI-native project-Capture review, the pinned Runtime review harness per
 
 ### Plan layout
 
-For the plan at the reviewed snapshot (and, under `--require-current-plan`, the current plan):
+For the plan at the reviewed snapshot of a converged round (and, under `--require-current-plan`, the current plan). A round that returns findings may review a plan that still carries residue, since residue is one of the defects a review finds, so its snapshot is not layout-checked:
 
 - exactly one `## Review history` H2 exists and it is the last H2 in the file;
-- no line above it matches the review-residue lexicon: a finding id (`\br[0-9]+-f[0-9]+\b`), a question id (`\bq[0-9]+\b` in the `qN` sense used by the round records), `[Rr]ound [0-9]+`, `round-[0-9]+`, a `.review/` or scratchpad record path, or the literal `Review history` outside the heading itself;
+- no line above it matches the review-residue lexicon: a finding id (`\br[0-9]+-f[0-9]+\b`), a question id (`\bq[0-9]+\b` in the `qN` sense used by the round records), `[Rr]ounds? [0-9]+` (a singular or plural round reference), `round-[0-9]+`, a `.review/` or scratchpad record path, or the literal `Review history` outside the heading itself;
 - no checklist item (`- [ ]` / `- [x]`) anywhere in the file matches that lexicon.
 
 Open question for R0 (raised in the triage plan's round 5): whether the check should also resolve intra-plan `§N` references to existing headings, since a section merge left four dangling `§6` references that only a reader caught. The lexicon is a named constant beside the other verifier constants and is deliberately narrow: it catches what the mechanical strip would leave behind, not every stylistic lapse. A plan failing this check fails verification with the offending line, the same as any structural defect; it is not a warning.

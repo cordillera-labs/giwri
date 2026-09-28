@@ -620,8 +620,10 @@ rm "${dir}"/*.json
 
 layout_case() {
   # Rewrites the plan with a mutation, records it, builds a one-round line,
-  # and runs the verifier. $1 = sed expression or 'append:<text>'.
-  local repo="$1" mutation="$2"
+  # and runs the verifier. $1 = sed expression or 'append:<text>'; $2 = the
+  # round's verdict, converged by default, because the layout of a reviewed
+  # snapshot is checked for a converged round only.
+  local repo="$1" mutation="$2" verdict="${3:-converged}"
   write_plan "${repo}"
   case "${mutation}" in
     append:*) printf '%s\n' "${mutation#append:}" >> "${repo}/${plan_rel}" ;;
@@ -630,8 +632,12 @@ layout_case() {
   git -C "${repo}" add -A
   git -C "${repo}" "${vcs_record}" -q -m 'layout case'
   rm -rf "${repo}/${review_rel}"
-  round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "$(doc_evidence)")]" '[]' \
-    | write_round "${repo}/${review_rel}" 1 > /dev/null
+  if [[ "${verdict}" == converged ]]; then
+    round_body "${repo}" 1 "" converged '[]' '[]' | write_round "${repo}/${review_rel}" 1 > /dev/null
+  else
+    round_body "${repo}" 1 "" findings "[$(finding r1-f1 blocking "$(doc_evidence)")]" '[]' \
+      | write_round "${repo}/${review_rel}" 1 > /dev/null
+  fi
   run_verifier "${repo}" "${plan_rel}"
 }
 
@@ -655,6 +661,39 @@ expect_fail_with 'Review history' 'a plan without a review history section'
 
 layout_case "${repo}" 's/^The limit is three because/Round 2 settled that the limit is three because/'
 expect_fail_with 'plan layout' 'a round number in a design paragraph'
+
+layout_case "${repo}" 's/^The limit is three because/Rounds 2 to 4 settled that the limit is three because/'
+expect_fail_with 'plan layout' 'a plural round reference in a design paragraph'
+
+layout_case "${repo}" 's/^The limit is three because/The limit, as the rounds 2 and 3 notes say, is three because/'
+expect_fail_with 'plan layout' 'a lowercase plural round reference in a design paragraph'
+
+layout_case "${repo}" 's/^The limit is three because/Two review rounds settled that the limit is three because/'
+expect_pass 'a plural of round without a number is not a reference'
+
+# A round that returns findings may review a plan that still carries review
+# residue: the residue is one of the defects a review finds. Only a converged
+# round certifies the layout of its snapshot. The same mutation fails under a
+# converged round above ('a round number in a design paragraph'), so this pass
+# shows the verdict rule and not a lexicon gap.
+layout_case "${repo}" 's/^The limit is three because/Round 2 settled that the limit is three because/' findings
+expect_pass 'a findings round over a plan with residue verifies'
+
+# The line a residue finding produces: round 1 returns findings on a plan with
+# residue, the fold removes it, and round 2 converges on the clean plan. A
+# widened lexicon never invalidates round 1.
+write_plan "${repo}"
+sed -i 's/^The limit is three because/Rounds 2 to 4 settled that the limit is three because/' "${repo}/${plan_rel}"
+git -C "${repo}" add -A
+git -C "${repo}" "${vcs_record}" -q -m 'residue before the fold'
+rm -rf "${repo}/${review_rel}"
+h1="$(round_body "${repo}" 1 "" findings "[$(finding r1-f1 minor "$(doc_evidence)")]" '[]' | write_round "${repo}/${review_rel}" 1)"
+write_plan "${repo}"
+git -C "${repo}" add -A
+git -C "${repo}" "${vcs_record}" -q -m 'the fold removes the residue'
+round_body "${repo}" 2 "${h1}" converged '[]' "[$(transition r1-f1 resolved)]" | write_round "${repo}/${review_rel}" 2 > /dev/null
+run_verifier "${repo}" --require-converged --require-current-plan "${plan_rel}"
+expect_pass 'a residue finding folded into a converged round verifies'
 
 layout_case "${repo}" 's/^The limit is three because/The probe is in agent-plans\/x.review\/ and the limit is three because/'
 expect_fail_with 'plan layout' 'a record path in a design paragraph'

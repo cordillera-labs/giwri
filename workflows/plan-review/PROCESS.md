@@ -98,7 +98,7 @@ The rule, checked at round step 10 and enforced by the verifier:
 - Checklist items are reference-free anywhere in the file: a ticked item may carry a short completion note (date, the number it produced, the section that now holds the outcome), never a finding id or a pointer into the history. A deferred item carries `_(deferred)_` and a `DEFERRED.md` entry, as `CLAUDE.md` already requires.
 - A spike that is part of the plan (authorized, run, its results folded) is design, not history: its outcome table stays above the cut; the story of why it was needed and what it overturned goes below.
 
-A plan that reads correctly only with its history attached is not converged. The verifier's residue lexicon is deliberately narrow — finding and question ids, round references, review-record and scratchpad paths, and the section's own name — because it catches what the mechanical strip would leave behind, not every stylistic lapse; a plan failing it fails verification with the offending line.
+A plan that reads correctly only with its history attached is not converged. The verifier's residue lexicon is deliberately narrow — finding and question ids, round references, review-record and scratchpad paths, and the section's own name — because it catches what the mechanical strip would leave behind, not every stylistic lapse; a plan failing it fails verification with the offending line. The verifier applies the lexicon to the snapshot of every converged round and to the current plan; a round that returns findings may review residue, and reports it as a finding.
 
 ## Convergence assessment
 

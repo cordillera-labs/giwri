@@ -57,7 +57,7 @@ round_program="${script_dir}/lib/plan-review-round.jq"
 # above it or in any checklist item. The heading itself and the expression
 # that finds it live in scripts/lib/plan-review-content.sh, shared with the
 # review-content cut.
-readonly REVIEW_RESIDUE_LEXICON='\br[0-9]+-f[0-9]+\b|\bq[0-9]+\b|[Rr]ound [0-9]+|round-[0-9]+|\.review/|scratchpad/|Review history'
+readonly REVIEW_RESIDUE_LEXICON='\br[0-9]+-f[0-9]+\b|\bq[0-9]+\b|[Rr]ounds? [0-9]+|round-[0-9]+|\.review/|scratchpad/|Review history'
 
 # The revision peel suffix, spelled from fragments because the traditional
 # VCS verb is not GIWRI vocabulary (scripts/rules-check.sh).
@@ -295,11 +295,18 @@ check_plan_layout() {
   fi
 }
 
-# Verifies one round's plan hashes, plan layout, and citations at its
-# reviewed Git revision. $1 label, $2 revision, $3 plan path, $4 claimed
-# content hash, $5 claimed review-content hash, $6 records file.
+# Verifies one round's plan hashes and citations at its reviewed Git
+# revision, and the plan layout there when the round converged. $1 label,
+# $2 revision, $3 plan path, $4 claimed content hash, $5 claimed
+# review-content hash, $6 records file, $7 the round's verdict.
+#
+# A round that returns findings may review a plan that still carries review
+# residue, since residue is one of the defects a review finds; a converged
+# round is the one that certifies its snapshot. Checking layout at converged
+# snapshots only also keeps a later widening of the lexicon from invalidating
+# an immutable findings round that reviewed, and reported, the residue.
 check_reviewed_content() {
-  local label="$1" rev="$2" plan_path="$3" content_hash="$4" review_hash="$5" records="$6"
+  local label="$1" rev="$2" plan_path="$3" content_hash="$4" review_hash="$5" records="$6" verdict="$7"
   local plan_blob="${work}/plan.blob"
   if ! git -C "${repo_root}" cat-file -e "${rev}^{${peel_kind}}" 2> /dev/null; then
     die "${label}: reviewed_snapshot.git_revision ${rev} is not reachable in this repository"
@@ -314,7 +321,9 @@ check_reviewed_content() {
   actual="sha256:$(plan_review_review_content_hash "${plan_blob}")"
   [[ "${actual}" == "${review_hash}" ]] \
     || die "${label}: plan.review_content_hash ${review_hash} is not the review-content hash of ${plan_path} at ${rev} (${actual})"
-  check_plan_layout "${plan_blob}" "${label}: ${plan_path} at ${rev}"
+  if [[ "${verdict}" == converged ]]; then
+    check_plan_layout "${plan_blob}" "${label}: ${plan_path} at ${rev}"
+  fi
 
   local kind owner ekind path locator quote
   while IFS="${unit_sep}" read -r -u 3 kind owner ekind path locator quote; do
@@ -396,7 +405,7 @@ if [[ -n "${candidate}" ]]; then
   read_meta "${records}"
   is_repository_relative "${meta_plan}" || die "${label}: plan.path ${meta_plan} is not a repository-relative path"
   if [[ -n "${meta_rev}" ]]; then
-    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}"
+    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}" "${meta_verdict}"
   elif [[ "${require_ci_verifiable}" == true ]]; then
     die "${label}: --require-ci-verifiable: the candidate names no reviewed git_revision"
   fi
@@ -581,7 +590,7 @@ for ((n = 1; n <= round_count; n++)); do
   assess_rows+=("$(printf '%5d  %-9s  %3d  %8d  %7d  %4d  %s' "${n}" "${meta_verdict}" "${new_count}" "${blocking_count}" "${premise_failures}" "${open_after}" "${meta_assessment:--}")")
 
   if [[ -n "${meta_rev}" ]]; then
-    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}"
+    check_reviewed_content "${label}" "${meta_rev}" "${meta_plan}" "${meta_content}" "${meta_review}" "${records}" "${meta_verdict}"
   elif [[ "${require_ci_verifiable}" == true ]]; then
     die "${label}: --require-ci-verifiable: round ${n} names no reviewed git_revision (Capture-only rounds cannot be re-checked from Git)"
   fi
