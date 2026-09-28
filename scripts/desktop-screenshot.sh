@@ -187,7 +187,9 @@ def viewer_graph_frame(image):
 
 def materialized_lens_frame(reference, image):
     width, height = image.size
-    box = (20, max(430, height - 320), min(560, width), max(440, height - 60))
+    # Static Plan is now a summoned Ward registered to the right-side
+    # instrument rail rather than a lower-left dashboard card.
+    box = (max(560, width - 520), max(300, height - 440), width - 70, height - 60)
     histogram = ImageChops.difference(reference.crop(box).convert("L"), image.crop(box).convert("L")).histogram()
     return sum(histogram[6:]) >= 1800
 
@@ -229,15 +231,17 @@ def press_key(name, settle=0.12):
 def ritual_world_to_window(geo, world_x, world_y, world_width=960, world_height=560):
     """Project initial-fit Ritual coordinates through the rendered SVG viewport.
 
-    App.svelte places .ritual-field at 9vh 7vw 10vh. The SVG uses the initial
-    1x camera viewport and the default xMidYMid meet aspect-ratio behavior.
-    Keeping the witness in this same geometry avoids hard-coding one accidental
-    native-window pixel for a graph node.
+    The prototype-convergence layer gives the Viewer a larger fixed-inset
+    Ritual field: 72px top, 58px bottom, and 56px sides (48px on the native
+    1100px witness viewport). The SVG uses the initial 1x camera viewport and
+    the default xMidYMid meet aspect-ratio behavior. Project authored graph
+    coordinates through that real presentation geometry instead of guessing a
+    native-window pixel for a node.
     """
-    field_x = geo.width * 0.07
-    field_y = geo.height * 0.09
-    field_width = geo.width * 0.86
-    field_height = geo.height * 0.81
+    field_x = 48 if geo.width <= 1180 else 56
+    field_y = 72
+    field_width = geo.width - 2 * field_x
+    field_height = geo.height - field_y - 58
     scale = min(field_width / world_width, field_height / world_height)
     rendered_width = world_width * scale
     rendered_height = world_height * scale
@@ -271,11 +275,28 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         _, selected_right_edge = wait_for_frame(
             lambda image: changed_pixels(compact_baseline,image,(600,120,min(1095,graph_geo.width),520))>=600,
             "selected right-edge Viewer node and compact inspector",4.0)
+        # The first inspector action is PIN. Exercise the prototype behavior
+        # explicitly, then deepen the now-durable Ward rather than accidentally
+        # treating pinning alone as expanded inspection.
         press_key("Tab"); press_key("Return",settle=0.2)
-        inspector_box=(600,70,min(1095,graph_geo.width),560)
-        wait_for_frame(lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=1800,"expanded right-edge Viewer inspector",4.0)
+        inspector_box=(600,70,min(1095,graph_geo.width),620)
+        _, pinned_inspector = wait_for_frame(
+            lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=1400,
+            "pinned right-edge Viewer inspector",
+            4.0,
+        )
+        press_key("Tab"); press_key("Return",settle=0.2)
+        wait_for_frame(
+            lambda image: changed_pixels(pinned_inspector,image,inspector_box)>=1200,
+            "expanded pinned Viewer inspector",
+            4.0,
+        )
     elif surface == "viewer-static-plan":
-        static_geo, static_plan_baseline = capture_window(); click(346,static_geo.height-48,settle=0.15)
+        static_geo, static_plan_baseline = capture_window()
+        # Static Plan now lives on the right-side instrument rail. Click the
+        # centre of its registered seal instead of the retired lower-left slot.
+        static_plan_seal=(static_geo.width-54, static_geo.height-89)
+        click(*static_plan_seal,settle=0.15)
         _, materialized_plan = wait_for_frame(lambda image: materialized_lens_frame(static_plan_baseline,image),"summoned Static Plan lens",4.0)
         press_key("Tab"); press_key("Tab"); press_key("Return",settle=0.15)
         wait_for_frame(lambda image: rank_handoff_frame(materialized_plan,image),"Static Plan rank handoff into Schema",4.0)
