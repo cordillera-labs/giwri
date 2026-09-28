@@ -173,8 +173,23 @@ jobs:
             kill "$(cat "$RUNNER_TEMP/armillary-http.pid")" 2>/dev/null || true
           fi
 
+      - name: Retire older benchmark reports before upload
+        # Free any stale copies before asking GitHub for more artifact storage.
+        # GitHub's account-wide quota is recalculated asynchronously, so this is
+        # preventive rather than a guarantee that a currently-full quota clears.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"
+
       - name: Upload benchmark report and video
+        # Artifact persistence is useful evidence, but account-wide Actions
+        # storage exhaustion must not turn a successful renderer benchmark into
+        # a false product failure. The render step above remains gating.
         if: ${{ always() && hashFiles(format('artifacts/armillary-benchmark-{0}/**', matrix.renderer)) != '' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}
@@ -184,6 +199,7 @@ jobs:
             artifacts/armillary-benchmark-${{ matrix.renderer }}/*.mp4
           retention-days: 14
           if-no-files-found: error
+
       - name: Retire superseded benchmark reports
         # Each renderer/PR artifact name is a rolling slot. Keep the newest
         # occupant and retire older copies so repeated visual benchmarking
