@@ -97,7 +97,7 @@
   .profile-host .schema-lens,
   .profile-host .legend,
   .profile-host .ritual-field .local-inspector.instrument.expanded,
-  .profile-host .ritual-field .local-inspector.instrument.pinned
+  .profile-host .ritual-field .local-inspector.instrument[data-pinned="true"]
 ) {
   border: 1px solid var(--frame-authority);
   clip-path: polygon(
@@ -121,7 +121,7 @@
   .frame-rail,
   .profile-host
     .ritual-field
-    .local-inspector.instrument:not(.expanded):not(.pinned)
+    .local-inspector.instrument:not(.expanded):not([data-pinned="true"])
 ) {
   border-width: 0 1px;
   border-style: solid;
@@ -169,7 +169,7 @@
 
 .profile-host
   .ritual-field
-  .local-inspector.instrument:not(.expanded):not(.pinned) {
+  .local-inspector.instrument:not(.expanded):not([data-pinned="true"]) {
   border-left-color: color-mix(
     in srgb,
     var(--giwri-color-selected) 82%,
@@ -197,7 +197,7 @@
     .profile-host .schema-lens,
     .profile-host .legend,
     .profile-host .ritual-field .local-inspector.instrument.expanded,
-    .profile-host .ritual-field .local-inspector.instrument.pinned
+    .profile-host .ritual-field .local-inspector.instrument[data-pinned="true"]
   ) {
   clip-path: none;
 }
