@@ -140,3 +140,124 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
     transition-duration: 0s !important;
   }
 }
+
+/* Major mode-differentiation pass.
+ *
+ * Deranged keeps the same host-backed graph but changes the spatial grammar:
+ * containment is field-defined, node plates are asymmetrical, and the graph
+ * sits inside multiple off-axis registrations rather than the Ritual chassis.
+ */
+.profile-host[data-intensity="deranged"] .deranged-containment {
+  display: block;
+}
+
+.profile-host[data-intensity="deranged"] .field-chassis .chassis-outline {
+  opacity: 0.18;
+  stroke-dasharray: 3 13;
+}
+
+.profile-host[data-intensity="deranged"] .field-chassis .chassis-rail {
+  opacity: 0.34;
+  stroke-dasharray: 18 7 3 7;
+}
+
+.profile-host[data-intensity="deranged"] .field-chassis .field-locus {
+  opacity: 0.34;
+}
+
+.profile-host[data-intensity="deranged"] .deranged-containment ellipse {
+  fill: none;
+  stroke: rgba(170, 124, 255, 0.21);
+  stroke-width: 1.1;
+  stroke-dasharray: 2 11 19 7;
+}
+
+.profile-host[data-intensity="deranged"]
+  .deranged-containment
+  .counter-orbit {
+  stroke: rgba(101, 217, 223, 0.13);
+  stroke-dasharray: 1 8;
+}
+
+.profile-host[data-intensity="deranged"] .deranged-containment .broken-axis {
+  fill: none;
+  stroke: rgba(213, 184, 107, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 24 9 3 9;
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-chassis {
+  fill: rgba(8, 8, 14, 0.82);
+  stroke: rgba(170, 124, 255, 0.34);
+  stroke-dasharray: 22 4 2 4;
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-plate {
+  fill: rgba(7, 10, 13, 0.93);
+  stroke: rgba(213, 184, 107, 0.5);
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-engraving {
+  stroke: rgba(101, 217, 223, 0.24);
+}
+
+.profile-host[data-intensity="deranged"] .graph .outer-contour {
+  stroke-width: 2.2;
+  stroke-dasharray: 30 5 2 5;
+}
+
+.profile-host[data-intensity="deranged"] .graph .edge-channel {
+  stroke-width: 11;
+  opacity: 0.54;
+}
+
+.profile-host[data-intensity="deranged"] .viewer-peripheral-rail .rail-spine {
+  border-right-color: rgba(170, 124, 255, 0.28);
+  box-shadow: 0 0 16px rgba(170, 124, 255, 0.055);
+}
+
+.profile-host[data-intensity="deranged"] .viewer-peripheral-rail .rail-locus {
+  border-color: rgba(101, 217, 223, 0.62);
+  box-shadow: 0 0 10px rgba(170, 124, 255, 0.1);
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument {
+  width: 232px;
+  background:
+    linear-gradient(
+      270deg,
+      rgba(9, 8, 16, 0.94),
+      rgba(5, 8, 11, 0.62) 76%,
+      transparent
+    );
+}
+
+.profile-host[data-intensity="deranged"] .trace-control {
+  border-top-color: rgba(170, 124, 255, 0.2);
+}
+
+.profile-host[data-intensity="deranged"] .trace-control > span {
+  color: rgba(170, 124, 255, 0.82);
+}
+
+.profile-host[data-intensity="deranged"] .attention-rail {
+  min-width: min(520px, 52vw);
+  border-color: rgba(170, 124, 255, 0.2);
+  background:
+    linear-gradient(
+      90deg,
+      transparent,
+      rgba(10, 7, 16, 0.76) 18% 82%,
+      transparent
+    );
+}
+
+.profile-host[data-intensity="deranged"] .schema-lens-seal,
+.profile-host[data-intensity="deranged"] .legend-seal {
+  background:
+    linear-gradient(
+      135deg,
+      rgba(9, 7, 15, 0.92),
+      rgba(4, 8, 11, 0.84)
+    );
+}
