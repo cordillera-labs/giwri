@@ -93,6 +93,26 @@ A mixed mode is often desirable. For example:
 
 This is preferable to hiding the technical model in favor of metaphor.
 
+### 2.4 Presentation profiles must differ structurally
+
+The desktop currently exposes **Subdued**, **Ritual**, and **Deranged** presentation profiles over the same canonical system. They are not three semantic modes and should not collapse into a single interface with different brightness, saturation, or ornament density.
+
+Their defaults should remain visibly distinct at the level of composition:
+
+- **Subdued** — grounded technical registration: orthogonal geometry, restrained drafting marks, explicit datums, hard housings, and minimal ceremonial field structure;
+- **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, circuit-like authored conduits, hybrid frames, and peripheral seals that summon instruments;
+- **Deranged** — aggressively spatial/conjured projection: off-axis containment, asymmetrical plates, stronger field-defined geometry, and more visibly suspended instrumentation.
+
+The profiles may share exact node positions, graph connectivity, ports, identities, and host-backed facts. Their presentation geometry may differ so long as it remains semantically inert and inspectable as presentation.
+
+A useful acceptance test is deliberately coarse:
+
+> **Blur the three Viewer screenshots until labels, fine ornament, and most color cues disappear. The profiles should still be distinguishable by silhouette, massing, enclosure, density, and spatial organization.**
+
+The native screenshot workflow may automate this test by comparing heavily blurred grayscale coarse signatures. Global brightness should be removed before comparison so a profile cannot pass merely by being lighter or darker.
+
+This criterion is not a demand for gratuitous variation. It exists to prevent presentation profiles from degenerating into palette swaps.
+
 ---
 
 ## 3. Anti-real magitek direction
@@ -1002,6 +1022,14 @@ The desktop viewer may expose routing style as a **view preference**, not graph 
 - **Rounded orthogonal** — horizontal/vertical runs with radius-softened corners;
 - **Beveled orthogonal** — horizontal/vertical runs with short diagonal chamfers, similar to circuit-board trace routing;
 - **Hard orthogonal** — horizontal/vertical runs with literal right-angle corners.
+
+Presentation profiles may choose different routing defaults while still allowing an operator override. The current desktop defaults are:
+
+- **Subdued → Hard orthogonal**;
+- **Ritual → Beveled orthogonal**;
+- **Deranged → Freeform**.
+
+An operator-selected routing override is a local presentation preference. It does not mutate authored Ritual state, and selecting Beveled routing in Subdued or Deranged does not change the active presentation profile.
 
 All edges in one graph view should use the selected style consistently. Changing style must not change connectivity, port-family membership, or authoritative Ritual state. Obstacle avoidance must operate in every style, and the selected path should still clear the same node envelopes.
 
