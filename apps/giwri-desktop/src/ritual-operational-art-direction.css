@@ -108,9 +108,9 @@
     var(--giwri-color-authority) 88%,
     var(--giwri-color-text)
   );
-  font:
-    15px Georgia,
-    serif;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 900;
   letter-spacing: 2.8px;
 }
 
@@ -347,9 +347,9 @@
 }
 
 .profile-host[data-intensity="ritual"] .identity-anchor strong {
-  font-family: Georgia, serif;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: 1.08rem;
-  font-weight: 400;
+  font-weight: 900;
   letter-spacing: 0.14em;
 }
 
