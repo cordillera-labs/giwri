@@ -470,7 +470,9 @@
     opacity var(--giwri-apparition-duration) ease;
 }
 
-.profile-host .ritual-field .local-inspector[data-pinned="false"]:not(.expanded) {
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded) {
   left: clamp(18px, calc(var(--node-x) - 110px), calc(100% - 238px));
   top: clamp(84px, calc(var(--node-y) - 158px), calc(100% - 150px));
   width: 220px;
@@ -482,7 +484,7 @@
   width: 474px;
 }
 
-.profile-host .ritual-field  .local-inspector[data-pinned="true"] {
+.profile-host .ritual-field .local-inspector[data-pinned="true"] {
   left: auto;
   right: 14px;
   top: 72px;
@@ -504,21 +506,32 @@
     -18px 24px 46px rgb(0 0 0 / 0.28);
 }
 
-.profile-host .ritual-field  .local-inspector[data-pinned="true"][data-expanded="true"] {
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
   width: min(462px, 46vw);
   min-height: 268px;
 }
 
 .profile-host
   .ritual-field
-   .local-inspector[data-pinned="true"][data-expanded="true"]
+  .local-inspector[data-pinned="true"][data-expanded="true"]
   > .instrument-heading,
-.profile-host .ritual-field  .local-inspector[data-pinned="true"][data-expanded="true"] > strong,
-.profile-host .ritual-field  .local-inspector[data-pinned="true"][data-expanded="true"] > p {
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > strong,
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > p {
   width: 200px;
 }
 
-.profile-host .ritual-field  .local-inspector[data-pinned="true"][data-expanded="true"] .static-readout {
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout {
   left: 226px;
   width: calc(100% - 226px);
 }
@@ -567,7 +580,7 @@
   background: var(--giwri-color-field);
 }
 
-.profile-host .ritual-field  .local-inspector[data-pinned="true"]::before {
+.profile-host .ritual-field .local-inspector[data-pinned="true"]::before {
   top: 16px;
   right: -15px;
   left: auto;
@@ -580,7 +593,7 @@
   background: transparent;
 }
 
-.profile-host .ritual-field  .local-inspector[data-pinned="true"]::after {
+.profile-host .ritual-field .local-inspector[data-pinned="true"]::after {
   top: calc(50% - 4px);
   right: -20px;
   left: auto;
@@ -676,7 +689,9 @@
     width: 318px;
   }
 
-  .profile-host .ritual-field  .local-inspector[data-pinned="true"][data-expanded="true"] {
+  .profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
     width: min(430px, 48vw);
   }
 }
