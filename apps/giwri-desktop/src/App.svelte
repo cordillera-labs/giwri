@@ -762,7 +762,7 @@
         type="button"
         onclick={() => (surface = "select")}>‹</button
       >
-      <div>
+      <div class="identity-copy">
         <span class="eyebrow">
           {groundedVocabulary ? "PROJECT / WORKFLOW" : "PROJECT / RITUAL"}
         </span>
@@ -775,6 +775,15 @@
             selectedRitual?.path ??
             "definition unavailable"}</span
         >
+        {#if ritualDefinition?.available}
+          <span class="ritual-identity-serial">
+            STATIC · {graphNodes.length} SUMMONS · {rankColumns.length} RANKS ·
+            TRACE {resolvedEdgeStyle.toUpperCase()}
+          </span>
+        {/if}
+        <span class="ritual-overprint" aria-hidden="true">
+          {selectedRitual?.alias?.toUpperCase() ?? "RITUAL"}
+        </span>
       </div>
     </header>
 
@@ -918,11 +927,34 @@
             />
           </g>
           <g class="ritual-machine" aria-hidden="true">
+            <text class="ritual-machine-monument" x="62" y="142">
+              {ritualDefinition.alias.toUpperCase()}
+            </text>
             <text class="ritual-machine-kicker" x="76" y="82">
               STATIC RITUAL INSTRUMENT
             </text>
-            <text class="ritual-machine-title" x="76" y="104">
+            <text class="ritual-machine-title" x="76" y="106">
               {ritualDefinition.alias.toUpperCase()}
+            </text>
+            <text class="ritual-machine-subtitle" x="77" y="120">
+              DECLARED STRUCTURE · {graphNodes.length} SUMMONS ·
+              {rankColumns.length} RANKS
+            </text>
+            <text
+              class="ritual-rail-inscription ingress-copy"
+              x="26"
+              y={graphLayout.height * 0.69}
+              transform={`rotate(-90 26 ${graphLayout.height * 0.69})`}
+            >
+              AUTHORING SURFACE · STATIC PROJECTION
+            </text>
+            <text
+              class="ritual-rail-inscription egress-copy"
+              x={graphLayout.width - 20}
+              y={graphLayout.height * 0.29}
+              transform={`rotate(90 ${graphLayout.width - 20} ${graphLayout.height * 0.29})`}
+            >
+              TRACE {resolvedEdgeStyle.toUpperCase()} · NOT EXECUTION
             </text>
 
             <path
@@ -968,6 +1000,23 @@
 
             {#each rankColumns as column (column.rank)}
               <g class="machine-rank-bus">
+                <text
+                  class="rank-monument"
+                  x={column.x - 54}
+                  y={graphLayout.height - 138}
+                >
+                  {String(column.rank).padStart(2, "0")}
+                </text>
+                <text
+                  class="rank-inscription"
+                  x={column.x + 9}
+                  y="150"
+                  transform={`rotate(90 ${column.x + 9} 150)`}
+                >
+                  RANK {column.rank} ·
+                  {graphNodes.filter((node) => node.rank === column.rank).length}
+                  SUMMONS
+                </text>
                 <path
                   d={`M${column.x} 132V${graphLayout.height - 116}`}
                 />
