@@ -470,35 +470,15 @@
     opacity var(--giwri-apparition-duration) ease;
 }
 
-.profile-host
-  .ritual-field
-  .local-inspector:not(.pinned):not(.expanded)[data-side="right"] {
-  left: clamp(18px, calc(var(--node-x) + 34px), calc(100% - 238px));
-  top: clamp(18px, calc(var(--node-y) - 64px), calc(100% - 150px));
+.profile-host .ritual-field .local-inspector:not(.pinned):not(.expanded) {
+  left: clamp(18px, calc(var(--node-x) - 110px), calc(100% - 238px));
+  top: clamp(84px, calc(var(--node-y) - 158px), calc(100% - 150px));
   width: 220px;
 }
 
-.profile-host
-  .ritual-field
-  .local-inspector:not(.pinned):not(.expanded)[data-side="left"] {
-  left: clamp(18px, calc(var(--node-x) - 254px), calc(100% - 238px));
-  top: clamp(18px, calc(var(--node-y) - 64px), calc(100% - 150px));
-  width: 220px;
-}
-
-.profile-host
-  .ritual-field
-  .local-inspector.expanded:not(.pinned)[data-side="right"] {
-  left: clamp(18px, calc(var(--node-x) + 34px), calc(100% - 492px));
-  top: clamp(18px, calc(var(--node-y) - 132px), calc(100% - 290px));
-  width: 474px;
-}
-
-.profile-host
-  .ritual-field
-  .local-inspector.expanded:not(.pinned)[data-side="left"] {
-  left: clamp(18px, calc(var(--node-x) - 508px), calc(100% - 492px));
-  top: clamp(18px, calc(var(--node-y) - 132px), calc(100% - 290px));
+.profile-host .ritual-field .local-inspector.expanded:not(.pinned) {
+  left: clamp(18px, calc(var(--node-x) - 237px), calc(100% - 492px));
+  top: clamp(84px, calc(var(--node-y) - 196px), calc(100% - 290px));
   width: 474px;
 }
 
@@ -557,55 +537,29 @@
   );
 }
 
-/* Local relation traces follow the side on which the apparition materializes.
- * They are static UI registration, never execution flow. */
+/* Compact local inspection sits above the selected plate. A short, motionless
+ * mast registers the apparition to the selected object; it is UI relation
+ * geometry only and never encodes execution flow. */
 .profile-host
   .ritual-field
-  .local-inspector:not(.pinned)[data-side="right"]::before {
-  top: 50%;
-  left: -34px;
-  width: 34px;
-  height: 1px;
+  .local-inspector:not(.pinned):not(.expanded)::before {
+  top: 100%;
+  left: calc(50% - 1px);
+  width: 1px;
+  height: 18px;
   border: 0;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--giwri-color-selected) 68%, transparent),
-    color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent)
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 62%,
+    var(--giwri-color-inspection)
   );
 }
 
 .profile-host
   .ritual-field
-  .local-inspector:not(.pinned)[data-side="right"]::after {
-  top: calc(50% - 3px);
-  left: -40px;
-  width: 6px;
-  height: 6px;
-  border: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 74%, transparent);
-  background: var(--giwri-color-field);
-}
-
-.profile-host
-  .ritual-field
-  .local-inspector:not(.pinned)[data-side="left"]::before {
-  top: 50%;
-  left: 100%;
-  width: 34px;
-  height: 1px;
-  border: 0;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent),
-    color-mix(in srgb, var(--giwri-color-selected) 68%, transparent)
-  );
-}
-
-.profile-host
-  .ritual-field
-  .local-inspector:not(.pinned)[data-side="left"]::after {
-  top: calc(50% - 3px);
-  left: calc(100% + 34px);
+  .local-inspector:not(.pinned):not(.expanded)::after {
+  top: calc(100% + 15px);
+  left: calc(50% - 3px);
   width: 6px;
   height: 6px;
   border: 1px solid
