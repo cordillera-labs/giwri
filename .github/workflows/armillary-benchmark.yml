@@ -10,8 +10,7 @@ on:
 
 permissions:
   contents: read
-  # The benchmark retires the reports its own upload supersedes, and deleting
-  # an artifact is an Actions write.
+  # This workflow retires benchmark artifacts superseded by newer runs.
   actions: write
 
 # Benchmark work is deliberately disposable on pull requests: a newer push to
@@ -174,8 +173,23 @@ jobs:
             kill "$(cat "$RUNNER_TEMP/armillary-http.pid")" 2>/dev/null || true
           fi
 
+      - name: Retire older benchmark reports before upload
+        # Free any stale copies before asking GitHub for more artifact storage.
+        # GitHub's account-wide quota is recalculated asynchronously, so this is
+        # preventive rather than a guarantee that a currently-full quota clears.
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash ./scripts/retire-superseded-artifacts.sh
+          "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"
+
       - name: Upload benchmark report and video
+        # Artifact persistence is useful evidence, but account-wide Actions
+        # storage exhaustion must not turn a successful renderer benchmark into
+        # a false product failure. The render step above remains gating.
         if: ${{ always() && hashFiles(format('artifacts/armillary-benchmark-{0}/**', matrix.renderer)) != '' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}
@@ -183,22 +197,16 @@ jobs:
             artifacts/armillary-benchmark-${{ matrix.renderer }}/benchmark.json
             artifacts/armillary-benchmark-${{ matrix.renderer }}/summary.md
             artifacts/armillary-benchmark-${{ matrix.renderer }}/*.mp4
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Retire superseded benchmark reports
-        # This artifact name is a rolling slot, which is what the concurrency
-        # comment above already says of the work that produces it: a newer push
-        # to the same pull request supersedes the old render. The upload does not
-        # replace the previous artifact though — it adds one — so 108 reports
-        # reached 245 MB and helped exhaust the account-wide Actions storage
-        # quota, which then failed the upload step of every workflow in every
-        # repository on the account.
-        #
-        # The prefix is this leg's exact artifact name, so one renderer does not
-        # sweep the other's reports.
+        # Each renderer/PR artifact name is a rolling slot. Keep the newest
+        # occupant and retire older copies so repeated visual benchmarking
+        # cannot refill the shared Actions artifact quota.
         if: ${{ always() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
           bash ./scripts/retire-superseded-artifacts.sh
           "armillary-stress-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.renderer }}"
-          retention-days: 14
-          if-no-files-found: error

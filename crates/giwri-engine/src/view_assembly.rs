@@ -9,7 +9,7 @@
 //!
 //! # The scope algebra is borrowed, never restated
 //!
-//! `giwri-definition`'s [`containment`], [`equal_scope_join`], and [`refines`]
+//! `giwri-grammar`'s [`containment`], [`equal_scope_join`], and [`refines`]
 //! already settle how two declared scopes relate, which equal-scope pairs join,
 //! and which ancestries are incoherent. This module calls them. It does not
 //! re-derive segment-boundary containment, does not re-decide that
@@ -51,10 +51,8 @@ use crate::execution_view::{
     Alias, ExecutionView, HarvestRoot, ResolvedScope, discard_tree, host_path, specificity,
 };
 use crate::materialization_cache::{CacheError, MaterializationCache};
-use giwri_definition::{
-    BindingKind, Containment, ViewPath, containment, equal_scope_join, refines,
-};
 use giwri_domain::{ContentDigest, TreeEntryKind};
+use giwri_grammar::{BindingKind, Containment, ViewPath, containment, equal_scope_join, refines};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;

@@ -84,11 +84,13 @@ use crate::record_encoding::{
 use crate::runtime_realization::{
     ProviderAuthority, ProviderRefusal, RealizationFacts, RuntimeProvider, RuntimeRealization,
 };
-use giwri_definition::{CanonicalJson, EffectiveRuntime, Name};
+use giwri_domain::CanonicalJson;
 use giwri_domain::{
     ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationTimestamp, RecordId, RecordKind,
 };
+use giwri_grammar::Name;
+use giwri_ritual::EffectiveRuntime;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreResult,
@@ -1228,8 +1230,9 @@ mod tests {
         QueuedProvider, ScatteredPathsRuntime, WholeTreeRuntime, name, refusal, text as stated,
     };
     use crate::runtime_realization::{RealizationIdentity, RealizationStrength};
-    use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
     use giwri_domain::{ClockQuality, DigestDomain, RecordKind};
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, FailPoint, MemoryObjectStore,
@@ -1276,7 +1279,7 @@ mod tests {
     /// definition R1 resolved rather than a name.
     fn graph(capabilities: &str) -> ValidatedRitual {
         let text = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
         );

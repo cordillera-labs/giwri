@@ -11,11 +11,10 @@
 
 use crate::cli_error::{CliErrorKind, GiwriError};
 use crate::exec_error::ExecErrorKind;
-use giwri_definition::{
-    CanonicalJsonError, CaptureWarningKind, DefinitionErrorKind, GraphErrorKind,
-    NormalizationErrorKind,
-};
+use giwri_domain::CanonicalJsonError;
+use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
 use giwri_lore::LoreErrorKind;
+use giwri_ritual::{GraphErrorKind, NormalizationErrorKind};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
@@ -36,7 +35,7 @@ pub fn code(error: &GiwriError) -> &'static str {
 pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
     match kind {
         CaptureWarningKind::ExcludeRefinesEmptyCapture(_) => "exclude_refines_empty_capture",
-        CaptureWarningKind::ExcludeRefinesNoInclude(_) => "exclude_refines_no_include",
+        CaptureWarningKind::ExcludeCoveredByExclude { .. } => "exclude_covered_by_exclude",
         CaptureWarningKind::IncludeEntirelyExcluded { .. } => "include_entirely_excluded",
     }
 }
@@ -45,6 +44,18 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
 /// sandbox helper shadows a development build that would otherwise have
 /// resolved.
 pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
+
+/// The stable machine code for the warning naming a node the project's Capture
+/// grant neither includes nor excludes.
+///
+/// It lives here rather than in [`warning_code`]'s exhaustive match for the
+/// same reason [`SANDBOX_HELPER_SHADOWED_CODE`] does: that match is over the
+/// authored `CaptureWarningKind` vocabulary, and this warning is an observation
+/// of the host rather than of `giwri.toml`.
+pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
+/// Stable machine code for one reachable authored grant entry with no host
+/// node equal to it.
+pub const CAPTURE_PATTERN_UNMATCHED_CODE: &str = "capture_pattern_unmatched";
 
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
@@ -62,6 +73,9 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidSlotReference(_) => "invalid_slot_reference",
         DefinitionErrorKind::InvalidViewPath(_) => "invalid_view_path",
         DefinitionErrorKind::InvalidCapturePattern(_) => "invalid_capture_pattern",
+        DefinitionErrorKind::CaptureIncludeRequired => "capture_include_required",
+        DefinitionErrorKind::ExcludeCoversReserved { .. } => "exclude_covers_reserved",
+        DefinitionErrorKind::CaptureBindingOutsideGrant { .. } => "capture_binding_outside_grant",
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
@@ -179,6 +193,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnknownSummon(_) => "unknown_summon",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
         CliErrorKind::ProjectRootMissing => "project_root_missing",
+        CliErrorKind::ProjectRootUnreadable(_) => "project_root_unreadable",
         CliErrorKind::PathOutsideProject => "path_outside_project",
         CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
@@ -188,6 +203,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnwritableProjectConfiguration(_) => "unwritable_project_configuration",
         CliErrorKind::ProjectNotInitialized => "project_not_initialized",
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
+        CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
     }
 }
 
@@ -220,6 +236,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
         ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
         ExecErrorKind::CaptureDisplacedRoot(_) => "capture_displaced_root",
+        ExecErrorKind::CaptureUnmappedRefused(_) => "capture_unmapped_refused",
         ExecErrorKind::PublishSource(_) => "publish_source_failed",
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
@@ -262,7 +279,8 @@ fn lore_code(kind: &LoreErrorKind) -> &'static str {
 mod tests {
     use super::*;
     use crate::cli_error::CliError;
-    use giwri_definition::{DefinitionError, GraphError, Name};
+    use giwri_grammar::{DefinitionError, Name};
+    use giwri_ritual::GraphError;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
@@ -275,13 +293,13 @@ mod tests {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (
                 DefinitionErrorKind::InvalidEnvironmentVariableName(
-                    giwri_definition::EnvironmentVariableNameError::Empty,
+                    giwri_grammar::EnvironmentVariableNameError::Empty,
                 ),
                 "invalid_environment_variable_name",
             ),
             (
                 DefinitionErrorKind::InvalidSecretFileName(
-                    giwri_definition::SecretFileNameError::Separator,
+                    giwri_grammar::SecretFileNameError::Separator,
                 ),
                 "invalid_secret_file_name",
             ),
@@ -327,12 +345,12 @@ mod tests {
                 "limit_without_stream_adapter",
             ),
             (
-                DefinitionErrorKind::DuplicateStreamSlot(giwri_definition::StreamName::Stdout),
+                DefinitionErrorKind::DuplicateStreamSlot(giwri_grammar::StreamName::Stdout),
                 "duplicate_stream_slot",
             ),
             (DefinitionErrorKind::StreamSlotKind, "stream_slot_kind"),
             (
-                DefinitionErrorKind::InvalidByteLimit(giwri_definition::ByteLimitError::ZeroCount),
+                DefinitionErrorKind::InvalidByteLimit(giwri_grammar::ByteLimitError::ZeroCount),
                 "invalid_byte_limit",
             ),
             (
@@ -347,9 +365,9 @@ mod tests {
 
         let unroutable = GiwriError::Graph(GraphError::new(
             "ritual.summon.b.stdin.from",
-            giwri_definition::GraphErrorKind::StdinSourceKind {
-                reference: giwri_definition::SlotRef::parse("a.out").unwrap(),
-                kind: giwri_definition::SlotKind::Tree,
+            giwri_ritual::GraphErrorKind::StdinSourceKind {
+                reference: giwri_grammar::SlotRef::parse("a.out").unwrap(),
+                kind: giwri_grammar::SlotKind::Tree,
             },
         ));
         assert_eq!(code(&unroutable), "stdin_source_kind");
@@ -365,6 +383,23 @@ mod tests {
             (DefinitionErrorKind::Syntax(String::new()), "syntax"),
             (DefinitionErrorKind::MissingKey, "missing_key"),
             (
+                DefinitionErrorKind::CaptureIncludeRequired,
+                "capture_include_required",
+            ),
+            (
+                DefinitionErrorKind::ExcludeCoversReserved {
+                    exclude: String::new(),
+                    reserved: String::new(),
+                },
+                "exclude_covers_reserved",
+            ),
+            (
+                DefinitionErrorKind::CaptureBindingOutsideGrant {
+                    path: "rituals/ci.toml".to_owned(),
+                },
+                "capture_binding_outside_grant",
+            ),
+            (
                 DefinitionErrorKind::UnknownKey(String::new()),
                 "unknown_key",
             ),
@@ -377,7 +412,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::MalformedSchemaVersion(
-                    giwri_definition::SchemaVersionError::ComponentCount,
+                    giwri_grammar::SchemaVersionError::ComponentCount,
                 ),
                 "malformed_schema_version",
             ),
@@ -393,7 +428,7 @@ mod tests {
             ),
             (DefinitionErrorKind::EmptyList, "empty_list"),
             (
-                DefinitionErrorKind::InvalidName(giwri_definition::NameError::Empty),
+                DefinitionErrorKind::InvalidName(giwri_grammar::NameError::Empty),
                 "invalid_name",
             ),
             (
@@ -406,17 +441,17 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::InvalidSlotReference(
-                    giwri_definition::SlotRefError::MissingSeparator,
+                    giwri_grammar::SlotRefError::MissingSeparator,
                 ),
                 "invalid_slot_reference",
             ),
             (
-                DefinitionErrorKind::InvalidViewPath(giwri_definition::ViewPathError::Relative),
+                DefinitionErrorKind::InvalidViewPath(giwri_grammar::ViewPathError::Relative),
                 "invalid_view_path",
             ),
             (
                 DefinitionErrorKind::InvalidCapturePattern(
-                    giwri_definition::CapturePatternError::Empty,
+                    giwri_grammar::CapturePatternError::Empty,
                 ),
                 "invalid_capture_pattern",
             ),
@@ -441,7 +476,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::InvalidTimeout(
-                    giwri_definition::AuthoredDurationError::MissingUnit,
+                    giwri_grammar::AuthoredDurationError::MissingUnit,
                 ),
                 "invalid_timeout",
             ),
@@ -515,14 +550,12 @@ mod tests {
     fn every_runtime_source_error_kind_has_a_stable_code() {
         let cases: &[(DefinitionErrorKind, &str)] = &[
             (
-                DefinitionErrorKind::InvalidOciReference(
-                    giwri_definition::OciReferenceError::Empty,
-                ),
+                DefinitionErrorKind::InvalidOciReference(giwri_grammar::OciReferenceError::Empty),
                 "invalid_oci_reference",
             ),
             (
                 DefinitionErrorKind::InvalidNixInstallable(
-                    giwri_definition::NixInstallableError::OptionLike,
+                    giwri_grammar::NixInstallableError::OptionLike,
                 ),
                 "invalid_nix_installable",
             ),
@@ -582,7 +615,7 @@ mod tests {
             ),
             (
                 GraphErrorKind::CollectionCannotBePublished(
-                    giwri_definition::SlotRef::parse("a.b").unwrap(),
+                    giwri_grammar::SlotRef::parse("a.b").unwrap(),
                 ),
                 "collection_cannot_be_published",
             ),
@@ -610,7 +643,7 @@ mod tests {
                 "undefined_gather_slot",
             ),
             (
-                DefinitionErrorKind::UndefinedGatherSlotKind(giwri_definition::SlotKind::File),
+                DefinitionErrorKind::UndefinedGatherSlotKind(giwri_grammar::SlotKind::File),
                 "undefined_gather_slot_kind",
             ),
             (
@@ -626,7 +659,7 @@ mod tests {
 
     #[test]
     fn every_reference_resolution_graph_error_kind_has_a_stable_code() {
-        let reference = giwri_definition::SlotRef::parse("a.b").unwrap();
+        let reference = giwri_grammar::SlotRef::parse("a.b").unwrap();
         let cases: &[(GraphErrorKind, &str)] = &[
             (
                 GraphErrorKind::DuplicateInputEntry {
@@ -676,7 +709,7 @@ mod tests {
             (
                 GraphErrorKind::CollectionSlotIsNotACollection {
                     reference: reference.clone(),
-                    kind: giwri_definition::SlotKind::File,
+                    kind: giwri_grammar::SlotKind::File,
                 },
                 "collection_slot_is_not_a_collection",
             ),
@@ -708,7 +741,7 @@ mod tests {
 
     #[test]
     fn every_graph_shape_error_kind_has_a_stable_code() {
-        let reference = giwri_definition::SlotRef::parse("a.b").unwrap();
+        let reference = giwri_grammar::SlotRef::parse("a.b").unwrap();
         let cases: &[(GraphErrorKind, &str)] = &[
             (
                 GraphErrorKind::UndeclaredSuccessor(name("a")),
@@ -760,37 +793,37 @@ mod tests {
             (
                 GraphErrorKind::ResolutionInputUnavailable {
                     reference: reference.clone(),
-                    disposition: giwri_definition::Disposition::ContractFailed,
+                    disposition: giwri_grammar::Disposition::ContractFailed,
                 },
                 "resolution_input_unavailable",
             ),
             (
                 GraphErrorKind::EvidenceInputUnavailable {
                     reference,
-                    disposition: giwri_definition::Disposition::Resolved,
+                    disposition: giwri_grammar::Disposition::Resolved,
                 },
                 "evidence_input_unavailable",
             ),
             (
                 GraphErrorKind::OverlappingInputTargets {
-                    first: giwri_definition::ViewPath::new("/a").unwrap(),
-                    second: giwri_definition::ViewPath::new("/b").unwrap(),
+                    first: giwri_grammar::ViewPath::new("/a").unwrap(),
+                    second: giwri_grammar::ViewPath::new("/b").unwrap(),
                 },
                 "overlapping_input_targets",
             ),
             (
                 GraphErrorKind::ContradictoryScopes {
-                    path: giwri_definition::ViewPath::new("/a").unwrap(),
+                    path: giwri_grammar::ViewPath::new("/a").unwrap(),
                     declared_at: String::new(),
                 },
                 "contradictory_scopes",
             ),
             (
                 GraphErrorKind::IncoherentRefinement {
-                    broad: giwri_definition::BindingKind::Create,
-                    broad_path: giwri_definition::ViewPath::new("/a").unwrap(),
-                    narrow: giwri_definition::BindingKind::Edit,
-                    narrow_path: giwri_definition::ViewPath::new("/a/b").unwrap(),
+                    broad: giwri_grammar::BindingKind::Create,
+                    broad_path: giwri_grammar::ViewPath::new("/a").unwrap(),
+                    narrow: giwri_grammar::BindingKind::Edit,
+                    narrow_path: giwri_grammar::ViewPath::new("/a/b").unwrap(),
                 },
                 "incoherent_refinement",
             ),
@@ -832,11 +865,11 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
-        let rejected: GiwriError = giwri_definition::DocumentIdentity::compute(text)
+        let rejected: GiwriError = giwri_ritual::DocumentIdentity::compute(text)
             .unwrap_err()
             .into();
         assert_eq!(code(&rejected), "unsupported_datetime");
@@ -876,6 +909,10 @@ mod tests {
             (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),
+            (
+                CliErrorKind::ProjectRootUnreadable(String::new()),
+                "project_root_unreadable",
+            ),
             (CliErrorKind::PathOutsideProject, "path_outside_project"),
             (
                 CliErrorKind::MalformedTrackedPath(giwri_domain::LogicalPath::new("").unwrap_err()),
@@ -890,7 +927,7 @@ mod tests {
                 "malformed_revision_id",
             ),
             (
-                CliErrorKind::InvalidRitualName(giwri_definition::Name::new("").unwrap_err()),
+                CliErrorKind::InvalidRitualName(giwri_grammar::Name::new("").unwrap_err()),
                 "invalid_ritual_name",
             ),
             (
@@ -912,6 +949,10 @@ mod tests {
                 "project_not_initialized",
             ),
             (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
+            (
+                CliErrorKind::MalformedLocalConfig(String::new()),
+                "malformed_local_config",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));
@@ -926,13 +967,13 @@ mod tests {
     /// one code whichever layer refused it.
     #[test]
     fn every_history_facade_kind_has_a_stable_code() {
-        use giwri_definition::DocumentIdentity;
+        use giwri_ritual::DocumentIdentity;
 
         let unidentifiable = DocumentIdentity::compute("not a document").unwrap_err();
         let storage = {
             let directory = tempfile::TempDir::new().unwrap();
             std::fs::write(
-                directory.path().join(giwri_lore::ENGINE_STATE_DIRECTORY),
+                directory.path().join(giwri_domain::ENGINE_STATE_DIRECTORY),
                 b"x",
             )
             .unwrap();
@@ -1132,6 +1173,10 @@ mod tests {
                 "capture_storage_failed",
             ),
             (
+                ExecErrorKind::CaptureUnmappedRefused(String::new()),
+                "capture_unmapped_refused",
+            ),
+            (
                 ExecErrorKind::PublishSource(String::new()),
                 "publish_source_failed",
             ),
@@ -1258,15 +1303,18 @@ mod tests {
 
     #[test]
     fn every_capture_warning_kind_has_a_stable_code() {
-        let pattern = giwri_definition::CapturePattern::new("src/").unwrap();
+        let pattern = giwri_grammar::CapturePattern::new("src/").unwrap();
         let cases: &[(CaptureWarningKind, &str)] = &[
             (
                 CaptureWarningKind::ExcludeRefinesEmptyCapture(pattern.clone()),
                 "exclude_refines_empty_capture",
             ),
             (
-                CaptureWarningKind::ExcludeRefinesNoInclude(pattern.clone()),
-                "exclude_refines_no_include",
+                CaptureWarningKind::ExcludeCoveredByExclude {
+                    exclude: pattern.clone(),
+                    covered_by: pattern.clone(),
+                },
+                "exclude_covered_by_exclude",
             ),
             (
                 CaptureWarningKind::IncludeEntirelyExcluded {

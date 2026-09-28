@@ -59,7 +59,7 @@ use crate::runtime_realization::{
     EnvironmentContribution, ProviderAuthority, ProviderFacts, ProviderRefusal, ProviderText,
     RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
 };
-use giwri_definition::Name;
+use giwri_grammar::Name;
 
 /// What the bootstrap provider states, non-secretly, about the host it ran
 /// on for one `realize` call.
@@ -230,16 +230,17 @@ mod tests {
     use crate::runtime_fixture::{name as fixture_name, text};
     use crate::runtime_realization::RealizationStrength;
     use crate::runtime_resolution::{ResolutionRequest, record_runtime_resolution};
-    use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     };
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{ValidatedRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
     use std::cell::Cell;
 
     fn graph() -> ValidatedRitual {
-        let document = "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let document = "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n";
         let ritual = RitualDocument::parse(document)

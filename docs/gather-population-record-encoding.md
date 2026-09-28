@@ -53,7 +53,7 @@ descriptive prose about a marked decision.
 **[Derived]** A `GatherPopulation` is a structured canonical semantic value. It
 encodes as RFC 8785 canonical JSON (JCS) and is digested with BLAKE3 in
 key-derivation mode under the reserved `gather-population` domain. The
-implemented encoder is `crates/giwri-definition/src/canonical_json.rs`; the
+implemented encoder is `crates/giwri-domain/src/canonical_json.rs`; the
 domain and its context string already exist in
 `crates/giwri-domain/src/digest.rs` and require no addition.
 
@@ -67,6 +67,21 @@ depends on both `giwri-domain` (digest domains, identity types) and
 into `giwri-domain`: the separate crate keeps each existing crate's
 responsibility narrow and couples the population encoding to exactly the two
 things it actually needs.
+
+**[Revised 2026-09-17]** The paragraph above rests on a premise that no longer
+holds: `giwri-definition` has ceased to exist. It held three unrelated
+responsibilities — the parser for the authored files, the elaboration of a
+parsed Ritual, and the JCS encoder every record in the system is identified by
+— and was divided by responsibility into `giwri-grammar` and `giwri-ritual`,
+with the encoder moved down into `giwri-domain`, which is now chartered for
+"the recorded nouns, the invariants that hold them true, **and the canonical
+bytes they are identified by**" (`docs/technical-spec.md`, "Crates"). The
+encoder's home is therefore `giwri-domain`, and the dedicated population-record
+encoder crate depends on `giwri-domain` alone — for its digest domains, its
+identity types, and `CanonicalJson` together. That is strictly narrower
+coupling than the two-crate edge this decision chose, so the reasoning that
+produced it is preserved rather than overturned. The one-encoder law above is
+untouched, and is easier to hold from the bottom crate than from a middle one.
 
 Consequences that this document does not restate individually:
 
@@ -661,12 +676,15 @@ preserved as **S1**–**S8** so earlier references stay traceable.
   registry plus the dedicated top-level `input_conflicted` disposition/detail
   for the pre-Waking conflicting-input-binding case. The `input_conflicted` evidence shape lists
   every conflicting binding (source and target), settled the same date.
-- **S2. Which crate owns the encoder — settled 2026-08-25.** The workspace
-  records to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
-  and the population encoder lives in its own dedicated crate depending on
-  both `giwri-domain` and `giwri-definition` — chosen over moving
-  `canonical_json.rs` into `giwri-domain` for narrower responsibilities and less
-  coupling. See
+- **S2. Which crate owns the encoder — settled 2026-08-25, revised
+  2026-09-17.** The workspace records to exactly one JCS encoder, and the
+  population encoder lives in its own dedicated crate. As settled, that
+  encoder was `CanonicalJson` in `giwri-definition` and the population crate
+  depended on `giwri-domain` and `giwri-definition` both. `giwri-definition`
+  has since been dissolved into `giwri-grammar` and `giwri-ritual` with the
+  encoder moved down, so `CanonicalJson` is `giwri-domain`'s and the
+  population crate depends on `giwri-domain` alone — narrower coupling than
+  the decision asked for, not wider. See
   [Encoding contract inherited from requirement 6](#encoding-contract-inherited-from-requirement-6).
 - **S3. Non-duplication between `resolution` and `evidence` — settled
   2026-08-25.** `resolution` and `evidence` are a partition of per-slot values

@@ -121,6 +121,15 @@ pub enum ExecErrorKind {
     /// The project root pathname stopped naming the directory the Capture
     /// anchored itself to, so its stages did not describe one project.
     CaptureDisplacedRoot(String),
+    /// The effective unmapped policy is `refuse` and the project's Capture
+    /// grant left a node beneath the root unspoken for, so the admission
+    /// Capture recorded nothing and no entry ran.
+    ///
+    /// Deliberately not folded into [`Self::GraphInstanceAdmission`]: an
+    /// admission that could not complete and one that was refused by a policy
+    /// the operator set are different things to be told, and the second names a
+    /// file to edit.
+    CaptureUnmappedRefused(String),
     /// The immutable tree named for Publish could not be fully produced.
     PublishSource(String),
     /// The Publish destination could not be inspected.
@@ -339,6 +348,7 @@ impl fmt::Display for ExecErrorKind {
             | Self::CaptureEncoding(message)
             | Self::CaptureStorage(message)
             | Self::CaptureDisplacedRoot(message)
+            | Self::CaptureUnmappedRefused(message)
             | Self::PublishSource(message)
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
@@ -602,6 +612,10 @@ mod tests {
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureStorage("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureDisplacedRoot("bad".to_owned()), "bad"),
+            (
+                ExecErrorKind::CaptureUnmappedRefused("bad".to_owned()),
+                "bad",
+            ),
             (ExecErrorKind::PublishSource("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishDestination("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishEncoding("bad".to_owned()), "bad"),
@@ -775,6 +789,7 @@ mod tests {
             ExecErrorKind::CaptureObservation("bad".to_owned()),
             ExecErrorKind::CaptureEncoding("bad".to_owned()),
             ExecErrorKind::CaptureStorage("bad".to_owned()),
+            ExecErrorKind::CaptureUnmappedRefused("bad".to_owned()),
             ExecErrorKind::PublishSource("bad".to_owned()),
             ExecErrorKind::PublishDestination("bad".to_owned()),
             ExecErrorKind::PublishEncoding("bad".to_owned()),

@@ -41,9 +41,9 @@
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
-use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_domain::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_domain::{AuthorityContext, InvocationCause};
+use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
     ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
@@ -1606,7 +1606,7 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             .map(|(continuation, _)| (continuation, attempt))
     }) {
         let ambiguous = giwri_engine::safe_publish_disposition(attempt.outcome())
-            == giwri_definition::Disposition::PublishAmbiguous;
+            == giwri_grammar::Disposition::PublishAmbiguous;
         return Ok(WhyBoundary {
             activation: id.to_string(),
             kind: "publish".to_owned(),
@@ -1645,11 +1645,10 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
 /// Whether a terminal disposition is one the boundary dispatcher mints
 /// without a Waking — the only dispositions a terminal-only boundary answer
 /// may claim.
-const fn boundary_failure_disposition(disposition: giwri_definition::Disposition) -> bool {
+const fn boundary_failure_disposition(disposition: giwri_grammar::Disposition) -> bool {
     matches!(
         disposition,
-        giwri_definition::Disposition::ExecutionFailed
-            | giwri_definition::Disposition::PublishAmbiguous
+        giwri_grammar::Disposition::ExecutionFailed | giwri_grammar::Disposition::PublishAmbiguous
     )
 }
 
@@ -1689,7 +1688,7 @@ fn terminal_only_boundary_failure(
             state,
         ));
     }
-    let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
+    let ambiguous = terminal.disposition() == giwri_grammar::Disposition::PublishAmbiguous;
     Some(WhyBoundary {
         activation: activation.to_string(),
         kind: "boundary".to_owned(),
@@ -1726,7 +1725,7 @@ fn recorded_boundary_failure(
     terminal: &TerminalDisposition,
     state: &str,
 ) -> WhyBoundary {
-    let ambiguous = terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous;
+    let ambiguous = terminal.disposition() == giwri_grammar::Disposition::PublishAmbiguous;
     WhyBoundary {
         activation: detail.activation().to_string(),
         kind: detail.crossing().keyword().to_owned(),
@@ -2299,7 +2298,7 @@ mod tests {
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -2315,7 +2314,7 @@ mod tests {
     /// A Capture crossing followed by a Publish of the same subtree, so one
     /// project records both directions of the boundary.
     const CROSSINGS: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -2329,7 +2328,7 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -2339,7 +2338,7 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
         "timeout = \"1s\"\n",
@@ -2348,7 +2347,7 @@ mod tests {
     /// Two independent contradictions at once: two file values asserted at one
     /// node, and a file asserted inside a tree that holds nothing there.
     const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -2378,7 +2377,7 @@ mod tests {
 
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
@@ -2400,7 +2399,7 @@ mod tests {
     /// measure Nix. The realizations are stated as the durable facts the real
     /// adapter states, and read back through the one decode path.
     const NIX_SOURCED: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nname = \"ci\"\ndefault-runtime = \"env\"\nentries = [\"build\"]\n\n",
         "[ritual.runtime.env]\n",
         "source = { nix = \"github:NixOS/nixpkgs/24.05#hello\" }\n",
@@ -2414,7 +2413,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"incoming\", \"out\", \"r.toml\", \"released\"]\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");
@@ -2477,7 +2476,7 @@ mod tests {
         coordinates: AttemptCoordinates,
     ) -> WakingId {
         let loaded = crate::document_loading::load(ritual).unwrap();
-        let name = giwri_definition::Name::new(summon).unwrap();
+        let name = giwri_grammar::Name::new(summon).unwrap();
         let declared = loaded.graph.ritual().summons.get(&name).unwrap();
         let runtime = loaded.graph.runtime(&name).unwrap();
         let plan = ActivationPlan::of_summon(
@@ -2538,7 +2537,7 @@ mod tests {
         runtime_resolution_result: RecordId,
     ) -> WakingId {
         let loaded = crate::document_loading::load(ritual).unwrap();
-        let name = giwri_definition::Name::new(summon).unwrap();
+        let name = giwri_grammar::Name::new(summon).unwrap();
         let declared = loaded.graph.ritual().summons.get(&name).unwrap();
         let runtime = loaded.graph.runtime(&name).unwrap();
         let plan = ActivationPlan::of_summon(
@@ -2899,7 +2898,7 @@ mod tests {
     #[test]
     fn a_waking_reports_its_secret_requirements_without_values() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -2951,7 +2950,7 @@ mod tests {
     #[test]
     fn an_unconfigured_secret_renders_as_never_launched() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -2992,8 +2991,8 @@ mod tests {
             "a real Waking exists beside the manually injected fixtures below"
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -3004,7 +3003,7 @@ mod tests {
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
         );
-        let provider = giwri_definition::Name::new("test-provider").unwrap();
+        let provider = giwri_grammar::Name::new("test-provider").unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
 
         let admit_resolution = |resolution: &RuntimeResolution| {
@@ -3035,7 +3034,7 @@ mod tests {
         );
         admit_resolution(&failed_resolution);
         let refusal = giwri_engine::ProviderRefusal::new(
-            giwri_definition::Name::new("unreachable").unwrap(),
+            giwri_grammar::Name::new("unreachable").unwrap(),
             giwri_engine::ProviderFacts::none(),
         );
         let failed_result = RuntimeResolutionResult::failed(
@@ -3100,14 +3099,14 @@ mod tests {
     /// the only way to construct [`giwri_engine::RealizationFacts`] from outside
     /// `giwri-engine` without duplicating its own decode logic.
     struct StrongFixtureRealization {
-        class: giwri_definition::Name,
+        class: giwri_grammar::Name,
         identity: RealizationIdentity,
         userspace: Vec<giwri_engine::UserspaceProjection>,
         environment: Vec<giwri_engine::EnvironmentContribution>,
     }
 
     impl giwri_engine::RuntimeRealization for StrongFixtureRealization {
-        fn class(&self) -> &giwri_definition::Name {
+        fn class(&self) -> &giwri_grammar::Name {
             &self.class
         }
 
@@ -3148,8 +3147,8 @@ mod tests {
             "a linear Ritual resolves"
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -3164,7 +3163,7 @@ mod tests {
         let resolution = RuntimeResolution::new(
             RecordId::generate(RecordKind::RuntimeResolution),
             &request,
-            giwri_definition::Name::new("hermetic-fixture").unwrap(),
+            giwri_grammar::Name::new("hermetic-fixture").unwrap(),
             observed_at,
         );
         let preserved = content
@@ -3175,7 +3174,7 @@ mod tests {
         transaction.finalize().unwrap();
 
         let realization = StrongFixtureRealization {
-            class: giwri_definition::Name::new("oci").unwrap(),
+            class: giwri_grammar::Name::new("oci").unwrap(),
             identity: RealizationIdentity::Strong(
                 giwri_engine::ProviderText::new("sha256:deadbeef").unwrap(),
             ),
@@ -3259,8 +3258,8 @@ mod tests {
             "a linear Ritual resolves"
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
         let request = giwri_engine::ResolutionRequest::new(
             runtime,
@@ -3270,11 +3269,11 @@ mod tests {
         let resolution = RuntimeResolution::new(
             RecordId::generate(RecordKind::RuntimeResolution),
             &request,
-            giwri_definition::Name::new("hermetic-fixture").unwrap(),
+            giwri_grammar::Name::new("hermetic-fixture").unwrap(),
             observed_at,
         );
         let refusal = giwri_engine::ProviderRefusal::new(
-            giwri_definition::Name::new("busy").unwrap(),
+            giwri_grammar::Name::new("busy").unwrap(),
             ProviderFacts::none(),
         );
         let failed_result = RuntimeResolutionResult::failed(
@@ -3345,8 +3344,8 @@ mod tests {
         giwri_engine::ProviderText::new(value).unwrap()
     }
 
-    fn provider_name(value: &str) -> giwri_definition::Name {
-        giwri_definition::Name::new(value).unwrap()
+    fn provider_name(value: &str) -> giwri_grammar::Name {
+        giwri_grammar::Name::new(value).unwrap()
     }
 
     /// A fixture realization stating exactly the class, identity, platform,
@@ -3371,14 +3370,14 @@ mod tests {
     /// read back through the identical decode path a real result of either
     /// provider would be -- nothing here reimplements that decode.
     struct ProviderShapedRealization {
-        class: giwri_definition::Name,
+        class: giwri_grammar::Name,
         identity: RealizationIdentity,
         platform: ProviderFacts,
         provenance: ProviderFacts,
     }
 
     impl giwri_engine::RuntimeRealization for ProviderShapedRealization {
-        fn class(&self) -> &giwri_definition::Name {
+        fn class(&self) -> &giwri_grammar::Name {
             &self.class
         }
 
@@ -3461,7 +3460,7 @@ mod tests {
     fn admit_resolved_runtime_resolution(
         content: &ContentStore<LocalObjectStore>,
         registry: &DurableRecordRegistry,
-        runtime: giwri_definition::EffectiveRuntime<'_>,
+        runtime: giwri_ritual::EffectiveRuntime<'_>,
         provider: &str,
         facts: giwri_engine::RealizationFacts,
         observed_at: ObservationTimestamp,
@@ -3474,7 +3473,7 @@ mod tests {
         let resolution = RuntimeResolution::new(
             RecordId::generate(RecordKind::RuntimeResolution),
             &request,
-            giwri_definition::Name::new(provider).unwrap(),
+            giwri_grammar::Name::new(provider).unwrap(),
             observed_at,
         );
         admit(
@@ -3561,7 +3560,7 @@ mod tests {
     ) {
         let (root, ritual) = project(text);
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new(summon).unwrap();
+        let name = giwri_grammar::Name::new(summon).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -3569,7 +3568,7 @@ mod tests {
 
         let mut resolutions = Vec::new();
         for (code, facts) in codes {
-            let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+            let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
             let request = giwri_engine::ResolutionRequest::new(
                 runtime,
                 ExecutionContinuationId::generate(),
@@ -3656,8 +3655,8 @@ mod tests {
             "a linear Ritual resolves"
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
@@ -3871,8 +3870,8 @@ mod tests {
     fn a_nix_realization_renders_its_installable_output_closure_and_waking_linkage() {
         let (root, ritual) = project(NIX_SOURCED);
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
@@ -4195,7 +4194,7 @@ mod tests {
     fn nix_provider_resolution_trouble_is_never_waking_failure_or_ambiguity() {
         let (root, ritual) = project(NIX_SOURCED);
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -4203,7 +4202,7 @@ mod tests {
 
         let resolution_of = |content: &ContentStore<LocalObjectStore>,
                              registry: &DurableRecordRegistry| {
-            let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+            let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
             let request = giwri_engine::ResolutionRequest::new(
                 runtime,
                 ExecutionContinuationId::generate(),
@@ -4259,7 +4258,7 @@ mod tests {
             &failed.to_canonical_bytes(),
         );
         let resultless = resolution_of(&content, &registry);
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
         let output = "/nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime";
         let (_, used) = admit_resolved_runtime_resolution(
             &content,
@@ -4367,7 +4366,7 @@ mod tests {
             "a linear Ritual resolves"
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -4377,7 +4376,7 @@ mod tests {
         let aaa = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let bbb = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
         let (first_resolution, first_result) = admit_resolved_runtime_resolution(
             &content,
             &registry,
@@ -4386,7 +4385,7 @@ mod tests {
             oci_realization_facts(aaa, source, None),
             observed_at,
         );
-        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
         let (second_resolution, second_result) = admit_resolved_runtime_resolution(
             &content,
             &registry,
@@ -5629,7 +5628,7 @@ mod tests {
         let terminal = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             activation,
-            giwri_definition::Disposition::PublishAmbiguous,
+            giwri_grammar::Disposition::PublishAmbiguous,
         );
         let detail = giwri_engine::BoundaryFailure::new(
             RecordId::generate(RecordKind::BoundaryFailure),
@@ -5684,7 +5683,7 @@ mod tests {
         let terminal = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             activation,
-            giwri_definition::Disposition::ExecutionFailed,
+            giwri_grammar::Disposition::ExecutionFailed,
         );
         giwri_engine::record_boundary_terminal(content.as_ref(), &registry, None, &terminal)
             .expect("a failed Publish records its terminal-only boundary fact");
@@ -5906,10 +5905,10 @@ mod tests {
     /// Waking may claim a terminal-only boundary answer.
     #[test]
     fn only_the_waking_free_dispositions_read_as_boundary_failures() {
-        let mut claimed: Vec<_> = giwri_definition::Disposition::ALL
+        let mut claimed: Vec<_> = giwri_grammar::Disposition::ALL
             .into_iter()
             .filter(|disposition| super::boundary_failure_disposition(*disposition))
-            .map(giwri_definition::Disposition::key)
+            .map(giwri_grammar::Disposition::key)
             .collect();
         claimed.sort_unstable();
         assert_eq!(claimed, ["execution_failed", "publish_ambiguous"]);
@@ -5928,7 +5927,7 @@ mod tests {
         let terminal = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             activation,
-            giwri_definition::Disposition::PublishAmbiguous,
+            giwri_grammar::Disposition::PublishAmbiguous,
         );
         giwri_engine::record_boundary_terminal(content.as_ref(), &registry, None, &terminal)
             .expect("an ambiguous Publish records its terminal-only boundary fact");
@@ -6099,7 +6098,7 @@ mod tests {
         let ritual = scratch.path().join("ci.giwri");
         std::fs::write(&ritual, LINEAR).expect("the fixture is written");
         let loaded = crate::document_loading::load(&ritual).expect("it loads");
-        let name = giwri_definition::Name::new("build").expect("a canonical name");
+        let name = giwri_grammar::Name::new("build").expect("a canonical name");
         let plan = ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),

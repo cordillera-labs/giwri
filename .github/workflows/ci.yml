@@ -5,11 +5,60 @@ on:
   push:
     branches: [main, 'release/**']
     tags: ['v*']
+  # A package build on demand, for a ref that is not a release ref.
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A re-push to a pull-request branch cancels the run it supersedes, so a
+# superseded run releases its runner instead of finishing anyway. The group
+# key is the ref *and* the event class, and both components are load-bearing.
+#
+# Grouping by ref means a PR push never cancels a main run and vice versa.
+# Grouping by event class means a `workflow_dispatch` never shares a group
+# with an ordinary push on the same ref. That separation is what actually
+# protects a dispatched package build: GitHub decides cancellation from the
+# *arriving* run's `cancel-in-progress`, not from anything about the run
+# already occupying the group, so a `cancel-in-progress: true` push arriving
+# in a shared group would cancel an in-flight dispatch mid-upload no matter
+# what that dispatch's own value said. `cancel-in-progress` cannot express
+# asymmetric protection within one group; a separate group can. The component
+# is the event class rather than `github.run_id` on purpose: a per-run key
+# would let two dispatches on one ref run *concurrently*, and the point of
+# exempting them is that they queue.
+#
+# Within a group, cancellation is switched off for the three ref classes and
+# the one event where an interrupted run loses something real: a release/** or
+# v* run is building and uploading the package artifact, and a second push to
+# release/latest (the default channel) must not cancel an in-flight upload; a
+# main push run is the authority for what main actually is, and a second merge
+# cancelling the first would leave a merged tree with no green run of its own;
+# a workflow_dispatch is exempt for the same artifact-safety reason as a
+# release ref, since the classifier forces it onto the full gate precisely
+# because it reaches `package`.
+#
+# The four cases, exactly:
+#   - push (or pull_request) on a feature branch -> group `...-push`,
+#     cancel-in-progress true: the newest run cancels the one it supersedes.
+#   - push on main, release/**, or a v* tag -> group `...-push`,
+#     cancel-in-progress false: these runs queue behind one another.
+#   - workflow_dispatch on a feature branch -> group `...-dispatch`,
+#     cancel-in-progress false: it is alone with other dispatches on that ref,
+#     so no push can cancel it and a second dispatch queues behind it.
+#   - workflow_dispatch on main (or any exempt ref) -> group `...-dispatch`,
+#     cancel-in-progress false: same, and still separate from that ref's
+#     pushes.
+#
+# One honest note on today's exposure: with this workflow's current `on:`
+# list, a push to a feature branch does not raise a `push` run at all -- it
+# raises a `pull_request` run, whose `github.ref` is `refs/pull/<n>/merge` and
+# so already keyed to a different group than the branch ref a dispatch names.
+# The event class is therefore a guard on the *stated* exemption rather than a
+# repair of an observed cancellation: it makes "a dispatched package build is
+# never cancelled by another event" true of the concurrency key itself, so
+# adding feature branches to `on.push.branches` later cannot quietly take it
+# away.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'push' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/heads/release/') && github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
@@ -19,19 +68,29 @@ jobs:
     name: classify
     runs-on: [self-hosted, linux]
     outputs:
-      core_changed: ${{ steps.classify.outputs.core_changed }}
-      quality_changed: ${{ steps.classify.outputs.quality_changed }}
-      test_changed: ${{ steps.classify.outputs.test_changed }}
-      coverage_changed: ${{ steps.classify.outputs.coverage_changed }}
+      docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
         with:
+          # scripts/ci-classify.sh performs its own merge-base resolution
+          # sequence (fetching only what the diff needs) rather than asking
+          # for full history up front, which would be the wrong shape for the
+          # common case.
           fetch-depth: 1
-      - name: Classify positive dependency boundaries
+      - name: Classify this revision as docs-only or full-gate
         id: classify
-        # The classifier may deliberately refuse to trust a change to itself or
-        # this workflow. Its output is still consumed, and every missing output
-        # fails safe to true, before the refusal status is returned.
+        # ci.yml sets no `shell:` anywhere, so this `run:` block executes
+        # under the default `bash --noprofile --norc -eo pipefail`: a bare
+        # `-e` would abort the step at the script's non-zero exit before the
+        # output line could be appended, and `pipefail` defeats a `| tee`
+        # spelling. So the exit status is captured explicitly, and the
+        # script's own `docs_only=...` line is appended to $GITHUB_OUTPUT
+        # regardless of that status (defaulting to `docs_only=false` when the
+        # script exited before printing anything) before the step exits with
+        # the script's own status. That way a genuine classifier failure --
+        # not just the deliberate trust-model refusal -- still records its
+        # own conclusion, and `continue-on-error` only spares the job from
+        # blocking on the step's badge, not from the safe answer.
         continue-on-error: true
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -46,27 +105,40 @@ jobs:
           rc=$?
           set -e
           printf '%s\n' "$out"
-          for key in core_changed quality_changed test_changed coverage_changed; do
-            line="$(printf '%s\n' "$out" | grep -m1 "^${key}=" || true)"
-            if [ -z "$line" ]; then
-              line="${key}=true"
-            fi
-            echo "$line" >> "$GITHUB_OUTPUT"
-          done
+          line="$(printf '%s\n' "$out" | grep -m1 '^docs_only=' || true)"
+          if [ -z "$line" ]; then
+            line="docs_only=false"
+          fi
+          echo "$line" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
-  quality:
-    name: quality
+  preflight:
+    name: quality-preflight
     needs: classify
-    # Repository-policy witnesses are intentionally broad and cheap. Expensive
-    # Rust/static-analysis work below is selected by positive dependencies.
+    # Fast quality checks gate every build-heavy job below. A failed classify
+    # still runs repository rules; its unset docs_only output selects the full
+    # gate, as required by rule 1.
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux]
-    env:
-      GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
-      - name: Host tooling for repository rules
+      - name: Host tooling the shell scripts need
+        # `runs-on: [self-hosted, linux]` promises only a Linux box, and a
+        # freshly registered runner has whatever its distro shipped: Ubuntu
+        # 22.04's python3 is 3.10, which predates the `tomllib` that
+        # scripts/alias-check.py imports, and node is absent unless someone
+        # installed it. Provisioning these from the workflow rather than by
+        # hand on each runner keeps any registered runner usable and makes the
+        # job's prerequisites visible in one place. Versions are pinned per
+        # TOOL-S3, matching what bootstrap-dev.sh expects locally
+        # (python >= 3.11, node >= 18).
+        #
+        # Python comes through uv rather than actions/setup-python: that
+        # action resolves its downloads by distro ID and refuses anything it
+        # does not recognize (a Linux Mint runner was turned away), while uv's
+        # standalone builds run on any glibc Linux. uv is bootstrapped the way
+        # rustup is below. Python runs unconditionally: the Repository-rules
+        # step needs it even on the docs-only fast path.
         run: |
           command -v uv >/dev/null 2>&1 || \
             curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
@@ -117,79 +189,137 @@ jobs:
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
-
-      - name: Node for the pinned jscpd
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Confirm node
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
-        run: node --version
       - name: Duplication ratchet
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        # Blocking: a production clone occurrence with no clone-accepted
+        # marker, a stale or empty marker, or a percentage over the ceiling
+        # fails the job. The evidence package that grants a heuristic this
+        # authority (docs/engineering-rules.md, "Rules are maintained
+        # software, not permanent law") is written into that document's
+        # duplication paragraphs under "Future ratchets". The witness test
+        # runs immediately before the check itself, mirroring the
+        # rules-check pair above — a check whose witness test does not
+        # run in CI can silently stop recognizing its target.
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
           bash ./scripts/duplication.test.sh
           bash ./scripts/duplication.sh
-
       - name: Install Rust toolchain
-        if: ${{ needs.classify.outputs.quality_changed == 'true' || needs.classify.outputs.test_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt
+      - name: Format
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
+        run: cargo +stable fmt --all --check
+
+  quality:
+    name: quality
+    needs: [classify, preflight]
+    # Keep this required check visible when its fast prerequisite fails: the
+    # first step below converts that failure into a quality failure rather than
+    # allowing GitHub to report this required job as skipped.
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, linux]
+    # These runners provide a real sandbox, so a skipped sandbox criterion here
+    # is a regression rather than a host that cannot measure. Without this the
+    # suites skip by early return, which cargo reports as passing: a suite that
+    # had silently stopped measuring anything would look exactly like one
+    # measuring everything.
+    env:
+      GIWRI_REQUIRE_SANDBOX: "1"
+    steps:
+      - name: Fail if quality preflight did not pass
+        if: ${{ !cancelled() && needs.preflight.result != 'success' }}
+        run: |
+          echo "quality preflight failed; build-heavy gates are withheld" >&2
+          exit 1
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
           command -v rustup >/dev/null 2>&1 || \
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
-      - name: Format
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
-        run: cargo +stable fmt --all --check
       - name: Clippy
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
       - name: Workspace tests
-        # Kept temporarily beside the dedicated test job until the staged
-        # required-check migration is complete. It follows the test boundary,
-        # not the broader quality boundary.
-        if: ${{ needs.classify.outputs.test_changed == 'true' }}
+        # Stage one of the job split (agent-plans/2026-09-05-ci-docs-only-fast-path-and-job-split.md,
+        # rule 5): this step stays here, redundant with the new `test` job's
+        # own run, until the owner adds `test` to the required-status-check
+        # set and a deliberately-red `test` has been observed to block a
+        # merge. Only the follow-up branch (stage two) removes it. Coverage is
+        # intentionally --lib and cannot stand in for execution of Cargo
+        # integration tests or doctests; keep ordinary test execution as an
+        # independent merge gate.
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo +stable test --workspace --all-features
       - name: Portable sandbox compile (non-Linux target)
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
           rustup target add aarch64-apple-darwin
           bash ./scripts/portable-check.sh
       - name: Install dylint
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        # Pinned per TOOL-S3 (reviewed versions, matching what is installed
+        # locally). `cargo install` only accepts one --version for a single
+        # crate, so these are two invocations rather than one.
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
           cargo install cargo-dylint --version "=6.0.4" --locked
           cargo install dylint-link --version "=6.0.4" --locked
       - name: Repository lints (dylint)
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: ./scripts/dylint.sh
       - name: Install cargo-deny
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo install cargo-deny --version "=0.20.2" --locked
       - name: Supply-chain gate (cargo-deny)
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo deny check
       - name: Supply-chain gate for lint library (cargo-deny)
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        # lints/giwri_lints is excluded from the root workspace (own
+        # [workspace], own pinned nightly) and so is unreached by the check
+        # above, but CI builds it and it carries a dependency graph of its
+        # own (see lints/giwri_lints/deny.toml and
+        # docs/engineering-rules.md's supply-chain section).
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo deny --manifest-path lints/giwri_lints/Cargo.toml check
       - name: Supply-chain gate for complexity tool (cargo-deny)
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        # tools/complexity is its own workspace for the same reason, and the
+        # step below builds and runs it. Report-only output does not make its
+        # dependency graph exempt (see tools/complexity/deny.toml).
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo deny --manifest-path tools/complexity/Cargo.toml check
       - name: Complexity report (report-only)
-        if: ${{ needs.classify.outputs.quality_changed == 'true' }}
+        if: ${{ needs.classify.outputs.docs_only != 'true' }}
         continue-on-error: true
         run: |
+          # Version-pinned per TOOL-S3. `command -v` only checks presence,
+          # not version, so a binary already cached at a different version
+          # would not be caught and reinstalled by this check alone; this
+          # tool is report-only (continue-on-error), so that gap is accepted
+          # rather than worth a more elaborate version-aware cache check.
           command -v rust-code-analysis-cli >/dev/null 2>&1 \
             || cargo install rust-code-analysis-cli --version "=0.0.25" --locked
           bash ./scripts/complexity.sh
 
   test:
     name: test
-    needs: classify
-    if: ${{ !cancelled() && needs.classify.outputs.test_changed == 'true' }}
+    needs: [classify, preflight]
+    # A failed classify fails safe to the full gate; a failed fast quality
+    # preflight withholds the expensive workspace build.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: [self-hosted, linux]
+    # These runners provide a real sandbox, so a skipped sandbox criterion here
+    # is a regression rather than a host that cannot measure. Without this the
+    # suites skip by early return, which cargo reports as passing: a suite that
+    # had silently stopped measuring anything would look exactly like one
+    # measuring everything.
     env:
       GIWRI_REQUIRE_SANDBOX: "1"
     steps:
@@ -202,8 +332,15 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal
       - name: Host Git meets the provenance floor
+        # The fourteen provenance tests scripts/require-git-floor.sh
+        # describes run under this job's cargo test too, so the same refusal
+        # coverage.sh already gives the coverage job belongs here as well
+        # (docs/engineering-rules.md, "Silence is not success").
         run: bash ./scripts/require-git-floor.sh
       - name: Workspace tests
+        # Coverage is intentionally --lib and cannot stand in for execution of
+        # Cargo integration tests or doctests. Keep ordinary test execution as
+        # an independent merge gate.
         run: cargo +stable test --workspace --all-features
 
   desktop:
@@ -214,9 +351,10 @@ jobs:
     # needs the WebKitGTK development libraries. This job is where the desktop
     # application answers for itself.
     name: desktop
-    needs: classify
-    # rule 1: a failed or skipped classify fails safe to the full gate.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' }}
+    needs: [classify, preflight]
+    # A failed classify fails safe to the full gate; a failed fast quality
+    # preflight withholds the desktop build and dependency installation.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
@@ -279,8 +417,10 @@ jobs:
 
   coverage:
     name: coverage-library
-    needs: classify
-    if: ${{ !cancelled() && needs.classify.outputs.coverage_changed == 'true' }}
+    needs: [classify, preflight]
+    # A failed classify fails safe to the full gate; a failed fast quality
+    # preflight withholds the instrumented workspace build.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
@@ -292,16 +432,44 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal --component llvm-tools-preview
       - name: Host Git meets the provenance floor
+        # docs/engineering-rules.md, "Silence is not success": a host whose
+        # Git is below the observer's floor is refused here, legibly and in
+        # seconds, rather than through fourteen test failures after the
+        # instrumented build. coverage.sh asks the same question itself; this
+        # step exists so the answer is the job's own headline.
         run: bash ./scripts/require-git-floor.sh
       - name: Install cargo-llvm-cov
+        # Pinned per TOOL-S3. See the dylint step in the quality job above
+        # for the same command-v-is-existence-only-not-version-aware caveat.
         run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --version "=0.9.0" --locked
       - name: Require library coverage gate
         run: ./scripts/coverage.sh
 
   package:
+    # This job only *constructs* the .deb (build + cargo-deb + upload); it does
+    # not install the package, load kernel policy, or change host-wide security
+    # config. docs/packaging-and-host-integration.md ("Privileged package
+    # validation requires a disposable clean host") reserves the ephemeral
+    # clean-host rule for privileged VALIDATION and states construction may run
+    # self-hosted, so it does. A future install/AppArmor/durability VALIDATION
+    # job is the one that must pin an ephemeral clean host.
     name: package-deb
-    # Release refs and manual dispatches are classified as full-gate, so all
-    # three prerequisites run rather than being skipped before packaging.
+    # Construction is a release-channel activity, not a per-change check: a
+    # release build is a second full workspace build on the same disk-limited
+    # self-hosted runner, and an artifact nobody installs is not worth it for
+    # every pull request or every push to main. So the job runs only for a
+    # push to a `release/**` branch (`release/latest` is the default channel),
+    # a `v*` tag, or a manual dispatch. A packaging defect therefore surfaces
+    # during the release process rather than on the change that introduced
+    # it, which is the accepted trade.
+    #
+    # The guard is spelled out rather than relying on `success()`'s implicit
+    # form: a *skipped* need (e.g. quality skipped by a failed classify) would
+    # otherwise make a bare `success()` false in a way that is easy to
+    # misread as "the gate held" when really nothing ran. With the
+    # classification forced to `false` on release refs (ci-classify.sh, rule
+    # 6), all three needs always run there, so `== 'success'` is the right,
+    # explicit demand.
     if: >-
       !cancelled() &&
       needs.quality.result == 'success' &&
@@ -312,11 +480,20 @@ jobs:
         (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))))
     needs: [quality, test, coverage]
     runs-on: [self-hosted, linux]
+    # `contents: read` is the workflow default. This job also retires the
+    # development packages its own upload supersedes, and deleting an artifact
+    # is an Actions write.
+    permissions:
+      contents: read
+      actions: write
     env:
       GIWRI_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
+        # Bootstrap rustup the same way the quality, test, and coverage jobs
+        # do: this job may land on a different runner than they did, so their
+        # install is no guarantee of one here.
         run: |
           command -v rustup >/dev/null 2>&1 || \
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -325,8 +502,11 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add "$GIWRI_TARGET" --toolchain stable
       - name: Install cargo-deb
+        # Pinned per TOOL-S3. See the dylint step in the quality job above
+        # for the same command-v-is-existence-only-not-version-aware caveat.
         run: command -v cargo-deb >/dev/null 2>&1 || cargo +stable install cargo-deb --version "=3.7.0" --locked
       - name: Install cargo-about
+        # Pinned: cargo-about 0.9.x installs no binary under default features.
         run: command -v cargo-about >/dev/null 2>&1 || cargo +stable install cargo-about --version "=0.6.6" --locked
       - name: Third-party license attributions
         run: bash ./scripts/attributions.sh
@@ -340,3 +520,16 @@ jobs:
           name: giwri-deb-${{ env.GIWRI_TARGET }}
           path: target/${{ env.GIWRI_TARGET }}/debian/*.deb
           if-no-files-found: error
+      - name: Retire superseded packages
+        # The .deb is a rolling slot: each build replaces what the artifact name
+        # means, so only the newest stays. A `release/<version>` build is the
+        # exception and keeps its package; `release/latest` is the rolling
+        # channel and is not one.
+        #
+        # The rule lives in a script because the desktop-screenshot and
+        # armillary-benchmark workflows upload rolling artifacts too, and three
+        # copies of this shell would drift.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./scripts/retire-superseded-artifacts.sh "giwri-deb-"

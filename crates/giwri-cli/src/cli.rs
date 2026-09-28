@@ -36,7 +36,7 @@ pub struct Cli {
     /// For `validate`/`inspect` and the static `why` questions: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
-    /// depend on it). For `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
+    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
     /// the recorded-history `why` questions: the initialized project root the
     /// engine substrate is rooted under. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
@@ -52,13 +52,19 @@ pub struct Cli {
 
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum Command {
-    /// Establish this directory as a project root: write a starter
-    /// `giwri.toml` whose commented sections document the configuration
-    /// surface in place. Never overwrites an existing configuration. Every
-    /// project-state command requires an initialized root; within one, the
-    /// engine substrate and definition history come into being on their own
-    /// first use.
-    Init,
+    /// Establish this directory as a project root with an empty Capture grant.
+    /// Never overwrites an existing configuration. Every project-state
+    /// command requires an initialized root; within one, the engine substrate
+    /// and definition history come into being on their own first use.
+    Init {
+        /// Generate the broad top-level include/exclude mapping. Review it
+        /// before capturing; included files may contain credentials.
+        #[arg(long)]
+        grant_existing: bool,
+    },
+    /// Report how the current project root maps against its Capture grant,
+    /// without recording or creating engine state.
+    Status,
     /// Parse and graph-validate a Ritual root document.
     Validate {
         #[command(flatten)]
@@ -419,7 +425,8 @@ mod tests {
     /// string carries the same fact without an uncoverable branch.
     fn shape(command: &Command) -> String {
         match command {
-            Command::Init => "init".to_owned(),
+            Command::Init { .. } => "init".to_owned(),
+            Command::Status => "status".to_owned(),
             Command::Validate { .. } => "validate".to_owned(),
             Command::Inspect { .. } => "inspect".to_owned(),
             Command::Why { question, .. } => format!(
@@ -514,9 +521,27 @@ mod tests {
     }
 
     #[test]
-    fn init_parses_with_no_arguments_of_its_own() {
+    fn init_defaults_to_no_existing_capture_grant() {
         let cli = Cli::try_parse_from(["giwri", "init"]).unwrap();
         assert_eq!(shape(&cli.command), "init");
+        assert_eq!(
+            cli.command,
+            Command::Init {
+                grant_existing: false
+            }
+        );
+    }
+
+    #[test]
+    fn init_requires_an_explicit_flag_to_grant_existing_entries() {
+        let cli = Cli::try_parse_from(["giwri", "init", "--grant-existing"]).unwrap();
+        assert_eq!(shape(&cli.command), "init");
+        assert_eq!(
+            cli.command,
+            Command::Init {
+                grant_existing: true
+            }
+        );
     }
 
     #[test]
@@ -540,6 +565,15 @@ mod tests {
         .unwrap();
         assert_eq!(cli.project, Some(PathBuf::from("giwri.toml")));
         assert_eq!(shape(&cli.command), "inspect");
+    }
+
+    #[test]
+    fn bare_status_is_distinct_from_tracked_ritual_status() {
+        let status = Cli::try_parse_from(["giwri", "status"]).unwrap();
+        assert_eq!(shape(&status.command), "status");
+
+        let ritual_status = Cli::try_parse_from(["giwri", "ritual", "status", "r.toml"]).unwrap();
+        assert_eq!(shape(&ritual_status.command), "ritual.status");
     }
 
     /// Renders which half of the `why` family a question narrows to and what

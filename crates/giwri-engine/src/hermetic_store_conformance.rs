@@ -51,11 +51,12 @@ use crate::secret_resolution::{
 };
 use crate::view_assembly::ViewSpec;
 use crate::waking::{runtime_projections, sandbox_spec};
-use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     RecordId, RecordKind,
 };
+use giwri_grammar::Name;
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
@@ -1194,8 +1195,8 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 
     let held = tempfile::tempdir().expect("a temporary view");
     let out = ResolvedScope::new(
-        giwri_definition::ViewPath::new("/out").expect("an authored view path"),
-        giwri_definition::BindingKind::Create,
+        giwri_grammar::ViewPath::new("/out").expect("an authored view path"),
+        giwri_grammar::BindingKind::Create,
         held.path().join("out"),
     );
     let view = ExecutionView::new(
@@ -1275,7 +1276,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 /// authority they carry, which is the whole of what is being measured.
 fn separated_graph() -> ValidatedRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.4.0\"\n\
+        "giwri_schema = \"0.5.0\"\n\
          [ritual]\nname = \"nix-authority\"\ndefault-runtime = \"offline\"\n\
          entries = [\"agent\", \"offline\"]\n\
          [ritual.runtime.agent]\n\

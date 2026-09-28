@@ -119,8 +119,9 @@ use crate::secret_resolution::{
     SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
     resolve_runtime_secrets,
 };
-use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_domain::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId};
+use giwri_grammar::Name;
+use giwri_ritual::{ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{
     ContentStore, LocalObjectStore, MemoryRecordRegistry, PhysicalObjectStore, RecordRegistry,
@@ -192,7 +193,7 @@ impl SecretSource for Vault {
 /// realized from one installable, differing only in the authority they carry.
 fn separated_graph() -> ValidatedRitual {
     ritual(&format!(
-        "giwri_schema = \"0.4.0\"\n\
+        "giwri_schema = \"0.5.0\"\n\
          [ritual]\nname = \"nix-least-authority\"\ndefault-runtime = \"offline-test\"\n\
          entries = [\"agent\", \"offline-test\", \"publish\"]\n\
          [ritual.runtime.agent]\n\

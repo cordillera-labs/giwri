@@ -1,7 +1,7 @@
 # Resource telemetry monitor
 
-**Status:** interface design direction; implementation contract not yet frozen
-**Scope:** resource-telemetry presentation, machine/worker visual grouping, and the hyperspace-armillary monitor concept
+**Status:** interface design direction; implementation contract not yet frozen  
+**Scope:** resource-telemetry presentation, machine/worker visual grouping, and the hyperspace-armillary monitor concept  
 **Authority boundary:** this document defines a proposed visualization over factual resource telemetry. It does not add execution semantics, define scheduler behavior, or claim that telemetry channels not yet exposed by the host/kernel exist.
 
 ## 1. Purpose

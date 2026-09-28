@@ -6,14 +6,13 @@
 //! dispositions of each disposition-routed predecessor, or, for an expansion
 //! template, the expansion site its activation structurally depends on. Every
 //! answer is derived from facts
-//! [`giwri_definition::ValidatedRitual::validate`] and
-//! [`giwri_definition::StaticPlan::compute`] already settled; nothing here
+//! [`giwri_ritual::ValidatedRitual::validate`] and
+//! [`giwri_ritual::StaticPlan::compute`] already settled; nothing here
 //! re-derives graph semantics.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{
-    Disposition, Name, ProducerKind, RelationKind, StaticPlan, ValidatedRitual,
-};
+use giwri_grammar::{Disposition, Name};
+use giwri_ritual::{ProducerKind, RelationKind, StaticPlan, ValidatedRitual};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -476,7 +475,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
 mod tests {
     use super::*;
     use crate::document_loading::load;
-    use giwri_definition::WORKED_EXAMPLE;
+    use giwri_grammar::WORKED_EXAMPLE;
     use std::io::Write as _;
 
     fn graph_and_plan(text: &str) -> (ValidatedRitual, StaticPlan) {
@@ -531,7 +530,7 @@ mod tests {
     #[test]
     fn an_after_only_edge_with_an_explicit_empty_policy_cites_only_the_after_declaration() {
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\npolicy.resolved = []\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );
@@ -544,7 +543,7 @@ mod tests {
     #[test]
     fn an_after_only_edge_with_no_declared_policy_also_cites_the_settled_default() {
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );

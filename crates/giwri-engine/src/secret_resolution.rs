@@ -61,10 +61,10 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::{
     EphemeralSecretDirectory, sandbox_facility_root, sandbox_secret_path,
 };
-use giwri_definition::{
-    CanonicalJson, EffectiveRuntime, Name, SecretDelivery, SecretRequirement, ViewPath,
-};
+use giwri_domain::CanonicalJson;
 use giwri_domain::RecordId;
+use giwri_grammar::{Name, SecretDelivery, SecretRequirement, ViewPath};
+use giwri_ritual::EffectiveRuntime;
 use giwri_sandbox::{DeliveredSecret, SecretDelivery as SandboxSecretDelivery};
 use giwri_store::Finalized;
 use std::collections::BTreeMap;
@@ -948,7 +948,7 @@ impl SecretDeliveryProvenance {
 ///
 /// Deliberately distinct from [`SecretProvenance`] rather than reused for
 /// reading: a live resolution's `delivery`/`source` are always `&'static str`
-/// literals an in-process [`SecretSource`]/[`giwri_definition::SecretDelivery`]
+/// literals an in-process [`SecretSource`]/[`giwri_grammar::SecretDelivery`]
 /// supplied, and a recorded body can only ever state what those literals
 /// *were*, as owned text read back from storage — the same reason
 /// [`crate::RecordedSlot`] is not a [`crate::SlotObservation`].
@@ -1061,11 +1061,11 @@ mod tests {
     use super::*;
     use crate::exec_records::Waking;
     use crate::secret_placement::{EphemeralSecretDirectory, PlacementBoundary};
-    use giwri_definition::{
-        RitualDocument, ValidatedRitual, effective_runtime, normalized_ritual_record,
-        runtime_definition_identity,
-    };
     use giwri_domain::{DigestDomain, RecordKind};
+    use giwri_grammar::RitualDocument;
+    use giwri_ritual::{
+        ValidatedRitual, effective_runtime, normalized_ritual_record, runtime_definition_identity,
+    };
     use giwri_store::AssumedDurable;
     use giwri_store::{
         ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry, RecordRegistry,
@@ -1101,7 +1101,7 @@ mod tests {
 
     fn document(secrets: &str) -> RitualDocument {
         let text = format!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.only]\ncommand = [\"true\"]\n"
         );
@@ -1257,7 +1257,7 @@ mod tests {
         // And the parse boundary is why: two requirements cannot name one
         // destination in the first place.
         let text = format!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{}\
              [ritual.summon.only]\ncommand = [\"true\"]\n",
             concat!(
@@ -1267,9 +1267,15 @@ mod tests {
                 "]\n"
             )
         );
-        assert!(
-            RitualDocument::parse(&text).is_err(),
-            "one destination cannot serve two requirements"
+        // Asserted specifically, not merely `is_err`: the fixture declared a
+        // stale schema version for years and passed on *that* refusal rather
+        // than the one it names.
+        let refusal = RitualDocument::parse(&text)
+            .expect_err("one destination cannot serve two requirements");
+        assert_eq!(
+            refusal.kind(),
+            &giwri_grammar::DefinitionErrorKind::DuplicateSecretDeliveryTarget("KEY".to_owned()),
+            "the refusal is the duplicate destination, not the schema version"
         );
     }
 
@@ -1636,7 +1642,7 @@ mod tests {
         let requirement = SecretRequirement {
             reference: name("agent-api"),
             delivery: SecretDelivery::Environment(
-                giwri_definition::EnvironmentVariableName::new("AGENT_API_KEY").unwrap(),
+                giwri_grammar::EnvironmentVariableName::new("AGENT_API_KEY").unwrap(),
             ),
         };
         let provenance = SecretDeliveryProvenance::of(vec![SecretProvenance::of(

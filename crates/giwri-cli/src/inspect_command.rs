@@ -3,7 +3,7 @@
 
 use crate::document_loading::Loaded;
 use crate::identity_payload::{IdentityPayload, identity_payload};
-use giwri_definition::Name;
+use giwri_grammar::Name;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -105,7 +105,7 @@ pub struct InspectPayload {
     pub gathers: Vec<GatherPayload>,
 }
 
-fn slot_kind(kind: giwri_definition::SlotKind) -> String {
+fn slot_kind(kind: giwri_grammar::SlotKind) -> String {
     kind.to_string()
 }
 
@@ -371,7 +371,7 @@ pub fn render_table(payload: &InspectPayload) -> String {
 mod tests {
     use super::*;
     use crate::document_loading::load;
-    use giwri_definition::WORKED_EXAMPLE;
+    use giwri_grammar::WORKED_EXAMPLE;
     use std::io::Write as _;
 
     fn loaded(text: &str) -> Loaded {
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn the_entry_and_template_markers_render_on_the_rows_that_carry_them() {
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
             "[ritual.summon.provider]\ncommand = [\"true\"]\n",
             "slots.items = { path = \"/list.json\", kind = \"collection\" }\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_renders_with_no_wiring_section_and_no_optional_digests() {
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let payload = inspect_payload(&loaded(text));

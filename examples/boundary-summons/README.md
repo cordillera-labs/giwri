@@ -1,6 +1,6 @@
 # boundary-summons
 
-The `0.3.0` mutable/immutable boundary: instance `project.capture` feeds
+The `0.5.0` mutable/immutable boundary: instance `project.capture` feeds
 ordinary work, a later explicit Capture re-observes mutable state, a Vigil
 checks the selected immutable artifact, and Publish is a no-Waking sink.
 
@@ -9,24 +9,19 @@ cd examples/boundary-summons
 giwri awaken ritual.toml
 ```
 
-Expected: `awakened: 1/1 summon(s) resolved` — only `build-report` and
-`vigil-report` are command Summons with a Waking to report on.
+The checked-in `src/input.txt` is admitted by the grant; the nested
+`src/generated/` file is deliberately excluded. The `published/` directory
+is present because safe file publication creates the destination file but
+does not synthesize its parent directory.
 
-## Current engine capability (read this before running)
+The graph performs its initial project Capture, runs `build-report`, takes a
+fresh explicit Capture at `reobserve-source`, gates publication with the
+Vigil, and publishes `published/report.txt`. Capture and Publish are
+engine-side boundary operations, so neither creates a Waking. The command
+Summons do.
 
-Under `0.3.0`, the parser accepts, normalizes, and elaborates both boundary
-Summon kinds (`capture` and `publish`), and every GraphInstance is admitted
-through a real project Capture — `build-report`'s `project.capture` input is
-that admission Capture, not a placeholder. What has **not** landed yet is the
-engine-side execution of a boundary Activation: when the awakened graph
-reaches `reobserve-source` (an explicit Capture) or `publish-report`
-(a Publish), there is no engine behavior to run for those nodes. They elaborate
-and order correctly, but produce no Waking and no observable effect in this
-example today.
-
-Only the command Summons — `build-report` and `vigil-report` — produce
-observable Waking behavior. See `DEFERRED.md` for the tracked follow-up work
-and its prerequisites.
+The selected Runtime uses the OCI `busybox:latest` image. The first run may
+need network access to resolve and cache that image.
 
 ## Why `reobserve-source`'s slot is never consumed
 

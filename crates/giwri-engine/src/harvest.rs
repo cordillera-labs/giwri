@@ -20,7 +20,7 @@
 //!
 //! # Scratch is unreachable here rather than filtered out
 //!
-//! There is no mention of [`giwri_definition::BindingKind`] in this module.
+//! There is no mention of [`giwri_grammar::BindingKind`] in this module.
 //! There is nothing to mention: a scratch scope has no
 //! [`HarvestRoot`](crate::HarvestRoot), and a scratch subspace nested inside an
 //! `edit` or `create` tree is a boundary its enclosing root's walk stops at.
@@ -29,7 +29,7 @@
 //! decision, because no policy is consulted to reach it.
 
 use crate::execution_view::{ExecutionView, ObservedEntry};
-use giwri_definition::{ViewPath, ViewPathError};
+use giwri_grammar::{ViewPath, ViewPathError};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
@@ -191,8 +191,8 @@ mod tests {
     use super::*;
     use crate::materialization_cache::{CopyMechanism, MaterializationCache};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
-    use giwri_definition::BindingKind;
     use giwri_domain::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
+    use giwri_grammar::BindingKind;
     use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, Preserved};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;

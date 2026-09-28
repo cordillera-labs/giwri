@@ -27,9 +27,9 @@
 //! neither is squeezed into a `Divergence` — [`RitualStatus`] reports them as
 //! what they are.
 
-use giwri_definition::DocumentIdentity;
 use giwri_domain::ContentDigest;
 use giwri_history::{BloodlineId, GrimoireId, RitualRevision, RitualRevisionId};
+use giwri_ritual::DocumentIdentity;
 use std::fmt;
 
 /// One independently normalized semantic domain of a Ritual root document.
@@ -288,10 +288,10 @@ mod tests {
     fn appearing_and_disappearing_optional_domains_are_semantic_divergence() {
         let mut probe = Probe::new();
         let plain = probe.revision(Probe::BASE);
-        let overlaid = probe.revision(giwri_definition::WORKED_EXAMPLE);
+        let overlaid = probe.revision(giwri_grammar::WORKED_EXAMPLE);
 
         assert_eq!(
-            Divergence::between(&plain, &identity(giwri_definition::WORKED_EXAMPLE)),
+            Divergence::between(&plain, &identity(giwri_grammar::WORKED_EXAMPLE)),
             Divergence::SemanticallyDiverged(vec![
                 DivergedDomain::Ritual,
                 DivergedDomain::FaultOverlay,

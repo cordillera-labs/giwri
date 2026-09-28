@@ -1,0 +1,17 @@
+[package]
+name = "giwri-grammar"
+description = "The authored GIWRI surface as text: strict parser, typed model, and reserved vocabulary"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+giwri-domain = { path = "../giwri-domain" }
+toml.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

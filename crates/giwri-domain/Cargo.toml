@@ -13,6 +13,12 @@ blake3.workspace = true
 serde.workspace = true
 uuid.workspace = true
 
+# Read direction only. The JCS *encoder* is written in this crate, line by line,
+# because the bytes carry identity; what is borrowed here is a scanner for
+# ordinary JSON a producer outside GIWRI wrote, which then becomes a canonical
+# value through that same encoder.
+serde_json.workspace = true
+
 # On Linux — the only platform GIWRI ships to — blake3 uses its SIMD/assembly
 # backend. On any other target the crate is compiled only to prove it *can* be
 # (see the non-Linux stub in giwri-sandbox-helper); there the pure-Rust backend
@@ -21,9 +27,6 @@ uuid.workspace = true
 # identical digest.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 blake3 = { workspace = true, features = ["pure"] }
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

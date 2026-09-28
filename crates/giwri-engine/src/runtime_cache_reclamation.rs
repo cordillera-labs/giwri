@@ -122,8 +122,8 @@ use crate::instance_recovery::{RecoveryFailure, tolerantly_recorded_family, unre
 use crate::name_acquisition::{HostMutations, Mutations, acquire, release, vacate};
 use crate::runtime_realization::{RealizationFacts, RealizationIdentity};
 use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_operations};
-use giwri_definition::{OciImmutability, OciReference};
 use giwri_domain::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
+use giwri_grammar::{OciImmutability, OciReference};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
 use giwri_threshold::anchored_walk::{AnchoredDirectory, Directory, NodeIdentity, NodeState};
 use posix::fcntl::Flock;
@@ -1850,8 +1850,8 @@ fn reconstruction_of(holders: &[&SurveyedResult]) -> Reconstruction {
 
 thread_local! {
     /// The provenance fact both adapters record the authored reference under.
-    static SOURCE_FACT: giwri_definition::Name =
-        giwri_definition::Name::new("source").expect("a canonical fact name");
+    static SOURCE_FACT: giwri_grammar::Name =
+        giwri_grammar::Name::new("source").expect("a canonical fact name");
 }
 
 #[cfg(test)]

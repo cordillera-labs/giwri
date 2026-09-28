@@ -6,7 +6,8 @@
 //! only adds what it reports on top of an already-[`Loaded`] document.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{DocumentIdentity, ProjectConfig, StaticPlan, ValidatedRitual};
+use giwri_grammar::ProjectConfig;
+use giwri_ritual::{DocumentIdentity, StaticPlan, ValidatedRitual};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -112,7 +113,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n",
+        "giwri_schema = \"0.5.0\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
@@ -180,7 +181,7 @@ mod tests {
     #[test]
     fn an_unrepresentable_domain_surfaces_as_a_normalization_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         ));
@@ -192,7 +193,7 @@ mod tests {
     #[test]
     fn a_graph_error_surfaces_as_a_graph_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -205,7 +206,7 @@ mod tests {
     #[test]
     fn an_unsatisfiable_routing_error_surfaces_through_the_cli_loader() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "policy.contract_failed = [\"b\"]\n",
@@ -221,7 +222,7 @@ mod tests {
     #[test]
     fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[fault_overlay]\n",
             "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
@@ -241,12 +242,12 @@ mod tests {
     #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
         let file = write_fixture(
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"anywhere\", \"below\", \"examples\", \"ritual.toml\"]\n",
         );
         let config = load_project(file.path()).unwrap();
         assert_eq!(config.project.name, "p");
 
-        let broken = write_fixture("giwri_schema = \"0.4.0\"\n");
+        let broken = write_fixture("giwri_schema = \"0.5.0\"\n");
         let error = load_project(broken.path()).unwrap_err();
         assert_eq!(layer(&error), "definition");
 
@@ -322,7 +323,7 @@ mod tests {
                 configuration.display()
             );
             assert!(text.is_ok(), "{shipped}");
-            let parsed = giwri_definition::ProjectConfig::parse(text.as_deref().expect(&shipped));
+            let parsed = giwri_grammar::ProjectConfig::parse(text.as_deref().expect(&shipped));
             let described = format!(
                 "{} must parse at the current schema: {parsed:?}",
                 configuration.display()

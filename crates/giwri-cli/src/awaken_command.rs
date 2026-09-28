@@ -44,10 +44,6 @@ use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
-use giwri_definition::{
-    BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
-    SlotRef, ValidatedRitual, ValueSource,
-};
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
@@ -59,7 +55,12 @@ use giwri_engine::{
     record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
     safe_publish_disposition, traverse,
 };
+use giwri_grammar::{
+    BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
+    SlotRef,
+};
 use giwri_protocol::{EventEnvelope, MachineWarning};
+use giwri_ritual::{ValidatedRitual, ValueSource};
 use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
@@ -447,11 +448,18 @@ struct AdmissionCapture {
 /// would be a second `giwri.toml`, free to differ from the one the invocation
 /// already pre-flighted and warned about, and admission is precisely the moment
 /// at which the authority has to be the one the invocation established.
+///
+/// `policy` arrives resolved for the same reason, and `warnings` arrives at all
+/// because this is the frame that holds the `CaptureOutcome`: the host
+/// observations the admission walk made have nowhere else to come out.
 fn admit_graph_instance(
     anchored: &ProjectAnchor,
     config: &ProjectConfig,
+    policy: &crate::local_config::PolicyProvenance,
+    unmapped: giwri_grammar::UnmappedPolicy,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
+    warnings: &mut Vec<MachineWarning>,
 ) -> Result<AdmissionCapture, GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
@@ -469,11 +477,28 @@ fn admit_graph_instance(
     let outcome = giwri_engine::capture_at(
         anchored,
         config,
+        unmapped,
         crate::provenance::invocation_authority(config.project.id),
         content,
         registry,
     )
-    .map_err(|error| admission(error.to_string()))?;
+    // The refusal is matched explicitly rather than folded into the admission
+    // message: an admission that could not complete and one an operator's own
+    // policy refused are different things to be told, and only the second
+    // names a file to edit. The other five stay exactly where they were.
+    .map_err(|error| match error {
+        giwri_engine::AdmissionCaptureFailure::Capture(error) => admission(error.to_string()),
+        refused @ giwri_engine::AdmissionCaptureFailure::UnmappedRefused { .. } => {
+            crate::project_resolution::capture_failure(anchored.path(), refused, policy)
+        }
+    })?;
+
+    // The first thing to come out of the outcome on this path: the authored
+    // narrowings reach the operator because `run_observed` seeds them from the
+    // configuration, and these could not.
+    warnings.extend(crate::capture_warning_report::host_warnings(
+        outcome.host_warnings(),
+    ));
 
     Ok(AdmissionCapture {
         observation: outcome.record().id(),
@@ -689,7 +714,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn routed_inputs(
         &self,
         name: &Name,
-        summon: &giwri_definition::Summon,
+        summon: &giwri_grammar::Summon,
     ) -> Result<Vec<RoutedInput>, ExecError> {
         summon
             .inputs
@@ -706,7 +731,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn routed_stdin(
         &self,
         name: &Name,
-        summon: &giwri_definition::Summon,
+        summon: &giwri_grammar::Summon,
     ) -> Result<Option<ResolvedStdin>, ExecError> {
         let Some(reference) = &summon.stdin else {
             return Ok(None);
@@ -731,7 +756,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn route_one_input(
         &self,
         name: &Name,
-        input: &giwri_definition::InputEntry,
+        input: &giwri_grammar::InputEntry,
     ) -> Result<RoutedInput, ExecError> {
         if input.source.is_evidence() {
             return Err(ExecError::new(
@@ -745,7 +770,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let reference = input.source.slot_ref();
         let supplied = self.produced_value(name, reference)?;
-        let binding = giwri_definition::EdgeBinding {
+        let binding = giwri_ritual::EdgeBinding {
             slot: reference.slot.clone(),
             source: supplied.source,
             target: input.target.clone(),
@@ -877,7 +902,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     }
 
     fn view_spec(
-        summon: &giwri_definition::Summon,
+        summon: &giwri_grammar::Summon,
         resolved: &giwri_engine::ResolvedInputSet,
     ) -> ViewSpec {
         let mut scopes = Vec::new();
@@ -897,7 +922,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 }
             };
             scopes.push(BoundScope::inheriting(
-                giwri_definition::BindingKind::Read,
+                giwri_grammar::BindingKind::Read,
                 input.target().clone(),
                 source,
             ));
@@ -963,7 +988,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             }
         };
 
-        let runtime = giwri_definition::effective_runtime(self.graph, name)
+        let runtime = giwri_ritual::effective_runtime(self.graph, name)
             .expect("every declared Summon resolves to one Runtime");
         let view = Self::view_spec(summon, &resolved_set);
         let plan = ActivationPlan::of_summon(
@@ -1576,7 +1601,7 @@ fn parse_secret_selection(
     value: &str,
 ) -> Result<
     (
-        giwri_definition::Name,
+        giwri_grammar::Name,
         giwri_engine::InvocationEnvironmentSelection,
     ),
     GiwriError,
@@ -1597,13 +1622,13 @@ fn parse_secret_selection(
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
         )));
     }
-    let reference = giwri_definition::Name::new(reference).map_err(|_| {
+    let reference = giwri_grammar::Name::new(reference).map_err(|_| {
         GiwriError::from(ExecError::new(
             "--secret",
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
         ))
     })?;
-    giwri_definition::EnvironmentVariableName::new(variable).map_err(|_| {
+    giwri_grammar::EnvironmentVariableName::new(variable).map_err(|_| {
         GiwriError::from(ExecError::new(
             "--secret",
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
@@ -1670,7 +1695,39 @@ fn run_observed(
     workspace_root: &Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
-    let secrets = secret_source(secret)?;
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    run_observed_with_local_config(
+        anchored,
+        ritual_path,
+        entry,
+        unsandboxed,
+        secret,
+        events_out,
+        observation,
+        workspace_root,
+        warnings,
+        &search,
+    )
+}
+
+/// The same run with the local configuration search supplied by the caller.
+///
+/// This is a value seam, not a second environment reader: production passes
+/// the process search above, while a test can state a file without mutating
+/// process-wide environment.
+#[allow(clippy::too_many_arguments)]
+fn run_observed_with_local_config(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    unsandboxed: bool,
+    secret: &[String],
+    events_out: Option<&mut dyn Write>,
+    observation: DurabilityObservation,
+    workspace_root: &Path,
+    warnings: &mut Vec<MachineWarning>,
+    local_config_search: &crate::local_config::LocalConfigSearch,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     // The project configuration is read exactly once, here, and the value is
     // carried to every stage that needs it.
     //
@@ -1699,11 +1756,15 @@ fn run_observed(
     let project_root = anchored.path();
     let config = crate::project_resolution::read_anchored_project(anchored)?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
+    let secrets = secret_source(secret)?;
+    // Read once per invocation, beside the configuration it is combined with.
+    let local = crate::local_config::LocalConfig::read(local_config_search)?;
+    let (unmapped, policy) = crate::local_config::resolve_unmapped_policy(&config, &local);
     let loaded = crate::document_loading::load(ritual_path)?;
 
     let mut selected = std::collections::BTreeSet::new();
     for name in entry {
-        let parsed = giwri_definition::Name::new(name).map_err(|error| {
+        let parsed = giwri_grammar::Name::new(name).map_err(|error| {
             GiwriError::from(ExecError::new(
                 "--entry",
                 ExecErrorKind::InvalidEntryName(error.to_string()),
@@ -1776,7 +1837,15 @@ fn run_observed(
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
-    let admission = admit_graph_instance(anchored, &config, content.as_ref(), &registry)?;
+    let admission = admit_graph_instance(
+        anchored,
+        &config,
+        &policy,
+        unmapped,
+        content.as_ref(),
+        &registry,
+        warnings,
+    )?;
 
     let mut engine = Engine {
         graph: &loaded.graph,
@@ -1937,7 +2006,7 @@ mod tests {
     }
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         // Unsandboxed sets the payload's working directory to the view
         // root but does not remap `/`, so `/dist` here would be the real
@@ -1955,7 +2024,7 @@ mod tests {
     );
 
     const TWO_ENTRIES: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1992,7 +2061,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
         Project(directory)
@@ -2002,6 +2071,29 @@ mod tests {
         let path = project.join("r.toml");
         fs::write(&path, text).unwrap();
         path
+    }
+
+    #[test]
+    fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
+        let project = project();
+        let missing = project.path().join("missing-local-config.toml");
+        let search = crate::local_config::LocalConfigSearch::new(Some(missing.clone()), None, None);
+        let error = run_observed_with_local_config(
+            &held(project.path()),
+            &project.path().join("not-read.r.toml"),
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::unobserved(),
+            &default_workspace_root(),
+            &mut Vec::new(),
+            &search,
+        )
+        .expect_err("an explicitly named but absent machine config is a refusal");
+
+        assert_eq!(crate::error_code::code(&error), "unreadable_file");
+        assert_eq!(error.location(), missing.display().to_string());
     }
 
     #[test]
@@ -2029,7 +2121,7 @@ mod tests {
     /// slot finalizing what a payload wrote, and a `stdin` declaration
     /// materializing that value as the next payload's standard input.
     const READS_STANDARD_INPUT: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"produce\"]\n\n",
         "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"printf 'the declared value'\"]\n",
@@ -2064,7 +2156,7 @@ mod tests {
     /// One Runtime declaring a payload-secret requirement, delivered through
     /// the companion path variable rather than a plaintext environment merge.
     const DECLARES_A_SECRET: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.runtime.agent]\ncapabilities = []\n",
         "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -2232,8 +2324,8 @@ mod tests {
 
     /// A variable name using only the portable set — ASCII letters, digits,
     /// and `_`, not starting with a digit — is accepted at `--secret`
-    /// parsing, the same shape `giwri-definition`'s
-    /// [`giwri_definition::EnvironmentVariableName`] already requires for an
+    /// parsing, the same shape `giwri-grammar`'s
+    /// [`giwri_grammar::EnvironmentVariableName`] already requires for an
     /// authored secret delivery. `a_declared_secret_resolves_through_the_secret_flag`
     /// already exercises this end to end with `CARGO_PKG_NAME`; this asserts
     /// the same acceptance for an underscore-bearing name that is not itself
@@ -2310,7 +2402,7 @@ mod tests {
         // missing envelope.
         fs::write(
             refusing.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
         let refused_path = write_ritual(refusing.path(), LINEAR);
@@ -2351,7 +2443,7 @@ mod tests {
     fn a_downstream_summon_may_read_a_file_kind_slot() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
             "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
@@ -2380,7 +2472,7 @@ mod tests {
     fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -2426,7 +2518,7 @@ mod tests {
     fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -2520,7 +2612,7 @@ mod tests {
 
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\n",
             "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
@@ -2765,7 +2857,7 @@ mod tests {
     fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
             "[ritual.summon.broken]\ncommand = [\"true\"]\n",
             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
@@ -2831,7 +2923,7 @@ mod tests {
     fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -2846,7 +2938,7 @@ mod tests {
     /// A two-Summon Ritual whose producer fails, so its downstream consumer
     /// is skipped by the ordinary AND-join.
     const PRODUCER_FAILS: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -3031,7 +3123,7 @@ mod tests {
     fn an_evidence_from_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -3057,7 +3149,7 @@ mod tests {
         let project = project();
         fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
             "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/seen.txt\"]\n",
@@ -3083,7 +3175,7 @@ mod tests {
         let project = project();
         fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"first\"]\n\n",
             "[ritual.summon.first]\n",
             "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/one.txt\"]\n",
@@ -3184,14 +3276,59 @@ mod tests {
 
     /// A useless authored narrowing is a warning on an admission that
     /// succeeded, and it reaches the caller as soon as the envelope parses.
+    /// A project whose own scope demands `refuse` never reaches an Activation:
+    /// admission refuses first, with its own code rather than the generic
+    /// admission failure.
+    #[test]
+    fn an_unmapped_node_under_refuse_stops_the_instance_before_any_activation() {
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
+            ),
+        )
+        .unwrap();
+        fs::write(project.path().join("unspoken.txt"), "nobody said\n").unwrap();
+        let path = write_ritual(project.path(), TWO_ENTRIES);
+
+        let mut warnings = Vec::new();
+        let refused = run(
+            project.path(),
+            &path,
+            &["a".to_owned()],
+            true,
+            &[],
+            None,
+            &mut warnings,
+        )
+        .expect_err("the project's own scope demands the refusal");
+
+        assert_eq!(
+            crate::error_code::code(&refused),
+            "capture_unmapped_refused",
+            "not folded into graph_instance_admission: {refused}"
+        );
+        assert_eq!(refused.location(), project.path().display().to_string());
+        assert!(
+            refused.to_string().contains("unspoken.txt"),
+            "the refusal names the node: {refused}"
+        );
+        assert!(
+            warnings.is_empty(),
+            "a refused admission reports no host warning, because it recorded nothing"
+        );
+    }
+
     #[test]
     fn a_useless_admission_narrowing_warns_without_stopping_the_instance() {
         let project = project();
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-                "[capture]\ninclude = [\"src\"]\nexclude = [\"docs\"]\n"
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src\"]\nexclude = [\"docs/api\", \"docs\"]\n"
             ),
         )
         .unwrap();
@@ -3208,8 +3345,20 @@ mod tests {
         )
         .unwrap();
         assert!(sound);
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].code, "exclude_refines_no_include");
+        // Both families reach the operator on this path: the authored
+        // narrowing, seeded from the configuration before anything ran, and the
+        // admission walk's own observation that the grant never spoke for the
+        // Ritual document sitting beside it.
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| (warning.code.as_str(), warning.location.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("exclude_covered_by_exclude", "capture.exclude[0]"),
+                ("capture_unmapped", "r.toml"),
+            ]
+        );
 
         // And the same warning survives an invocation that never gets as far as
         // admitting anything. The warning belongs to the configuration, which
@@ -3232,14 +3381,52 @@ mod tests {
             1,
             "the configuration's warning outlives the refusal that followed it"
         );
-        assert_eq!(warnings[0].code, "exclude_refines_no_include");
+        assert_eq!(warnings[0].code, "exclude_covered_by_exclude");
+    }
+
+    #[test]
+    fn capture_warnings_survive_a_malformed_secret_selection() {
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n"
+            ),
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+
+        let error = run(
+            project.path(),
+            &project.path().join("not-loaded.toml"),
+            &[],
+            true,
+            &["malformed".to_owned()],
+            None,
+            &mut warnings,
+        )
+        .expect_err("the malformed selection is refused");
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "malformed_secret_selection"
+        );
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| warning.code.as_str())
+                .collect::<Vec<_>>(),
+            ["exclude_covered_by_exclude"],
+            "the config warning is seeded before parsing --secret"
+        );
     }
 
     #[test]
     fn a_collection_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -3406,13 +3593,13 @@ mod tests {
         let first_project = project();
         let path = write_ritual(first_project.path(), LINEAR);
         let document = fs::read_to_string(&path).unwrap();
-        let ritual = giwri_definition::RitualDocument::parse(&document)
+        let ritual = giwri_grammar::RitualDocument::parse(&document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(first_project.path()).unwrap();
@@ -3437,8 +3624,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let executor = Executor::new(
@@ -3493,8 +3680,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let failure = second_executor
@@ -3523,7 +3710,7 @@ mod tests {
     fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\n",
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -3532,13 +3719,13 @@ mod tests {
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(document)
+        let ritual = giwri_grammar::RitualDocument::parse(document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(project.path()).unwrap();
@@ -3556,8 +3743,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let executor = Executor::new(
@@ -3608,7 +3795,7 @@ mod tests {
     fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\n",
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -3618,13 +3805,13 @@ mod tests {
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(document)
+        let ritual = giwri_grammar::RitualDocument::parse(document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(project.path()).unwrap();
@@ -3642,8 +3829,8 @@ mod tests {
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
-                giwri_definition::BindingKind::Create,
-                giwri_definition::ViewPath::new("/dist").unwrap(),
+                giwri_grammar::BindingKind::Create,
+                giwri_grammar::ViewPath::new("/dist").unwrap(),
             )]),
         );
         let executor = Executor::new(
@@ -3689,19 +3876,19 @@ mod tests {
     fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.4.0\"\n\n[ritual]\n",
+            "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
             "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(document)
+        let ritual = giwri_grammar::RitualDocument::parse(document)
             .unwrap()
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).unwrap();
         let summon_name = Name::new("build").unwrap();
         let summon = graph.ritual().summons[&summon_name].clone();
-        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+        let runtime = giwri_ritual::effective_runtime(&graph, &summon_name)
             .expect("the fixture declares this Summon");
 
         let objects = LocalObjectStore::create(project.path()).unwrap();
@@ -4109,7 +4296,7 @@ mod tests {
     #[test]
     fn traversal_errors_the_engine_itself_cannot_reach_still_map_to_stable_codes() {
         let undecidable = traversal_error_to_giwri(TraversalError::UndecidableProducer(
-            giwri_definition::Name::new("gather").unwrap(),
+            giwri_grammar::Name::new("gather").unwrap(),
         ));
         assert_eq!(
             crate::error_code::code(&undecidable),
@@ -4117,14 +4304,14 @@ mod tests {
         );
 
         let unorderable = traversal_error_to_giwri(TraversalError::Unorderable(
-            [giwri_definition::Name::new("a").unwrap()].into(),
+            [giwri_grammar::Name::new("a").unwrap()].into(),
         ));
         assert_eq!(crate::error_code::code(&unorderable), "graph_unorderable");
     }
 
     #[test]
     fn input_resolution_and_conflict_infrastructure_failures_map_to_stable_codes() {
-        let name = giwri_definition::Name::new("build").unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
 
         let resolution_error = map_input_resolution_error(
             &name,
@@ -4173,32 +4360,32 @@ mod tests {
             giwri_domain::RecordId::generate(giwri_domain::RecordKind::ActivationResolution);
 
         let broad = RoutedInput::new(
-            giwri_definition::EdgeBinding {
-                slot: giwri_definition::Name::new("out").unwrap(),
-                source: giwri_definition::ValueSource::Resolution,
-                target: giwri_definition::ViewPath::new("/a/").unwrap(),
-                access: giwri_definition::AccessMode::Read,
+            giwri_ritual::EdgeBinding {
+                slot: giwri_grammar::Name::new("out").unwrap(),
+                source: giwri_ritual::ValueSource::Resolution,
+                target: giwri_grammar::ViewPath::new("/a/").unwrap(),
+                access: giwri_grammar::AccessMode::Read,
             },
             PredecessorValue::new(
-                giwri_definition::ValueSource::Resolution,
+                giwri_ritual::ValueSource::Resolution,
                 provenance,
-                giwri_definition::Name::new("out").unwrap(),
+                giwri_grammar::Name::new("out").unwrap(),
                 broad_value,
             )
             .unwrap(),
         )
         .unwrap();
         let narrow = RoutedInput::new(
-            giwri_definition::EdgeBinding {
-                slot: giwri_definition::Name::new("out").unwrap(),
-                source: giwri_definition::ValueSource::Resolution,
-                target: giwri_definition::ViewPath::new("/a/b").unwrap(),
-                access: giwri_definition::AccessMode::Read,
+            giwri_ritual::EdgeBinding {
+                slot: giwri_grammar::Name::new("out").unwrap(),
+                source: giwri_ritual::ValueSource::Resolution,
+                target: giwri_grammar::ViewPath::new("/a/b").unwrap(),
+                access: giwri_grammar::AccessMode::Read,
             },
             PredecessorValue::new(
-                giwri_definition::ValueSource::Resolution,
+                giwri_ritual::ValueSource::Resolution,
                 provenance,
-                giwri_definition::Name::new("out").unwrap(),
+                giwri_grammar::Name::new("out").unwrap(),
                 narrow_value,
             )
             .unwrap(),
@@ -4208,7 +4395,7 @@ mod tests {
         let error = resolve_inputs(&content, ActivationId::generate(), &[broad, narrow], None)
             .expect_err("the broader tree was never preserved in this content store");
         let mapped =
-            map_input_resolution_error(&giwri_definition::Name::new("consume").unwrap(), &error);
+            map_input_resolution_error(&giwri_grammar::Name::new("consume").unwrap(), &error);
         assert_eq!(
             crate::error_code::code(&GiwriError::from(mapped)),
             "input_resolution_failed"
@@ -4303,7 +4490,7 @@ mod tests {
         // where the stream refuses — the `skip` path.
         let project = self::project();
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -4411,7 +4598,7 @@ mod boundary_tests {
 
     /// A Capture Summon that observes a subtree and hands it to a command.
     const CAPTURES: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -4428,7 +4615,7 @@ mod boundary_tests {
     /// The same shape with a `file` slot, which an engine-side Capture of a
     /// subtree cannot truthfully produce.
     const CAPTURES_A_FILE: &str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -4441,7 +4628,7 @@ mod boundary_tests {
     fn publishes(destination: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.4.0\"\n\n",
+                "giwri_schema = \"0.5.0\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"ci\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
@@ -4608,7 +4795,7 @@ mod boundary_tests {
         let project = project();
         fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
         )
         .expect("the fixture configuration is written");
         fs::create_dir(project.path().join("allowed")).expect("the fixture directory");
@@ -4672,7 +4859,7 @@ mod boundary_tests {
     #[test]
     fn a_sandbox_is_arranged_only_for_the_payloads_this_invocation_can_reach() {
         let forked = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"observe\", \"build\"]\n\n",
             "[ritual.summon.observe]\n",
@@ -4683,10 +4870,10 @@ mod boundary_tests {
             "[ritual.summon.package]\ncommand = [\"pack\"]\n",
             "input = [{ from = \"build.out\", target = \"/dist\", access = \"read\" }]\n",
         );
-        let ritual = giwri_definition::RitualDocument::parse(forked)
+        let ritual = giwri_grammar::RitualDocument::parse(forked)
             .expect("the fixture parses")
             .ritual;
-        let graph = giwri_definition::ValidatedRitual::validate(ritual).expect("it validates");
+        let graph = giwri_ritual::ValidatedRitual::validate(ritual).expect("it validates");
         let entry = |value: &str| {
             std::collections::BTreeSet::from([Name::new(value).expect("a canonical name")])
         };
@@ -4769,7 +4956,7 @@ mod boundary_tests {
     #[test]
     fn a_publish_routed_from_a_producer_that_produced_nothing_records_a_boundary_failure() {
         let failing_command = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -4783,7 +4970,7 @@ mod boundary_tests {
             "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
         );
         let refusing_capture = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"observe\"]\n\n",
             "[ritual.summon.observe]\n",
@@ -4942,7 +5129,7 @@ mod boundary_tests {
     fn a_publish_that_never_reached_its_destination_is_a_plain_failure() {
         let project = project();
         let ritual = concat!(
-            "giwri_schema = \"0.4.0\"\n\n",
+            "giwri_schema = \"0.5.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -4995,14 +5182,14 @@ mod boundary_tests {
         fs::create_dir(&root).unwrap();
         fs::write(
             root.join("giwri.toml"),
-            "giwri_schema = \"0.4.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
 
         let moved = enclosing.path().join("moved");
         let ritual = format!(
             concat!(
-                "giwri_schema = \"0.4.0\"\n\n",
+                "giwri_schema = \"0.5.0\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"ci\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
@@ -5319,14 +5506,14 @@ mod boundary_tests {
     /// rather than paraphrasing it.
     #[test]
     fn every_execution_failure_is_located_at_the_summon_it_happened_at() {
-        let name = giwri_definition::Name::new("build").expect("a canonical name");
+        let name = giwri_grammar::Name::new("build").expect("a canonical name");
         // The one refusal this surface cannot construct directly is the
         // staging one, whose error type is the assembler's own; it is reached
         // through the assembler, which is where it is honest anyway.
         let staged = giwri_engine::assemble(
             &giwri_engine::ViewSpec::new([giwri_engine::BoundScope::inheriting(
-                giwri_definition::BindingKind::Read,
-                giwri_definition::ViewPath::new("/app").expect("an absolute view path"),
+                giwri_grammar::BindingKind::Read,
+                giwri_grammar::ViewPath::new("/app").expect("an absolute view path"),
                 giwri_engine::MaterializationSource::File {
                     content: giwri_domain::ContentDigest::compute(
                         giwri_domain::DigestDomain::FileContent,

@@ -25,7 +25,7 @@
 //! executor composes a sandbox, a sandbox never composes an executor.
 
 use crate::failure::SandboxError;
-use giwri_definition::{BindingKind, Capability, ViewPath};
+use giwri_grammar::{BindingKind, Capability, ViewPath};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -1251,7 +1251,7 @@ impl SandboxSpec {
             ));
         }
         for scope in &self.scopes {
-            if giwri_definition::containment(&scope.view_path, facility).is_some() {
+            if giwri_grammar::containment(&scope.view_path, facility).is_some() {
                 return Err(refused(format!(
                     "{} would place the secret facility inside a declared scope, where the alias \
                      walk and harvest reach",

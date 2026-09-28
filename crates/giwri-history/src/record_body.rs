@@ -9,7 +9,7 @@
 //! store.
 //!
 //! Both directions are written by hand over
-//! [`giwri_definition::CanonicalJson`], the repository's single JCS encoder.
+//! [`giwri_domain::CanonicalJson`], the repository's single JCS encoder.
 //! Neither goes through a derived serializer, for the same reason the M1 store
 //! and the authored-surface reader do not: these bytes carry historical facts,
 //! so they are auditable line by line here.
@@ -38,13 +38,14 @@
 //! other escape is corruption rather than content.
 
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
-use giwri_definition::{
-    ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, SchemaVersion,
-    authority_envelope, principal_ref_value, read_authority_envelope, read_principal_reference,
+use giwri_domain::{
+    ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, authority_envelope,
+    principal_ref_value, read_authority_envelope, read_principal_reference,
 };
 use giwri_domain::{
     Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalRef, RecordId, RecordKind,
 };
+use giwri_grammar::SchemaVersion;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -336,7 +337,7 @@ impl BodyWriter {
     /// Writes the provenance envelope every authority-bearing observation
     /// carries.
     ///
-    /// The bytes are settled by [`giwri_definition::authority_envelope`], the
+    /// The bytes are settled by [`giwri_domain::authority_envelope`], the
     /// one canonicalization of this envelope in the workspace — the Capture
     /// observation above the execution layer digests exactly the same shape,
     /// and two hand-written encoders of one provenance could disagree. What is
@@ -772,7 +773,7 @@ fn from_keyword<T: Copy>(
 /// This reader, as the one canonical authority-envelope reader sees it.
 ///
 /// The envelope's *interpretation* — its members, its vocabularies, and what a
-/// cause keyword implies — belongs to `giwri-definition` beside the encoder
+/// cause keyword implies — belongs to `giwri-domain` beside the encoder
 /// that writes it. What belongs here is only how this crate's claiming reader
 /// answers those questions, so the two readers of one envelope cannot drift
 /// apart by a member name or a keyword.
@@ -941,8 +942,8 @@ pub(crate) fn read_schema_version(
 mod tests {
     use super::*;
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
-    use giwri_definition::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
     use giwri_domain::RecordId;
+    use giwri_domain::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
     use giwri_domain::{ClockQuality, ObservationTimestamp, PrincipalKind};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {

@@ -1,16 +1,17 @@
 //! Located rejections the `giwri` binary itself detects, beyond what
-//! `giwri-definition` already rejects while parsing and validating.
+//! `giwri-grammar` already rejects while parsing and validating.
 //!
 //! Every variant here follows the same house style as
-//! [`giwri_definition::DefinitionError`] and [`giwri_definition::GraphError`]:
+//! [`giwri_grammar::DefinitionError`] and [`giwri_ritual::GraphError`]:
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
 use crate::exec_error::ExecError;
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
-use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
 use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_grammar::{DefinitionError, NameError};
 use giwri_lore::LoreError;
+use giwri_ritual::{GraphError, IdentityError, NormalizationError};
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one
@@ -41,6 +42,12 @@ pub enum CliErrorKind {
     /// directory. Creating a store beneath a path that is not there yet would
     /// silently found a project's whole definition history in the wrong place.
     ProjectRootMissing,
+    /// `init`: the project root exists but could not be listed, so the
+    /// `[capture]` block init derives from it cannot be derived at all. The
+    /// operating system's own words travel with it, because the operator's
+    /// next action depends on *why* — a permission, a vanished directory, a
+    /// filesystem that went away.
+    ProjectRootUnreadable(String),
     /// `ritual`: the named document does not sit beneath the project root, so
     /// it has no project-relative path to track it under.
     PathOutsideProject,
@@ -68,6 +75,12 @@ pub enum CliErrorKind {
     /// No `--project` was given and no ancestor of the working directory is
     /// an initialized project root.
     NoEnclosingProject,
+    /// The machine-local configuration file exists but this binary cannot read
+    /// it: it is not TOML, does not declare the schema it is written against,
+    /// carries a key this binary does not read, or states a value the closed
+    /// vocabulary does not admit. Located at the file itself, because the
+    /// operator's next action is to edit it.
+    MalformedLocalConfig(String),
 }
 
 impl fmt::Display for CliErrorKind {
@@ -96,6 +109,10 @@ impl fmt::Display for CliErrorKind {
             Self::ProjectRootMissing => {
                 f.write_str("the project root is not an existing directory")
             }
+            Self::ProjectRootUnreadable(source) => write!(
+                f,
+                "the project root could not be listed, so no [capture] block could be derived: {source}"
+            ),
             Self::PathOutsideProject => {
                 f.write_str("the document is outside the project root and cannot be tracked there")
             }
@@ -133,6 +150,10 @@ impl fmt::Display for CliErrorKind {
             Self::NoEnclosingProject => f.write_str(
                 "no initialized project here or in any enclosing directory; \
                  establish one with `giwri init`, or name one with --project",
+            ),
+            Self::MalformedLocalConfig(message) => write!(
+                f,
+                "this machine-local configuration cannot be read: {message}"
             ),
         }
     }
@@ -287,11 +308,11 @@ mod tests {
     /// JSON form, rejected while its document's identity is computed.
     fn normalization_error() -> GiwriError {
         let text = concat!(
-            "giwri_schema = \"0.4.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
-        giwri_definition::DocumentIdentity::compute(text)
+        giwri_ritual::DocumentIdentity::compute(text)
             .unwrap_err()
             .into()
     }
@@ -353,6 +374,14 @@ mod tests {
                 "the project root is not an existing directory".to_owned(),
             ),
             (
+                CliErrorKind::ProjectRootUnreadable("permission denied".to_owned()),
+                concat!(
+                    "the project root could not be listed, so no [capture] block could be ",
+                    "derived: permission denied"
+                )
+                .to_owned(),
+            ),
+            (
                 CliErrorKind::PathOutsideProject,
                 "the document is outside the project root and cannot be tracked there".to_owned(),
             ),
@@ -410,7 +439,7 @@ mod tests {
     fn giwri_errors_delegate_location_and_display_to_every_layer() {
         let definition = GiwriError::from(DefinitionError::new(
             "ritual.name",
-            giwri_definition::DefinitionErrorKind::MissingKey,
+            giwri_grammar::DefinitionErrorKind::MissingKey,
         ));
         assert_eq!(definition.location(), "ritual.name");
         assert_eq!(
@@ -420,7 +449,7 @@ mod tests {
 
         let graph = GiwriError::from(GraphError::new(
             "ritual",
-            giwri_definition::GraphErrorKind::ChantCircle(vec![]),
+            giwri_ritual::GraphErrorKind::ChantCircle(vec![]),
         ));
         assert_eq!(graph.location(), "ritual");
         assert!(graph.to_string().contains("chant circle"));

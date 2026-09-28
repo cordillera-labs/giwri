@@ -260,7 +260,19 @@ What is left is guarded by review and by the crate existing — the weaker guard
 recorded here so that a later reader knows it is the guard rather than assuming
 the lint covers the class.
 
-### `giwri-threshold` names no GIWRI crate
+### Crate layering
+
+Four crates carry a written charter, and each may name only the GIWRI crates that charter allows. `scripts/rules-check.sh` holds the workspace to the table, delegating the manifest parsing to `scripts/crate-dependency-check.py`.
+
+| crate | may name | charter |
+|---|---|---|
+| `giwri-threshold` | nothing | the operating-system boundary, beside `giwri-domain` rather than beneath it |
+| `giwri-domain` | nothing | the recorded nouns, the invariants that hold them true, and the canonical bytes they are identified by |
+| `giwri-grammar` | `giwri-domain` | the two authored files as text, the relations over their tables, and the reserved vocabulary |
+| `giwri-ritual` | `giwri-domain`, `giwri-grammar` | what a parsed Ritual means: its graph, its plan, its boundary, its document identity |
+
+The threshold row is the oldest and its reasoning is the model for the rest.
+
 
 `giwri-threshold` sits beneath every consumer that reaches the operating
 system — Capture, Publish, and the sandbox helper all depend on it — which
@@ -286,28 +298,44 @@ matching Cargo's own precedence). A rule that stopped at the member manifest's
 own table would be walked past by exactly the same idiomatic renaming the
 platform-crate alias below already uses for `nix`/`posix`.
 
-The ban is scoped to `giwri-threshold` alone, deliberately. `giwri-domain` has
-a comparable property — no I/O at all — but that one is already enforced, by
-`scripts/portable-check.sh` compiling it for a foreign target: a crate that
-does not touch the operating system fails to build for a target with no
-matching filesystem or process model the moment it depends on one that does.
-Whether any other crate should carry a dependency ban of its own is a later
-question and not this rule's; see
-`agent-plans/2026-09-09-anchored-walk-to-threshold.md` (decision D11) for the
-scoping decision as made.
+**[Revised 2026-09-17]** The ban was scoped to `giwri-threshold` alone when it
+was written, on the reasoning that `giwri-domain`'s comparable property — no
+I/O at all — was already enforced by `scripts/portable-check.sh` compiling it
+for a foreign target: a crate that does not touch the operating system fails to
+build for a target with no matching filesystem or process model the moment it
+depends on one that does. (See
+`agent-plans/2026-09-09-anchored-walk-to-threshold.md`, decision D11, for the
+scoping decision as originally made.) That argument covers purity and nothing
+else, and the 2026-09-17 crate split needs the part it does not cover.
+`giwri-grammar` is itself pure — no `std::fs`, `std::io`, `std::process` or
+`std::net` anywhere in it — so `giwri-domain` depending on `giwri-grammar`
+would cross-compile perfectly cleanly and the foreign-target check would pass.
+Only a manifest check can refuse it, which is why the rule is now a table.
+
+Four rows is still the scope, deliberately: the three crates
+`docs/technical-spec.md` charters and the one that already carried a ban.
+Whether `giwri-store`, `giwri-history` or `giwri-engine` should carry a row is
+a later plan's question, because their charters are not written yet, and a
+layering rule over a crate whose responsibility nobody has stated would be a
+guess enforced as a law.
 
 `scripts/rules-check.test.sh` fixtures cover a direct dependency, a
 `dev-dependency`, a renamed dependency inside a target-gated table, and a
 `{ workspace = true }` dependency resolved through a workspace-level alias —
-each naming a GIWRI crate and each rejected. They also cover a
+each naming a GIWRI crate and each rejected. They cover each of the other three
+rows accepting its permitted set and refusing the crate above it, and a crate
+the table does not name going unchecked. They also cover a
 `giwri-threshold` manifest that is not valid TOML at all, which the checker
 reports as its own violation rather than reading as "no violations found"
 because nothing else could be evaluated, and an unexpected failure in the
 checker itself, which the surrounding script treats as a hard failure of the
 whole check rather than folding into a swallowed exit code.
 
-The current rule is enforced by `scripts/rules-check.sh`, which delegates the
-manifest parsing to `scripts/threshold-dependency-check.py`.
+Each row carries its own diagnostic sentence, so a contributor who trips one
+reads the charter they crossed rather than a generic layering message; the
+threshold row's sentence is unchanged from when the rule was that crate's
+alone. The current rule is enforced by `scripts/rules-check.sh`, which
+delegates the manifest parsing to `scripts/crate-dependency-check.py`.
 
 ## Supply-chain gate
 
@@ -379,7 +407,7 @@ This does **not** exempt any path, file, or crate wholesale. `crates/**/*.rs` re
 
 ## The authored grammar has one home
 
-`scripts/rules-check.sh` rejects a `TableReader::optional`/`required` call whose argument is a string literal anywhere under `crates/giwri-definition/src/` outside `grammar/`: an authored key spelled at the read site is a second definition of that key, and the one nobody thinks to update when the surface moves. The scan follows a call that `rustfmt` wrapped, so a literal on the line beneath `.required(` is caught the same as one beside it. It likewise rejects the project manifest's file name spelled in code anywhere under `crates/*/src/` outside `grammar/`, since that name is a document fact whose one home is `grammar::documents::PROJECT_MANIFEST`; prose may still name it, so comments are masked before that scan — both `//` lines, recognized only at line start or after whitespace so a `https://` scheme inside a string literal is still code, and `/* ... */` spans, across lines. Both rules walk the same file set through one helper and differ only in their content filter.
+`scripts/rules-check.sh` rejects a `TableReader::optional`/`required` call whose argument is a string literal anywhere under `crates/giwri-grammar/src/` outside `vocabulary/`: an authored key spelled at the read site is a second definition of that key, and the one nobody thinks to update when the surface moves. The scan follows a call that `rustfmt` wrapped, so a literal on the line beneath `.required(` is caught the same as one beside it. It likewise rejects the project manifest's file name spelled in code anywhere under `crates/*/src/` outside `vocabulary/`, since that name is a document fact whose one home is `vocabulary::documents::PROJECT_MANIFEST`; prose may still name it, so comments are masked before that scan — both `//` lines, recognized only at line start or after whitespace so a `https://` scheme inside a string literal is still code, and `/* ... */` spans, across lines. Both rules walk the same file set through one helper and differ only in their content filter.
 
 Both rules read a file's **production region** — every line above its first *top-level* `#[cfg(test)]` — because GIWRI's unit tests live in the same file as what they exercise and a fixture is authored prose, not a second definition. A file with no test module is production throughout, except one that is nothing but a test module (`tests.rs`, or anything under a `tests/` directory).
 
@@ -525,6 +553,8 @@ CI's `classify` job runs `scripts/ci-classify.sh` before the Rust jobs and answe
 A change touching both docs and code is a code change; the fast path answers `true` only when *every* changed path is a docs path by the rule above. That is a statement about which checks a docs-only change's inputs can affect, not a narrowing of any check's authority: every gate that inspects code keeps inspecting every code change it always has, on every ref that is not a docs-only revision.
 
 A job skipped by an `if:` guard reports as skipped, which is the visible, distinct-from-passed state this section's opening paragraph asks for -- not silence, and not a lowered bar. The classifier itself fails safe: an unresolvable base revision, an unrecognized event, or a diff the script cannot compute all answer `docs_only=false`, and a `classify` job that fails outright (a bad SHA, a checkout error, a defect in the script) sends every Rust job to the full gate rather than skip it, because a skipped job that ought to have run would satisfy a required check on a revision that was never actually inspected.
+
+For a code change, CI runs the fast checks in `quality-preflight` before starting the build-heavy jobs: repository rules, the duplication witness and ratchet, and formatting. `quality`, `test`, `desktop`, and `coverage-library` all depend on that preflight, so a failure withholds their expensive work; the required `quality` check turns a failed preflight into a visible failure instead of being skipped. Once preflight passes, those jobs retain their independent parallelism. The docs-only route still runs repository rules in preflight and skips its Rust-only checks and build jobs.
 
 A second narrowing is deliberately excluded from this classification: which crates a code change's `test` job actually needs to re-run. Affected-crate incremental testing is a real further reduction of wasted work, but the workspace-wide coverage gate cannot be run over a subset without changing what it asserts, so it is deferred (see `DEFERRED.md`) rather than folded into this classifier.
 

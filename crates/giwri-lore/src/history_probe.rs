@@ -6,14 +6,15 @@
 //! so a fixture can never establish a history the engine itself could not.
 
 use crate::lore_store::{IdenticalContentPolicy, LoreStore, RecordIntent, RivalPolicy};
-use giwri_definition::{DocumentIdentity, Name, RitualBinding};
 use giwri_domain::{
     Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, ObservationTimestamp,
     PrincipalRef, PrincipalUse, SelectionSource,
 };
+use giwri_grammar::{Name, RitualBinding};
 use giwri_history::{
     BloodlineId, GrimoireId, HistoryIdentity, RitualRevision, RitualRevisionId, scion,
 };
+use giwri_ritual::DocumentIdentity;
 use tempfile::TempDir;
 
 /// The identity of one working document, which every divergence comparison is
@@ -61,7 +62,7 @@ pub(crate) struct Probe {
 impl Probe {
     /// A minimal Ritual root document.
     pub(crate) const BASE: &'static str = concat!(
-        "giwri_schema = \"0.4.0\"\n\n",
+        "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );

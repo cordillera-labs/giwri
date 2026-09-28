@@ -577,8 +577,8 @@ module that discharges it. Milestone 2 landed all twelve.
 | 4 | Preserve-before-Record durability ordering and registry transaction conformance | **DONE** | `giwri-store::durability` (the `FailPoint` / `DurabilityObserver` seam), `crash_conformance`, and `recovery`. Structural: admission consumes a `Preserved` token constructible nowhere but a completed preserve. Device-level power-loss validation of the barrier itself remains open — see `DEFERRED.md` |
 | 5 | ordinary local materialization cache | **DONE** | `giwri-engine::materialization_cache` |
 | 6 | reflink-if-available, ordinary-copy fallback | **DONE** | `giwri-engine::materialization_cache`, with the canonical tree digest of the assembled view identical under both paths |
-| 7 | slash-insensitive node-and-descendant path scopes | **DONE** | `giwri-domain::path` and `giwri-definition::scope` |
-| 8 | binding overlap validation | **DONE** | `giwri-definition::path_overlap`, reached through `graph_structural` and `project`, so an invalid overlap fails at definition time rather than at view assembly |
+| 7 | slash-insensitive node-and-descendant path scopes | **DONE** | `giwri-domain::path` and `giwri-grammar::scope` |
+| 8 | binding overlap validation | **DONE** | `giwri-grammar::path_overlap`, reached through `giwri-ritual::graph_structural` and `project`, so an invalid overlap fails at definition time rather than at view assembly |
 | 9 | terminal harvesting, Preserve, and authoritative Record | **DONE** | `giwri-engine::harvest`, `slot_observation`, `terminal`, and `waking`, recording through `exec_records` as one atomic registry group |
 | 10 | resolved immutable-value dataflow between Activations | **DONE** | `giwri-engine::projection`, `input_resolution`, and `input_conflict` |
 | 11 | standalone Capture | **DONE** | `giwri-engine::capture` and `capture_walk`, with optional `git_provenance` |
