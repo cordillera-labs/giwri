@@ -5,6 +5,14 @@ export interface RoutePoint {
   y: number;
 }
 
+function pointAt(points: RoutePoint[], index: number): RoutePoint {
+  const point = points[index];
+  if (!point) {
+    throw new RangeError(`route point ${index} is unavailable`);
+  }
+  return point;
+}
+
 function simplify(points: RoutePoint[]): RoutePoint[] {
   const out: RoutePoint[] = [];
   for (const point of points) {
@@ -14,9 +22,9 @@ function simplify(points: RoutePoint[]): RoutePoint[] {
 
     out.push(point);
     while (out.length >= 3) {
-      const a = out[out.length - 3];
-      const b = out[out.length - 2];
-      const c = out[out.length - 1];
+      const a = pointAt(out, out.length - 3);
+      const b = pointAt(out, out.length - 2);
+      const c = pointAt(out, out.length - 1);
       const cross =
         (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
       if (Math.abs(cross) < 0.01) out.splice(out.length - 2, 1);
@@ -40,11 +48,12 @@ function cornerPath(
   const route = simplify(points);
   if (route.length < 2) return "";
 
-  let path = `M ${route[0].x} ${route[0].y}`;
+  const first = pointAt(route, 0);
+  let path = `M ${first.x} ${first.y}`;
   for (let index = 1; index < route.length - 1; index += 1) {
-    const previous = route[index - 1];
-    const corner = route[index];
-    const next = route[index + 1];
+    const previous = pointAt(route, index - 1);
+    const corner = pointAt(route, index);
+    const next = pointAt(route, index + 1);
     const inbound = Math.hypot(corner.x - previous.x, corner.y - previous.y);
     const outbound = Math.hypot(next.x - corner.x, next.y - corner.y);
     const offset = Math.min(radius, inbound * 0.32, outbound * 0.32);
@@ -62,7 +71,7 @@ function cornerPath(
       ? ` Q ${corner.x} ${corner.y} ${after.x} ${after.y}`
       : ` L ${after.x} ${after.y}`;
   }
-  const last = route[route.length - 1];
+  const last = pointAt(route, route.length - 1);
   return `${path} L ${last.x} ${last.y}`;
 }
 
@@ -77,17 +86,19 @@ export function renderRoute(
   const route = simplify(points);
   if (route.length < 2) return "";
   if (route.length === 2) {
-    const [start, end] = route;
+    const start = pointAt(route, 0);
+    const end = pointAt(route, 1);
     const bend = Math.max(30, Math.abs(end.x - start.x) * 0.42);
     return `M${start.x} ${start.y}C${start.x + bend} ${start.y} ${end.x - bend} ${end.y} ${end.x} ${end.y}`;
   }
 
-  let path = `M ${route[0].x} ${route[0].y}`;
+  const first = pointAt(route, 0);
+  let path = `M ${first.x} ${first.y}`;
   for (let index = 0; index < route.length - 1; index += 1) {
-    const previous = route[Math.max(0, index - 1)];
-    const start = route[index];
-    const end = route[index + 1];
-    const next = route[Math.min(route.length - 1, index + 2)];
+    const previous = pointAt(route, Math.max(0, index - 1));
+    const start = pointAt(route, index);
+    const end = pointAt(route, index + 1);
+    const next = pointAt(route, Math.min(route.length - 1, index + 2));
     const tension = 0.68 / 6;
     const controlA = {
       x: start.x + (end.x - previous.x) * tension,
