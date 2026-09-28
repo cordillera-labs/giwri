@@ -10,6 +10,11 @@
     zoomRitualCamera,
   } from "./lib/ritual-camera";
   import { layoutRitualDefinition } from "./lib/ritual-layout";
+  import {
+    orthogonalGuide,
+    renderRoute,
+    type EdgeRenderStyle,
+  } from "./lib/edge-routing";
   import { resolvePresentationTokens } from "./lib/presentation-tokens";
   import type {
     ProjectResolutionProbe,
@@ -28,6 +33,20 @@
   type InspectorTab = "why" | "values" | "history";
   type GraphDrag = { pointerId: number; x: number; y: number };
   type PresentationIntensity = "subdued" | "ritual" | "deranged";
+  type EdgeRoutingPreference = "auto" | EdgeRenderStyle;
+
+  const EDGE_ROUTING_STORAGE_KEY = "giwri.edge-routing.v1";
+  const edgeRoutingChoices: Array<{
+    id: EdgeRoutingPreference;
+    label: string;
+    short: string;
+  }> = [
+    { id: "auto", label: "Mode default", short: "AUTO" },
+    { id: "free", label: "Freeform curve", short: "FREE" },
+    { id: "round", label: "Rounded orthogonal", short: "ROUND" },
+    { id: "bevel", label: "Beveled circuit trace", short: "BEVEL" },
+    { id: "hard", label: "Hard orthogonal", short: "HARD" },
+  ];
 
   let surface: Surface = $state("select");
   let presentationIntensity: PresentationIntensity =
@@ -55,6 +74,8 @@
     centerY: 0.5,
   });
   let graphDrag: GraphDrag | undefined = $state(undefined);
+  let edgeRouting: EdgeRoutingPreference = $state("auto");
+  let edgeRoutingPersistence: "local" | "unavailable" = $state("local");
 
   const groundedVocabulary = $derived(
     resolvePresentationTokens(presentationIntensity).policy.vocabulary ===
@@ -62,6 +83,21 @@
   );
   const renderPolicy = $derived(
     resolvePresentationTokens(presentationIntensity).policy,
+  );
+  const resolvedEdgeStyle = $derived(
+    edgeRouting === "auto"
+      ? defaultEdgeStyle(presentationIntensity)
+      : edgeRouting,
+  );
+  const nodePortX = $derived(
+    presentationIntensity === "subdued"
+      ? 66
+      : presentationIntensity === "deranged"
+        ? 68
+        : 62,
+  );
+  const nodePortY = $derived(
+    presentationIntensity === "deranged" ? 44 : 42,
   );
   const projectResolved = $derived.by(
     () => projectResolution?.resolved === true,
@@ -143,6 +179,17 @@
   });
 
   onMount(async () => {
+    try {
+      const storedEdgeRouting = window.localStorage.getItem(
+        EDGE_ROUTING_STORAGE_KEY,
+      );
+      if (isEdgeRoutingPreference(storedEdgeRouting)) {
+        edgeRouting = storedEdgeRouting;
+      }
+    } catch {
+      edgeRoutingPersistence = "unavailable";
+    }
+
     const profileHost = document.querySelector<HTMLElement>(
       ".profile-host[data-intensity]",
     );
@@ -170,6 +217,36 @@
       }
     }
   });
+
+  function defaultEdgeStyle(
+    intensity: PresentationIntensity,
+  ): EdgeRenderStyle {
+    if (intensity === "subdued") return "hard";
+    if (intensity === "deranged") return "free";
+    return "bevel";
+  }
+
+  function isEdgeRoutingPreference(
+    value: string | null,
+  ): value is EdgeRoutingPreference {
+    return (
+      value === "auto" ||
+      value === "free" ||
+      value === "round" ||
+      value === "bevel" ||
+      value === "hard"
+    );
+  }
+
+  function setEdgeRouting(next: EdgeRoutingPreference) {
+    edgeRouting = next;
+    try {
+      window.localStorage.setItem(EDGE_ROUTING_STORAGE_KEY, next);
+      edgeRoutingPersistence = "local";
+    } catch {
+      edgeRoutingPersistence = "unavailable";
+    }
+  }
 
   function chooseRitual(ritual: RitualCatalogEntry) {
     if (!projectResolved) return;
@@ -218,8 +295,14 @@
     const from = pointFor(edge.producer);
     const to = pointFor(edge.consumer);
     if (!from || !to) return undefined;
-    const bend = Math.max(30, Math.abs(to.x - from.x) * 0.42);
-    return `M${from.x + 62} ${from.y}C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x - 62} ${to.y}`;
+
+    const start = { x: from.x + nodePortX, y: from.y };
+    const end = { x: to.x - nodePortX, y: to.y };
+    const route =
+      resolvedEdgeStyle === "free"
+        ? [start, end]
+        : orthogonalGuide(start, end);
+    return renderRoute(route, resolvedEdgeStyle);
   }
 
   function relationPath(
@@ -228,7 +311,53 @@
     const from = pointFor(relation.producer);
     const to = pointFor(relation.consumer);
     if (!from || !to) return undefined;
-    return `M${from.x} ${from.y + 42}C${from.x} ${from.y + 86} ${to.x} ${to.y + 86} ${to.x} ${to.y + 42}`;
+
+    const start = { x: from.x, y: from.y + nodePortY };
+    const end = { x: to.x, y: to.y + nodePortY };
+    return renderRoute(
+      orthogonalGuide(start, end, "below"),
+      resolvedEdgeStyle,
+    );
+  }
+
+  function nodeOuterPath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 72} ${node.y - 46}H${node.x + 72}V${node.y + 46}H${node.x - 72}Z`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 72} ${node.y - 44}H${node.x + 38}L${node.x + 72} ${node.y - 12}V${node.y + 24}L${node.x + 50} ${node.y + 48}H${node.x - 56}L${node.x - 72} ${node.y + 30}Z`;
+    }
+    return `M${node.x - 72} ${node.y - 48}H${node.x + 49}L${node.x + 72} ${node.y - 25}V${node.y + 36}L${node.x + 60} ${node.y + 48}H${node.x - 72}Z`;
+  }
+
+  function nodeChassisPath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 70} ${node.y - 44}H${node.x + 70}V${node.y + 44}H${node.x - 70}Z`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 68} ${node.y - 42}H${node.x + 36}L${node.x + 68} ${node.y - 10}V${node.y + 22}L${node.x + 48} ${node.y + 44}H${node.x - 54}L${node.x - 68} ${node.y + 28}Z`;
+    }
+    return `M${node.x - 68} ${node.y - 44}H${node.x + 46}L${node.x + 68} ${node.y - 22}V${node.y + 34}L${node.x + 58} ${node.y + 44}H${node.x - 68}Z`;
+  }
+
+  function nodePlatePath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 64} ${node.y - 38}H${node.x + 64}V${node.y + 38}H${node.x - 64}Z`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 62} ${node.y - 36}H${node.x + 32}L${node.x + 62} ${node.y - 7}V${node.y + 18}L${node.x + 44} ${node.y + 38}H${node.x - 48}L${node.x - 62} ${node.y + 25}Z`;
+    }
+    return `M${node.x - 62} ${node.y - 38}H${node.x + 42}L${node.x + 62} ${node.y - 18}V${node.y + 30}L${node.x + 54} ${node.y + 38}H${node.x - 62}Z`;
+  }
+
+  function nodeEngravingPath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 52} ${node.y - 25}H${node.x + 52}M${node.x - 52} ${node.y + 25}H${node.x + 52}`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 52} ${node.y - 26}H${node.x + 26}l13 13M${node.x - 44} ${node.y + 27}H${node.x + 38}l9 -9`;
+    }
+    return `M${node.x - 53} ${node.y - 27}H${node.x + 32}l11 11M${node.x - 53} ${node.y + 26}H${node.x + 46}`;
   }
 
   function nodeRole(node: RitualDefinitionNode): string {
@@ -363,6 +492,7 @@
   class:selection-surface={surface === "select"}
   data-materialization={renderPolicy.transitionMaterialization}
   data-edge-treatment={renderPolicy.activeEdgeTreatment}
+  data-edge-routing={resolvedEdgeStyle}
 >
   <div class="ambient-grid" aria-hidden="true"></div>
   <div class="orbit orbit-a" aria-hidden="true"></div>
@@ -749,6 +879,43 @@
             fill="url(#micro-grid)"
             class="micro-grid"
           />
+          <g class="subdued-registration" aria-hidden="true">
+            <path
+              class="technical-frame"
+              d={`M72 106H${graphLayout.width - 72}V${graphLayout.height - 106}H72Z`}
+            />
+            <path
+              class="technical-datum"
+              d={`M72 ${graphLayout.height / 2}H${graphLayout.width - 72}`}
+            />
+            {#each rankColumns as column (column.rank)}
+              <g class="technical-rank">
+                <path d={`M${column.x} 88V${graphLayout.height - 88}`} />
+                <text x={column.x + 8} y="106">R{column.rank}</text>
+              </g>
+            {/each}
+          </g>
+          <g class="deranged-containment" aria-hidden="true">
+            <ellipse
+              cx={graphLayout.width / 2}
+              cy={graphLayout.height / 2}
+              rx={graphLayout.width * 0.43}
+              ry={graphLayout.height * 0.34}
+              transform={`rotate(-8 ${graphLayout.width / 2} ${graphLayout.height / 2})`}
+            />
+            <ellipse
+              class="counter-orbit"
+              cx={graphLayout.width / 2}
+              cy={graphLayout.height / 2}
+              rx={graphLayout.width * 0.31}
+              ry={graphLayout.height * 0.42}
+              transform={`rotate(23 ${graphLayout.width / 2} ${graphLayout.height / 2})`}
+            />
+            <path
+              class="broken-axis"
+              d={`M48 ${graphLayout.height * 0.73}L${graphLayout.width * 0.37} ${graphLayout.height * 0.32}M${graphLayout.width * 0.54} ${graphLayout.height * 0.66}L${graphLayout.width - 38} ${graphLayout.height * 0.2}`}
+            />
+          </g>
           <g class="field-chassis" aria-hidden="true">
             <path
               class="chassis-outline"
@@ -878,33 +1045,28 @@
             >
               {#if selectedNodeName === node.name}<path
                   class="outer-contour"
-                  d={`M${node.x - 72} ${node.y - 48}H${node.x + 49}L${node.x + 72} ${node.y - 25}V${node.y + 36}L${node.x + 60} ${node.y + 48}H${node.x - 72}Z`}
+                  d={nodeOuterPath(node)}
                 />{/if}
-              <path
-                class="node-chassis"
-                d={`M${node.x - 68} ${node.y - 44}H${node.x + 46}L${node.x + 68} ${node.y - 22}V${node.y + 34}L${node.x + 58} ${node.y + 44}H${node.x - 68}Z`}
-              />
-              <path
-                class="node-plate"
-                d={`M${node.x - 62} ${node.y - 38}H${node.x + 42}L${node.x + 62} ${node.y - 18}V${node.y + 30}L${node.x + 54} ${node.y + 38}H${node.x - 62}Z`}
-              />
-              <path
-                class="node-engraving"
-                d={`M${node.x - 53} ${node.y - 27}H${node.x + 32}l11 11M${node.x - 53} ${node.y + 26}H${node.x + 46}`}
-              />
+              <path class="node-chassis" d={nodeChassisPath(node)} />
+              <path class="node-plate" d={nodePlatePath(node)} />
+              <path class="node-engraving" d={nodeEngravingPath(node)} />
               <g
                 class="node-port input"
                 class:occupied={incomingCount(node.name) > 0}
               >
-                <circle cx={node.x - 62} cy={node.y} r="4" />
-                <path d={`M${node.x - 74} ${node.y}h8`} />
+                <circle cx={node.x - nodePortX} cy={node.y} r="4" />
+                <path
+                  d={`M${node.x - nodePortX - 12} ${node.y}h8`}
+                />
               </g>
               <g
                 class="node-port output"
                 class:occupied={outgoingCount(node.name) > 0}
               >
-                <circle cx={node.x + 62} cy={node.y} r="4" />
-                <path d={`M${node.x + 66} ${node.y}h8`} />
+                <circle cx={node.x + nodePortX} cy={node.y} r="4" />
+                <path
+                  d={`M${node.x + nodePortX + 4} ${node.y}h8`}
+                />
               </g>
               <text class="node-label" x={node.x} y={node.y - 2}
                 >{node.name}</text
@@ -1078,6 +1240,29 @@
         >
       </div>
       <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
+      <div class="trace-control">
+        <span>TRACE</span>
+        <div role="radiogroup" aria-label="Connector routing style">
+          {#each edgeRoutingChoices as choice (choice.id)}
+            <button
+              type="button"
+              role="radio"
+              title={choice.label}
+              aria-label={choice.label}
+              aria-checked={edgeRouting === choice.id}
+              class:active={edgeRouting === choice.id}
+              onclick={() => setEdgeRouting(choice.id)}
+              >{choice.short}</button
+            >
+          {/each}
+        </div>
+        <small>
+          {edgeRouting === "auto"
+            ? `AUTO → ${resolvedEdgeStyle.toUpperCase()}`
+            : "VIEW OVERRIDE"}
+          · {edgeRoutingPersistence === "local" ? "LOCAL" : "SESSION"}
+        </small>
+      </div>
     </aside>
 
     <button
