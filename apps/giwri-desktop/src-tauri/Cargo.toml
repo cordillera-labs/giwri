@@ -34,7 +34,7 @@ serde_json = "1"
 # filesystem for files that merely look like Rituals.
 giwri-protocol = { path = "../../../crates/giwri-protocol" }
 giwri-cli = { path = "../../../crates/giwri-cli" }
-giwri-definition = { path = "../../../crates/giwri-definition" }
+giwri-grammar = { path = "../../../crates/giwri-grammar" }
 
 [lints.rust]
 unsafe_code = "forbid"

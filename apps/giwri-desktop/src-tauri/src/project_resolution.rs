@@ -8,7 +8,7 @@
 //! pipeline. These commands are intentionally read-only and provisional until
 //! the GUI protocol is designed.
 
-use giwri_definition::grammar::documents::PROJECT_MANIFEST;
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use serde::Serialize;
 
 /// Current implicit project-resolution state as observed by the host.
