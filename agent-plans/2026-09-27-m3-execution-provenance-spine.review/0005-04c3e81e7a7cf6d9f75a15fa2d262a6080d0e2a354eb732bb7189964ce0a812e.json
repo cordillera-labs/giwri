@@ -1,0 +1,117 @@
+{
+  "schema": "plan-review-round/1",
+  "process": "plan-review/1",
+  "round": 5,
+  "previous_round_hash": "sha256:b0815b25d4c3b0f3322386623919143a16bdd72e46c81596500256a660ba1007",
+  "reviewed_snapshot": {
+    "project_capture": null,
+    "git_revision": "b187af2718ba9a7a5325c4dd80e4433adbb9cc2a"
+  },
+  "plan": {
+    "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+    "content_hash": "sha256:0367e8d9cf4094e1bfdd2c81c95d0cf37ee7af960cc2caaeee0a5ed93b2d11a7",
+    "review_content_hash": "sha256:6db107b86860b063263978f650746af3d8a1a313dfaa433012d6c093448f34f2"
+  },
+  "reviewer": {
+    "kind": "agent",
+    "reported_agent": "Codex",
+    "reported_model": "exact model not exposed in this session",
+    "waking": null
+  },
+  "verdict": "findings",
+  "transitions": [
+    {
+      "finding": "r4-f1",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 42,
+          "quote": "GraphInstance pins each content-derived domain identity once. Root seed and random-derivation algorithm/version belong to the fault-overlay identity. `EffectiveConfiguration` does not repeat these authored-domain identities."
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 45,
+          "quote": "Include behavior-affecting values not already represented by the normalized authored domains or Capture/Waking records"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "2. Functional Ritual definitions and fault overlays have separate identity",
+          "quote": "The root seed and random-derivation algorithm/version belong to the execution-affecting fault overlay."
+        }
+      ]
+    },
+    {
+      "finding": "r4-f2",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 6,
+          "quote": "`docs/fault-injection-semantics-and-conformance.md`"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "2. Functional Ritual definitions and fault overlays have separate identity",
+          "quote": "The GraphInstance must preserve or reference that exact normalized overlay together with the fault provenance required by `fault-injection-semantics-and-conformance.md`."
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "r5-f1",
+      "severity": "should-fix",
+      "summary": "The non-interactive revision-association test wording appears to require an explicit choice even when the plan's automatic resolver has one unambiguous match.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 33,
+          "quote": "In non-interactive use with a binding, require an explicit matching revision or explicit unlinked choice when automatic resolution fails"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "Non-interactive invocations fail before admission unless bound history supplies an explicit matching revision or explicit unlinked choice"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Scope the non-interactive failure assertion to cases where automatic resolution fails. Add an assertion that a unique verified match—and a uniquely disambiguating Scion match—auto-links without an explicit selection, while unresolved cases require the specified choice."
+    },
+    {
+      "id": "r5-f2",
+      "severity": "should-fix",
+      "summary": "The new revision-association tests do not explicitly prove that semantic matching leaves the exact loaded bytes and source-origin claim independent.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "Add revision-association tests: one matching revision auto-links"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/workflow-definition-lineage.md",
+          "section": "Exact version identity and longitudinal lineage are different",
+          "quote": "The raw-bytes digest identifies the exact bytes the author had; it is content evidence and execution-pinning material, but equality with another revision's snapshot does not establish historical provenance between the observations."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/workflow-definition-lineage.md",
+          "section": "Exact version identity and longitudinal lineage are different",
+          "quote": "Exact-content equality establishes content correspondence, not causal, authoring, transport, lineage, or historical provenance. Provenance requires an authoritative provenance fact."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Add a fixture whose raw source bytes differ while the complete normalized authored-domain tuple matches. Assert the GraphInstance retains the loaded DefinitionText/source locator independently and presents the typed RitualRevision only as a semantic definition association, never as source origin or authorship."
+    }
+  ],
+  "questions": []
+}
