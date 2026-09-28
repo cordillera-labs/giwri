@@ -319,3 +319,217 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   -webkit-text-stroke: 0;
 }
 
+/* ---- Deranged = Ritual apparatus losing registration -------------------
+ *
+ * The canonical Ritual machine remains visible. Deranged does not replace it;
+ * it breaks continuity, alignment, and containment around the same graph.
+ */
+.profile-host[data-intensity="deranged"] .ritual-field {
+  inset: 68px 20px 42px 16px;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine {
+  display: block;
+  opacity: 0.9;
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-machine
+  .machine-spine.upper {
+  stroke: rgba(213, 184, 107, 0.62);
+  stroke-dasharray: 34 8 3 8;
+  transform: translateY(-7px);
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-machine
+  .machine-spine.lower {
+  stroke: rgba(170, 124, 255, 0.5);
+  stroke-dasharray: 18 7 2 10;
+  transform: translate(10px, 8px);
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-machine
+  .machine-ingress,
+.profile-host[data-intensity="deranged"]
+  .ritual-machine
+  .machine-egress {
+  opacity: 0.62;
+  stroke-dasharray: 11 5 2 7;
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-machine
+  .machine-ingress {
+  transform: translateX(-7px);
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-machine
+  .machine-egress {
+  transform: translateX(9px);
+}
+
+.profile-host[data-intensity="deranged"] .machine-aperture {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: rotate(-5deg) scale(1.08, 0.94);
+}
+
+.profile-host[data-intensity="deranged"]
+  .machine-aperture
+  > circle:first-child {
+  stroke: rgba(170, 124, 255, 0.34);
+  stroke-dasharray: 24 8 2 13;
+}
+
+.profile-host[data-intensity="deranged"]
+  .machine-aperture
+  .aperture-inner {
+  stroke: rgba(101, 217, 223, 0.2);
+  stroke-dasharray: 1 10 5 7;
+}
+
+.profile-host[data-intensity="deranged"]
+  .machine-aperture
+  .aperture-diamond {
+  stroke: rgba(213, 184, 107, 0.28);
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: rotate(8deg) scale(1.08);
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus > path:first-of-type {
+  stroke: rgba(101, 217, 223, 0.2);
+  stroke-dasharray: 2 10 13 7;
+  opacity: 0.72;
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus .bus-cap {
+  stroke: rgba(213, 184, 107, 0.32);
+  stroke-dasharray: 8 3 1 5;
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus:nth-of-type(even) {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateX(5px);
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus:nth-of-type(odd) {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateX(-4px);
+}
+
+.profile-host[data-intensity="deranged"] .machine-node-cradle path {
+  stroke: rgba(170, 124, 255, 0.3);
+  stroke-dasharray: 12 4 2 6;
+  opacity: 0.82;
+}
+
+.profile-host[data-intensity="deranged"] .machine-node-cradle .cradle-crown {
+  stroke: rgba(213, 184, 107, 0.36);
+  stroke-dasharray: 7 3 1 5;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-monument {
+  fill: rgba(170, 124, 255, 0.075);
+  opacity: 0.86;
+  transform-box: fill-box;
+  transform-origin: left center;
+  transform: translate(10px, -3px) skewX(-4deg) scaleX(0.94);
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-kicker {
+  fill: rgba(101, 217, 223, 0.58);
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-title {
+  fill: rgba(213, 184, 107, 0.84);
+  letter-spacing: 3.4px;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-subtitle,
+.profile-host[data-intensity="deranged"] .rank-inscription {
+  fill: rgba(101, 217, 223, 0.34);
+}
+
+.profile-host[data-intensity="deranged"] .rank-monument {
+  fill: rgba(170, 124, 255, 0.07);
+  opacity: 0.8;
+}
+
+.profile-host[data-intensity="deranged"] .graph .entry-ward {
+  fill: none;
+  stroke: rgba(213, 184, 107, 0.58);
+  stroke-width: 1.2;
+  stroke-dasharray: 12 4 2 7;
+}
+
+/* The same authored identity is present, but its registration copy slips away
+ * from the durable text rather than becoming a separate font or glowing logo. */
+.profile-host[data-intensity="deranged"] .identity-anchor {
+  transform: translate(4px, 1px);
+  border-top-color: rgba(170, 124, 255, 0.24);
+}
+
+.profile-host[data-intensity="deranged"] .ritual-overprint {
+  color: rgba(170, 124, 255, 0.085);
+  opacity: 0.82;
+  transform: translate(12px, -3px) rotate(-1.2deg) scaleX(0.7);
+}
+
+.profile-host[data-intensity="deranged"] .ritual-identity-serial::after {
+  color: rgba(170, 124, 255, 0.34);
+}
+
+/* Projection and camera are still the Ritual register, but its containment is
+ * partially dissolved into the field. Controls remain stable hit targets. */
+.profile-host[data-intensity="deranged"] .mode-anchor {
+  right: 9px;
+  border-left-color: rgba(170, 124, 255, 0.2);
+  border-bottom-color: rgba(101, 217, 223, 0.12);
+  background:
+    linear-gradient(
+      270deg,
+      rgba(9, 8, 16, 0.9),
+      rgba(5, 8, 11, 0.46) 72%,
+      transparent
+    );
+}
+
+.profile-host[data-intensity="deranged"] .mode-switch {
+  border-top-color: rgba(170, 124, 255, 0.24);
+  border-bottom-color: rgba(101, 217, 223, 0.11);
+}
+
+.profile-host[data-intensity="deranged"] .mode-switch button {
+  border-left-color: rgba(170, 124, 255, 0.14);
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument {
+  top: 86px;
+  right: 23px;
+  width: 258px;
+  border-top-color: rgba(101, 217, 223, 0.2);
+  border-bottom-color: rgba(170, 124, 255, 0.12);
+  background:
+    linear-gradient(
+      270deg,
+      rgba(9, 8, 16, 0.92),
+      rgba(5, 8, 11, 0.5) 74%,
+      transparent
+    );
+}
+
+.profile-host[data-intensity="deranged"] .attention-rail {
+  left: 46%;
+  transform: translateX(-50%) skewX(-4deg);
+}
+
+.profile-host[data-intensity="deranged"] .attention-rail > * {
+  transform: skewX(4deg);
+}
+
