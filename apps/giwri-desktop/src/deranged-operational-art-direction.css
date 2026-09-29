@@ -533,3 +533,81 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   transform: skewX(4deg);
 }
 
+/* Instrument deformation follows the same inheritance rule as the graph:
+ * controls remain stable, while housing, rails, and registration lose perfect
+ * alignment around them. */
+.profile-host[data-intensity="deranged"] .mode-anchor {
+  border-right-color: rgba(170, 124, 255, 0.34);
+  border-bottom-color: rgba(101, 217, 223, 0.16);
+}
+
+.profile-host[data-intensity="deranged"] .mode-anchor::before {
+  background: linear-gradient(
+    to bottom,
+    rgba(101, 217, 223, 0.44),
+    rgba(170, 124, 255, 0.12)
+  );
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument {
+  border-right-color: rgba(170, 124, 255, 0.28);
+  border-bottom-color: rgba(101, 217, 223, 0.12);
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument::after {
+  border-right-color: rgba(170, 124, 255, 0.34);
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
+  border-top-color: rgba(213, 184, 107, 0.44);
+  border-bottom-color: rgba(170, 124, 255, 0.22);
+  background:
+    linear-gradient(
+      90deg,
+      rgba(9, 8, 16, 0.94) 0 48%,
+      rgba(5, 10, 13, 0.84) 48% 100%
+    );
+  box-shadow:
+    inset 3px 0 rgba(101, 217, 223, 0.17),
+    -12px 18px 34px rgba(0, 0, 0, 0.26);
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-field
+  .local-inspector[data-pinned="true"]::before {
+  border-top-color: rgba(101, 217, 223, 0.24);
+  border-bottom-color: rgba(170, 124, 255, 0.28);
+}
+
+.profile-host[data-intensity="deranged"] .schema-lens {
+  border-left-color: rgba(101, 217, 223, 0.42);
+  border-top-color: rgba(213, 184, 107, 0.34);
+  border-bottom-color: rgba(170, 124, 255, 0.18);
+  background:
+    linear-gradient(
+      90deg,
+      rgba(9, 8, 16, 0.94),
+      rgba(6, 9, 14, 0.78) 72%,
+      transparent
+    );
+}
+
+.profile-host[data-intensity="deranged"] .schema-lens::before {
+  background: linear-gradient(
+    90deg,
+    rgba(101, 217, 223, 0.42),
+    rgba(170, 124, 255, 0.12)
+  );
+}
+
+.profile-host[data-intensity="deranged"] .schema-lens::after {
+  border-color: rgba(170, 124, 255, 0.62);
+}
+
+.profile-host[data-intensity="deranged"] .schema-lens .rank-register {
+  border-top-color: rgba(213, 184, 107, 0.18);
+  border-bottom-color: rgba(170, 124, 255, 0.16);
+}
+
