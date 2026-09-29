@@ -112,6 +112,16 @@
   border: 0;
 }
 
+.profile-host .identity-anchor.motif-host::after {
+  display: none;
+}
+
+.intensity-shell .brand.motif-host::before,
+.selection-surface .brand-anchor.motif-host::before,
+.profile-host .identity-anchor.motif-host::before {
+  display: none;
+}
+
 .motif-host > :not(.frame-motif),
 .motif-rule-host > :not(.frame-motif) {
   position: relative;
@@ -139,10 +149,47 @@
   overflow: visible;
 }
 
+.intensity-shell .profile-detents:has(.motif-rule-host)::before {
+  display: none;
+}
+
 .intensity-shell .profile-detent.motif-rule-host .frame-motif--rule {
   top: -2px;
   height: 31px;
   opacity: 0.52;
+}
+
+.selection-surface
+  .ritual-catalog
+  button.motif-rule-host.selected
+  .frame-motif
+  .motif-primary,
+.intensity-shell
+  .profile-detent.motif-rule-host.selected
+  .frame-motif
+  .motif-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 82%,
+    var(--giwri-color-authority)
+  );
+}
+
+.selection-surface
+  .ritual-catalog
+  button.motif-rule-host.selected
+  .frame-motif
+  .motif-locus,
+.intensity-shell
+  .profile-detent.motif-rule-host.selected
+  .frame-motif
+  .motif-locus {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 24%,
+    var(--giwri-color-field)
+  );
+  stroke: var(--giwri-color-selected);
 }
 
 /* Subdued uses a hard machined corner/terminal rather than ceremonial loops. */
