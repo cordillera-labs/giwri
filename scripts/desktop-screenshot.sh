@@ -274,9 +274,9 @@ def selection_resolution_points(geo):
 
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
 # Keep these in lock-step with first-run-art-direction.css at the native
-# 1100x750 witness size. The calibration loci span x=210..902 and the
-# continuation terminus sits on the lower-right edge of that assembly.
-SUBDUED=(350,390); RITUAL=(550,390); DERANGED=(750,390); CONTINUE=(740,610)
+# 1100x750 witness size. The three profile controls are detents on the shared
+# calibration rail; the continuation terminus remains lower-right.
+SUBDUED=(325,540); RITUAL=(560,540); DERANGED=(795,540); CONTINUE=(745,610)
 if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
 elif surface == "first-run-deranged": click(*DERANGED, settle=0.75)
 elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
