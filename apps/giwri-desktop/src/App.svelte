@@ -98,9 +98,7 @@
         ? 68
         : 62,
   );
-  const nodePortY = $derived(
-    presentationIntensity === "deranged" ? 44 : 42,
-  );
+  const nodePortY = $derived(presentationIntensity === "deranged" ? 44 : 42);
   const projectResolved = $derived.by(
     () => projectResolution?.resolved === true,
   );
@@ -220,9 +218,7 @@
     }
   });
 
-  function defaultEdgeStyle(
-    intensity: PresentationIntensity,
-  ): EdgeRenderStyle {
+  function defaultEdgeStyle(intensity: PresentationIntensity): EdgeRenderStyle {
     if (intensity === "subdued") return "hard";
     if (intensity === "deranged") return "free";
     return "bevel";
@@ -302,9 +298,7 @@
     const start = { x: from.x + nodePortX, y: from.y };
     const end = { x: to.x - nodePortX, y: to.y };
     const route =
-      resolvedEdgeStyle === "free"
-        ? [start, end]
-        : orthogonalGuide(start, end);
+      resolvedEdgeStyle === "free" ? [start, end] : orthogonalGuide(start, end);
     return renderRoute(route, resolvedEdgeStyle);
   }
 
@@ -317,10 +311,7 @@
 
     const start = { x: from.x, y: from.y + nodePortY };
     const end = { x: to.x, y: to.y + nodePortY };
-    return renderRoute(
-      orthogonalGuide(start, end, "below"),
-      resolvedEdgeStyle,
-    );
+    return renderRoute(orthogonalGuide(start, end, "below"), resolvedEdgeStyle);
   }
 
   function nodeOuterPath(node: RitualLayoutNode): string {
@@ -796,8 +787,8 @@
         >
         {#if ritualDefinition?.available}
           <span class="ritual-identity-serial">
-            STATIC · {graphNodes.length} SUMMONS · {rankColumns.length} RANKS ·
-            TRACE {resolvedEdgeStyle.toUpperCase()}
+            STATIC · {graphNodes.length} SUMMONS · {rankColumns.length} RANKS · TRACE
+            {resolvedEdgeStyle.toUpperCase()}
           </span>
         {/if}
         <span class="ritual-overprint" aria-hidden="true">
@@ -1033,12 +1024,11 @@
                   transform={`rotate(90 ${column.x + 9} 150)`}
                 >
                   RANK {column.rank} ·
-                  {graphNodes.filter((node) => node.rank === column.rank).length}
+                  {graphNodes.filter((node) => node.rank === column.rank)
+                    .length}
                   SUMMONS
                 </text>
-                <path
-                  d={`M${column.x} 132V${graphLayout.height - 116}`}
-                />
+                <path d={`M${column.x} 132V${graphLayout.height - 116}`} />
                 <path
                   class="bus-cap"
                   d={`M${column.x - 18} 132h10l8 -8l8 8h10M${column.x - 14} ${graphLayout.height - 116}h28`}
@@ -1200,18 +1190,14 @@
                 class:occupied={incomingCount(node.name) > 0}
               >
                 <circle cx={node.x - nodePortX} cy={node.y} r="4" />
-                <path
-                  d={`M${node.x - nodePortX - 12} ${node.y}h8`}
-                />
+                <path d={`M${node.x - nodePortX - 12} ${node.y}h8`} />
               </g>
               <g
                 class="node-port output"
                 class:occupied={outgoingCount(node.name) > 0}
               >
                 <circle cx={node.x + nodePortX} cy={node.y} r="4" />
-                <path
-                  d={`M${node.x + nodePortX + 4} ${node.y}h8`}
-                />
+                <path d={`M${node.x + nodePortX + 4} ${node.y}h8`} />
               </g>
               <text class="node-label" x={node.x} y={node.y - 2}
                 >{node.name}</text
@@ -1408,8 +1394,7 @@
               aria-label={choice.label}
               aria-checked={edgeRouting === choice.id}
               class:active={edgeRouting === choice.id}
-              onclick={() => setEdgeRouting(choice.id)}
-              >{choice.short}</button
+              onclick={() => setEdgeRouting(choice.id)}>{choice.short}</button
             >
           {/each}
         </div>
