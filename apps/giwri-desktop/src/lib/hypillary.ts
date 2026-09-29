@@ -58,9 +58,7 @@ export function projectHostTelemetry(
     sample.memory_total_bytes > 0 &&
     sample.memory_available_bytes !== null
       ? clamp(
-          100 *
-            (1 -
-              sample.memory_available_bytes / sample.memory_total_bytes),
+          100 * (1 - sample.memory_available_bytes / sample.memory_total_bytes),
           0,
           100,
         )
@@ -76,8 +74,7 @@ export function projectHostTelemetry(
     networkBytesPerSecond === null
       ? null
       : clamp(
-          (100 *
-            Math.log10(1 + networkBytesPerSecond / 1024)) /
+          (100 * Math.log10(1 + networkBytesPerSecond / 1024)) /
             Math.log10(1 + NETWORK_REFERENCE_BYTES_PER_SECOND / 1024),
           0,
           100,
@@ -213,11 +210,7 @@ export class HypillaryRenderer {
 
   private readonly onWheel = (event: WheelEvent): void => {
     event.preventDefault();
-    this.zoom = clamp(
-      this.zoom * Math.exp(-event.deltaY * 0.001),
-      0.55,
-      2.2,
-    );
+    this.zoom = clamp(this.zoom * Math.exp(-event.deltaY * 0.001), 0.55, 2.2);
     this.resize();
   };
 
@@ -265,9 +258,7 @@ export class HypillaryRenderer {
       for (let sampleIndex = 0; sampleIndex < SAMPLE_COUNT; sampleIndex += 1) {
         const theta = numberAt(sampleT, sampleIndex);
         const twisted =
-          beta +
-          gpuTwistBase +
-          gpu * 0.95 * Math.sin(theta * 2 + gpuWavePhase);
+          beta + gpuTwistBase + gpu * 0.95 * Math.sin(theta * 2 + gpuWavePhase);
         const zw = theta + twisted;
         zwCos[sampleIndex] = Math.cos(zw);
         zwSin[sampleIndex] = Math.sin(zw);
@@ -294,7 +285,12 @@ export class HypillaryRenderer {
     const dt = clamp((now - this.lastFrame) / 1000, 0, 0.05);
     this.lastFrame = now;
 
-    this.smooth.cpu = smoothToward(this.smooth.cpu, this.target.cpu ?? 0, dt, 2.8);
+    this.smooth.cpu = smoothToward(
+      this.smooth.cpu,
+      this.target.cpu ?? 0,
+      dt,
+      2.8,
+    );
     this.smooth.memory = smoothToward(
       this.smooth.memory,
       this.target.memory ?? 0,
@@ -376,10 +372,14 @@ export class HypillaryRenderer {
         const fraction = lutPosition - lutIndex;
         const cosine =
           numberAt(curve.waveCos, lutIndex) +
-          (numberAt(curve.waveCos, lutIndex + 1) - numberAt(curve.waveCos, lutIndex)) * fraction;
+          (numberAt(curve.waveCos, lutIndex + 1) -
+            numberAt(curve.waveCos, lutIndex)) *
+            fraction;
         const sine =
           numberAt(curve.waveSin, lutIndex) +
-          (numberAt(curve.waveSin, lutIndex + 1) - numberAt(curve.waveSin, lutIndex)) * fraction;
+          (numberAt(curve.waveSin, lutIndex + 1) -
+            numberAt(curve.waveSin, lutIndex)) *
+            fraction;
 
         let x = cosine * numberAt(sampleCos, sampleIndex);
         let y = cosine * numberAt(sampleSin, sampleIndex);
@@ -468,8 +468,7 @@ export class HypillaryRenderer {
       let previousX = numberAt(points, 0);
       let previousY = numberAt(points, 1);
       let previousOutside =
-        (previousX - this.centerX) ** 2 +
-          (previousY - this.centerY) ** 2 >
+        (previousX - this.centerX) ** 2 + (previousY - this.centerY) ** 2 >
         radiusSquared;
 
       (previousOutside ? outside : inside).moveTo(previousX, previousY);
@@ -489,16 +488,14 @@ export class HypillaryRenderer {
           const fromY = previousY - this.centerY;
           const quadraticA = deltaX * deltaX + deltaY * deltaY;
           const quadraticB = 2 * (fromX * deltaX + fromY * deltaY);
-          const quadraticC =
-            fromX * fromX + fromY * fromY - radiusSquared;
+          const quadraticC = fromX * fromX + fromY * fromY - radiusSquared;
           const discriminant = Math.max(
             0,
             quadraticB * quadraticB - 4 * quadraticA * quadraticC,
           );
           const root = Math.sqrt(discriminant);
           let crossing =
-            (-quadraticB + (previousOutside ? -root : root)) /
-            (2 * quadraticA);
+            (-quadraticB + (previousOutside ? -root : root)) / (2 * quadraticA);
           if (!(crossing >= 0 && crossing <= 1)) {
             crossing =
               (-quadraticB + (previousOutside ? root : -root)) /
@@ -549,13 +546,7 @@ export class HypillaryRenderer {
     context.strokeStyle = "rgb(240 200 107 / 0.42)";
     context.lineWidth = 0.9;
     context.beginPath();
-    context.arc(
-      this.centerX,
-      this.centerY,
-      this.ringRadius,
-      0,
-      TAU,
-    );
+    context.arc(this.centerX, this.centerY, this.ringRadius, 0, TAU);
     context.stroke();
   }
 }
@@ -615,11 +606,7 @@ function fillWaveTrigLut(
       const envelope = 1 - absolute * WAVE_RADIUS_INVERSE;
       wave = envelope ** 1.35 * triangleFast(delta * 6.5);
     }
-    const adjusted = clamp(
-      alpha + networkScale * wave,
-      0.06,
-      HALF_PI - 0.06,
-    );
+    const adjusted = clamp(alpha + networkScale * wave, 0.06, HALF_PI - 0.06);
     cosine[index] = Math.cos(adjusted);
     sine[index] = Math.sin(adjusted);
   }
@@ -704,29 +691,17 @@ function canonicalColor(
   );
   const cpuProjection = srgbToOklab(hslToRgb(cpuHue, 98, 65));
   const gpuProjection = srgbToOklab(hslToRgb(gpuHue, 98, 67));
-  const whiteProjection = srgbToOklab(
-    hslToRgb(0, 0, parameters.whiteLight),
-  );
+  const whiteProjection = srgbToOklab(hslToRgb(0, 0, parameters.whiteLight));
 
-  const cpuHigh = smoothWindow(
-    cpu,
-    parameters.warnStart,
-    parameters.warnSoft,
-  );
-  const gpuHigh = smoothWindow(
-    gpu,
-    parameters.warnStart,
-    parameters.warnSoft,
-  );
+  const cpuHigh = smoothWindow(cpu, parameters.warnStart, parameters.warnSoft);
+  const gpuHigh = smoothWindow(gpu, parameters.warnStart, parameters.warnSoft);
   const warningAmount = 1 - (1 - cpuHigh) * (1 - gpuHigh);
   const cpuOwner = softSign(cpu - gpu, parameters.owner);
   const cpuRaw = cpuHigh * (0.25 + 0.75 * cpuOwner);
   const gpuRaw = gpuHigh * (0.25 + 0.75 * (1 - cpuOwner));
   const rawSum = cpuRaw + gpuRaw;
-  let cpuWeight =
-    rawSum > 1e-8 ? warningAmount * (cpuRaw / rawSum) : 0;
-  let gpuWeight =
-    rawSum > 1e-8 ? warningAmount * (gpuRaw / rawSum) : 0;
+  let cpuWeight = rawSum > 1e-8 ? warningAmount * (cpuRaw / rawSum) : 0;
+  let gpuWeight = rawSum > 1e-8 ? warningAmount * (gpuRaw / rawSum) : 0;
   let baseWeight = 1 - warningAmount;
 
   const whiteWeight = smoothWindow(
@@ -755,11 +730,7 @@ function canonicalColor(
       chromaticWeight;
     const currentChroma = Math.hypot(lab[1], lab[2]);
     const targetChroma = sourceChroma * (1 - whiteWeight);
-    const desired = mix(
-      currentChroma,
-      targetChroma,
-      parameters.chromaKeep,
-    );
+    const desired = mix(currentChroma, targetChroma, parameters.chromaKeep);
     if (currentChroma > 1e-6) {
       const scale = Math.min(2.5, desired / currentChroma);
       lab = [lab[0], lab[1] * scale, lab[2] * scale];
@@ -789,11 +760,7 @@ function softSign(value: number, steepness: number): number {
   return 0.5 + 0.5 * Math.tanh((value * steepness) / 2);
 }
 
-function smoothWindow(
-  value: number,
-  start: number,
-  softness: number,
-): number {
+function smoothWindow(value: number, start: number, softness: number): number {
   const half = Math.max(0.001, softness * 0.5);
   const amount = clamp((value - (start - half)) / (2 * half), 0, 1);
   return amount ** 3 * (amount * (amount * 6 - 15) + 10);
@@ -836,11 +803,7 @@ function hslToRgb(hue: number, saturation: number, lightness: number): Lab {
   }
 
   const match = l - chroma / 2;
-  return [
-    (red + match) * 255,
-    (green + match) * 255,
-    (blue + match) * 255,
-  ];
+  return [(red + match) * 255, (green + match) * 255, (blue + match) * 255];
 }
 
 function srgbToOklab(rgb: Lab): Lab {
@@ -851,12 +814,10 @@ function srgbToOklab(rgb: Lab): Lab {
       : ((channel + 0.055) / 1.055) ** 2.4;
   }) as Lab;
 
-  const light =
-    0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue;
+  const light = 0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue;
   const medium =
     0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue;
-  const short =
-    0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue;
+  const short = 0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue;
 
   const lightRoot = Math.cbrt(light);
   const mediumRoot = Math.cbrt(medium);
@@ -877,29 +838,20 @@ function srgbToOklab(rgb: Lab): Lab {
 
 function oklabToSrgb(lab: Lab): Lab {
   const [lightness, a, b] = lab;
-  const lightRoot =
-    lightness + 0.3963377774 * a + 0.2158037573 * b;
-  const mediumRoot =
-    lightness - 0.1055613458 * a - 0.0638541728 * b;
-  const shortRoot =
-    lightness - 0.0894841775 * a - 1.291485548 * b;
+  const lightRoot = lightness + 0.3963377774 * a + 0.2158037573 * b;
+  const mediumRoot = lightness - 0.1055613458 * a - 0.0638541728 * b;
+  const shortRoot = lightness - 0.0894841775 * a - 1.291485548 * b;
 
   const light = lightRoot ** 3;
   const medium = mediumRoot ** 3;
   const short = shortRoot ** 3;
 
   const red =
-    4.0767416621 * light -
-    3.3077115913 * medium +
-    0.2309699292 * short;
+    4.0767416621 * light - 3.3077115913 * medium + 0.2309699292 * short;
   const green =
-    -1.2684380046 * light +
-    2.6097574011 * medium -
-    0.3413193965 * short;
+    -1.2684380046 * light + 2.6097574011 * medium - 0.3413193965 * short;
   const blue =
-    -0.0041960863 * light -
-    0.7034186147 * medium +
-    1.707614701 * short;
+    -0.0041960863 * light - 0.7034186147 * medium + 1.707614701 * short;
 
   const encode = (value: number): number => {
     const channel = clamp(value, 0, 1);
@@ -939,7 +891,5 @@ function labWeighted(items: Array<[Lab, number]>): Lab {
     weight += itemWeight;
   }
 
-  return weight > 0
-    ? [lightness / weight, a / weight, b / weight]
-    : [0, 0, 0];
+  return weight > 0 ? [lightness / weight, a / weight, b / weight] : [0, 0, 0];
 }
