@@ -219,6 +219,16 @@ Channel readouts should register directly against the geometry they explain
 where practical. Conventional equal-width dashboard rows are a fallback, not the
 default composition for a signature instrument.
 
+The stage around the Hypillary must be stricter than ordinary ornament. The
+projected 4D object is the primary instrument; surrounding geometry must identify
+a documented transform, measurement boundary, or interaction reference. The
+fixed memory envelope may remain visible because memory expansion is defined
+against it. Projection axes and interaction registration may remain because they
+orient the operator. A ZW/GPU reference may appear only while the GPU channel is
+actually bound. Unlabelled concentric circles, ellipses, orbital rings, and
+decorative stage indices should not surround the object merely to make it look
+more occult or mathematical.
+
 ---
 
 ## 5. Identity seals and instrument families
