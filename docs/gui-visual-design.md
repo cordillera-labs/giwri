@@ -141,6 +141,16 @@ while displacing enclosure, selector registration, contained masses, and type.
 The three first-run captures should therefore remain distinguishable after the
 same heavy blur/grayscale reduction used to review Viewer profile differentiation.
 
+Ritual and Deranged calibration may also borrow the Viewer's **graph field
+grammar** so the profile preview teaches the operational visual language before
+a project is opened. Long-span conduits, rank-like registers, sparse node/port
+marks, ghost indices, and shallow route traces are appropriate as
+presentation-only specimen geometry. They must not depict a real project graph,
+execution state, readiness, progress, or host-backed topology. Ritual should
+show this grammar as authored and registered; Deranged should reuse the same
+marks while breaking their alignment, continuity, and containment. Subdued
+should retain only ordinary drafting datums rather than the richer graph field.
+
 The selection surface is a **resolution machine**. Its visible facts are
 host/project resolution, project-authored tracked bindings, the current selected
 binding, and the available continuation into the Viewer. Those facts may be
