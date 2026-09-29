@@ -39,44 +39,24 @@
 }
 
 .frame-motif .motif-primary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 72%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 72%, transparent);
   stroke-width: 1.15;
 }
 
 .frame-motif .motif-secondary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 42%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
   stroke-width: 0.9;
 }
 
 .frame-motif .motif-terminal,
 .frame-motif .motif-knot {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 66%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 66%, transparent);
   stroke-width: 1.05;
 }
 
 .frame-motif .motif-locus {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-field) 92%,
-    transparent
-  );
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 66%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-field) 92%, transparent);
+  stroke: color-mix(in srgb, var(--giwri-color-selected) 66%, transparent);
   stroke-width: 1;
 }
 
@@ -85,11 +65,7 @@
 }
 
 .frame-motif .motif-spectral path {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 32%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 32%, transparent);
   stroke-width: 0.8;
   stroke-dasharray: 18 7 2 9;
 }
@@ -136,10 +112,7 @@
   padding-top: 12px;
 }
 
-.selection-surface
-  .ritual-catalog
-  button.motif-rule-host
-  .frame-motif--rule {
+.selection-surface .ritual-catalog button.motif-rule-host .frame-motif--rule {
   top: -1px;
   height: 28px;
   opacity: 0.78;
@@ -272,20 +245,12 @@
 
 .intensity-shell[data-intensity="subdued"] .frame-motif .motif-primary,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-primary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 56%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 56%, transparent);
 }
 
 .intensity-shell[data-intensity="subdued"] .frame-motif .motif-secondary,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-secondary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-structure) 38%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-structure) 38%, transparent);
 }
 
 /* Ritual makes the authored curl/terminal family canonical. */
@@ -314,11 +279,7 @@
 
 .intensity-shell[data-intensity="deranged"] .frame-motif .motif-primary,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-primary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 78%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 78%, transparent);
   filter: drop-shadow(
     0 0 4px color-mix(in srgb, var(--giwri-color-authority) 14%, transparent)
   );
@@ -326,11 +287,7 @@
 
 .intensity-shell[data-intensity="deranged"] .frame-motif .motif-secondary,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-secondary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 54%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral,
