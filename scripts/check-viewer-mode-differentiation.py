@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that GIWRI Viewer presentation modes remain distinct at coarse scale.
+"""Check that GIWRI presentation modes remain distinct at coarse scale.
 
 The test intentionally removes text/detail and most color information:
 - convert to grayscale;
@@ -50,6 +50,11 @@ def main() -> int:
     parser.add_argument("subdued", type=Path)
     parser.add_argument("deranged", type=Path)
     parser.add_argument(
+        "--surface-label",
+        default="Viewer",
+        help="Human-readable surface name for diagnostics.",
+    )
+    parser.add_argument(
         "--minimum-rms",
         type=float,
         default=2.0,
@@ -74,7 +79,7 @@ def main() -> int:
     ]
 
     failed = False
-    print("Blurred Viewer mode differentiation")
+    print(f"Blurred {args.surface_label} mode differentiation")
     for name, values in signatures.items():
         print(f"  {name:8s} coarse contrast RMS = {contrast(values):.2f}")
 
@@ -89,7 +94,7 @@ def main() -> int:
 
     if failed:
         print(
-            "Viewer profiles converge after blur: change silhouette, massing, "
+            f"{args.surface_label} profiles converge after blur: change silhouette, massing, "
             "enclosure, density, or spatial organization rather than relying "
             "on text, fine ornament, hue, or global brightness."
         )
