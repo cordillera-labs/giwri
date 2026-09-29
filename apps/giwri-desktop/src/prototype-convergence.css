@@ -690,8 +690,8 @@
   }
 
   .profile-host
-  .ritual-field
-  .local-inspector[data-pinned="true"][data-expanded="true"] {
+    .ritual-field
+    .local-inspector[data-pinned="true"][data-expanded="true"] {
     width: min(430px, 48vw);
   }
 }
@@ -748,11 +748,7 @@
   border: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
   background: transparent;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 76%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 76%, transparent);
   font:
     0.34rem ui-monospace,
     monospace;
@@ -776,21 +772,13 @@
     var(--giwri-color-selected) 56%,
     transparent
   );
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 5%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-selected) 5%, transparent);
 }
 
 .profile-host .trace-control > small {
   grid-column: 2;
   margin: 0;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 54%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 54%, transparent);
   font:
     0.32rem ui-monospace,
     monospace;
@@ -813,4 +801,3 @@
   fill: none;
   stroke: none;
 }
-
