@@ -758,6 +758,721 @@
     color-mix(in srgb, var(--giwri-color-historical) 18%, transparent);
 }
 
+
+/* -----------------------------------------------------------------------
+ * Profile architecture calibration
+ *
+ * The whole central calibration machine inherits the selected presentation
+ * grammar. The specimen is not the only changing patch: enclosure, massing,
+ * type, selector rail, and action terminus all participate so the three
+ * profiles remain distinguishable at coarse/blurred scale.
+ * -------------------------------------------------------------------- */
+
+/* Subdued: compact drafting/scope machine with explicit orthogonal datums. */
+.intensity-shell[data-intensity="subdued"] .selector {
+  left: 230px;
+  right: 230px;
+  top: 118px;
+}
+
+.intensity-shell[data-intensity="subdued"] .selector::before {
+  display: none;
+}
+
+.intensity-shell[data-intensity="subdued"] .selector::after {
+  left: -13px;
+  top: 78px;
+  bottom: 20px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .selector h1 {
+  max-width: 610px;
+  font-size: clamp(2.35rem, 3.8vw, 3.55rem);
+  letter-spacing: -0.035em;
+  line-height: 0.9;
+}
+
+.intensity-shell[data-intensity="subdued"] .selector .lede {
+  max-width: 590px;
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.035em;
+}
+
+.intensity-shell[data-intensity="subdued"] .calibration-frame {
+  width: 94%;
+  max-width: 640px;
+  margin-top: 18px;
+}
+
+.intensity-shell[data-intensity="subdued"] .calibration-frame::before {
+  left: 0;
+  background: #06090b;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    var(--giwri-color-text-muted)
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .calibration-specimen {
+  min-height: 258px;
+  grid-template-columns: minmax(0, 1fr) 174px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-field) 98%,
+    var(--giwri-color-plate) 2%
+  );
+  box-shadow: inset 0 0 0 8px
+    color-mix(in srgb, var(--giwri-color-inspection) 1.8%, transparent);
+}
+
+.intensity-shell[data-intensity="subdued"] .calibration-specimen::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  left: 14px;
+  right: 14px;
+  top: 46px;
+  bottom: 14px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+  pointer-events: none;
+}
+
+.intensity-shell[data-intensity="subdued"] .calibration-specimen::after {
+  top: 0;
+  bottom: 0;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 28%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .specimen-heading {
+  min-height: 34px;
+  padding-block: 7px;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 22%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .specimen-field {
+  min-height: 222px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 23%,
+    transparent
+  );
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 28px 28px;
+}
+
+.intensity-shell[data-intensity="subdued"] .specimen-field::before {
+  left: 24px;
+  right: 24px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 32%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .specimen-field::after {
+  top: 20px;
+  bottom: 20px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 26%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .specimen-copy {
+  padding: 16px 14px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-plate) 34%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .specimen-copy strong {
+  font-size: 1.55rem;
+  letter-spacing: 0.055em;
+}
+
+.intensity-shell[data-intensity="subdued"] .profile-detents {
+  width: 100%;
+  min-height: 62px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent);
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 28%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .profile-detent {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 18%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .profile-detent::before {
+  border-radius: 0;
+  transform: none;
+}
+
+.intensity-shell[data-intensity="subdued"] .continue {
+  min-width: 272px;
+  margin-top: 10px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 50%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-inspection) 5%, transparent),
+    transparent
+  );
+}
+
+/* Ritual: the canonical constructed/conjured workstation apparatus. */
+.intensity-shell[data-intensity="ritual"] .selector {
+  left: 205px;
+  right: 180px;
+  top: 104px;
+}
+
+.intensity-shell[data-intensity="ritual"] .selector::before {
+  left: -34px;
+  top: -48px;
+  color: color-mix(in srgb, var(--giwri-color-authority) 6%, transparent);
+  font-size: clamp(5.1rem, 8.7vw, 8.4rem);
+}
+
+.intensity-shell[data-intensity="ritual"] .selector::after {
+  left: -12px;
+  top: 86px;
+  bottom: 18px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .selector h1 {
+  max-width: 760px;
+  font-size: clamp(3rem, 5vw, 5rem);
+  letter-spacing: -0.055em;
+}
+
+.intensity-shell[data-intensity="ritual"] .calibration-frame {
+  width: calc(100% + 22px);
+  margin-left: -8px;
+  margin-top: 19px;
+}
+
+.intensity-shell[data-intensity="ritual"] .calibration-frame::before {
+  left: 18px;
+}
+
+.intensity-shell[data-intensity="ritual"] .calibration-frame::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  right: 8%;
+  bottom: 61px;
+  width: 28%;
+  height: 22px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 36%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 28%, transparent);
+  pointer-events: none;
+}
+
+.intensity-shell[data-intensity="ritual"] .calibration-specimen {
+  min-height: 302px;
+  grid-template-columns: minmax(0, 1.72fr) 206px;
+  overflow: visible;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 48%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 19%,
+    transparent
+  );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 78%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 82%, transparent) 78%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .calibration-specimen::before {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: 10px 16px 13px 10px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 24%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 14%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+  clip-path: polygon(
+    0 0,
+    72% 0,
+    76% 8px,
+    100% 8px,
+    100% 72%,
+    96% 77%,
+    96% 100%,
+    17% 100%,
+    14% calc(100% - 7px),
+    0 calc(100% - 7px)
+  );
+  pointer-events: none;
+}
+
+.intensity-shell[data-intensity="ritual"] .calibration-specimen::after {
+  right: 4px;
+  top: 52px;
+  bottom: 18px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .specimen-field {
+  min-height: 264px;
+  border-right: 0;
+}
+
+.intensity-shell[data-intensity="ritual"] .specimen-field::before {
+  left: 20px;
+  right: 14px;
+  top: 47%;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .specimen-field::after {
+  left: 54%;
+  top: 18px;
+  bottom: 18px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 22%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .specimen-copy {
+  align-self: end;
+  min-height: 178px;
+  margin: 0 10px 18px -4px;
+  padding: 22px 16px 17px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--giwri-color-authority) 5%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 56%, transparent) 48%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .specimen-copy strong {
+  font-size: 2.15rem;
+  letter-spacing: 0.035em;
+}
+
+.intensity-shell[data-intensity="ritual"] .rail-a {
+  left: 7%;
+  right: 14%;
+  transform: translateY(-2px);
+}
+
+.intensity-shell[data-intensity="ritual"] .rail-b {
+  left: 15%;
+  right: 5%;
+}
+
+.intensity-shell[data-intensity="ritual"] .rail-c {
+  left: 17%;
+  right: 9%;
+  transform: rotate(-7deg);
+}
+
+.intensity-shell[data-intensity="ritual"] .profile-detents {
+  width: 93%;
+  min-height: 70px;
+  margin-left: 5%;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 34%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .profile-detent {
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in srgb, var(--giwri-color-plate) 22%, transparent)
+  );
+}
+
+.intensity-shell[data-intensity="ritual"] .profile-detent:nth-child(2) {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+}
+
+.intensity-shell[data-intensity="ritual"] .continue {
+  min-width: 326px;
+  margin-right: 16px;
+  margin-top: 12px;
+}
+
+/* Deranged: the Ritual machine is still visible, but registration no longer
+ * agrees with enclosure. The controls keep their logical order while their
+ * physical rail and contained masses are deliberately displaced. */
+.intensity-shell[data-intensity="deranged"] .selector {
+  left: 186px;
+  right: 164px;
+  top: 100px;
+}
+
+.intensity-shell[data-intensity="deranged"] .selector::before {
+  left: -52px;
+  top: -62px;
+  font-size: clamp(5.4rem, 9.2vw, 8.8rem);
+  transform: rotate(-3deg);
+  color: color-mix(in srgb, var(--giwri-color-historical) 8%, transparent);
+}
+
+.intensity-shell[data-intensity="deranged"] .selector::after {
+  left: -2px;
+  top: 98px;
+  bottom: 4px;
+  transform: rotate(2deg);
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 30%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .selector h1 {
+  max-width: 720px;
+  translate: -18px 0;
+  transform: rotate(-1deg);
+  font-size: clamp(3.15rem, 5.25vw, 5.15rem);
+  letter-spacing: -0.06em;
+}
+
+.intensity-shell[data-intensity="deranged"] .selector .lede {
+  max-width: 620px;
+  translate: 12px 0;
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-frame {
+  width: calc(100% + 28px);
+  margin-left: -20px;
+  margin-top: 22px;
+  transform: rotate(-0.35deg);
+  transform-origin: 52% 42%;
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-frame::before {
+  left: 34px;
+  top: -16px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 70%,
+    var(--giwri-color-text-muted)
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-frame::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  left: 4%;
+  right: 9%;
+  top: 19px;
+  height: 78%;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 36%, transparent);
+  border-bottom: 1px dashed
+    color-mix(in srgb, var(--giwri-color-authority) 20%, transparent);
+  transform: rotate(1.6deg);
+  pointer-events: none;
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-specimen {
+  min-height: 306px;
+  grid-template-columns: minmax(0, 1.7fr) 190px;
+  overflow: visible;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 52%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+  background: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 54%, transparent) 63%,
+    transparent 86%
+  );
+  clip-path: polygon(
+    0 0,
+    78% 0,
+    80% 9px,
+    100% 9px,
+    98% 74%,
+    94% 78%,
+    96% 100%,
+    20% 100%,
+    17% 96%,
+    0 98%
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-specimen::before {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  left: 24px;
+  right: 40px;
+  top: 44px;
+  bottom: 26px;
+  border-top: 1px dashed
+    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 30%, transparent);
+  transform: rotate(-1.8deg);
+  pointer-events: none;
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-specimen::after {
+  right: 24px;
+  top: 68px;
+  bottom: 6px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 34%,
+    transparent
+  );
+  transform: rotate(3deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-heading {
+  padding-left: 22px;
+  transform: translateX(-8px);
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 24%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-field {
+  min-height: 266px;
+  overflow: visible;
+  border-right: 0;
+  transform: translate(-8px, 6px);
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-field::before {
+  left: 8px;
+  right: -12px;
+  top: 45%;
+  transform: rotate(-4deg);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-field::after {
+  left: 57%;
+  top: 2px;
+  bottom: 9px;
+  transform: rotate(8deg);
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-copy {
+  align-self: start;
+  min-height: 154px;
+  margin: 34px -4px 0 -10px;
+  padding: 19px 14px 15px 18px;
+  transform: rotate(1.15deg);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 32%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-field) 72%,
+    var(--giwri-color-plate) 28%
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-copy strong {
+  font-size: 2.2rem;
+  translate: -5px 0;
+}
+
+.intensity-shell[data-intensity="deranged"] .profile-detents {
+  width: calc(100% - 26px);
+  min-height: 72px;
+  margin-left: 18px;
+  transform: translateY(7px) rotate(0.45deg);
+  border-bottom: 0;
+}
+
+.intensity-shell[data-intensity="deranged"] .profile-detents::before {
+  left: 4%;
+  right: 1%;
+  transform: rotate(-1.8deg);
+  border-top-style: dashed;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 34%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .profile-detent {
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-field) 76%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 22%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .profile-detent:nth-child(1) {
+  transform: translateY(2px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .profile-detent:nth-child(2) {
+  transform: translateY(-5px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .profile-detent:nth-child(3) {
+  transform: translateY(8px);
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 26%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .profile-detent::before {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 50%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .continue {
+  min-width: 312px;
+  margin-top: 20px;
+  margin-right: 28px;
+  transform: translateY(4px) rotate(-0.25deg);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 48%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 38%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .fixture-note {
+  margin-right: 18px;
+  transform: translateY(4px);
+}
+
 @media (max-width: 1180px) {
   .intensity-shell .selector {
     left: 208px;
