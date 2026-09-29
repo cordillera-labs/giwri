@@ -1,83 +1,92 @@
 /*
  * Native-capture registration corrections for the Project / Ritual surface.
  *
- * The first redesigned render exposed a CSS containing-block trap: `fixed`
- * descendants of translated ancestors were fixed to those local instruments,
- * not to the workstation viewport. Keep the central groups centered without
- * transforms so the downstream continuation and host-link edge instrument are
- * genuinely viewport-registered.
- *
- * Project resolution and the tracked Ritual catalog are consecutive registers
- * in one startup assembly. Keep their widths and centreline identical and use a
- * deliberate physical seam instead of two independently floating panels. The
- * seam is presentation-only: host/project facts and authored bindings remain
- * the state shown inside the instruments.
+ * The resolution machine is deliberately viewport-registered. Keep the host
+ * register and authored-binding chamber on one horizontal construction datum,
+ * while preserving their semantic distinction. These are UI registration
+ * relationships, not runtime graph edges.
  */
 
 .selection-surface .selection-field {
-  left: 15vw;
-  right: 15vw;
-  top: 108px;
-  width: auto;
+  left: 64px;
+  right: auto;
+  top: 112px;
+  width: min(44vw, 510px);
   translate: none;
-}
-
-.selection-surface .choice-row,
-.selection-surface .resolution-stack {
-  left: 19vw;
-  right: 19vw;
-  width: auto;
 }
 
 .selection-surface .choice-row {
   position: fixed;
+  left: 64px;
+  right: auto;
   top: 318px;
+  width: min(43vw, 500px);
   margin-top: 0;
 }
 
 .selection-surface .resolution-stack {
-  top: 405px;
+  position: fixed;
+  left: 55%;
+  right: 58px;
+  top: 302px;
+  width: auto;
   translate: none;
 }
 
-/* The project housing and authored-binding chamber share one datum. The small
- * overlap hides the otherwise accidental double gap while retaining two
- * separately legible instruments. Do not draw a long connector here: that
- * would imply dataflow rather than UI registration. */
-.selection-surface .choice-row + .resolution-stack {
-  margin-top: -1px;
+/* A short neutral seam closes the physical gap between the two registers.
+ * There is no arrow, pulse, or traversal animation: the mark says only that
+ * the catalog is registered to the resolved project context shown opposite. */
+.selection-surface .choice-row::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: 47px;
+  width: max(18px, calc(55vw - 64px - min(43vw, 500px)));
+  max-width: 120px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  pointer-events: none;
+}
+
+.selection-surface .resolution-stack::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 47px;
+  width: 22px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+  pointer-events: none;
 }
 
 .selection-surface .host-link {
-  right: 18px;
-  width: 190px;
+  right: 58px;
 }
 
 @media (max-width: 1120px) {
   .selection-surface .selection-field {
-    left: 15vw;
-    right: 15vw;
-    top: 102px;
-    width: auto;
-  }
-
-  .selection-surface .choice-row,
-  .selection-surface .resolution-stack {
-    left: 19vw;
-    right: 19vw;
-    width: auto;
+    left: 52px;
+    top: 106px;
+    width: 43vw;
   }
 
   .selection-surface .choice-row {
+    left: 52px;
     top: 318px;
+    width: 43vw;
   }
 
   .selection-surface .resolution-stack {
-    top: 405px;
+    left: 54%;
+    right: 42px;
+    top: 302px;
+  }
+
+  .selection-surface .choice-row::after {
+    width: max(16px, calc(54vw - 52px - 43vw));
   }
 
   .selection-surface .host-link {
-    right: 18px;
-    width: 190px;
+    right: 42px;
   }
 }
