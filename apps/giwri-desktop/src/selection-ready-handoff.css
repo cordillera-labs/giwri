@@ -129,7 +129,7 @@
   left: 50%;
   top: calc(100% - 2px);
   width: 1px;
-  height: clamp(58px, 9vh, 82px);
+  height: clamp(118px, 20vh, 160px);
   background: linear-gradient(
     to bottom,
     var(--giwri-color-selected),
