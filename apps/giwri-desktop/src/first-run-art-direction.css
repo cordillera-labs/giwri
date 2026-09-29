@@ -220,8 +220,7 @@
   );
   border-left-color: var(--giwri-color-selected);
   box-shadow:
-    inset 3px 0
-      color-mix(in srgb, var(--giwri-color-selected) 28%, transparent),
+    inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 28%, transparent),
     0 18px 34px rgb(0 0 0 / 0.2);
 }
 
@@ -464,7 +463,11 @@
   clip-path: none;
   background: linear-gradient(
     270deg,
-    color-mix(in srgb, var(--giwri-color-selected) 8%, var(--giwri-color-field)),
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) 8%,
+      var(--giwri-color-field)
+    ),
     transparent
   );
   box-shadow: none;
