@@ -254,6 +254,24 @@ def ritual_world_to_window(geo, world_x, world_y, world_width=960, world_height=
     origin_y = field_top + (field_height - rendered_height) / 2
     return origin_x + world_x * scale, origin_y + world_y * scale
 
+
+def selection_resolution_points(geo):
+    """Return authored-binding and Viewer-terminus points for the resolution machine.
+
+    Keep this in lock-step with selection-surface-art-direction.css. The
+    selection surface is deliberately asymmetric now, so the old centered
+    startup coordinates are no longer valid screenshot controls.
+    """
+    chamber_left = geo.width * (0.54 if geo.width <= 1120 else 0.55)
+    chamber_right = geo.width - (42 if geo.width <= 1120 else 58)
+    chamber_center = (chamber_left + chamber_right) / 2
+    # The first tracked binding follows the heading and PROJECT readout in the
+    # chamber that begins at y=302. Its 50px row is centered around ~400px.
+    catalog_y = 400
+    # The Viewer terminus is fixed 30px from the lower edge and is ~38px high.
+    enter_y = geo.height - 49
+    return chamber_center, catalog_y, chamber_center, enter_y
+
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
 SUBDUED=(350,390); RITUAL=(550,390); DERANGED=(750,390); CONTINUE=(550,585)
 if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
@@ -266,9 +284,11 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument",8.0)
     if surface in {"selection","selection-subdued","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
         if surface == "viewer-deranged": time.sleep(1.2)
-        click(550,515,settle=0.65)
+        selection_geo, _ = capture_window()
+        catalog_x, catalog_y, enter_x, enter_y = selection_resolution_points(selection_geo)
+        click(catalog_x, catalog_y, settle=0.65)
     if surface in {"viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
-        click(550,690,settle=0.2); wait_for_frame(viewer_graph_frame,"canonical Ritual graph",12.0)
+        click(enter_x, enter_y, settle=0.2); wait_for_frame(viewer_graph_frame,"canonical Ritual graph",12.0)
     if surface == "viewer-inspector":
         # boundary-summons has four single-node ranks. layoutRitualDefinition
         # therefore places publish-report at world (840, 280) in the initial
