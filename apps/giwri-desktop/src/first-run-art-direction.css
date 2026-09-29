@@ -776,7 +776,6 @@
     color-mix(in srgb, var(--giwri-color-historical) 18%, transparent);
 }
 
-
 /* -----------------------------------------------------------------------
  * Profile architecture calibration
  *
@@ -817,8 +816,7 @@
 
 .intensity-shell[data-intensity="subdued"] .selector .lede {
   max-width: 590px;
-  font-family:
-    ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.58rem;
   letter-spacing: 0.035em;
 }
@@ -932,11 +930,7 @@
   padding: 16px 14px;
   border-left: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-plate) 34%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-plate) 34%, transparent);
 }
 
 .intensity-shell[data-intensity="subdued"] .specimen-copy strong {
@@ -1429,11 +1423,7 @@
 }
 
 .intensity-shell[data-intensity="deranged"] .profile-detent {
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-field) 76%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-field) 76%, transparent);
   border-left-color: color-mix(
     in srgb,
     var(--giwri-color-historical) 22%,
@@ -1441,18 +1431,15 @@
   );
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .profile-detent:nth-child(1) {
+.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(1) {
   transform: translateY(2px);
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .profile-detent:nth-child(2) {
+.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(2) {
   transform: translateY(-5px);
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .profile-detent:nth-child(3) {
+.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(3) {
   transform: translateY(8px);
   border-right-color: color-mix(
     in srgb,
