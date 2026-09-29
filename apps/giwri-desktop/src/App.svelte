@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
   import HypillaryInstrument from "./lib/HypillaryInstrument.svelte";
+  import FrameMotif from "./lib/FrameMotif.svelte";
   import { selectHostBridge } from "./lib/host/bridge";
   import {
     fitRitualCamera,
@@ -511,7 +512,8 @@
   <div class="axis-mark axis-bottom" aria-hidden="true">◇</div>
 
   {#if surface === "select"}
-    <header class="brand-anchor instrument">
+    <header class="brand-anchor instrument motif-host">
+      <FrameMotif kind="corner" />
       <span class="sigil" aria-hidden="true">△</span>
       <div>
         <strong>GIWRI</strong>
@@ -718,9 +720,11 @@
             {#each ritualCatalog.rituals as ritual (ritual.alias)}
               <button
                 type="button"
+                class="motif-rule-host"
                 class:selected={ritual.alias === selectedRitualAlias}
                 onclick={() => chooseRitual(ritual)}
               >
+                <FrameMotif kind="rule" />
                 <span>{ritual.alias}</span>
                 <small>{ritual.path}</small>
                 <b>{ritual.alias === selectedRitualAlias ? "◇" : "›"}</b>
@@ -766,7 +770,8 @@
       <p>Nothing is founded implicitly.</p>
     </aside>
   {:else}
-    <header class="identity-anchor instrument frame-rail">
+    <header class="identity-anchor instrument frame-rail motif-host">
+      <FrameMotif kind="corner" />
       <button
         class="back-seal"
         type="button"
