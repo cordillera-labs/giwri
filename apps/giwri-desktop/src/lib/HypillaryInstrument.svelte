@@ -99,26 +99,71 @@
       <span class="aperture-frame" aria-hidden="true"></span>
       <span class="aperture-axis axis-x" aria-hidden="true"></span>
       <span class="aperture-axis axis-y" aria-hidden="true"></span>
-      <span class="memory-envelope-label" aria-hidden="true">
-        MEMORY ENVELOPE
-      </span>
       {#if projection?.gpu !== null && projection?.gpu !== undefined}
         <span class="zw-axis" aria-hidden="true"><b>ZW / GPU</b></span>
       {/if}
+
       <canvas
         bind:this={canvas}
         aria-label="Four-dimensional telemetry sphere. Drag to orbit and use the mouse wheel to zoom."
       ></canvas>
+
       <div class="stage-register" aria-hidden="true">
         <span>S³ → ℝ³</span>
         <span>XY · XZ · YZ · XW · YW · ZW</span>
       </div>
+
+      <div class="channel-callout callout-cpu">
+        <span>CPU / ROTATION</span>
+        <strong>{percent(projection?.cpu)}</strong>
+        <span class="channel-meter" aria-hidden="true"
+          ><i style={`width: ${projection?.cpu ?? 0}%`}></i></span
+        >
+        <small>XY · XZ · YZ</small>
+      </div>
+
+      <div class="channel-callout callout-memory">
+        <span>MEMORY / ENVELOPE</span>
+        <strong>{percent(projection?.memory)}</strong>
+        <span class="channel-meter" aria-hidden="true"
+          ><i style={`width: ${projection?.memory ?? 0}%`}></i></span
+        >
+        <small>fixed boundary</small>
+      </div>
+
+      <div class="channel-callout callout-network">
+        <span>NETWORK / WAVE</span>
+        <strong>{percent(projection?.network)}</strong>
+        <span class="channel-meter" aria-hidden="true"
+          ><i style={`width: ${projection?.network ?? 0}%`}></i></span
+        >
+        <small>travelling deformation</small>
+      </div>
+
+      <div
+        class="channel-callout callout-gpu"
+        class:unbound={projection?.gpu === null ||
+          projection?.gpu === undefined}
+      >
+        <span>GPU / ZW TWIST</span>
+        <strong>{percent(projection?.gpu)}</strong>
+        <span class="channel-meter" aria-hidden="true"
+          ><i style={`width: ${projection?.gpu ?? 0}%`}></i></span
+        >
+        <small>{projection?.gpu === null || projection?.gpu === undefined
+            ? "channel unbound"
+            : "ZW rotation · fibre twist"}</small>
+      </div>
+
+      <div class="channel-callout callout-workers unbound">
+        <span>WORKERS / FIBERS</span>
+        <strong>{projection?.workers ?? "UNBOUND"}</strong>
+        <small>runtime source pending</small>
+      </div>
+
       <span class="interaction-register" aria-hidden="true"
         >DRAG ORBIT · WHEEL ZOOM</span
       >
-      {#if telemetry?.gpu_utilization_pct === null}
-        <span class="colour-unbound">CPU↔GPU FIELD · GPU UNBOUND</span>
-      {/if}
     </div>
 
     {#if error}
@@ -135,54 +180,29 @@
         >
       </div>
     {:else}
-      <div
-        class="telemetry-spine"
-        aria-label="Host resource telemetry channels"
-      >
-        <div class="telemetry-channel">
-          <span>CPU / ROTATION</span>
-          <strong>{percent(projection?.cpu)}</strong>
-          <span class="meter" aria-hidden="true"
-            ><i style={`width: ${projection?.cpu ?? 0}%`}></i></span
-          >
-          <small>XY · XZ · YZ</small>
+      <div class="telemetry-ledger" aria-label="Exact host telemetry facts">
+        <span class="ledger-heading">HOST FACTS</span>
+        <div class="ledger-row">
+          <span>MEM AVAIL</span>
+          <strong>{bytes(telemetry?.memory_available_bytes)}</strong>
         </div>
-        <div class="telemetry-channel">
-          <span>MEMORY / ENVELOPE</span>
-          <strong>{percent(projection?.memory)}</strong>
-          <span class="meter" aria-hidden="true"
-            ><i style={`width: ${projection?.memory ?? 0}%`}></i></span
-          >
-          <small>{bytes(telemetry?.memory_available_bytes)} available</small>
-        </div>
-        <div class="telemetry-channel">
-          <span>NETWORK / WAVE</span>
-          <strong>{percent(projection?.network)}</strong>
-          <span class="meter" aria-hidden="true"
-            ><i style={`width: ${projection?.network ?? 0}%`}></i></span
-          >
-          <small
-            >{formatByteRate(projection?.networkBytesPerSecond ?? null)}</small
+        <div class="ledger-row">
+          <span>NET RAW</span>
+          <strong
+            >{formatByteRate(projection?.networkBytesPerSecond ?? null)}</strong
           >
         </div>
-        <div
-          class="telemetry-channel"
-          class:unbound={projection?.gpu === null ||
-            projection?.gpu === undefined}
-        >
-          <span>GPU / ZW TWIST</span>
-          <strong>{percent(projection?.gpu)}</strong>
-          <span class="meter" aria-hidden="true"
-            ><i style={`width: ${projection?.gpu ?? 0}%`}></i></span
-          >
-          <small
-            >{telemetry?.gpu_source ?? "no trusted utilization counter"}</small
-          >
+        <div class="ledger-row">
+          <span>GPU SOURCE</span>
+          <strong>{telemetry?.gpu_source ?? "UNBOUND"}</strong>
         </div>
-        <div class="telemetry-channel unbound workers">
-          <span>WORKERS / FIBERS</span>
+        <div class="ledger-row">
+          <span>WORKERS</span>
           <strong>{projection?.workers ?? "UNBOUND"}</strong>
-          <small>GIWRI runtime channel pending</small>
+        </div>
+        <div class="ledger-row">
+          <span>SAMPLE</span>
+          <strong>{telemetry?.sample_interval_ms ?? "—"} ms</strong>
         </div>
       </div>
     {/if}
@@ -204,8 +224,8 @@
     z-index: 18;
     right: 86px;
     bottom: 62px;
-    width: min(590px, 54vw);
-    min-width: 520px;
+    width: min(640px, 58vw);
+    min-width: 560px;
     padding: 14px 16px 11px 20px;
     overflow: visible;
     color: var(--giwri-color-text);
@@ -310,8 +330,7 @@
   }
 
   header small,
-  footer,
-  .telemetry-channel small {
+  footer {
     color: var(--giwri-color-text-muted);
     font:
       0.39rem ui-monospace,
@@ -362,14 +381,14 @@
     position: relative;
     z-index: 2;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 168px;
-    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) 118px;
+    gap: 8px;
     align-items: stretch;
   }
 
   .hypillary-stage {
     position: relative;
-    height: 326px;
+    height: 350px;
     overflow: hidden;
     border-top: 1px solid
       color-mix(in srgb, var(--giwri-color-authority) 24%, transparent);
@@ -384,44 +403,12 @@
     );
   }
 
-  .memory-envelope-label {
-    position: absolute;
-    z-index: 5;
-    left: calc(50% + 112px);
-    top: 51%;
-    translate: 0 -50%;
-    white-space: nowrap;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-authority) 68%,
-      var(--giwri-color-text-muted)
-    );
-    font:
-      0.34rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
-    font-weight: 500;
-    letter-spacing: 0.09em;
-    pointer-events: none;
-  }
-
-  .memory-envelope-label::before {
-    content: "";
-    position: absolute;
-    right: calc(100% + 3px);
-    top: 50%;
-    width: 8px;
-    border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 32%, transparent);
-  }
-
   .zw-axis {
     position: absolute;
     z-index: 2;
     left: 50%;
     top: 50%;
-    width: min(58%, 204px);
+    width: min(52%, 210px);
     translate: -50% -50%;
     border-top: 1px solid
       color-mix(in srgb, var(--giwri-color-historical) 34%, transparent);
@@ -476,20 +463,20 @@
     left: 50%;
     top: 50%;
     pointer-events: none;
-    opacity: 0.38;
+    opacity: 0.32;
   }
 
   .axis-x {
-    width: 72%;
+    width: 58%;
     border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
     translate: -50% 0;
   }
 
   .axis-y {
-    height: 72%;
+    height: 58%;
     border-left: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
     translate: 0 -50%;
   }
 
@@ -504,7 +491,7 @@
 
   .stage-register {
     position: absolute;
-    z-index: 5;
+    z-index: 7;
     inset: 8px 9px auto;
     display: flex;
     justify-content: space-between;
@@ -519,105 +506,64 @@
     letter-spacing: 0.1em;
   }
 
-  .interaction-register {
+  .channel-callout {
     position: absolute;
-    z-index: 5;
-    left: 9px;
-    bottom: 8px;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-inspection) 48%,
-      var(--giwri-color-text-muted)
-    );
-    font:
-      0.34rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
-    letter-spacing: 0.09em;
-    pointer-events: none;
-  }
-
-  .colour-unbound {
-    position: absolute;
-    z-index: 5;
-    right: 30px;
-    bottom: 8px;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-authority) 68%,
-      var(--giwri-color-text-muted)
-    );
-    font:
-      0.36rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
-    letter-spacing: 0.09em;
-    pointer-events: none;
-  }
-
-  .telemetry-spine {
-    display: grid;
-    grid-template-rows: repeat(5, minmax(0, 1fr));
+    z-index: 7;
+    width: 118px;
+    min-height: 47px;
+    padding: 4px 5px 4px 7px;
     border-left: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
-    border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
     background: linear-gradient(
       90deg,
-      color-mix(in srgb, var(--giwri-color-plate) 70%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 86%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 38%, transparent) 72%,
       transparent
     );
+    pointer-events: none;
+    font-family:
+      ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
-  .telemetry-channel {
-    min-width: 0;
-    padding: 8px 7px 7px 11px;
-    border-bottom: 1px solid
-      color-mix(in srgb, var(--giwri-color-text) 7%, transparent);
-  }
-
-  .telemetry-channel > span:first-child {
+  .channel-callout > span:first-child {
     display: block;
     color: var(--giwri-color-inspection);
-    font-size: 0.39rem;
+    font-size: 0.34rem;
     font-weight: 800;
-    letter-spacing: 0.13em;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
   }
 
-  .telemetry-channel strong {
+  .channel-callout strong {
     display: block;
-    margin: 2px 0 2px;
+    margin: 1px 0 2px;
     color: var(--giwri-color-text);
-    font:
-      0.88rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font-size: 0.72rem;
     font-weight: 750;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.015em;
   }
 
-  .telemetry-channel small {
+  .channel-callout small {
     display: block;
-    min-height: 1.9em;
-    overflow-wrap: anywhere;
+    color: var(--giwri-color-text-muted);
+    font-size: 0.31rem;
+    line-height: 1.25;
+    letter-spacing: 0.055em;
   }
 
-  .telemetry-channel.unbound strong {
+  .channel-callout.unbound strong {
     color: color-mix(
       in srgb,
-      var(--giwri-color-authority) 58%,
+      var(--giwri-color-authority) 62%,
       var(--giwri-color-text-muted)
     );
   }
 
-  .meter {
+  .channel-meter {
     display: block;
-    width: 100%;
-    height: 3px;
-    margin: 4px 0 5px;
+    width: 76%;
+    height: 2px;
+    margin: 2px 0 3px;
     overflow: hidden;
     background: color-mix(
       in srgb,
@@ -626,7 +572,7 @@
     );
   }
 
-  .meter i {
+  .channel-meter i {
     display: block;
     height: 100%;
     max-width: 100%;
@@ -637,8 +583,179 @@
     );
   }
 
-  .workers {
-    border-bottom-color: transparent;
+  .callout-cpu {
+    left: 9px;
+    top: 33px;
+  }
+
+  .callout-cpu::after,
+  .callout-network::after {
+    content: "";
+    position: absolute;
+    left: 100%;
+    top: 18px;
+    width: 26px;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent);
+  }
+
+  .callout-gpu {
+    right: 9px;
+    top: 33px;
+    padding-right: 7px;
+    border-left: 0;
+    border-right: 1px solid
+      color-mix(in srgb, var(--giwri-color-historical) 36%, transparent);
+    background: linear-gradient(
+      270deg,
+      color-mix(in srgb, var(--giwri-color-field) 86%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 38%, transparent) 72%,
+      transparent
+    );
+    text-align: right;
+  }
+
+  .callout-gpu .channel-meter,
+  .callout-workers .channel-meter {
+    margin-left: auto;
+  }
+
+  .callout-gpu::before,
+  .callout-workers::before {
+    content: "";
+    position: absolute;
+    right: 100%;
+    top: 18px;
+    width: 26px;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-historical) 22%, transparent);
+  }
+
+  .callout-memory {
+    left: calc(50% + 116px);
+    top: 50%;
+    width: 116px;
+    translate: 0 -50%;
+    border-left-color: color-mix(
+      in srgb,
+      var(--giwri-color-authority) 54%,
+      transparent
+    );
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-field) 90%, transparent),
+      transparent
+    );
+  }
+
+  .callout-memory::before {
+    content: "";
+    position: absolute;
+    right: 100%;
+    top: 18px;
+    width: 11px;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
+  }
+
+  .callout-network {
+    left: 9px;
+    bottom: 31px;
+  }
+
+  .callout-workers {
+    right: 9px;
+    bottom: 31px;
+    padding-right: 7px;
+    border-left: 0;
+    border-right: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
+    background: linear-gradient(
+      270deg,
+      color-mix(in srgb, var(--giwri-color-field) 86%, transparent),
+      transparent
+    );
+    text-align: right;
+  }
+
+  .interaction-register {
+    position: absolute;
+    z-index: 7;
+    left: 50%;
+    bottom: 8px;
+    translate: -50% 0;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-inspection) 48%,
+      var(--giwri-color-text-muted)
+    );
+    font:
+      0.32rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    letter-spacing: 0.09em;
+    pointer-events: none;
+  }
+
+  .telemetry-ledger {
+    display: grid;
+    align-content: start;
+    border-left: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 68%, transparent),
+      transparent
+    );
+  }
+
+  .ledger-heading {
+    padding: 7px 7px 6px 9px;
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+    color: var(--giwri-color-authority);
+    font:
+      0.36rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+  }
+
+  .ledger-row {
+    min-width: 0;
+    padding: 8px 6px 7px 9px;
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--giwri-color-text) 7%, transparent);
+  }
+
+  .ledger-row span {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--giwri-color-inspection);
+    font:
+      0.31rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    letter-spacing: 0.09em;
+  }
+
+  .ledger-row strong {
+    display: block;
+    overflow-wrap: anywhere;
+    color: var(--giwri-color-text-muted);
+    font:
+      0.43rem/1.35 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    font-weight: 600;
+    letter-spacing: 0.02em;
   }
 
   .telemetry-refusal {
@@ -700,11 +817,25 @@
     display: none;
   }
 
-  :global(.profile-host[data-intensity="subdued"]) .memory-envelope-label {
-    color: color-mix(
+  :global(.profile-host[data-intensity="subdued"]) .channel-callout {
+    border-color: color-mix(
       in srgb,
-      var(--giwri-color-inspection) 56%,
-      var(--giwri-color-text-muted)
+      var(--giwri-color-inspection) 34%,
+      transparent
+    );
+    background: color-mix(
+      in srgb,
+      var(--giwri-color-field) 94%,
+      transparent
+    );
+  }
+
+  :global(.profile-host[data-intensity="subdued"]) .telemetry-ledger {
+    background: transparent;
+    border-left-color: color-mix(
+      in srgb,
+      var(--giwri-color-inspection) 30%,
+      transparent
     );
   }
 
@@ -733,13 +864,29 @@
     transform: rotate(-4deg);
   }
 
-  :global(.profile-host[data-intensity="deranged"]) .telemetry-spine {
+  :global(.profile-host[data-intensity="deranged"]) .telemetry-ledger {
     transform: translateY(7px);
     border-left-color: color-mix(
       in srgb,
       var(--giwri-color-historical) 34%,
       var(--giwri-color-inspection)
     );
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .callout-cpu {
+    transform: translate(-4px, 3px);
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .callout-gpu {
+    transform: translate(5px, -2px);
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .callout-network {
+    transform: translate(-6px, -2px);
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .callout-workers {
+    transform: translate(4px, 5px);
   }
 
   :global(.profile-host[data-intensity="deranged"])
@@ -753,17 +900,26 @@
 
   @media (max-width: 1180px) {
     .hypillary-instrument {
-      width: 560px;
+      width: 610px;
       min-width: 0;
-      right: 72px;
+      right: 70px;
     }
 
     .instrument-body {
-      grid-template-columns: minmax(0, 1fr) 154px;
+      grid-template-columns: minmax(0, 1fr) 110px;
     }
 
     .hypillary-stage {
-      height: 302px;
+      height: 330px;
+    }
+
+    .channel-callout {
+      width: 108px;
+    }
+
+    .callout-memory {
+      left: calc(50% + 108px);
+      width: 108px;
     }
   }
 </style>
