@@ -23,7 +23,9 @@ export const tauriBridge: HostBridge = {
   },
 
   async hostTelemetryProbe(): Promise<HostTelemetryProbe> {
-    const probe = await invoke<HostTelemetryProbeResult>("host_telemetry_probe");
+    const probe = await invoke<HostTelemetryProbeResult>(
+      "host_telemetry_probe",
+    );
     return { ...probe, transport: "tauri" };
   },
 
