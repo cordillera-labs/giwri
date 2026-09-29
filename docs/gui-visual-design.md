@@ -401,6 +401,11 @@ Useful characteristics:
 - typographic rules, brackets, and baselines that complete frame geometry;
 - no arbitrary fantasy alphabet replacing readable copy.
 
+Microtext has two distinct roles and should not blur them:
+
+- **readable instrumentation** — exact state, values, identities, or controls that the user may need to inspect at ordinary working scale; this must remain legible and must not depend on decorative density;
+- **microtext material** — low-priority repeated inscriptions, rail notation, registration fragments, or machine marginalia that contribute texture and construction grammar. This may sit below comfortable reading size, but it must never be the sole carrier of important state or interaction meaning.
+
 > **Ceremonial typography may be maximal in scale, layering, and composition while remaining sparse in vocabulary.**
 
 > **Dominant Ritual typography is sans-serif. Maximalism comes from scale, compression, weight, spacing, layering, orientation, and composition—not from switching to a decorative type genre.**
