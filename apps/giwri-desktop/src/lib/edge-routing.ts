@@ -17,7 +17,10 @@ function simplify(points: RoutePoint[]): RoutePoint[] {
   const out: RoutePoint[] = [];
   for (const point of points) {
     const previous = out[out.length - 1];
-    if (previous && Math.hypot(previous.x - point.x, previous.y - point.y) < 0.01)
+    if (
+      previous &&
+      Math.hypot(previous.x - point.x, previous.y - point.y) < 0.01
+    )
       continue;
 
     out.push(point);
@@ -25,8 +28,7 @@ function simplify(points: RoutePoint[]): RoutePoint[] {
       const a = pointAt(out, out.length - 3);
       const b = pointAt(out, out.length - 2);
       const c = pointAt(out, out.length - 1);
-      const cross =
-        (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
       if (Math.abs(cross) < 0.01) out.splice(out.length - 2, 1);
       else break;
     }
@@ -58,8 +60,12 @@ function cornerPath(
     const outbound = Math.hypot(next.x - corner.x, next.y - corner.y);
     const offset = Math.min(radius, inbound * 0.32, outbound * 0.32);
     const before = {
-      x: corner.x + ((previous.x - corner.x) * offset) / Math.max(0.001, inbound),
-      y: corner.y + ((previous.y - corner.y) * offset) / Math.max(0.001, inbound),
+      x:
+        corner.x +
+        ((previous.x - corner.x) * offset) / Math.max(0.001, inbound),
+      y:
+        corner.y +
+        ((previous.y - corner.y) * offset) / Math.max(0.001, inbound),
     };
     const after = {
       x: corner.x + ((next.x - corner.x) * offset) / Math.max(0.001, outbound),
@@ -122,22 +128,12 @@ export function orthogonalGuide(
 
   if (detour === "below") {
     const detourY = Math.max(start.y, end.y) + 58;
-    return [
-      start,
-      { x: start.x, y: detourY },
-      { x: end.x, y: detourY },
-      end,
-    ];
+    return [start, { x: start.x, y: detourY }, { x: end.x, y: detourY }, end];
   }
 
   if (end.x > start.x + 48) {
     const middleX = (start.x + end.x) / 2;
-    return [
-      start,
-      { x: middleX, y: start.y },
-      { x: middleX, y: end.y },
-      end,
-    ];
+    return [start, { x: middleX, y: start.y }, { x: middleX, y: end.y }, end];
   }
 
   const detourY = Math.min(start.y, end.y) - 72;
