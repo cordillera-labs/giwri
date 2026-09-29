@@ -141,7 +141,10 @@ export class HypillaryRenderer {
     workers: null,
   };
 
-  private smooth: Required<Omit<HypillaryChannels, "gpu" | "workers">> & {
+  private smooth: {
+    cpu: number;
+    memory: number;
+    network: number;
     gpu: number;
     workers: number;
   } = {
