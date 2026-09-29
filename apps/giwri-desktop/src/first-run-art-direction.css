@@ -189,6 +189,8 @@
 
 .intensity-shell .calibration-graph .graph-trace,
 .intensity-shell .calibration-graph .graph-register,
+.intensity-shell .calibration-graph .graph-rank-cap,
+.intensity-shell .calibration-graph .graph-cradle,
 .intensity-shell .calibration-graph .graph-node,
 .intensity-shell .calibration-graph .graph-port {
   vector-effect: non-scaling-stroke;
@@ -201,6 +203,12 @@
 
 .intensity-shell .calibration-graph .graph-register {
   stroke-width: 0.9;
+}
+
+.intensity-shell .calibration-graph .graph-rank-cap,
+.intensity-shell .calibration-graph .graph-cradle {
+  fill: none;
+  stroke-width: 0.95;
 }
 
 .intensity-shell .calibration-graph .graph-node {
@@ -1214,6 +1222,26 @@
 
 .intensity-shell[data-intensity="ritual"]
   .calibration-graph
+  .graph-rank-cap {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 42%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .graph-cradle {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 32%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
   .graph-node {
   stroke: color-mix(
     in srgb,
@@ -1580,6 +1608,73 @@
   );
   transform: translate(16px, 6px) rotate(-6deg);
   transform-origin: 570px 138px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .graph-rank-cap {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 36%,
+    transparent
+  );
+  stroke-dasharray: 9 5 2 5;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cap-a {
+  transform: translate(-10px, 5px) rotate(-3deg);
+  transform-origin: 142px 32px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cap-b {
+  transform: translate(8px, -4px) rotate(4deg);
+  transform-origin: 354px 26px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cap-c {
+  transform: translate(14px, 8px) rotate(-5deg);
+  transform-origin: 570px 50px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .graph-cradle {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 38%,
+    transparent
+  );
+  stroke-dasharray: 18 4 2 4;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cradle-a {
+  transform: translate(-12px, 4px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cradle-b {
+  transform: translate(14px, -7px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cradle-c {
+  transform: translate(-15px, 10px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .cradle-d {
+  transform: translate(18px, 5px);
 }
 
 .intensity-shell[data-intensity="deranged"]
