@@ -1180,104 +1180,44 @@
   opacity: 0.88;
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .trace-primary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 58%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .trace-primary {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 58%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .trace-secondary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 48%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .trace-secondary {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .trace-echo {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 38%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .trace-echo {
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 38%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .graph-register {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 22%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .graph-register {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .graph-rank-cap {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 42%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .graph-rank-cap {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .graph-cradle {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 32%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .graph-cradle {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 32%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .graph-node {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 58%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .graph-node {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 58%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .node-c {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 56%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .node-c {
+  stroke: color-mix(in srgb, var(--giwri-color-selected) 56%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .graph-port {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 54%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .graph-port {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent);
 }
 
-.intensity-shell[data-intensity="ritual"]
-  .calibration-graph
-  .graph-rank {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 8%,
-    transparent
-  );
+.intensity-shell[data-intensity="ritual"] .calibration-graph .graph-rank {
+  fill: color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
 }
 
 .intensity-shell[data-intensity="ritual"] .specimen-field {
@@ -1492,8 +1432,7 @@
   box-shadow:
     inset 0 0 0 1px
       color-mix(in srgb, var(--giwri-color-historical) 5%, transparent),
-    0 0 28px
-      color-mix(in srgb, var(--giwri-color-historical) 5%, transparent);
+    0 0 28px color-mix(in srgb, var(--giwri-color-historical) 5%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-specimen::before {
@@ -1565,21 +1504,13 @@
     );
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-trace {
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-trace {
   stroke-dashoffset: 0;
   will-change: stroke-dashoffset, opacity;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .trace-primary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 66%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .trace-primary {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 66%, transparent);
   stroke-dasharray: 34 8 3 8;
   transform: none;
   animation: giwri-calibration-trace-forward 2.4s linear infinite;
@@ -1588,24 +1519,14 @@
 .intensity-shell[data-intensity="deranged"]
   .calibration-graph
   .trace-secondary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 62%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent);
   stroke-dasharray: 24 6 2 6;
   transform: none;
   animation: giwri-calibration-trace-reverse 3.2s linear infinite;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .trace-echo {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 58%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .trace-echo {
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 58%, transparent);
   stroke-dasharray: 3 8 18 7;
   transform: none;
   animation:
@@ -1613,111 +1534,57 @@
     giwri-calibration-echo 2.8s ease-in-out infinite;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-register {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 28%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-register {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
   transform: none;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .register-b {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 34%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .register-b {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
   stroke-dasharray: 16 7 2 7;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .register-c {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 36%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .register-c {
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 36%, transparent);
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-rank-cap {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 48%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-rank-cap {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
   stroke-dasharray: 9 5 2 5;
   transform: none;
   animation: giwri-calibration-cap-phase 3.8s ease-in-out infinite;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-cradle {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 48%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-cradle {
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 48%, transparent);
   stroke-dasharray: 18 4 2 4;
   transform: none;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-node {
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-node {
   fill: color-mix(in srgb, var(--giwri-color-field) 88%, transparent);
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 72%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 72%, transparent);
   transform: none;
   filter: drop-shadow(
     0 0 4px color-mix(in srgb, var(--giwri-color-historical) 30%, transparent)
   );
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .node-c {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 82%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .node-c {
+  stroke: color-mix(in srgb, var(--giwri-color-selected) 82%, transparent);
   transform: none;
   animation: giwri-calibration-selected-node 2s ease-in-out infinite;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-port {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 64%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-port {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 64%, transparent);
   transform: rotate(45deg);
   transform-box: fill-box;
   transform-origin: center;
 }
 
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .graph-rank {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 14%,
-    transparent
-  );
+.intensity-shell[data-intensity="deranged"] .calibration-graph .graph-rank {
+  fill: color-mix(in srgb, var(--giwri-color-historical) 14%, transparent);
   transform: none;
 }
 
