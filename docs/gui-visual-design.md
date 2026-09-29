@@ -131,6 +131,16 @@ equal cards, recommendation badges, and duplicated current-profile panels should
 be avoided because they restore conventional onboarding-page hierarchy. Ritual
 may remain the initial/default detent without being marketed as a superior tier.
 
+The calibration apparatus itself must inherit the selected profile's structural
+grammar, not merely recolour or rearrange the drawing inside a fixed chassis.
+Subdued should become a compact orthogonal drafting/scope machine with explicit
+datums and restrained type. Ritual should become the canonical asymmetric hybrid
+apparatus, with constructed plates, open registration, authored conduits, and
+larger structural typography. Deranged should visibly retain that Ritual machine
+while displacing enclosure, selector registration, contained masses, and type.
+The three first-run captures should therefore remain distinguishable after the
+same heavy blur/grayscale reduction used to review Viewer profile differentiation.
+
 The selection surface is a **resolution machine**. Its visible facts are
 host/project resolution, project-authored tracked bindings, the current selected
 binding, and the available continuation into the Viewer. Those facts may be
