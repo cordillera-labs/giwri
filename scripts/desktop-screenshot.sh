@@ -17,9 +17,10 @@ case "${1:-}" in
     --viewer-deranged) surface="viewer-deranged"; shift ;;
     --viewer-inspector) surface="viewer-inspector"; shift ;;
     --viewer-static-plan) surface="viewer-static-plan"; shift ;;
+    --viewer-hypillary) surface="viewer-hypillary"; shift ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-deranged|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-deranged|--viewer-inspector|--viewer-static-plan|--viewer-hypillary] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -64,7 +65,7 @@ export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
 fixture_dir=''
-if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
+if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "viewer-hypillary" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
     fixture_dir="$runtime_dir/viewer-project"
     mkdir -p "$fixture_dir"
     cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
@@ -257,16 +258,16 @@ wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
 SUBDUED=(350,390); RITUAL=(550,390); DERANGED=(750,390); CONTINUE=(550,585)
 if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
 elif surface == "first-run-deranged": click(*DERANGED, settle=0.75)
-elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
+elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
     profile = SUBDUED if surface in {"selection-subdued","viewer-subdued"} else DERANGED if surface == "viewer-deranged" else RITUAL
     click(*profile, settle=0.2); click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
     if surface == "selection-warning":
         _, resolving_project = capture_window(); warning_box=(190,309,910,391)
         wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument",8.0)
-    if surface in {"selection","selection-subdued","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
+    if surface in {"selection","selection-subdued","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
         if surface == "viewer-deranged": time.sleep(1.2)
         click(550,515,settle=0.65)
-    if surface in {"viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
+    if surface in {"viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
         click(550,690,settle=0.2); wait_for_frame(viewer_graph_frame,"canonical Ritual graph",12.0)
     if surface == "viewer-inspector":
         # boundary-summons has four single-node ranks. layoutRitualDefinition
@@ -330,6 +331,31 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         _, materialized_plan = wait_for_frame(lambda image: materialized_lens_frame(static_plan_baseline,image),"summoned Static Plan lens",4.0)
         press_key("Tab"); press_key("Tab"); press_key("Return",settle=0.15)
         wait_for_frame(lambda image: rank_handoff_frame(materialized_plan,image),"Static Plan rank handoff into Schema",4.0)
+    elif surface == "viewer-hypillary":
+        hypillary_geo, hypillary_baseline = capture_window()
+        # The compact Hypillary seal is registered immediately left of the
+        # right-side seal rail: right 112px, width 196px, bottom 20px.
+        hypillary_seal=(hypillary_geo.width-210, hypillary_geo.height-47)
+        click(*hypillary_seal,settle=0.35)
+        hypillary_box=(
+            max(360,hypillary_geo.width-640),
+            max(230,hypillary_geo.height-520),
+            hypillary_geo.width-65,
+            hypillary_geo.height-55,
+        )
+        _, summoned_hypillary = wait_for_frame(
+            lambda image: changed_pixels(hypillary_baseline,image,hypillary_box)>=5500,
+            "summoned live Hypillary instrument",
+            6.0,
+        )
+        # A live instrument must continue changing after materialization. This
+        # witnesses the Canvas render loop separately from the static housing.
+        time.sleep(0.65)
+        wait_for_frame(
+            lambda image: changed_pixels(summoned_hypillary,image,hypillary_box)>=500,
+            "live Hypillary telemetry geometry",
+            4.0,
+        )
 try: geo,image=capture_window()
 except RuntimeError as cause: print(str(cause),file=sys.stderr); sys.exit(1)
 out.parent.mkdir(parents=True,exist_ok=True); image.save(out)
