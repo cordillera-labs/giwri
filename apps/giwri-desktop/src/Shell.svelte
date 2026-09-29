@@ -144,30 +144,55 @@
         This choice changes presentation only.
       </p>
 
-      <div class="profile-frame" role="radiogroup" aria-label="UI intensity">
-        {#each profiles as profile (profile.id)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={intensity === profile.id}
-            class="profile"
-            class:selected={intensity === profile.id}
-            class:recommended={profile.id === "ritual"}
-            onclick={() => (intensity = profile.id)}
-          >
-            {#if profile.id === "ritual"}<span class="recommendation"
-                >RECOMMENDED</span
-              >{/if}
-            <span class="preview" aria-hidden="true">
-              <i class="preview-ring"></i>
-              <i class="preview-axis"></i>
-              <b>{profile.sigil}</b>
-            </span>
-            <strong>{profile.label}</strong>
-            <small>{profile.posture}</small>
-            <p>{profile.description}</p>
-          </button>
-        {/each}
+      <div class="calibration-frame">
+        <div class="calibration-specimen">
+          <div class="specimen-heading">
+            <span>LIVE PRESENTATION SPECIMEN</span>
+            <b>{selected.label.toUpperCase()}</b>
+          </div>
+
+          <div class="specimen-field" aria-hidden="true">
+            <span class="specimen-rail rail-a"></span>
+            <span class="specimen-rail rail-b"></span>
+            <span class="specimen-rail rail-c"></span>
+            <span class="specimen-plate plate-a"></span>
+            <span class="specimen-plate plate-b"></span>
+            <span class="specimen-axis axis-a"></span>
+            <span class="specimen-axis axis-b"></span>
+            <span class="specimen-locus">{selected.sigil}</span>
+            <span class="specimen-index index-0">00</span>
+            <span class="specimen-index index-1">01</span>
+            <span class="specimen-index index-2">02</span>
+          </div>
+
+          <div class="specimen-copy">
+            <strong>{selected.label}</strong>
+            <span>{selected.posture}</span>
+            <p>{selected.description}</p>
+          </div>
+        </div>
+
+        <div
+          class="profile-detents"
+          role="radiogroup"
+          aria-label="Presentation profile"
+        >
+          {#each profiles as profile, index (profile.id)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={intensity === profile.id}
+              class="profile-detent"
+              class:selected={intensity === profile.id}
+              onclick={() => (intensity = profile.id)}
+            >
+              <small>0{index}</small>
+              <strong>{profile.label}</strong>
+              <span>{profile.posture}</span>
+              {#if profile.id === "ritual"}<em>DEFAULT</em>{/if}
+            </button>
+          {/each}
+        </div>
       </div>
 
       <button class="continue" type="button" onclick={persistProfile}>
