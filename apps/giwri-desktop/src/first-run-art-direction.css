@@ -121,13 +121,12 @@
     color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
   border-bottom: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 13%, transparent);
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--giwri-color-plate) 70%, transparent),
-      color-mix(in srgb, var(--giwri-color-field) 82%, transparent) 72%,
-      transparent
-    );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 70%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 82%, transparent) 72%,
+    transparent
+  );
 }
 
 .intensity-shell .calibration-specimen::after {
@@ -300,11 +299,7 @@
   translate: -50% -50%;
   transform: rotate(45deg);
   border: 1px solid var(--giwri-color-selected);
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-field) 82%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-field) 82%, transparent);
   color: var(--giwri-color-selected);
   font-size: 1rem;
   font-weight: 900;
@@ -320,11 +315,7 @@
 }
 
 .intensity-shell .specimen-index {
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 44%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-authority) 44%, transparent);
   font:
     0.39rem ui-monospace,
     SFMono-Regular,
