@@ -1,0 +1,255 @@
+{
+  "schema": "plan-review-round/1",
+  "process": "plan-review/1",
+  "round": 1,
+  "previous_round_hash": null,
+  "reviewed_snapshot": {
+    "project_capture": null,
+    "git_revision": "c845341df00571f4d03a10743955734c6e5134c0"
+  },
+  "plan": {
+    "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+    "content_hash": "sha256:d763756f3ff27666cc89b8b0fedc7b6a800159f0345f8a9f2462cfb3ce0cc242",
+    "review_content_hash": "sha256:e0ab53b7af847801ef9ffc3fa2ec54b92c181648c4ee7c9336c8fcd9efac8224"
+  },
+  "reviewer": {
+    "kind": "agent",
+    "reported_agent": "Codex",
+    "reported_model": "exact model not exposed in this session",
+    "waking": null
+  },
+  "verdict": "findings",
+  "transitions": [],
+  "findings": [
+    {
+      "id": "r1-f1",
+      "severity": "should-fix",
+      "summary": "The GraphInstance pins definition bytes and identities but omits the loaded document's source locator/origin evidence.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "The GraphInstance schema must pin exact authored source bytes and the current authored-domain/elaborated identities"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/principal-and-invocation-provenance.md",
+          "section": "Core law",
+          "quote": "Principal, invocation cause, executor, and content authorship/source provenance are independent dimensions. GIWRI must not infer one from another."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/workflow-definition-lineage.md",
+          "section": "Definition history is not Git, though Git is useful prior art",
+          "quote": "GIWRI should record Git revision identity when definitions come from Git-controlled files."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Pin a typed locator for the exact document loaded by `awaken` and its available source-origin evidence, distinct from source-byte and semantic identities. For a project-relative source, make the locator join to the admission Capture tree and retain the Git revision/status evidence already observed there when present. Define an honest variant for any supported source outside that tree, without persisting executor-local absolute paths as portable configuration or inferring origin from digest equality. Preserve the existing rule that an unbound definition may run once its exact bytes are retained; do not require or synthesize a RitualRevision merely to satisfy source retention."
+    },
+    {
+      "id": "r1-f2",
+      "severity": "should-fix",
+      "summary": "GraphInstance and its mandatory root continuation can be partially admitted on interruption.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 56,
+          "quote": "create and durably admit one GraphInstance and its root ExecutionContinuation"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "CT-INV-01 — Every GraphInstance has continuation ancestry",
+          "quote": "Physical execution observations below a GraphInstance must be attributable to a root or descendant ExecutionContinuation."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/record-registry-semantics.md",
+          "section": "RecordRegistry durability contract",
+          "quote": "For one transaction, recovery must expose either none of the transaction's admissions or all of the transaction's admissions. Never a subset."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Make GraphInstance plus root ExecutionContinuation one required RecordRegistry transaction after the admission Capture and before traversal. Preserve both bodies first, then atomically admit them. Add interruption/recovery coverage proving neither identity can be left authoritative without the other."
+    },
+    {
+      "id": "r1-f3",
+      "severity": "should-fix",
+      "summary": "The plan keeps admission Capture direct-only, contrary to the accepted instance-admission cause, and does not name the run's initiating provenance dimensions.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 28,
+          "quote": "It is not relabeled as a GraphInstance-caused Capture"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/principal-and-invocation-provenance.md",
+          "section": "Core law",
+          "quote": "Principal, invocation cause, executor, and content authorship/source provenance are independent dimensions."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/principal-and-invocation-provenance.md",
+          "section": "Preserve, Record, Capture, and Publish — Capture",
+          "quote": "The GraphInstance-admission Capture is caused by instance admission"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Keep direct interface/principal attribution distinct from operation cause, but represent the Capture's admission role and its run association explicitly as required by the provenance semantics. Allocate the shared AuthorityContext, project attribution, principal, invocation cause, and executor evidence to one canonical record/link; specify a non-guessing, acyclic reference shape and test it separately from standalone Capture."
+    },
+    {
+      "id": "r1-f4",
+      "severity": "should-fix",
+      "summary": "The Activation-origin shape does not yet prove why an AND-join Activation was skipped or eligible.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 32,
+          "quote": "the explicit immediate predecessor Activation/edge set used by the scheduler's AND-join"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-engine/src/scheduler.rs",
+          "line": 281,
+          "quote": "let incoming: Vec<&DerivedEdge> = graph.edges().iter().filter(|edge| &edge.consumer == summon).collect();"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-engine/src/scheduler.rs",
+          "line": 290,
+          "quote": "incoming.iter().all(|edge| activated.contains(&(&edge.producer, &edge.consumer)))"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Define the Activation body over every incoming declared edge, not only successful causes, and state how each edge's source Activation and activated/not-activated result is retained or derived from pinned records. Add a fan-in case with one activated and one non-activated predecessor and prove `why` explains the resulting skip without consulting a mutable Ritual or scheduler order."
+    },
+    {
+      "id": "r1-f5",
+      "severity": "should-fix",
+      "summary": "The closed effective-configuration contract is postponed until after the purported tests-first phase and has no positive membership tests.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "Freeze that snapshot's closed field set against the current execution/definition semantics: include values that change behavior"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 44,
+          "quote": "Add negative assertions that secret values, machine-local policy, and executor-local paths do not enter the GraphInstance/configuration body."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "Continuation does not permit execution-semantic drift",
+          "quote": "An ExecutionContinuation remains inside the same GraphInstance."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/execution-identity-and-environment.md",
+          "section": "Immutable run metadata",
+          "quote": "exact pinned definition and elaborated graph; effective configuration and policies; workload/input identity; execution treatment/fault campaign"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Move the configuration field-ownership table and inclusion/exclusion contract ahead of tests. Include positive tests for every current behavior-affecting member and tests that descriptive metadata or host-local settings do not alter execution identity. State where each field is canonically retained so the GraphInstance does not duplicate facts already owned by Capture, Waking, or a definition revision."
+    },
+    {
+      "id": "r1-f6",
+      "severity": "should-fix",
+      "summary": "The GraphInstance/root-continuation contract omits who initiated the run and the start/executor/version provenance needed to inspect it later.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "the project identity, the admission Capture observation/tree, and the versioned non-secret execution-configuration snapshot"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/execution-identity-and-environment.md",
+          "section": "Immutable run metadata",
+          "quote": "initial creation/start timestamp; exact pinned definition and elaborated graph; effective configuration and policies; workload/input identity; execution treatment/fault campaign; executor/machine identity and coarse profile; GIWRI/runtime version"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/principal-and-invocation-provenance.md",
+          "section": "Core law",
+          "quote": "Principal, invocation cause, executor, and content authorship/source provenance are independent dimensions."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Assign these observation facts to a canonical root record (GraphInstance or C0): initiating principal/cause where known, start timestamp, executor identity/coarse profile, and GIWRI/runtime version. Keep them distinct from the effective configuration digest and from content authorship. If some are explicitly deferred, name their owning later slice and ensure `why graph-instance` does not imply it answers them."
+    },
+    {
+      "id": "r1-f7",
+      "severity": "minor",
+      "summary": "The plan has no strippable Review history section and its reviewed-commit narrative sits in the execution-facing inventory.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 12,
+          "quote": "On `origin/main` at `60d0b842` (PR #120)"
+        },
+        {
+          "kind": "doc",
+          "path": "agent-plans/2026-08-29-plan-review-process-plan.md",
+          "section": "Plan layout: the review history is one strippable section",
+          "quote": "The plan's last top-level section is `## Review history`."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Add a final `## Review history` section. Keep the fact inventory and implementation guidance above it free of review-snapshot hashes, round archaeology, and finding references; move the exact baseline commit and round/fold narrative below the cut."
+    },
+    {
+      "id": "r1-f8",
+      "severity": "minor",
+      "summary": "The Consumes line omits the specialist semantics that govern the plan's identity, capture-cause, record-atomicity, and CLI changes.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 6,
+          "quote": "Consumes: `docs/causal-history-and-convergence-semantics.md`, `docs/workflow-definition-lineage.md`, `docs/definition-bundling-and-continuation-semantics.md`, `docs/execution-identity-and-environment.md`, `docs/persistence-schema-freeze-requirements.md`, and the current capture-boundary contract."
+        },
+        {
+          "kind": "doc",
+          "path": "CLAUDE.md",
+          "section": "Authoritative documents",
+          "quote": "`docs/principal-and-invocation-provenance.md` — principal identity, invocation cause, attribution strength"
+        },
+        {
+          "kind": "doc",
+          "path": "CLAUDE.md",
+          "section": "Authoritative documents",
+          "quote": "`docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify"
+        },
+        {
+          "kind": "doc",
+          "path": "CLAUDE.md",
+          "section": "Authoritative documents",
+          "quote": "`docs/boundary-summon-semantics.md` — GraphInstance admission Capture, explicit Capture/Publish Summons, project Capture authority, `publish_ambiguous`, preservation-first Publish"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Name the exact specialist docs in `Consumes`, including principal/invocation provenance, definition-revision store, control execution, boundary Capture, RecordRegistry/crash durability, and roadmap. Replace the vague `current capture-boundary contract` phrase with its path."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "question": "Should the run root optionally reference a RitualRevision when a project binding authoritatively selects one, while always pinning the exact loaded source and elaborated identities independently?",
+      "context": "The definition-bundling model depicts GraphInstance as pinning a RitualRevision, while lineage rules permit execution with unbound lineage if the definition itself is preserved and forbid treating digest equality as origin. This draft keeps lineage unclaimed; its schema should make clear whether an explicit selected-revision reference is retained when available, without requiring an auto-import or a Bloodline advance.",
+      "recommendation": "Allow a typed selected-revision reference only when derived from the project's explicit history binding/selection and validated against the loaded semantics; keep source bytes and semantic identities as the execution pins, and report no revision link when that authority is absent or diverged. Never infer revision ancestry or source origin from matching digests."
+    }
+  ]
+}

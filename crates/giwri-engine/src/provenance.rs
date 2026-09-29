@@ -1,0 +1,2149 @@
+//! Durable execution-provenance records and their canonical codecs.
+
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, path_member, path_value,
+    record_identity, timestamp_value,
+};
+use crate::{ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EntrySelectionSource};
+use giwri_domain::CanonicalJson;
+use giwri_domain::{
+    ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, LogicalPath,
+    ObservationTimestamp, RecordId, RecordKind, TreeEntryKind,
+};
+use giwri_grammar::Name;
+use giwri_ritual::ProducerKind;
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
+    StoreErrorKind,
+};
+use std::path::PathBuf;
+
+/// The canonical, lossless spelling used when a local source path is rendered
+/// outside the engine crate. Non-UTF-8 operating-system bytes are escaped with
+/// the same path codec used by durable records, so inspection never silently
+/// replaces part of a typed locator.
+///
+/// # Panics
+///
+/// Panics only if the canonical path encoder ever stops producing a string,
+/// which would violate the persisted source-path codec contract.
+#[must_use]
+pub fn source_path_spelling(path: &std::path::Path) -> String {
+    path_value(path)
+        .text()
+        .expect("the canonical path codec always produces a string")
+        .to_owned()
+}
+
+/// The typed source locator pinned by a `GraphInstance`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphInstanceSource {
+    /// The loaded source is a portable path represented in the admission tree.
+    ProjectRelative {
+        path: LogicalPath,
+        captured_kind: Option<TreeEntryKind>,
+        captured_value: Option<ContentDigest>,
+        matches_loaded_text: Option<bool>,
+    },
+    /// The source was opened through a caller-supplied host path outside the
+    /// project tree. This annotation is intentionally machine-local evidence,
+    /// never part of the effective-configuration digest.
+    ExternalLocalPath(PathBuf),
+}
+
+/// One durable run root, joining exact source bytes and effective invocation
+/// configuration to the admission Capture that supplied its project state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphInstanceRecord {
+    id: RecordId,
+    definition_text: ContentDigest,
+    normalized_ritual: ContentDigest,
+    normalized_fault_overlay: Option<ContentDigest>,
+    normalized_run_metadata: Option<ContentDigest>,
+    elaborated_graph: ContentDigest,
+    effective_configuration: ContentDigest,
+    admission_capture: RecordId,
+    admission_tree: ContentDigest,
+    source: GraphInstanceSource,
+    started_at: ObservationTimestamp,
+    executor_profile: String,
+    giwri_version: String,
+    ritual_revision: Option<RecordId>,
+}
+
+impl GraphInstanceRecord {
+    /// The digest domain for this `GraphInstanceRecord`'s canonical bodies.
+    pub const DOMAIN: DigestDomain = DigestDomain::GraphInstance;
+
+    /// Constructs a run root after all referenced content has been preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an identity has the wrong record family, a digest
+    /// belongs to the wrong domain, or the source locator is malformed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: RecordId,
+        definition_text: ContentDigest,
+        normalized_ritual: ContentDigest,
+        normalized_fault_overlay: Option<ContentDigest>,
+        normalized_run_metadata: Option<ContentDigest>,
+        elaborated_graph: ContentDigest,
+        effective_configuration: ContentDigest,
+        admission_capture: RecordId,
+        admission_tree: ContentDigest,
+        source: GraphInstanceSource,
+        started_at: ObservationTimestamp,
+        executor_profile: impl Into<String>,
+        giwri_version: impl Into<String>,
+        ritual_revision: Option<RecordId>,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(id, RecordKind::GraphInstance, "id")?;
+        validate_digest(
+            definition_text,
+            DigestDomain::DefinitionText,
+            "definition_text",
+        )?;
+        validate_digest(
+            normalized_ritual,
+            DigestDomain::NormalizedDefinition,
+            "normalized_ritual",
+        )?;
+        validate_optional_digest(
+            normalized_fault_overlay,
+            DigestDomain::NormalizedFaultOverlay,
+            "normalized_fault_overlay",
+        )?;
+        validate_optional_digest(
+            normalized_run_metadata,
+            DigestDomain::NormalizedRunMetadata,
+            "normalized_run_metadata",
+        )?;
+        validate_digest(
+            elaborated_graph,
+            DigestDomain::ElaboratedGraph,
+            "elaborated_graph",
+        )?;
+        validate_digest(
+            effective_configuration,
+            DigestDomain::EffectiveConfiguration,
+            "effective_configuration",
+        )?;
+        validate_record_kind(admission_capture, RecordKind::Capture, "admission_capture")?;
+        validate_digest(admission_tree, DigestDomain::Tree, "admission_tree")?;
+        if let Some(revision) = ritual_revision {
+            validate_record_kind(revision, RecordKind::RitualRevision, "ritual_revision")?;
+        }
+        let executor_profile = executor_profile.into();
+        let giwri_version = giwri_version.into();
+        if executor_profile.is_empty() || giwri_version.is_empty() {
+            return Err(BodyReader::wrong_shape(
+                "executor_profile/giwri_version",
+                "non-empty versioned text",
+            ));
+        }
+        validate_source(&source)?;
+        Ok(Self {
+            id,
+            definition_text,
+            normalized_ritual,
+            normalized_fault_overlay,
+            normalized_run_metadata,
+            elaborated_graph,
+            effective_configuration,
+            admission_capture,
+            admission_tree,
+            source,
+            started_at,
+            executor_profile,
+            giwri_version,
+            ritual_revision,
+        })
+    }
+
+    /// This run root's identity.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// Exact loaded source snapshot identity.
+    #[must_use]
+    pub const fn definition_text(&self) -> ContentDigest {
+        self.definition_text
+    }
+
+    /// Normalized authored Ritual identity.
+    #[must_use]
+    pub const fn normalized_ritual(&self) -> ContentDigest {
+        self.normalized_ritual
+    }
+
+    /// Optional normalized fault-overlay identity.
+    #[must_use]
+    pub const fn normalized_fault_overlay(&self) -> Option<ContentDigest> {
+        self.normalized_fault_overlay
+    }
+
+    /// Optional normalized run-metadata identity.
+    #[must_use]
+    pub const fn normalized_run_metadata(&self) -> Option<ContentDigest> {
+        self.normalized_run_metadata
+    }
+
+    /// Elaborated graph identity.
+    #[must_use]
+    pub const fn elaborated_graph(&self) -> ContentDigest {
+        self.elaborated_graph
+    }
+
+    /// Effective non-secret configuration snapshot identity.
+    #[must_use]
+    pub const fn effective_configuration(&self) -> ContentDigest {
+        self.effective_configuration
+    }
+
+    /// Admission Capture observation linked to this run root.
+    #[must_use]
+    pub const fn admission_capture(&self) -> RecordId {
+        self.admission_capture
+    }
+
+    /// The immutable project tree the admission Capture established.
+    #[must_use]
+    pub const fn admission_tree(&self) -> ContentDigest {
+        self.admission_tree
+    }
+
+    /// Typed source origin and any correspondence to the captured project tree.
+    #[must_use]
+    pub const fn source(&self) -> &GraphInstanceSource {
+        &self.source
+    }
+
+    /// Root observation time with its clock quality.
+    #[must_use]
+    pub const fn started_at(&self) -> ObservationTimestamp {
+        self.started_at
+    }
+
+    /// Coarse executor profile recorded for this run.
+    #[must_use]
+    pub fn executor_profile(&self) -> &str {
+        &self.executor_profile
+    }
+
+    /// GIWRI version that created the root.
+    #[must_use]
+    pub fn giwri_version(&self) -> &str {
+        &self.giwri_version
+    }
+
+    /// Optional typed association with a semantically matching history revision.
+    #[must_use]
+    pub const fn ritual_revision(&self) -> Option<RecordId> {
+        self.ritual_revision
+    }
+
+    /// Encodes this value as its one canonical record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut members = vec![
+            member(
+                "admission_capture",
+                CanonicalJson::string(self.admission_capture.to_string()),
+            ),
+            member(
+                "admission_tree",
+                CanonicalJson::string(self.admission_tree.to_string()),
+            ),
+            member(
+                "definition_text",
+                CanonicalJson::string(self.definition_text.to_string()),
+            ),
+            member(
+                "effective_configuration",
+                CanonicalJson::string(self.effective_configuration.to_string()),
+            ),
+            member(
+                "elaborated_graph",
+                CanonicalJson::string(self.elaborated_graph.to_string()),
+            ),
+            member(
+                "executor_profile",
+                CanonicalJson::string(&self.executor_profile),
+            ),
+            member("giwri_version", CanonicalJson::string(&self.giwri_version)),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member(
+                "normalized_ritual",
+                CanonicalJson::string(self.normalized_ritual.to_string()),
+            ),
+            member("source", source_value(&self.source)),
+            member("started_at", timestamp_value(self.started_at)),
+        ];
+        if let Some(digest) = self.normalized_fault_overlay {
+            members.push(member(
+                "normalized_fault_overlay",
+                CanonicalJson::string(digest.to_string()),
+            ));
+        }
+        if let Some(digest) = self.normalized_run_metadata {
+            members.push(member(
+                "normalized_run_metadata",
+                CanonicalJson::string(digest.to_string()),
+            ));
+        }
+        if let Some(revision) = self.ritual_revision {
+            members.push(member(
+                "ritual_revision",
+                CanonicalJson::string(revision.to_string()),
+            ));
+        }
+        body(members)
+    }
+
+    /// Reads a canonical body, refusing unknown fields, wrong digest domains,
+    /// and references to another record family.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is not the one canonical shape or any
+    /// typed reference or digest domain is invalid.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value = parsed(bytes)?;
+        BodyReader::of_record(&value, |reader| {
+            let id = record_identity(reader, RecordKind::GraphInstance)?;
+            let definition_text = reader.digest("definition_text", DigestDomain::DefinitionText)?;
+            let normalized_ritual =
+                reader.digest("normalized_ritual", DigestDomain::NormalizedDefinition)?;
+            let overlay_domain = DigestDomain::NormalizedFaultOverlay;
+            let fault_overlay =
+                reader.optional_digest("normalized_fault_overlay", overlay_domain)?;
+            let metadata_domain = DigestDomain::NormalizedRunMetadata;
+            let run_metadata =
+                reader.optional_digest("normalized_run_metadata", metadata_domain)?;
+            let elaborated_graph =
+                reader.digest("elaborated_graph", DigestDomain::ElaboratedGraph)?;
+            let configuration_domain = DigestDomain::EffectiveConfiguration;
+            let configuration = reader.digest("effective_configuration", configuration_domain)?;
+            let admission_capture =
+                typed_reference(reader, "admission_capture", RecordKind::Capture)?;
+            let admission_tree = reader.digest("admission_tree", DigestDomain::Tree)?;
+            let source = reader.object("source", decode_source)?;
+            let started_at = reader.object("started_at", decode_timestamp)?;
+            let executor_profile = reader.text("executor_profile")?.to_owned();
+            let giwri_version = reader.text("giwri_version")?.to_owned();
+            let ritual_revision = reader
+                .optional_text("ritual_revision")?
+                .map(|text| parse_reference(text, "ritual_revision", RecordKind::RitualRevision))
+                .transpose()?;
+            Self::new(
+                id,
+                definition_text,
+                normalized_ritual,
+                fault_overlay,
+                run_metadata,
+                elaborated_graph,
+                configuration,
+                admission_capture,
+                admission_tree,
+                source,
+                started_at,
+                executor_profile,
+                giwri_version,
+                ritual_revision,
+            )
+        })
+    }
+}
+
+/// Canonical effective invocation configuration, stored separately from the
+/// observation record so its digest remains portable and comparable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveConfigurationSnapshot {
+    digest: ContentDigest,
+    canonical_bytes: Vec<u8>,
+}
+
+impl EffectiveConfigurationSnapshot {
+    /// Creates the V1 snapshot of effective selection and execution-resource defaults.
+    #[must_use]
+    pub fn new(entries: &[Name], selection: EntrySelectionSource) -> Self {
+        let entries = entries
+            .iter()
+            .map(|entry| CanonicalJson::string(entry.as_str()));
+        let bytes = CanonicalJson::object_of_distinct_members(vec![
+            member("entries", CanonicalJson::array(entries)),
+            member(
+                "resource_defaults",
+                CanonicalJson::object_of_distinct_members(vec![
+                    member(
+                        "core_file_bytes",
+                        CanonicalJson::saturating_integer(i128::from(crate::CORE_FILE_BYTES)),
+                    ),
+                    member(
+                        "scratch_bytes",
+                        CanonicalJson::saturating_integer(i128::from(crate::DEFAULT_SCRATCH_BYTES)),
+                    ),
+                    member(
+                        "scratch_entries",
+                        CanonicalJson::saturating_integer(i128::from(
+                            crate::DEFAULT_SCRATCH_ENTRIES,
+                        )),
+                    ),
+                    member(
+                        "stderr_bytes",
+                        CanonicalJson::saturating_integer(i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
+                    ),
+                    member(
+                        "stdout_bytes",
+                        CanonicalJson::saturating_integer(i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
+                    ),
+                    member(
+                        "wall_clock_ms",
+                        CanonicalJson::saturating_integer(
+                            i128::from(crate::DEFAULT_CEILING.as_secs()) * 1_000,
+                        ),
+                    ),
+                ]),
+            ),
+            member("schema", CanonicalJson::integer(1)),
+            member(
+                "selection_source",
+                CanonicalJson::string(selection_keyword(selection)),
+            ),
+        ])
+        .to_canonical_bytes();
+        let digest = ContentDigest::compute(DigestDomain::EffectiveConfiguration, &bytes);
+        Self {
+            digest,
+            canonical_bytes: bytes,
+        }
+    }
+
+    /// Content identity of the exact canonical configuration bytes.
+    #[must_use]
+    pub const fn digest(&self) -> ContentDigest {
+        self.digest
+    }
+
+    /// Exact canonical bytes that must be preserved before the run root names them.
+    #[must_use]
+    pub fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
+    }
+}
+
+fn validate_digest(
+    digest: ContentDigest,
+    expected: DigestDomain,
+    member_name: &str,
+) -> Result<(), RecordDecodeError> {
+    if digest.domain() == expected {
+        Ok(())
+    } else {
+        Err(RecordDecodeError::UnreadableValue {
+            member: member_name.to_owned(),
+            value: digest.to_string(),
+        })
+    }
+}
+
+fn validate_optional_digest(
+    digest: Option<ContentDigest>,
+    expected: DigestDomain,
+    member_name: &str,
+) -> Result<(), RecordDecodeError> {
+    if let Some(digest) = digest {
+        validate_digest(digest, expected, member_name)?;
+    }
+    Ok(())
+}
+
+fn validate_source(source: &GraphInstanceSource) -> Result<(), RecordDecodeError> {
+    match source {
+        GraphInstanceSource::ProjectRelative {
+            captured_kind,
+            captured_value,
+            matches_loaded_text,
+            ..
+        } => {
+            if captured_kind.is_some() != captured_value.is_some() {
+                return Err(BodyReader::wrong_shape(
+                    "source.capture_relation",
+                    "captured_kind and captured_value together, or neither",
+                ));
+            }
+            if let Some(kind) = captured_kind
+                && captured_value.is_some_and(|value| value.domain() != kind.child_domain())
+            {
+                return Err(BodyReader::wrong_shape(
+                    "source.captured_value",
+                    "the child digest domain required by captured_kind",
+                ));
+            }
+            let is_file = matches!(
+                captured_kind,
+                Some(TreeEntryKind::File | TreeEntryKind::ExecutableFile)
+            );
+            if is_file != matches_loaded_text.is_some() {
+                return Err(BodyReader::wrong_shape(
+                    "source.matches_loaded_text",
+                    "present exactly when the captured entry is a regular file",
+                ));
+            }
+        }
+        GraphInstanceSource::ExternalLocalPath(path) if path.as_os_str().is_empty() => {
+            return Err(BodyReader::wrong_shape(
+                "source.path",
+                "a non-empty external local path",
+            ));
+        }
+        GraphInstanceSource::ExternalLocalPath(_) => {}
+    }
+    Ok(())
+}
+
+fn source_value(source: &GraphInstanceSource) -> CanonicalJson {
+    match source {
+        GraphInstanceSource::ProjectRelative {
+            path,
+            captured_kind,
+            captured_value,
+            matches_loaded_text,
+        } => {
+            let mut members = vec![
+                member("kind", CanonicalJson::string("project_relative")),
+                member("path", CanonicalJson::string(path.as_str())),
+            ];
+            if let (Some(kind), Some(value)) = (captured_kind, captured_value) {
+                members.push(member(
+                    "captured_kind",
+                    CanonicalJson::string(kind.as_str()),
+                ));
+                members.push(member(
+                    "captured_value",
+                    CanonicalJson::string(value.to_string()),
+                ));
+            }
+            if let Some(matches) = matches_loaded_text {
+                members.push(member(
+                    "matches_loaded_text",
+                    CanonicalJson::boolean(*matches),
+                ));
+            }
+            CanonicalJson::object_of_distinct_members(members)
+        }
+        GraphInstanceSource::ExternalLocalPath(path) => {
+            CanonicalJson::object_of_distinct_members(vec![
+                member("kind", CanonicalJson::string("external_local_path")),
+                member("path", path_value(path)),
+            ])
+        }
+    }
+}
+
+fn decode_source(reader: &BodyReader<'_>) -> Result<GraphInstanceSource, RecordDecodeError> {
+    let kind = reader.text("kind")?.to_owned();
+    match kind.as_str() {
+        "project_relative" => {
+            let path = reader.named("path", |text| LogicalPath::new(text).ok())?;
+            let captured_kind = reader
+                .optional_text("captured_kind")?
+                .map(|text| {
+                    TreeEntryKind::of_str(text).ok_or_else(|| RecordDecodeError::UnreadableValue {
+                        member: "captured_kind".to_owned(),
+                        value: text.to_owned(),
+                    })
+                })
+                .transpose()?;
+            let captured_value = match reader.optional_text("captured_value")? {
+                None => None,
+                Some(text) => Some(text.parse::<ContentDigest>().map_err(|error| {
+                    RecordDecodeError::UnreadableValue {
+                        member: "captured_value".to_owned(),
+                        value: error.to_string(),
+                    }
+                })?),
+            };
+            let matches_loaded_text = match reader.optional_member("matches_loaded_text") {
+                None => None,
+                Some(_) => Some(reader.boolean("matches_loaded_text")?),
+            };
+            let source = GraphInstanceSource::ProjectRelative {
+                path,
+                captured_kind,
+                captured_value,
+                matches_loaded_text,
+            };
+            validate_source(&source)?;
+            Ok(source)
+        }
+        "external_local_path" => {
+            let source = GraphInstanceSource::ExternalLocalPath(path_member(reader, "path")?);
+            validate_source(&source)?;
+            Ok(source)
+        }
+        _ => Err(RecordDecodeError::UnreadableValue {
+            member: "source.kind".to_owned(),
+            value: kind,
+        }),
+    }
+}
+
+/// Preserves the exact source/configuration values and atomically admits the
+/// `GraphInstance` plus its root continuation.
+///
+/// The caller invokes this only after its admission Capture has finalized. The
+/// source and effective-configuration values are then preserved first, both
+/// root bodies are preserved second, and one registry transaction makes the
+/// pair authoritative together.
+///
+/// # Errors
+///
+/// Returns an error if a pinned digest does not match its supplied bytes, a
+/// record body cannot be preserved, or the registry cannot finalize both roots
+/// atomically.
+pub fn admit_execution_root<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    instance: &GraphInstanceRecord,
+    continuation: &ExecutionContinuationRecord,
+    source_text: &[u8],
+    effective_configuration: &EffectiveConfigurationSnapshot,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if ContentDigest::compute(DigestDomain::DefinitionText, source_text) != instance.definition_text
+        || ContentDigest::compute(
+            DigestDomain::EffectiveConfiguration,
+            effective_configuration.canonical_bytes(),
+        ) != instance.effective_configuration
+        || effective_configuration.digest() != instance.effective_configuration
+        || continuation.graph_instance != instance.id
+    {
+        return Err(StoreError::new(
+            instance.id.to_string(),
+            StoreErrorKind::ContentDigestMismatch,
+        ));
+    }
+
+    content.preserve(DigestDomain::DefinitionText, source_text)?;
+    let configuration_bytes = effective_configuration.canonical_bytes();
+    content.preserve(DigestDomain::EffectiveConfiguration, configuration_bytes)?;
+    let instance_body =
+        content.preserve(GraphInstanceRecord::DOMAIN, &instance.to_canonical_bytes())?;
+    let continuation_bytes = continuation.to_canonical_bytes();
+    let continuation_body =
+        content.preserve(ExecutionContinuationRecord::DOMAIN, &continuation_bytes)?;
+
+    let mut transaction = registry.begin()?;
+    transaction.admit(instance.id, instance_body)?;
+    transaction.admit(continuation.id, continuation_body)?;
+    transaction.finalize()
+}
+
+/// Preserves and admits one Activation before the decider performs any other
+/// per-Activation work.
+///
+/// # Errors
+///
+/// Returns an error when the record body cannot be preserved or the registry
+/// cannot durably admit it.
+pub fn record_activation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: &ActivationRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let body = content.preserve(ActivationRecord::DOMAIN, &activation.to_canonical_bytes())?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(activation.id, body)?;
+    transaction.finalize()
+}
+
+/// The immutable root from which one execution continuation proceeds.
+///
+/// This first slice writes roots only. The optional parent and frontier members
+/// are reserved for a later continuation/resume implementation and are omitted
+/// for roots rather than encoded as null values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionContinuationRecord {
+    id: RecordId,
+    graph_instance: RecordId,
+    parent: Option<RecordId>,
+    frontier: Option<Vec<RecordId>>,
+}
+
+impl ExecutionContinuationRecord {
+    /// The digest domain for this `ExecutionContinuationRecord`'s canonical bodies.
+    pub const DOMAIN: DigestDomain = DigestDomain::ExecutionContinuation;
+
+    /// Creates the root continuation for a `GraphInstance`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either identity has the wrong record family.
+    pub fn root(id: RecordId, graph_instance: RecordId) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(id, RecordKind::ExecutionContinuation, "id")?;
+        validate_record_kind(graph_instance, RecordKind::GraphInstance, "graph_instance")?;
+        Ok(Self {
+            id,
+            graph_instance,
+            parent: None,
+            frontier: None,
+        })
+    }
+
+    /// This continuation's typed identity.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The `GraphInstance` this continuation belongs to.
+    #[must_use]
+    pub const fn graph_instance(&self) -> RecordId {
+        self.graph_instance
+    }
+
+    /// The parent continuation, if this is a future non-root continuation.
+    #[must_use]
+    pub const fn parent(&self) -> Option<RecordId> {
+        self.parent
+    }
+
+    /// The explicit activation frontier, if this is a future child continuation.
+    #[must_use]
+    pub fn frontier(&self) -> Option<&[RecordId]> {
+        self.frontier.as_deref()
+    }
+
+    /// Encodes this value as its one canonical record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut members = vec![
+            member(
+                "graph_instance",
+                CanonicalJson::string(self.graph_instance.to_string()),
+            ),
+            member("id", CanonicalJson::string(self.id.to_string())),
+        ];
+        if let Some(parent) = self.parent {
+            members.push(member("parent", CanonicalJson::string(parent.to_string())));
+        }
+        if let Some(frontier) = &self.frontier {
+            members.push(member(
+                "frontier",
+                CanonicalJson::array(
+                    frontier
+                        .iter()
+                        .map(|id| CanonicalJson::string(id.to_string())),
+                ),
+            ));
+        }
+        body(members)
+    }
+
+    /// Reads a canonical body, refusing missing, unknown, ill-typed, or
+    /// cross-family references.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is not canonical or a typed reference is
+    /// invalid.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value = parsed(bytes)?;
+        BodyReader::of_record(&value, |reader| {
+            let id = record_identity(reader, RecordKind::ExecutionContinuation)?;
+            let graph_instance =
+                typed_reference(reader, "graph_instance", RecordKind::GraphInstance)?;
+            let parent_kind = RecordKind::ExecutionContinuation;
+            let parent = match reader.optional_text("parent")? {
+                Some(_) => Some(typed_reference(reader, "parent", parent_kind)?),
+                None => None,
+            };
+            let frontier = if reader.optional_member("frontier").is_some() {
+                let mut frontier = Vec::new();
+                for item in reader.array("frontier")? {
+                    let text = item.text().ok_or_else(|| {
+                        BodyReader::wrong_shape(
+                            "frontier",
+                            "an array of activation record identities",
+                        )
+                    })?;
+                    frontier.push(parse_reference(text, "frontier", RecordKind::Activation)?);
+                }
+                validate_frontier(&frontier)?;
+                Some(frontier)
+            } else {
+                None
+            };
+            if parent.is_some() != frontier.is_some() {
+                return Err(BodyReader::wrong_shape(
+                    "parent/frontier",
+                    "both absent on a root or both present on a child",
+                ));
+            }
+            Ok(Self {
+                id,
+                graph_instance,
+                parent,
+                frontier,
+            })
+        })
+    }
+}
+
+/// One visited Summon and the exact scheduler origin that made it eligible or
+/// skipped it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationRecord {
+    id: RecordId,
+    continuation: RecordId,
+    summon: Name,
+    origin: ActivationOrigin,
+}
+
+impl ActivationRecord {
+    /// The digest domain for this `ActivationRecord`'s canonical bodies.
+    pub const DOMAIN: DigestDomain = DigestDomain::Activation;
+
+    /// Creates the durable fact for one scheduler visit.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a typed scheduler identity cannot be represented as its
+    /// corresponding durable record identity. The scheduler creates both
+    /// inputs from validated `UUIDv7` identifiers and owns the closed origin
+    /// constructors.
+    #[must_use]
+    pub fn new(context: &ActivationContext, continuation: ExecutionContinuationId) -> Self {
+        let id = RecordId::new(RecordKind::Activation, context.activation().as_uuid())
+            .expect("an ActivationId is a valid UUIDv7 record identity");
+        let continuation = RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
+            .expect("an ExecutionContinuationId is a valid UUIDv7 record identity");
+        Self {
+            id,
+            continuation,
+            summon: context.summon().clone(),
+            origin: context.origin().clone(),
+        }
+    }
+
+    /// This Activation's typed record identity.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// This Activation's identity in the scheduler vocabulary.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a valid `UUIDv7` `Activation` record cannot be converted back
+    /// to the engine's `UUIDv7` `Activation` identifier.
+    #[must_use]
+    pub fn activation_id(&self) -> ActivationId {
+        ActivationId::from_uuid(self.id.as_uuid()).expect("RecordId already guarantees UUIDv7")
+    }
+
+    /// The owning root or child continuation.
+    #[must_use]
+    pub const fn continuation(&self) -> RecordId {
+        self.continuation
+    }
+
+    /// The visited Summon.
+    #[must_use]
+    pub const fn summon(&self) -> &Name {
+        &self.summon
+    }
+
+    /// Why the scheduler created this visit.
+    #[must_use]
+    pub const fn origin(&self) -> &ActivationOrigin {
+        &self.origin
+    }
+
+    /// Encodes this value as its one canonical record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        body(vec![
+            member(
+                "continuation",
+                CanonicalJson::string(self.continuation.to_string()),
+            ),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member("origin", origin_value(&self.origin)),
+            member("summon", CanonicalJson::string(self.summon.as_str())),
+        ])
+    }
+
+    /// Reads a canonical body, refusing missing, unknown, ill-typed, or
+    /// cross-family references.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is not canonical or its continuation,
+    /// summon, or origin is invalid.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value = parsed(bytes)?;
+        BodyReader::of_record(&value, |reader| {
+            let id = record_identity(reader, RecordKind::Activation)?;
+            let continuation =
+                typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
+            let summon = reader.named("summon", |value| value.parse::<Name>().ok())?;
+            let origin = reader.object("origin", decode_origin)?;
+            validate_origin(&origin)?;
+            Ok(Self {
+                id,
+                continuation,
+                summon,
+                origin,
+            })
+        })
+    }
+}
+
+fn validate_record_kind(
+    id: RecordId,
+    expected: RecordKind,
+    member: &str,
+) -> Result<(), RecordDecodeError> {
+    if id.kind() == expected {
+        Ok(())
+    } else {
+        Err(BodyReader::wrong_shape(
+            member,
+            "a typed reference to the required record family",
+        ))
+    }
+}
+
+fn typed_reference(
+    reader: &BodyReader<'_>,
+    member: &str,
+    expected: RecordKind,
+) -> Result<RecordId, RecordDecodeError> {
+    reader.named(member, |value| {
+        value
+            .parse::<RecordId>()
+            .ok()
+            .filter(|id| id.kind() == expected)
+    })
+}
+
+fn parse_reference(
+    value: &str,
+    member: &str,
+    expected: RecordKind,
+) -> Result<RecordId, RecordDecodeError> {
+    value
+        .parse::<RecordId>()
+        .ok()
+        .filter(|id| id.kind() == expected)
+        .ok_or_else(
+            || crate::record_encoding::RecordDecodeError::UnreadableValue {
+                member: member.to_owned(),
+                value: value.to_owned(),
+            },
+        )
+}
+
+fn source_activation_reference(value: &str) -> Result<RecordId, RecordDecodeError> {
+    parse_reference(value, "source_activation", RecordKind::Activation)
+}
+
+fn validate_frontier(frontier: &[RecordId]) -> Result<(), RecordDecodeError> {
+    if frontier
+        .iter()
+        .any(|id| id.kind() != RecordKind::Activation)
+        || frontier
+            .windows(2)
+            .any(|pair| pair[0].to_string() >= pair[1].to_string())
+    {
+        return Err(BodyReader::wrong_shape(
+            "frontier",
+            "a strictly sorted list of distinct activation references",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_origin(origin: &ActivationOrigin) -> Result<(), RecordDecodeError> {
+    if let ActivationOrigin::IncomingEdges(edges) = origin {
+        if edges
+            .windows(2)
+            .any(|pair| pair[0].producer() >= pair[1].producer())
+        {
+            return Err(BodyReader::wrong_shape(
+                "origin.edges",
+                "strictly sorted distinct incoming producers",
+            ));
+        }
+        for edge in edges {
+            match (edge.producer_kind(), edge.source_activation()) {
+                (ProducerKind::Summon, Some(_)) => {}
+                (ProducerKind::Gather, None) if !edge.activated() => {}
+                _ => {
+                    return Err(BodyReader::wrong_shape(
+                        "origin.edges",
+                        "producer-kind-consistent source Activation references",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn origin_value(origin: &ActivationOrigin) -> CanonicalJson {
+    match origin {
+        ActivationOrigin::Entry {
+            selected,
+            selection,
+        } => CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string("entry")),
+            member("selected", CanonicalJson::boolean(*selected)),
+            member(
+                "selection",
+                CanonicalJson::string(selection_keyword(*selection)),
+            ),
+        ]),
+        ActivationOrigin::IncomingEdges(edges) => CanonicalJson::object_of_distinct_members(vec![
+            member("edges", CanonicalJson::array(edges.iter().map(edge_value))),
+            member("kind", CanonicalJson::string("incoming_edges")),
+        ]),
+    }
+}
+
+fn edge_value(edge: &ActivationEdgeOrigin) -> CanonicalJson {
+    let mut members = vec![
+        member("activated", CanonicalJson::boolean(edge.activated())),
+        member("producer", CanonicalJson::string(edge.producer().as_str())),
+        member(
+            "producer_kind",
+            CanonicalJson::string(producer_kind_keyword(edge.producer_kind())),
+        ),
+    ];
+    if let Some(activation) = edge.source_activation() {
+        let id = RecordId::new(RecordKind::Activation, activation.as_uuid())
+            .expect("ActivationId is UUIDv7");
+        members.push(member(
+            "source_activation",
+            CanonicalJson::string(id.to_string()),
+        ));
+    }
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+fn decode_origin(reader: &BodyReader<'_>) -> Result<ActivationOrigin, RecordDecodeError> {
+    let kind = reader.text("kind")?.to_owned();
+    match kind.as_str() {
+        "entry" => Ok(ActivationOrigin::Entry {
+            selected: reader.boolean("selected")?,
+            selection: reader.named("selection", selection_of_keyword)?,
+        }),
+        "incoming_edges" => {
+            let edges = reader
+                .array("edges")?
+                .iter()
+                .map(|item| {
+                    BodyReader::item("origin.edges", item, |edge| {
+                        let producer =
+                            edge.named("producer", |value| value.parse::<Name>().ok())?;
+                        let producer_kind =
+                            edge.named("producer_kind", producer_kind_of_keyword)?;
+                        let activated = edge.boolean("activated")?;
+                        let source_activation = match edge.optional_text("source_activation")? {
+                            Some(value) => Some(source_activation_reference(value)?),
+                            None => None,
+                        };
+                        let source_activation = source_activation.map(|record| {
+                            // `source_activation_reference` has already admitted
+                            // only UUIDv7 RecordIds of the Activation
+                            // family, so this typed projection is
+                            // infallible by construction.
+                            ActivationId::from_uuid(record.as_uuid())
+                                .expect("a parsed Activation RecordId contains UUIDv7")
+                        });
+                        Ok(ActivationEdgeOrigin::from_recorded(
+                            producer,
+                            producer_kind,
+                            source_activation,
+                            activated,
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ActivationOrigin::IncomingEdges(edges))
+        }
+        _ => Err(RecordDecodeError::UnreadableValue {
+            member: "origin.kind".to_owned(),
+            value: kind,
+        }),
+    }
+}
+
+fn selection_keyword(source: EntrySelectionSource) -> &'static str {
+    match source {
+        EntrySelectionSource::Explicit => "explicit",
+        EntrySelectionSource::AutomaticSoleEntry => "automatic_sole_entry",
+    }
+}
+
+fn selection_of_keyword(value: &str) -> Option<EntrySelectionSource> {
+    match value {
+        "explicit" => Some(EntrySelectionSource::Explicit),
+        "automatic_sole_entry" => Some(EntrySelectionSource::AutomaticSoleEntry),
+        _ => None,
+    }
+}
+
+fn producer_kind_keyword(kind: ProducerKind) -> &'static str {
+    match kind {
+        ProducerKind::Summon => "summon",
+        ProducerKind::Gather => "gather",
+    }
+}
+
+fn producer_kind_of_keyword(value: &str) -> Option<ProducerKind> {
+    match value {
+        "summon" => Some(ProducerKind::Summon),
+        "gather" => Some(ProducerKind::Gather),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
+        GraphInstanceRecord, GraphInstanceSource, RecordDecodeError,
+    };
+    use crate::record_encoding::member;
+    use crate::{
+        ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
+        EntrySelectionSource, traverse,
+    };
+    use giwri_domain::{
+        ActivationId, CanonicalJson, ClockQuality, ContentDigest, DigestDomain,
+        ExecutionContinuationId, LogicalPath, ObservationTimestamp, RecordId, RecordKind,
+        TreeEntryKind,
+    };
+    use giwri_grammar::{Disposition, Name, RitualDocument};
+    use giwri_ritual::{ProducerKind, ValidatedRitual};
+    use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    fn graph(body: &str) -> ValidatedRitual {
+        let document = format!("giwri_schema = \"0.5.0\"\n{body}");
+        ValidatedRitual::validate(
+            RitualDocument::parse(&document)
+                .expect("the fixture parses")
+                .ritual,
+        )
+        .expect("the fixture graph validates")
+    }
+
+    fn record_id(kind: RecordKind) -> RecordId {
+        RecordId::generate(kind)
+    }
+
+    fn digest(domain: DigestDomain) -> ContentDigest {
+        ContentDigest::compute(domain, b"provenance fixture")
+    }
+
+    fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
+        graph_instance_with_configuration(source, digest(DigestDomain::EffectiveConfiguration))
+    }
+
+    fn graph_instance_with_configuration(
+        source: GraphInstanceSource,
+        effective_configuration: ContentDigest,
+    ) -> GraphInstanceRecord {
+        GraphInstanceRecord::new(
+            record_id(RecordKind::GraphInstance),
+            digest(DigestDomain::DefinitionText),
+            digest(DigestDomain::NormalizedDefinition),
+            Some(digest(DigestDomain::NormalizedFaultOverlay)),
+            None,
+            digest(DigestDomain::ElaboratedGraph),
+            effective_configuration,
+            RecordId::generate(RecordKind::Capture),
+            digest(DigestDomain::Tree),
+            source,
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            "linux-namespaces",
+            "0.1.0",
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn root_admission_validates_all_pins_before_preserving_and_admits_the_pair_together() {
+        let entry = Name::new("only").unwrap();
+        let snapshot = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let changed_snapshot = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::Explicit,
+        );
+        let instance = graph_instance_with_configuration(
+            GraphInstanceSource::ProjectRelative {
+                path: LogicalPath::new("ritual.toml").unwrap(),
+                captured_kind: None,
+                captured_value: None,
+                matches_loaded_text: None,
+            },
+            snapshot.digest(),
+        );
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+
+        for (source_text, configuration, root) in [
+            (b"different source".as_slice(), &snapshot, &continuation),
+            (
+                b"provenance fixture".as_slice(),
+                &changed_snapshot,
+                &continuation,
+            ),
+        ] {
+            let error = super::admit_execution_root(
+                &content,
+                &registry,
+                &instance,
+                root,
+                source_text,
+                configuration,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.kind(),
+                &giwri_store::StoreErrorKind::ContentDigestMismatch
+            );
+            assert!(registry.is_empty());
+        }
+
+        let wrong_root = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let error = super::admit_execution_root(
+            &content,
+            &registry,
+            &instance,
+            &wrong_root,
+            b"provenance fixture",
+            &snapshot,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.kind(),
+            &giwri_store::StoreErrorKind::ContentDigestMismatch
+        );
+        assert!(registry.is_empty());
+
+        super::admit_execution_root(
+            &content,
+            &registry,
+            &instance,
+            &continuation,
+            b"provenance fixture",
+            &snapshot,
+        )
+        .unwrap();
+        assert_eq!(registry.len(), 2);
+
+        let continuation_id = ExecutionContinuationId::from_uuid(continuation.id().as_uuid())
+            .expect("the root id is a valid continuation identity");
+        let activation = ActivationRecord::new(&one_context(), continuation_id);
+        super::record_activation(&content, &registry, &activation).unwrap();
+        assert_eq!(registry.len(), 3);
+    }
+
+    #[derive(Clone)]
+    struct GraphInstanceFields {
+        id: RecordId,
+        definition_text: ContentDigest,
+        normalized_ritual: ContentDigest,
+        normalized_fault_overlay: Option<ContentDigest>,
+        normalized_run_metadata: Option<ContentDigest>,
+        elaborated_graph: ContentDigest,
+        effective_configuration: ContentDigest,
+        admission_capture: RecordId,
+        admission_tree: ContentDigest,
+        source: GraphInstanceSource,
+        executor_profile: String,
+        giwri_version: String,
+        ritual_revision: Option<RecordId>,
+    }
+
+    impl GraphInstanceFields {
+        fn valid(source: GraphInstanceSource) -> Self {
+            Self {
+                id: record_id(RecordKind::GraphInstance),
+                definition_text: digest(DigestDomain::DefinitionText),
+                normalized_ritual: digest(DigestDomain::NormalizedDefinition),
+                normalized_fault_overlay: Some(digest(DigestDomain::NormalizedFaultOverlay)),
+                normalized_run_metadata: None,
+                elaborated_graph: digest(DigestDomain::ElaboratedGraph),
+                effective_configuration: digest(DigestDomain::EffectiveConfiguration),
+                admission_capture: RecordId::generate(RecordKind::Capture),
+                admission_tree: digest(DigestDomain::Tree),
+                source,
+                executor_profile: "linux-namespaces".to_owned(),
+                giwri_version: "0.1.0".to_owned(),
+                ritual_revision: None,
+            }
+        }
+
+        fn build(self) -> Result<GraphInstanceRecord, RecordDecodeError> {
+            GraphInstanceRecord::new(
+                self.id,
+                self.definition_text,
+                self.normalized_ritual,
+                self.normalized_fault_overlay,
+                self.normalized_run_metadata,
+                self.elaborated_graph,
+                self.effective_configuration,
+                self.admission_capture,
+                self.admission_tree,
+                self.source,
+                ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+                self.executor_profile,
+                self.giwri_version,
+                self.ritual_revision,
+            )
+        }
+    }
+
+    #[derive(Default)]
+    struct Contexts(Vec<ActivationContext>);
+
+    impl ActivationDecider for Contexts {
+        type Error = std::convert::Infallible;
+
+        fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
+            self.0.push(context.clone());
+            Ok(())
+        }
+
+        fn decide(
+            &mut self,
+            _summon: &Name,
+            _activation: ActivationId,
+        ) -> Result<Disposition, Self::Error> {
+            Ok(Disposition::Resolved)
+        }
+
+        fn skip(&mut self, _summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    fn one_context() -> ActivationContext {
+        let mut contexts = Contexts::default();
+        let ritual = graph(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"only\"]\n\n\
+             [ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let traversal = traverse(&ritual, &BTreeSet::new(), &mut contexts);
+        assert!(traversal.is_ok());
+        contexts.0.pop().unwrap()
+    }
+
+    fn consumer_context() -> ActivationContext {
+        let mut contexts = Contexts::default();
+        let ritual = graph(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"chain\"\nentries = [\"first\"]\n\n\
+             [ritual.summon.first]\ncommand = [\"true\"]\npolicy.resolved = [\"second\"]\n\n\
+             [ritual.summon.second]\ncommand = [\"true\"]\n",
+        );
+        traverse(&ritual, &BTreeSet::new(), &mut contexts).unwrap();
+        contexts
+            .0
+            .into_iter()
+            .find(|context| context.summon().as_str() == "second")
+            .unwrap()
+    }
+
+    fn incoming_edges(origin: &ActivationOrigin) -> Option<&[ActivationEdgeOrigin]> {
+        match origin {
+            ActivationOrigin::IncomingEdges(edges) => Some(edges),
+            ActivationOrigin::Entry { .. } => None,
+        }
+    }
+
+    fn rewrite_member(bytes: &[u8], name: &str, value: Option<CanonicalJson>) -> Vec<u8> {
+        let parsed = CanonicalJson::parse(bytes).unwrap();
+        let mut members = parsed.members().unwrap().to_vec();
+        members.retain(|(key, _)| key != name);
+        if let Some(value) = value {
+            members.push((name.to_owned(), value));
+        }
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
+    fn rewrite_nested_member(
+        bytes: &[u8],
+        parent: &str,
+        name: &str,
+        value: Option<CanonicalJson>,
+    ) -> Vec<u8> {
+        let parsed = CanonicalJson::parse(bytes).unwrap();
+        let mut members = parsed.members().unwrap().to_vec();
+        let nested = members
+            .iter_mut()
+            .find(|(key, _)| key == parent)
+            .unwrap()
+            .1
+            .members()
+            .unwrap()
+            .to_vec();
+        let mut nested = nested;
+        nested.retain(|(key, _)| key != name);
+        if let Some(value) = value {
+            nested.push((name.to_owned(), value));
+        }
+        let replacement = CanonicalJson::object_of_distinct_members(nested);
+        members.retain(|(key, _)| key != parent);
+        members.push((parent.to_owned(), replacement));
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
+    #[test]
+    fn a_graph_instance_round_trips_typed_local_source_evidence_and_domain_links() {
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/tmp/ritual.toml",
+        )));
+        let decoded = GraphInstanceRecord::decode(&instance.to_canonical_bytes()).unwrap();
+
+        assert_eq!(decoded, instance);
+        assert_eq!(decoded.id().kind(), RecordKind::GraphInstance);
+        assert_eq!(decoded.admission_capture().kind(), RecordKind::Capture);
+        assert_eq!(decoded.admission_tree().domain(), DigestDomain::Tree);
+        assert_eq!(
+            decoded.source(),
+            &GraphInstanceSource::ExternalLocalPath(PathBuf::from("/tmp/ritual.toml"))
+        );
+
+        let mut fields = GraphInstanceFields::valid(GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: None,
+            captured_value: None,
+            matches_loaded_text: None,
+        });
+        fields.normalized_run_metadata = Some(digest(DigestDomain::NormalizedRunMetadata));
+        fields.ritual_revision = Some(RecordId::generate(RecordKind::RitualRevision));
+        let associated = fields.build().unwrap();
+        assert_eq!(
+            GraphInstanceRecord::decode(&associated.to_canonical_bytes()).unwrap(),
+            associated
+        );
+        assert_eq!(
+            associated.definition_text(),
+            digest(DigestDomain::DefinitionText)
+        );
+        assert_eq!(
+            associated.normalized_ritual(),
+            digest(DigestDomain::NormalizedDefinition)
+        );
+        assert_eq!(
+            associated.normalized_fault_overlay(),
+            Some(digest(DigestDomain::NormalizedFaultOverlay))
+        );
+        assert_eq!(
+            associated.normalized_run_metadata(),
+            Some(digest(DigestDomain::NormalizedRunMetadata))
+        );
+        assert_eq!(
+            associated.elaborated_graph(),
+            digest(DigestDomain::ElaboratedGraph)
+        );
+        assert_eq!(
+            associated.effective_configuration(),
+            digest(DigestDomain::EffectiveConfiguration)
+        );
+        assert_eq!(associated.executor_profile(), "linux-namespaces");
+        assert_eq!(associated.giwri_version(), "0.1.0");
+        assert_eq!(
+            associated.ritual_revision().unwrap().kind(),
+            RecordKind::RitualRevision
+        );
+        assert_eq!(
+            associated.started_at(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized)
+        );
+    }
+
+    #[test]
+    fn a_graph_instance_rejects_missing_unknown_ill_typed_wrong_domain_and_wrong_family_fields() {
+        let instance = graph_instance(GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: Some(TreeEntryKind::File),
+            captured_value: Some(digest(DigestDomain::FileContent)),
+            matches_loaded_text: Some(false),
+        });
+        let bytes = instance.to_canonical_bytes();
+
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_member(&bytes, "admission_capture", None))
+                .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_member(
+                &bytes,
+                "unknown",
+                Some(CanonicalJson::boolean(true)),
+            ))
+            .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_member(
+                &bytes,
+                "definition_text",
+                Some(CanonicalJson::integer(3)),
+            ))
+            .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_member(
+                &bytes,
+                "definition_text",
+                Some(CanonicalJson::string(
+                    digest(DigestDomain::FileContent).to_string()
+                )),
+            ))
+            .is_err(),
+            "a syntactically valid digest from another domain is still invalid here"
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_member(
+                &bytes,
+                "admission_capture",
+                Some(CanonicalJson::string(
+                    record_id(RecordKind::Activation).to_string()
+                )),
+            ))
+            .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_nested_member(
+                &bytes,
+                "source",
+                "kind",
+                Some(CanonicalJson::string("unknown_source")),
+            ))
+            .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_nested_member(
+                &bytes,
+                "source",
+                "matches_loaded_text",
+                None,
+            ))
+            .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_nested_member(
+                &bytes,
+                "source",
+                "captured_kind",
+                Some(CanonicalJson::string("not_a_tree_kind")),
+            ))
+            .is_err()
+        );
+        assert!(
+            GraphInstanceRecord::decode(&rewrite_nested_member(
+                &bytes,
+                "source",
+                "captured_value",
+                Some(CanonicalJson::string("not-a-digest")),
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn graph_instance_construction_refuses_every_wrong_domain_and_reference_owner() {
+        let source = GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: None,
+            captured_value: None,
+            matches_loaded_text: None,
+        };
+        let valid = GraphInstanceFields::valid(source.clone());
+
+        let mut invalid = valid.clone();
+        invalid.id = record_id(RecordKind::Activation);
+        assert!(invalid.clone().build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.definition_text = digest(DigestDomain::FileContent);
+        assert!(invalid.clone().build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.normalized_ritual = digest(DigestDomain::DefinitionText);
+        assert!(invalid.clone().build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.normalized_fault_overlay = Some(digest(DigestDomain::NormalizedDefinition));
+        assert!(invalid.clone().build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.normalized_run_metadata = Some(digest(DigestDomain::NormalizedDefinition));
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.elaborated_graph = digest(DigestDomain::NormalizedDefinition);
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.effective_configuration = digest(DigestDomain::NormalizedDefinition);
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.admission_capture = RecordId::generate(RecordKind::Activation);
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.admission_tree = digest(DigestDomain::FileContent);
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.ritual_revision = Some(RecordId::generate(RecordKind::Grimoire));
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.executor_profile.clear();
+        assert!(invalid.build().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.giwri_version.clear();
+        assert!(invalid.build().is_err());
+    }
+
+    #[test]
+    fn graph_instance_source_construction_refuses_incoherent_capture_relations() {
+        let mut invalid = GraphInstanceFields::valid(GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: Some(TreeEntryKind::File),
+            captured_value: None,
+            matches_loaded_text: Some(true),
+        });
+        assert!(invalid.clone().build().is_err());
+
+        invalid.source = GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: Some(TreeEntryKind::File),
+            captured_value: Some(digest(DigestDomain::Tree)),
+            matches_loaded_text: Some(true),
+        };
+        assert!(invalid.clone().build().is_err());
+
+        invalid.source = GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: Some(TreeEntryKind::File),
+            captured_value: Some(digest(DigestDomain::FileContent)),
+            matches_loaded_text: None,
+        };
+        assert!(invalid.clone().build().is_err());
+
+        invalid.source = GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: Some(TreeEntryKind::Directory),
+            captured_value: Some(digest(DigestDomain::Tree)),
+            matches_loaded_text: Some(false),
+        };
+        assert!(invalid.clone().build().is_err());
+
+        invalid.source = GraphInstanceSource::ExternalLocalPath(PathBuf::new());
+        assert!(invalid.build().is_err());
+    }
+
+    #[test]
+    fn effective_configuration_pins_selection_and_resource_defaults_but_not_machine_paths() {
+        let entry = Name::new("only").unwrap();
+        let snapshot = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let encoded = std::str::from_utf8(snapshot.canonical_bytes()).unwrap();
+        assert!(encoded.contains("automatic_sole_entry"));
+        assert!(encoded.contains("\"schema\":1"));
+        for (field, value) in [
+            ("core_file_bytes", i128::from(crate::CORE_FILE_BYTES)),
+            ("scratch_bytes", i128::from(crate::DEFAULT_SCRATCH_BYTES)),
+            (
+                "scratch_entries",
+                i128::from(crate::DEFAULT_SCRATCH_ENTRIES),
+            ),
+            ("stderr_bytes", i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
+            ("stdout_bytes", i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
+            (
+                "wall_clock_ms",
+                i128::from(crate::DEFAULT_CEILING.as_secs()) * 1_000,
+            ),
+        ] {
+            assert!(
+                encoded.contains(&format!("\"{field}\":{value}")),
+                "{encoded}"
+            );
+        }
+        assert!(!encoded.contains("/tmp/"));
+        assert!(!encoded.contains("API_SECRET_VALUE"));
+        assert!(!encoded.contains("unmapped"));
+        assert!(!encoded.contains("refuse"));
+        assert_eq!(
+            snapshot.digest().domain(),
+            DigestDomain::EffectiveConfiguration
+        );
+
+        let explicit = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::Explicit,
+        );
+        assert_ne!(snapshot.digest(), explicit.digest());
+
+        let local_path = PathBuf::from("/machine/private/project/ritual.toml");
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(local_path.clone()));
+        let instance_body = String::from_utf8(instance.to_canonical_bytes()).unwrap();
+        assert!(instance_body.contains(local_path.to_str().unwrap()));
+        assert!(
+            !encoded.contains(local_path.to_str().unwrap()),
+            "the typed external locator is provenance, not effective execution configuration"
+        );
+    }
+
+    #[test]
+    fn fault_overlay_identity_changes_without_entering_effective_configuration() {
+        let entry = Name::new("only").unwrap();
+        let configuration = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let make = |overlay: &[u8]| {
+            GraphInstanceRecord::new(
+                record_id(RecordKind::GraphInstance),
+                digest(DigestDomain::DefinitionText),
+                digest(DigestDomain::NormalizedDefinition),
+                Some(ContentDigest::compute(
+                    DigestDomain::NormalizedFaultOverlay,
+                    overlay,
+                )),
+                None,
+                digest(DigestDomain::ElaboratedGraph),
+                configuration.digest(),
+                RecordId::generate(RecordKind::Capture),
+                digest(DigestDomain::Tree),
+                GraphInstanceSource::ProjectRelative {
+                    path: LogicalPath::new("ritual.toml").unwrap(),
+                    captured_kind: None,
+                    captured_value: None,
+                    matches_loaded_text: None,
+                },
+                ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+                "linux-namespaces",
+                "0.1.0",
+                None,
+            )
+            .unwrap()
+        };
+        let first = make(b"fault treatment one");
+        let second = make(b"fault treatment two");
+        assert_ne!(
+            first.normalized_fault_overlay(),
+            second.normalized_fault_overlay()
+        );
+        assert_eq!(
+            first.effective_configuration(),
+            second.effective_configuration(),
+            "fault identity has its own normalized domain and is not duplicated in config"
+        );
+    }
+
+    #[test]
+    fn a_root_continuation_round_trips_as_a_closed_typed_record() {
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        let id = record_id(RecordKind::ExecutionContinuation);
+        let continuation = ExecutionContinuationRecord::root(id, graph_instance).unwrap();
+
+        let decoded =
+            ExecutionContinuationRecord::decode(&continuation.to_canonical_bytes()).unwrap();
+        assert_eq!(decoded, continuation);
+        assert_eq!(decoded.id(), id);
+        assert_eq!(decoded.graph_instance(), graph_instance);
+        assert!(decoded.parent().is_none());
+        assert!(decoded.frontier().is_none());
+    }
+
+    #[test]
+    fn a_root_continuation_rejects_missing_unknown_ill_typed_and_wrong_family_fields() {
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let bytes = continuation.to_canonical_bytes();
+
+        let without_optional_parent = rewrite_member(&bytes, "parent", None);
+        assert_eq!(
+            ExecutionContinuationRecord::decode(&without_optional_parent).unwrap(),
+            continuation,
+            "the root continuation omits parent and frontier rather than storing nulls"
+        );
+        assert!(
+            ExecutionContinuationRecord::decode(&rewrite_member(&bytes, "graph_instance", None))
+                .is_err()
+        );
+        assert!(
+            ExecutionContinuationRecord::decode(&rewrite_member(
+                &bytes,
+                "unexpected",
+                Some(CanonicalJson::boolean(true)),
+            ))
+            .is_err()
+        );
+        assert!(
+            ExecutionContinuationRecord::decode(&rewrite_member(
+                &bytes,
+                "graph_instance",
+                Some(CanonicalJson::string(
+                    record_id(RecordKind::Activation).to_string()
+                )),
+            ))
+            .is_err(),
+            "a typed reference cannot name the wrong record family"
+        );
+        assert!(
+            ExecutionContinuationRecord::decode(&rewrite_member(
+                &bytes,
+                "id",
+                Some(CanonicalJson::integer(1)),
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn continuation_rejects_invalid_family_ids_and_frontier_shapes() {
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        assert!(
+            ExecutionContinuationRecord::root(record_id(RecordKind::Activation), graph_instance)
+                .is_err()
+        );
+        assert!(
+            ExecutionContinuationRecord::root(
+                record_id(RecordKind::ExecutionContinuation),
+                RecordId::generate(RecordKind::Capture)
+            )
+            .is_err()
+        );
+
+        let root = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+        )
+        .unwrap();
+        let bytes = root.to_canonical_bytes();
+        let parent =
+            CanonicalJson::string(record_id(RecordKind::ExecutionContinuation).to_string());
+        assert!(
+            ExecutionContinuationRecord::decode(&rewrite_member(
+                &bytes,
+                "parent",
+                Some(parent.clone()),
+            ))
+            .is_err()
+        );
+
+        let activation_a = record_id(RecordKind::Activation);
+        let activation_b = record_id(RecordKind::Activation);
+        let mut sorted = [activation_a, activation_b];
+        sorted.sort_by_key(ToString::to_string);
+        let frontier = |items: Vec<CanonicalJson>| CanonicalJson::array(items);
+        let valid_child = rewrite_member(
+            &rewrite_member(&bytes, "parent", Some(parent.clone())),
+            "frontier",
+            Some(frontier(
+                sorted
+                    .iter()
+                    .map(|id| CanonicalJson::string(id.to_string()))
+                    .collect(),
+            )),
+        );
+        let child = ExecutionContinuationRecord::decode(&valid_child).unwrap();
+        assert_eq!(
+            ExecutionContinuationRecord::decode(&child.to_canonical_bytes()).unwrap(),
+            child
+        );
+
+        let parent_without_frontier = rewrite_member(&bytes, "parent", Some(parent.clone()));
+        assert!(ExecutionContinuationRecord::decode(&parent_without_frontier).is_err());
+        let frontier_without_parent = rewrite_member(
+            &bytes,
+            "frontier",
+            Some(frontier(vec![CanonicalJson::string(
+                activation_a.to_string(),
+            )])),
+        );
+        assert!(ExecutionContinuationRecord::decode(&frontier_without_parent).is_err());
+
+        for invalid_frontier in [
+            frontier(vec![CanonicalJson::integer(1)]),
+            frontier(vec![CanonicalJson::string(
+                record_id(RecordKind::GraphInstance).to_string(),
+            )]),
+            frontier(vec![
+                CanonicalJson::string(sorted[1].to_string()),
+                CanonicalJson::string(sorted[0].to_string()),
+            ]),
+        ] {
+            let malformed = rewrite_member(
+                &rewrite_member(&bytes, "parent", Some(parent.clone())),
+                "frontier",
+                Some(invalid_frontier),
+            );
+            assert!(ExecutionContinuationRecord::decode(&malformed).is_err());
+        }
+        let duplicate = rewrite_member(
+            &rewrite_member(&bytes, "parent", Some(parent.clone())),
+            "frontier",
+            Some(frontier(vec![
+                CanonicalJson::string(activation_a.to_string()),
+                CanonicalJson::string(activation_a.to_string()),
+            ])),
+        );
+        assert!(ExecutionContinuationRecord::decode(&duplicate).is_err());
+    }
+
+    #[test]
+    fn an_activation_round_trips_its_selection_or_predecessor_origin() {
+        let continuation = ExecutionContinuationId::generate();
+        let continuation_record =
+            RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid()).unwrap();
+        let context = one_context();
+        let activation = ActivationRecord::new(&context, continuation);
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+
+        assert_eq!(decoded, activation);
+        assert_eq!(decoded.id().kind(), RecordKind::Activation);
+        assert_eq!(decoded.continuation(), continuation_record);
+        assert_eq!(decoded.activation_id(), context.activation());
+        assert_eq!(decoded.summon(), context.summon());
+        assert_eq!(
+            decoded.origin(),
+            &ActivationOrigin::Entry {
+                selected: true,
+                selection: EntrySelectionSource::AutomaticSoleEntry,
+            }
+        );
+        assert!(incoming_edges(decoded.origin()).is_none());
+    }
+
+    #[test]
+    fn an_activation_round_trips_the_full_activated_predecessor_edge() {
+        let continuation = ExecutionContinuationId::generate();
+        let context = consumer_context();
+        let activation = ActivationRecord::new(&context, continuation);
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+
+        assert_eq!(decoded, activation);
+        let edges = incoming_edges(decoded.origin()).expect("the consumer has predecessor edges");
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].producer().as_str(), "first");
+        assert_eq!(edges[0].producer_kind(), ProducerKind::Summon);
+        assert!(edges[0].source_activation().is_some());
+        assert!(edges[0].activated());
+    }
+
+    #[test]
+    fn source_path_spelling_keeps_the_canonical_local_path_text() {
+        assert_eq!(
+            super::source_path_spelling(std::path::Path::new("/tmp/ritual.toml")),
+            "/tmp/ritual.toml"
+        );
+    }
+
+    #[test]
+    fn the_scheduler_fixture_can_mark_a_visit_skipped() {
+        let mut contexts = Contexts::default();
+        contexts
+            .skip(&Name::new("skipped").unwrap(), ActivationId::generate())
+            .unwrap();
+    }
+
+    #[test]
+    fn an_activation_rejects_missing_unknown_ill_typed_and_wrong_family_fields() {
+        let activation = ActivationRecord::new(&one_context(), ExecutionContinuationId::generate());
+        let bytes = activation.to_canonical_bytes();
+
+        assert!(ActivationRecord::decode(&rewrite_member(&bytes, "origin", None)).is_err());
+        assert!(
+            ActivationRecord::decode(&rewrite_member(
+                &bytes,
+                "unexpected",
+                Some(CanonicalJson::string("unknown")),
+            ))
+            .is_err()
+        );
+        assert!(
+            ActivationRecord::decode(&rewrite_member(
+                &bytes,
+                "continuation",
+                Some(CanonicalJson::string(
+                    record_id(RecordKind::GraphInstance).to_string()
+                )),
+            ))
+            .is_err()
+        );
+        assert!(
+            ActivationRecord::decode(&rewrite_member(
+                &bytes,
+                "summon",
+                Some(CanonicalJson::integer(7)),
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_activation_rejects_duplicate_incoming_producers() {
+        let activation =
+            ActivationRecord::new(&consumer_context(), ExecutionContinuationId::generate());
+        let body = CanonicalJson::parse(&activation.to_canonical_bytes()).unwrap();
+        let origin = body
+            .members()
+            .unwrap()
+            .iter()
+            .find(|(name, _)| name == "origin")
+            .map(|(_, value)| value)
+            .unwrap();
+        let edges = origin
+            .members()
+            .unwrap()
+            .iter()
+            .find(|(name, _)| name == "edges")
+            .map(|(_, value)| value)
+            .unwrap();
+        let edge = edges.items().unwrap().first().unwrap().clone();
+        let duplicate_origin = CanonicalJson::object_of_distinct_members(vec![
+            member("edges", CanonicalJson::array(vec![edge.clone(), edge])),
+            member("kind", CanonicalJson::string("incoming_edges")),
+        ]);
+
+        assert!(
+            ActivationRecord::decode(&rewrite_member(
+                &activation.to_canonical_bytes(),
+                "origin",
+                Some(duplicate_origin),
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn activation_codecs_refuse_unknown_origin_selection_and_producer_kinds() {
+        let activation = ActivationRecord::new(&one_context(), ExecutionContinuationId::generate());
+        let bytes = activation.to_canonical_bytes();
+
+        let unknown_origin = CanonicalJson::object_of_distinct_members(vec![member(
+            "kind",
+            CanonicalJson::string("future-origin"),
+        )]);
+        assert!(
+            ActivationRecord::decode(&rewrite_member(&bytes, "origin", Some(unknown_origin),))
+                .is_err()
+        );
+
+        let unknown_selection = CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string("entry")),
+            member("selected", CanonicalJson::boolean(true)),
+            member("selection", CanonicalJson::string("future-selection")),
+        ]);
+        assert!(
+            ActivationRecord::decode(&rewrite_member(&bytes, "origin", Some(unknown_selection),))
+                .is_err()
+        );
+
+        let valid_edge = ActivationEdgeOrigin::from_recorded(
+            Name::new("first").unwrap(),
+            ProducerKind::Summon,
+            Some(ActivationId::generate()),
+            true,
+        );
+        let edge = super::edge_value(&valid_edge);
+        let invalid_edge = CanonicalJson::parse(&rewrite_member(
+            &edge.to_canonical_bytes(),
+            "producer_kind",
+            Some(CanonicalJson::string("future-producer")),
+        ))
+        .unwrap();
+        let unknown_producer = CanonicalJson::object_of_distinct_members(vec![
+            member("edges", CanonicalJson::array([invalid_edge])),
+            member("kind", CanonicalJson::string("incoming_edges")),
+        ]);
+        assert!(
+            ActivationRecord::decode(&rewrite_member(&bytes, "origin", Some(unknown_producer),))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn gather_edges_round_trip_and_inconsistent_producer_references_are_refused() {
+        let mut activation =
+            ActivationRecord::new(&consumer_context(), ExecutionContinuationId::generate());
+        let gather_edge = ActivationEdgeOrigin::from_recorded(
+            Name::new("population").unwrap(),
+            ProducerKind::Gather,
+            None,
+            false,
+        );
+        activation.origin = ActivationOrigin::IncomingEdges(vec![gather_edge]);
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+        assert_eq!(decoded, activation);
+
+        for invalid_edge in [
+            ActivationEdgeOrigin::from_recorded(
+                Name::new("population").unwrap(),
+                ProducerKind::Gather,
+                Some(ActivationId::generate()),
+                true,
+            ),
+            ActivationEdgeOrigin::from_recorded(
+                Name::new("first").unwrap(),
+                ProducerKind::Summon,
+                None,
+                false,
+            ),
+            ActivationEdgeOrigin::from_recorded(
+                Name::new("population").unwrap(),
+                ProducerKind::Gather,
+                None,
+                true,
+            ),
+        ] {
+            activation.origin = ActivationOrigin::IncomingEdges(vec![invalid_edge]);
+            assert!(ActivationRecord::decode(&activation.to_canonical_bytes()).is_err());
+        }
+    }
+}

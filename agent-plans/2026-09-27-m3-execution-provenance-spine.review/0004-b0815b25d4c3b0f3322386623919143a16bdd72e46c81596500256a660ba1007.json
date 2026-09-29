@@ -1,0 +1,112 @@
+{
+  "schema": "plan-review-round/1",
+  "process": "plan-review/1",
+  "round": 4,
+  "previous_round_hash": "sha256:d14b3c5d208e926ceef9660d6801784db8a686da5bdd5b76c872422c0b6ba51b",
+  "reviewed_snapshot": {
+    "project_capture": null,
+    "git_revision": "e2b59be6bcccc55de5af8719db8b13eca2e42fa0"
+  },
+  "plan": {
+    "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+    "content_hash": "sha256:7ff5fcd8905fc02c4a0d0ef0f5adaed284100c779bab23884ff33944018c156f",
+    "review_content_hash": "sha256:d4e114323e05a8cb153902b6639ac38ea483d7ae3f364b839b938d84a081f43e"
+  },
+  "reviewer": {
+    "kind": "agent",
+    "reported_agent": "Codex",
+    "reported_model": "exact model not exposed in this session",
+    "waking": null
+  },
+  "verdict": "findings",
+  "transitions": [
+    {
+      "finding": "r3-f1",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "Project attribution is recovered through the Capture reference rather than duplicated on GraphInstance."
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 39,
+          "quote": "its required `AuthorityContext.project` is the canonical ProjectId owner"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "r4-f1",
+      "severity": "should-fix",
+      "summary": "Fault-treatment identity appears both among normalized authored-domain pins and inside EffectiveConfiguration, with no canonical representation rule.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 14,
+          "quote": "normalized Ritual/fault-overlay/run-metadata digests"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 40,
+          "quote": "execution-resource defaults, and fault-treatment identity needed to interpret this run | GraphInstance, using the existing `EffectiveConfiguration` domain"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "2. Functional Ritual definitions and fault overlays have separate identity",
+          "quote": "The GraphInstance must preserve or reference that exact normalized overlay together with the fault provenance required by `fault-injection-semantics-and-conformance.md`."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "2. Functional Ritual definitions and fault overlays have separate identity",
+          "quote": "The root seed and random-derivation algorithm/version belong to the execution-affecting fault overlay."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Give the normalized fault-overlay identity and its root seed/derivation version one distinct typed owner/pin, as the definition-bundling contract requires. Define `EffectiveConfiguration` to contain only invocation configuration not already represented by the Ritual/fault-overlay/run-metadata identities or Capture/Waking records. If a cross-reference is useful, say it is a reference rather than a second encoded identity, and test that fault-overlay changes do not silently double-home the value."
+    },
+    {
+      "id": "r4-f2",
+      "severity": "should-fix",
+      "summary": "The Consumes inventory does not include the normative fault-injection contract even though the schema pins fault-treatment identity.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 6,
+          "quote": "`docs/boundary-summon-semantics.md`, `docs/authored-surface-schema.md`, `docs/waking-resource-ceiling-semantics.md`, and `docs/roadmap.md`."
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 40,
+          "quote": "fault-treatment identity needed to interpret this run"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/definition-bundling-and-continuation-semantics.md",
+          "section": "2. Functional Ritual definitions and fault overlays have separate identity",
+          "quote": "The GraphInstance must preserve or reference that exact normalized overlay together with the fault provenance required by `fault-injection-semantics-and-conformance.md`."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Add `docs/fault-injection-semantics-and-conformance.md` to `Consumes` and let that contract govern the overlay identity, root seed, derivation algorithm/version, and the fields `why graph-instance` must expose. Do not leave the implementer to infer fault provenance from the broader identity or continuation documents."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "question": "Should the run root optionally reference a RitualRevision when a project binding authoritatively selects one, while always pinning the exact loaded source and elaborated identities independently?",
+      "context": "The definition-bundling model depicts GraphInstance as pinning a RitualRevision, while lineage rules permit execution with unbound lineage if the definition itself is preserved and forbid treating digest equality as origin. This draft keeps lineage unclaimed; its schema should make clear whether an explicit selected-revision reference is retained when available, without requiring an auto-import or a Bloodline advance.",
+      "recommendation": "Allow a typed selected-revision reference only when derived from the project's explicit history binding/selection and validated against the loaded semantics; keep source bytes and semantic identities as the execution pins, and report no revision link when that authority is absent or diverged. Never infer revision ancestry or source origin from matching digests."
+    }
+  ]
+}

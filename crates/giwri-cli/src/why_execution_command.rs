@@ -41,16 +41,19 @@
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
-use giwri_domain::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
-use giwri_domain::{AuthorityContext, InvocationCause};
+use giwri_domain::{ActivationId, ContentDigest, ContentRef, RecordId, RecordKind, WakingId};
+use giwri_domain::{AuthorityContext, InvocationCause, clock_quality_keyword};
 use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
-    ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
+    ActivationOrigin, ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
+    ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord, GraphInstanceSource,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
     RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, ReuseDecision,
     RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
     WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
 };
+use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
+use giwri_ritual::ProducerKind;
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
     RecordRegistry,
@@ -77,6 +80,8 @@ pub enum RecordedQuestion {
     Boundary,
     /// What one Runtime-provider operation recorded.
     RuntimeResolution,
+    /// The source, configuration, Capture, and Activations pinned by one run root.
+    GraphInstance,
 }
 
 impl RecordedQuestion {
@@ -90,6 +95,7 @@ impl RecordedQuestion {
             Self::InputConflict => "why.input-conflict",
             Self::Boundary => "why.boundary",
             Self::RuntimeResolution => "why.runtime-resolution",
+            Self::GraphInstance => "why.graph-instance",
         }
     }
 }
@@ -485,6 +491,93 @@ pub struct WhyActivation {
     /// `input_conflicted` Activation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<WhyConflictSummary>,
+    /// The durable run and scheduler origin, when this Activation belongs to
+    /// a provenance-bearing `GraphInstance`. Older histories omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<WhyActivationProvenance>,
+}
+
+/// The immutable run and scheduler origin recorded for one Activation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyActivationProvenance {
+    pub graph_instance: String,
+    pub continuation: String,
+    pub summon: String,
+    /// `entry` or `incoming_edges`.
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incoming_edges: Vec<WhyActivationEdge>,
+}
+
+/// One declared predecessor in the scheduler's recorded AND-join.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyActivationEdge {
+    pub producer: String,
+    pub producer_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_activation: Option<String>,
+    pub activated: bool,
+}
+
+/// One exact source or effective-configuration value pinned by a run root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyPinnedContent {
+    pub identity: String,
+    /// Exact decoded UTF-8 content, not re-read or reconstructed from a file.
+    pub content: String,
+}
+
+/// The source locator and the independent relation to the admission Capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceSource {
+    /// `project_relative` or `external_local_path`.
+    pub kind: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matches_loaded_text: Option<bool>,
+}
+
+/// The answer to `why graph-instance <graph-instance-id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstance {
+    pub graph_instance: String,
+    pub continuation: String,
+    pub started_at_utc_ms: i64,
+    pub clock_quality: String,
+    pub executor_profile: String,
+    pub giwri_version: String,
+    pub project: String,
+    pub admission_capture: String,
+    pub admission_tree: String,
+    pub definition_text: WhyPinnedContent,
+    pub normalized_ritual: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_fault_overlay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_run_metadata: Option<String>,
+    pub elaborated_graph: String,
+    pub effective_configuration: WhyPinnedContent,
+    pub source: WhyGraphInstanceSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ritual_revision: Option<String>,
+    pub activations: Vec<WhyGraphInstanceActivation>,
+}
+
+/// One recorded visit owned by a `GraphInstance`'s continuation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceActivation {
+    pub activation: String,
+    pub summon: String,
+    pub state: String,
+    pub provenance: WhyActivationProvenance,
 }
 
 /// The provenance envelope one boundary crossing recorded, as this surface
@@ -634,6 +727,7 @@ pub struct WhyRuntimeResolution {
 /// describes one durable state rather than several.
 #[derive(Debug)]
 pub struct Recorded {
+    content: Arc<ContentStore<LocalObjectStore>>,
     wakings: Vec<Waking>,
     evidence: Vec<WakingResultEvidence>,
     resolutions: Vec<ActivationResolutionFacts>,
@@ -664,7 +758,11 @@ pub struct Recorded {
     /// miss. A Summon declaring `never` has none, and its absence beside the
     /// resolved keyword is the explanation rather than a gap.
     reuse_decisions: Vec<ReuseDecision>,
+    graph_instances: Vec<GraphInstanceRecord>,
+    continuations: Vec<ExecutionContinuationRecord>,
+    activations: Vec<ActivationRecord>,
     frontier: ExecutionFrontier,
+    definition_history: HistoryClosure,
 }
 
 /// One project's opened substrate, and the question located against it.
@@ -781,7 +879,17 @@ impl Recorded {
             reads.family(RecordKind::BoundaryFailure, BoundaryFailure::decode)?;
         let fragments = reads.family(RecordKind::StdioFragment, StdioFragment::decode)?;
         let reuse_decisions = reads.family(RecordKind::ReuseDecision, ReuseDecision::decode)?;
+        let graph_instances =
+            reads.family(RecordKind::GraphInstance, GraphInstanceRecord::decode)?;
+        let continuations = reads.family(
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )?;
+        let activations = reads.family(RecordKind::Activation, ActivationRecord::decode)?;
+        let definition_history = giwri_history::load_history(reads.content, &registry)
+            .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
+            content,
             wakings,
             evidence,
             resolutions,
@@ -795,7 +903,11 @@ impl Recorded {
             boundary_failures,
             fragments,
             reuse_decisions,
+            graph_instances,
+            continuations,
+            activations,
             frontier,
+            definition_history,
         })
     }
 
@@ -810,6 +922,10 @@ impl Recorded {
             .activations()
             .iter()
             .any(|frontier| frontier.activation() == activation)
+            || self
+                .activations
+                .iter()
+                .any(|record| record.activation_id() == activation)
     }
 
     /// Every attempt at one Activation, in recorded attempt-ordinal order.
@@ -1479,6 +1595,12 @@ fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<Why
 pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivation, GiwriError> {
     let id = resolve_activation(recorded, RecordedQuestion::Activation.location(), value)?;
     let state = recorded.frontier.of(id);
+    let provenance = recorded
+        .activations
+        .iter()
+        .find(|activation| activation.activation_id() == id)
+        .map(|activation| activation_provenance(recorded, activation))
+        .transpose()?;
     Ok(WhyActivation {
         activation: id.to_string(),
         state: state.keyword().to_owned(),
@@ -1515,7 +1637,319 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .find(|decision| decision.activation() == id)
             .map(why_reuse),
         conflict: conflict_summary(recorded, id),
+        provenance,
     })
+}
+
+fn activation_provenance(
+    recorded: &Recorded,
+    activation: &ActivationRecord,
+) -> Result<WhyActivationProvenance, GiwriError> {
+    let continuation = recorded
+        .continuations
+        .iter()
+        .find(|continuation| continuation.id() == activation.continuation())
+        .ok_or_else(|| corrupt_provenance("why.activation", "Activation names no continuation"))?;
+    let graph_instance = recorded
+        .graph_instances
+        .iter()
+        .find(|instance| instance.id() == continuation.graph_instance())
+        .ok_or_else(|| {
+            corrupt_provenance("why.activation", "continuation names no GraphInstance")
+        })?;
+    let convert_edge = |edge: &giwri_engine::ActivationEdgeOrigin| WhyActivationEdge {
+        producer: edge.producer().as_str().to_owned(),
+        producer_kind: match edge.producer_kind() {
+            ProducerKind::Summon => "summon",
+            ProducerKind::Gather => "gather",
+        }
+        .to_owned(),
+        source_activation: edge.source_activation().map(|source| source.to_string()),
+        activated: edge.activated(),
+    };
+    let (origin, selected, selection, incoming_edges) = match activation.origin() {
+        ActivationOrigin::Entry {
+            selected,
+            selection,
+        } => (
+            "entry",
+            Some(*selected),
+            Some(
+                match selection {
+                    giwri_engine::EntrySelectionSource::Explicit => "explicit",
+                    giwri_engine::EntrySelectionSource::AutomaticSoleEntry => {
+                        "automatic_sole_entry"
+                    }
+                }
+                .to_owned(),
+            ),
+            Vec::new(),
+        ),
+        ActivationOrigin::IncomingEdges(edges) => (
+            "incoming_edges",
+            None,
+            None,
+            edges.iter().map(convert_edge).collect(),
+        ),
+    };
+    if let ActivationOrigin::IncomingEdges(edges) = activation.origin() {
+        for edge in edges {
+            if let Some(source) = edge.source_activation()
+                && !recorded.activations.iter().any(|candidate| {
+                    candidate.activation_id() == source
+                        && candidate.continuation() == continuation.id()
+                })
+            {
+                return Err(corrupt_provenance(
+                    "why.activation",
+                    "incoming edge names no predecessor Activation in this continuation",
+                ));
+            }
+        }
+    }
+    Ok(WhyActivationProvenance {
+        graph_instance: graph_instance.id().to_string(),
+        continuation: continuation.id().to_string(),
+        summon: activation.summon().as_str().to_owned(),
+        origin: origin.to_owned(),
+        selected,
+        selection,
+        incoming_edges,
+    })
+}
+
+/// Resolve the immutable root and all the Activations it owns using retained
+/// history and CAS only. The current Ritual path is never consulted.
+pub fn explain_graph_instance(
+    recorded: &Recorded,
+    value: &str,
+) -> Result<WhyGraphInstance, GiwriError> {
+    let location = RecordedQuestion::GraphInstance.location();
+    let (id, instance) = resolve_graph_instance(recorded, value, location)?;
+    validate_revision_association(recorded, instance, location)?;
+    let (continuation, capture) = graph_instance_links(recorded, id, instance, location)?;
+    let (definition_text, configuration_text) = pinned_instance_text(recorded, instance, location)?;
+    let activations = graph_instance_activations(recorded, continuation.id())?;
+    let started_at = instance.started_at();
+    Ok(WhyGraphInstance {
+        graph_instance: id.to_string(),
+        continuation: continuation.id().to_string(),
+        started_at_utc_ms: started_at.utc_ms(),
+        clock_quality: clock_quality_keyword(started_at.clock()).to_owned(),
+        executor_profile: instance.executor_profile().to_owned(),
+        giwri_version: instance.giwri_version().to_owned(),
+        project: capture.authority().project().to_string(),
+        admission_capture: capture.id().to_string(),
+        admission_tree: capture.tree().to_string(),
+        definition_text: WhyPinnedContent {
+            identity: instance.definition_text().to_string(),
+            content: definition_text,
+        },
+        normalized_ritual: instance.normalized_ritual().to_string(),
+        normalized_fault_overlay: digest_spelling(instance.normalized_fault_overlay()),
+        normalized_run_metadata: digest_spelling(instance.normalized_run_metadata()),
+        elaborated_graph: instance.elaborated_graph().to_string(),
+        effective_configuration: WhyPinnedContent {
+            identity: instance.effective_configuration().to_string(),
+            content: configuration_text,
+        },
+        source: why_graph_instance_source(instance.source()),
+        ritual_revision: instance
+            .ritual_revision()
+            .map(|revision| revision.to_string()),
+        activations,
+    })
+}
+
+#[expect(
+    clippy::manual_map,
+    reason = "the explicit Some/None match keeps both persisted optional digest shapes in coverage"
+)]
+fn digest_spelling(digest: Option<ContentDigest>) -> Option<String> {
+    match digest {
+        Some(digest) => Some(digest.to_string()),
+        None => None,
+    }
+}
+
+fn resolve_graph_instance<'a>(
+    recorded: &'a Recorded,
+    value: &str,
+    location: &str,
+) -> Result<(RecordId, &'a GraphInstanceRecord), GiwriError> {
+    let id = value.parse::<RecordId>().map_err(|error| {
+        GiwriError::from(ExecError::new(
+            location,
+            ExecErrorKind::MalformedGraphInstanceId {
+                value: value.to_owned(),
+                detail: error.to_string(),
+            },
+        ))
+    })?;
+    if id.kind() != RecordKind::GraphInstance {
+        return Err(mismatched(
+            location,
+            value,
+            "GraphInstance",
+            id.kind().keyword(),
+        ));
+    }
+    let instance = recorded
+        .graph_instances
+        .iter()
+        .find(|instance| instance.id() == id)
+        .ok_or_else(|| {
+            GiwriError::from(ExecError::new(
+                location,
+                ExecErrorKind::UnknownGraphInstance(value.to_owned()),
+            ))
+        })?;
+    Ok((id, instance))
+}
+
+fn validate_revision_association(
+    recorded: &Recorded,
+    instance: &GraphInstanceRecord,
+    location: &str,
+) -> Result<(), GiwriError> {
+    if let Some(revision_id) = instance.ritual_revision() {
+        let typed_revision = RitualRevisionId::adopt(location, revision_id)
+            .expect("GraphInstanceRecord validates its RitualRevision family on construction");
+        let revision = recorded
+            .definition_history
+            .revision(typed_revision)
+            .ok_or_else(|| {
+                corrupt_provenance(location, "GraphInstance names no admitted RitualRevision")
+            })?;
+        let normalized = revision.normalized();
+        if normalized.ritual() != instance.normalized_ritual()
+            || normalized.fault_overlay() != instance.normalized_fault_overlay()
+            || normalized.run_metadata() != instance.normalized_run_metadata()
+        {
+            return Err(corrupt_provenance(
+                location,
+                "GraphInstance's semantic RitualRevision association does not match its pinned authored domains",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn graph_instance_links<'a>(
+    recorded: &'a Recorded,
+    id: RecordId,
+    instance: &GraphInstanceRecord,
+    location: &str,
+) -> Result<(&'a ExecutionContinuationRecord, &'a CaptureRecord), GiwriError> {
+    let roots: Vec<_> = recorded
+        .continuations
+        .iter()
+        .filter(|continuation| {
+            continuation.graph_instance() == id
+                && continuation.parent().is_none()
+                && continuation.frontier().is_none()
+        })
+        .collect();
+    let [continuation] = roots.as_slice() else {
+        return Err(corrupt_provenance(
+            location,
+            "GraphInstance does not have exactly one admitted root continuation",
+        ));
+    };
+    let capture = recorded
+        .captures
+        .iter()
+        .find(|capture| capture.id() == instance.admission_capture())
+        .ok_or_else(|| corrupt_provenance(location, "GraphInstance names no admission Capture"))?;
+    if capture.tree() != instance.admission_tree()
+        || !matches!(
+            capture.authority().invocation(),
+            InvocationCause::InstanceAdmission { .. }
+        )
+    {
+        return Err(corrupt_provenance(
+            location,
+            "GraphInstance admission Capture does not agree with its pinned tree and cause",
+        ));
+    }
+    Ok((*continuation, capture))
+}
+
+fn pinned_instance_text(
+    recorded: &Recorded,
+    instance: &GraphInstanceRecord,
+    location: &str,
+) -> Result<(String, String), GiwriError> {
+    let definition = recorded
+        .content
+        .load(&instance.definition_text())
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    let configuration = recorded
+        .content
+        .load(&instance.effective_configuration())
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    let definition_text = String::from_utf8(definition)
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    let configuration_text = String::from_utf8(configuration)
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    Ok((definition_text, configuration_text))
+}
+
+fn graph_instance_activations(
+    recorded: &Recorded,
+    continuation: RecordId,
+) -> Result<Vec<WhyGraphInstanceActivation>, GiwriError> {
+    let mut activations = Vec::new();
+    for activation in recorded
+        .activations
+        .iter()
+        .filter(|activation| activation.continuation() == continuation)
+    {
+        let provenance = activation_provenance(recorded, activation)?;
+        activations.push(WhyGraphInstanceActivation {
+            activation: activation.activation_id().to_string(),
+            summon: activation.summon().as_str().to_owned(),
+            state: recorded
+                .frontier
+                .of(activation.activation_id())
+                .keyword()
+                .to_owned(),
+            provenance,
+        });
+    }
+    activations.sort_by(|left, right| left.activation.cmp(&right.activation));
+    Ok(activations)
+}
+
+fn why_graph_instance_source(source: &GraphInstanceSource) -> WhyGraphInstanceSource {
+    match source {
+        GraphInstanceSource::ProjectRelative {
+            path,
+            captured_kind,
+            captured_value,
+            matches_loaded_text,
+        } => WhyGraphInstanceSource {
+            kind: "project_relative".to_owned(),
+            path: path.as_str().to_owned(),
+            captured_kind: captured_kind.map(|kind| kind.as_str().to_owned()),
+            captured_value: captured_value.map(|value| value.to_string()),
+            matches_loaded_text: *matches_loaded_text,
+        },
+        GraphInstanceSource::ExternalLocalPath(path) => WhyGraphInstanceSource {
+            kind: "external_local_path".to_owned(),
+            path: giwri_engine::source_path_spelling(path),
+            captured_kind: None,
+            captured_value: None,
+            matches_loaded_text: None,
+        },
+    }
+}
+
+fn corrupt_provenance(location: &str, detail: &str) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location,
+        ExecErrorKind::UnreadableRecordedHistory(detail.to_owned()),
+    ))
 }
 
 /// One recorded exact-reuse decision, rendered.
@@ -1543,7 +1977,9 @@ fn boundary_cause(authority: &AuthorityContext) -> Option<(String, ActivationId)
             continuation,
             activation,
         } => Some((continuation.to_string(), *activation)),
-        InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => None,
+        InvocationCause::Direct { .. }
+        | InvocationCause::InstanceAdmission { .. }
+        | InvocationCause::Workflow { .. } => None,
     }
 }
 
@@ -2150,6 +2586,125 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             conflict.nodes.join(", ")
         ));
     }
+    if let Some(provenance) = &answer.provenance {
+        render_activation_provenance(provenance, &mut lines);
+    }
+    lines.join("\n")
+}
+
+fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mut Vec<String>) {
+    lines.push(format!(
+        "  belongs to GraphInstance {} through continuation {}",
+        provenance.graph_instance, provenance.continuation
+    ));
+    if provenance.origin == "entry" {
+        lines.push(format!(
+            "  entry '{}' was {} ({})",
+            provenance.summon,
+            if provenance.selected == Some(true) {
+                "selected"
+            } else {
+                "not selected"
+            },
+            provenance
+                .selection
+                .as_deref()
+                .unwrap_or("unknown selection rule")
+        ));
+    } else {
+        lines.push("  incoming AND-join edges:".to_owned());
+        for edge in &provenance.incoming_edges {
+            let source = edge.source_activation.as_deref().map_or_else(
+                || "no predecessor Activation".to_owned(),
+                |id| format!("Activation {id}"),
+            );
+            lines.push(format!(
+                "    {} ({}) via {source}: {}",
+                edge.producer,
+                edge.producer_kind,
+                if edge.activated {
+                    "satisfied the join"
+                } else {
+                    "did not satisfy the join"
+                }
+            ));
+        }
+    }
+}
+
+/// Renders a `GraphInstance` and its immutable Activation origins.
+#[must_use]
+pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
+    let mut lines = vec![format!(
+        "graph instance {} started at {} ms UTC ({})",
+        answer.graph_instance, answer.started_at_utc_ms, answer.clock_quality
+    )];
+    lines.push(format!("  root continuation: {}", answer.continuation));
+    lines.push(format!(
+        "  project {} through admission Capture {} (tree {})",
+        answer.project, answer.admission_capture, answer.admission_tree
+    ));
+    lines.push(format!(
+        "  source snapshot {} from {} path '{}'",
+        answer.definition_text.identity, answer.source.kind, answer.source.path
+    ));
+    if let Some(matches) = answer.source.matches_loaded_text {
+        lines.push(format!(
+            "  admission Capture source bytes {} the loaded snapshot",
+            if matches { "match" } else { "do not match" }
+        ));
+    }
+    lines.push(format!(
+        "  Ritual {}, graph {}, effective configuration {}",
+        answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
+    ));
+    lines.push(format!(
+        "  executor profile {}, GIWRI {}",
+        answer.executor_profile, answer.giwri_version
+    ));
+    if let Some(revision) = &answer.ritual_revision {
+        lines.push(format!("  semantic history association: {revision}"));
+    }
+    if answer.activations.is_empty() {
+        lines.push("  no Activation visits were recorded".to_owned());
+    } else {
+        lines.push("  Activations:".to_owned());
+        for activation in &answer.activations {
+            lines.push(format!(
+                "    {} '{}' is '{}'",
+                activation.activation, activation.summon, activation.state
+            ));
+            match activation.provenance.origin.as_str() {
+                "entry" => lines.push(format!(
+                    "      entry root: {} ({})",
+                    if activation.provenance.selected == Some(true) {
+                        "selected"
+                    } else {
+                        "not selected"
+                    },
+                    activation
+                        .provenance
+                        .selection
+                        .as_deref()
+                        .unwrap_or("unknown selection rule")
+                )),
+                _ => {
+                    for edge in &activation.provenance.incoming_edges {
+                        lines.push(format!(
+                            "      <- {} ({}) {}",
+                            edge.producer,
+                            edge.producer_kind,
+                            if edge.activated {
+                                "satisfied the AND-join"
+                            } else {
+                                "did not satisfy the AND-join"
+                            }
+                        ));
+                    }
+                }
+            }
+        }
+    }
     lines.join("\n")
 }
 
@@ -2252,6 +2807,11 @@ pub(crate) fn run_anchored(
             json,
             explain_runtime_resolution(&recorded, id)?,
             render_runtime_resolution,
+        ),
+        RecordedQuestion::GraphInstance => answered(
+            json,
+            explain_graph_instance(&recorded, id)?,
+            render_graph_instance,
         ),
     })
 }
@@ -2435,6 +2995,67 @@ mod tests {
     /// Reopens the project and reads back everything it recorded.
     fn reopen(root: &Path) -> Recorded {
         Recorded::read("test", &held(root)).expect("a project this test itself wrote is readable")
+    }
+
+    fn activation_for(recorded: &Recorded, summon: &str) -> ActivationId {
+        recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == summon)
+            .expect("the fixture records each named Activation")
+            .activation_id()
+    }
+
+    fn activation_with_origin(
+        activation: &ActivationRecord,
+        origin: &giwri_domain::CanonicalJson,
+    ) -> ActivationRecord {
+        let original =
+            giwri_domain::CanonicalJson::parse(&activation.to_canonical_bytes()).unwrap();
+        let members = original
+            .members()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    if name == "origin" {
+                        origin.clone()
+                    } else {
+                        value.clone()
+                    },
+                )
+            })
+            .collect();
+        let changed =
+            giwri_domain::CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        ActivationRecord::decode(&changed).unwrap()
+    }
+
+    fn rebuild_graph_instance(
+        old: &GraphInstanceRecord,
+        definition_text: giwri_domain::ContentDigest,
+        effective_configuration: giwri_domain::ContentDigest,
+        admission_tree: giwri_domain::ContentDigest,
+        ritual_revision: Option<RecordId>,
+    ) -> GraphInstanceRecord {
+        GraphInstanceRecord::new(
+            old.id(),
+            definition_text,
+            old.normalized_ritual(),
+            old.normalized_fault_overlay(),
+            old.normalized_run_metadata(),
+            old.elaborated_graph(),
+            effective_configuration,
+            old.admission_capture(),
+            admission_tree,
+            old.source().clone(),
+            old.started_at(),
+            old.executor_profile(),
+            old.giwri_version(),
+            ritual_revision,
+        )
+        .unwrap()
     }
 
     /// The Activation the reconstructed frontier puts on the row `keyword`
@@ -5261,6 +5882,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_undecodable_execution_continuation_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(ExecutionContinuationRecord::DOMAIN, b"not a canonical body")
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                preserved,
+            )
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = Recorded::read("why.graph-instance", &held(root.path())).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+    }
+
+    #[test]
+    fn an_undecodable_definition_history_record_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(
+                giwri_history::RitualRevision::DOMAIN,
+                b"not a canonical RitualRevision body",
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(RecordId::generate(RecordKind::RitualRevision), preserved)
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = Recorded::read("why.graph-instance", &held(root.path())).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+    }
+
     /// The frontier is reconstructed by the ordinary verifier, which walks
     /// *every* admission — including families this surface never decodes. A
     /// project whose execution records all read back is still a project no
@@ -5387,6 +6072,655 @@ mod tests {
     }
 
     #[test]
+    fn graph_instance_question_answers_with_pinned_origins_in_both_modes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let graph_instance = reopen(root.path()).graph_instances[0].id().to_string();
+
+        let graph_human = run(
+            false,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        assert!(graph_human.contains(&format!("graph instance {graph_instance}")));
+        assert!(graph_human.contains("entry root: selected (automatic_sole_entry)"));
+        assert!(graph_human.contains("<- build (summon) satisfied the AND-join"));
+
+        let graph_machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&graph_machine).unwrap();
+        assert_eq!(value["payload"]["graph_instance"], graph_instance);
+        assert_eq!(
+            value["payload"]["project"],
+            "01920000-0000-7000-8000-000000000001"
+        );
+        assert_eq!(value["payload"]["source"]["kind"], "project_relative");
+        assert_eq!(value["payload"]["source"]["matches_loaded_text"], true);
+        assert_eq!(value["payload"]["definition_text"]["content"], LINEAR);
+        let configuration: serde_json::Value = serde_json::from_str(
+            value["payload"]["effective_configuration"]["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(configuration["selection_source"], "automatic_sole_entry");
+        let activations = value["payload"]["activations"].as_array().unwrap();
+        let root = activations
+            .iter()
+            .find(|row| row["summon"] == "build")
+            .unwrap();
+        assert_eq!(root["provenance"]["origin"], "entry");
+        assert_eq!(root["provenance"]["selected"], true);
+        let consumer = activations
+            .iter()
+            .find(|row| row["summon"] == "report")
+            .unwrap();
+        assert_eq!(consumer["provenance"]["origin"], "incoming_edges");
+        assert_eq!(
+            consumer["provenance"]["incoming_edges"][0]["producer"],
+            "build"
+        );
+        assert_eq!(
+            consumer["provenance"]["incoming_edges"][0]["activated"],
+            true
+        );
+    }
+
+    /// The historical query reads exact retained source bytes and the typed
+    /// locator from CAS/registry state, even after the working file disappears.
+    #[test]
+    fn graph_instance_query_uses_the_pinned_source_after_the_ritual_is_removed() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let anchor = held(root.path());
+        let recorded = Recorded::read("test", &anchor).unwrap();
+        let graph_instance = recorded.graph_instances[0].id().to_string();
+        fs::remove_file(&ritual).unwrap();
+
+        let explained = explain_graph_instance(&recorded, &graph_instance).unwrap();
+        assert_eq!(explained.definition_text.content, LINEAR);
+        assert_eq!(explained.source.kind, "project_relative");
+        assert_eq!(explained.source.path, "r.toml");
+        assert!(render_graph_instance(&explained).contains("admission Capture source bytes match"));
+
+        let answer = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(value["payload"]["definition_text"]["content"], LINEAR);
+        assert_eq!(value["payload"]["source"]["path"], "r.toml");
+        assert_eq!(value["payload"]["source"]["matches_loaded_text"], true);
+        assert!(value["payload"]["project"].is_string());
+    }
+
+    #[test]
+    fn graph_instance_query_retains_and_reports_an_external_local_path() {
+        let (root, _) = project(LINEAR);
+        let external = tempfile::tempdir().unwrap();
+        let ritual = external.path().join("external.r.toml");
+        fs::write(&ritual, LINEAR).unwrap();
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let anchor = held(root.path());
+        let recorded = Recorded::read("test", &anchor).unwrap();
+        let instance = recorded.graph_instances[0].id().to_string();
+        let explained = explain_graph_instance(&recorded, &instance).unwrap();
+        assert_eq!(explained.definition_text.content, LINEAR);
+        assert_eq!(explained.source.kind, "external_local_path");
+        assert_eq!(explained.source.path, ritual.display().to_string());
+        let rendered = render_graph_instance(&explained);
+        assert!(rendered.contains("from external_local_path"));
+        assert!(rendered.contains(&ritual.display().to_string()));
+        assert!(!rendered.contains("admission Capture source bytes"));
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_missing_typed_definition_association() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut recorded = reopen(root.path());
+        let existing = recorded.graph_instances[0].clone();
+        let absent_revision = RecordId::generate(RecordKind::RitualRevision);
+        recorded.graph_instances[0] = GraphInstanceRecord::new(
+            existing.id(),
+            existing.definition_text(),
+            existing.normalized_ritual(),
+            existing.normalized_fault_overlay(),
+            existing.normalized_run_metadata(),
+            existing.elaborated_graph(),
+            existing.effective_configuration(),
+            existing.admission_capture(),
+            existing.admission_tree(),
+            existing.source().clone(),
+            existing.started_at(),
+            existing.executor_profile(),
+            existing.giwri_version(),
+            Some(absent_revision),
+        )
+        .unwrap();
+
+        let error = explain_graph_instance(&recorded, &existing.id().to_string()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains("no admitted RitualRevision"));
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_incoherent_roots_captures_and_pinned_bytes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let graph_instance = reopen(root.path()).graph_instances[0].id().to_string();
+
+        let mut recorded = reopen(root.path());
+        recorded.continuations.clear();
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exactly one admitted root continuation")
+        );
+
+        let mut recorded = reopen(root.path());
+        let root_continuation = recorded.continuations[0].clone();
+        recorded.continuations.push(root_continuation);
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exactly one admitted root continuation")
+        );
+
+        let mut recorded = reopen(root.path());
+        recorded.captures.clear();
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(error.to_string().contains("no admission Capture"));
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            old.definition_text(),
+            old.effective_configuration(),
+            giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"other tree"),
+            old.ritual_revision(),
+        );
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not agree with its pinned tree and cause")
+        );
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let absent_definition = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::DefinitionText,
+            b"not in CAS",
+        );
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            absent_definition,
+            old.effective_configuration(),
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        assert!(explain_graph_instance(&recorded, &graph_instance).is_err());
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let content = ContentStore::new(
+            LocalObjectStore::create(root.path()).expect("the project store can be reopened"),
+        );
+        let invalid_definition = content
+            .preserve(giwri_domain::DigestDomain::DefinitionText, &[0xff])
+            .unwrap()
+            .digest();
+        recorded.content = Arc::new(content);
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            invalid_definition,
+            old.effective_configuration(),
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(error.to_string().contains("invalid utf-8"), "{error}");
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let content = ContentStore::new(
+            LocalObjectStore::create(root.path()).expect("the project store can be reopened"),
+        );
+        let invalid_configuration = content
+            .preserve(giwri_domain::DigestDomain::EffectiveConfiguration, &[0xff])
+            .unwrap()
+            .digest();
+        recorded.content = Arc::new(content);
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            old.definition_text(),
+            invalid_configuration,
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(error.to_string().contains("invalid utf-8"), "{error}");
+    }
+
+    #[test]
+    fn optional_digest_spelling_preserves_present_and_absent_values() {
+        let present = ContentDigest::compute(
+            giwri_domain::DigestDomain::NormalizedFaultOverlay,
+            b"fault overlay",
+        );
+        assert_eq!(digest_spelling(Some(present)), Some(present.to_string()));
+        assert_eq!(digest_spelling(None), None);
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_missing_configuration_bytes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let absent_configuration = ContentDigest::compute(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            b"not preserved",
+        );
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            old.definition_text(),
+            absent_configuration,
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        let cas_root = TempDir::new().unwrap();
+        let retained_definition =
+            ContentStore::new(LocalObjectStore::create(cas_root.path()).unwrap());
+        retained_definition
+            .preserve(
+                giwri_domain::DigestDomain::DefinitionText,
+                LINEAR.as_bytes(),
+            )
+            .unwrap();
+        recorded.content = Arc::new(retained_definition);
+
+        let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
+        assert!(error.to_string().contains("no preserved value is stored"));
+    }
+
+    #[test]
+    fn graph_instance_query_requires_an_instance_admission_capture_cause() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        crate::capture_command::run(false, root.path(), &mut Vec::new()).unwrap();
+
+        let mut recorded = reopen(root.path());
+        let standalone = recorded
+            .captures
+            .iter()
+            .find(|capture| {
+                matches!(
+                    capture.authority().invocation(),
+                    InvocationCause::Direct { .. }
+                )
+            })
+            .unwrap()
+            .clone();
+        let old = recorded.graph_instances[0].clone();
+        recorded.graph_instances[0] = GraphInstanceRecord::new(
+            old.id(),
+            old.definition_text(),
+            old.normalized_ritual(),
+            old.normalized_fault_overlay(),
+            old.normalized_run_metadata(),
+            old.elaborated_graph(),
+            old.effective_configuration(),
+            standalone.id(),
+            standalone.tree(),
+            old.source().clone(),
+            old.started_at(),
+            old.executor_profile(),
+            old.giwri_version(),
+            old.ritual_revision(),
+        )
+        .unwrap();
+
+        let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not agree with its pinned tree and cause")
+        );
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_semantically_mismatched_history_association() {
+        let (root, ritual) = project(LINEAR);
+        let manifest = giwri_grammar::ProjectConfig::parse(
+            &fs::read_to_string(root.path().join("giwri.toml")).unwrap(),
+        )
+        .unwrap();
+        let mut lore = giwri_lore::LoreStore::initialize(root.path()).unwrap();
+        let registration = lore
+            .track(
+                &crate::provenance::invocation_authority(manifest.project.id),
+                &giwri_grammar::Name::new("ci").unwrap(),
+                "r.toml",
+                LINEAR,
+            )
+            .unwrap();
+        let grimoire = registration.grimoire.as_record_id();
+        let bloodline = registration
+            .continuation
+            .as_ref()
+            .unwrap()
+            .bloodline
+            .as_record_id();
+        drop(lore);
+        fs::write(
+            root.path().join("giwri.toml"),
+            format!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"{}\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n[ritual.ci]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n",
+                manifest.project.id
+            ),
+        )
+        .unwrap();
+        let anchor = held(root.path());
+        let mut unexpected_question = |_: &crate::history_association::AssociationQuestion| {
+            Err("a unique semantic match must not prompt".to_owned())
+        };
+        assert!(
+            unexpected_question(&crate::history_association::AssociationQuestion::NoBinding)
+                .is_err()
+        );
+        assert!(
+            crate::awaken_command::run_anchored_with_association(
+                &anchor,
+                &ritual,
+                &[],
+                true,
+                &[],
+                crate::history_association::AssociationRequest::Automatic,
+                &mut unexpected_question,
+                None,
+                &mut Vec::new(),
+            )
+            .unwrap()
+            .1
+        );
+        let mut recorded = Recorded::read("test", &anchor).unwrap();
+        let old = recorded.graph_instances[0].clone();
+        recorded.graph_instances[0] = GraphInstanceRecord::new(
+            old.id(),
+            old.definition_text(),
+            ContentDigest::compute(
+                giwri_domain::DigestDomain::NormalizedDefinition,
+                b"mismatch",
+            ),
+            old.normalized_fault_overlay(),
+            old.normalized_run_metadata(),
+            old.elaborated_graph(),
+            old.effective_configuration(),
+            old.admission_capture(),
+            old.admission_tree(),
+            old.source().clone(),
+            old.started_at(),
+            old.executor_profile(),
+            old.giwri_version(),
+            old.ritual_revision(),
+        )
+        .unwrap();
+
+        let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("semantic RitualRevision association does not match")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_local_path_output_uses_the_lossless_recorded_path_spelling() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let non_utf8 =
+            std::path::PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/r\xff.toml".to_vec()));
+        assert_eq!(
+            giwri_engine::source_path_spelling(&non_utf8),
+            "/tmp/r%FF.toml"
+        );
+        assert_eq!(
+            giwri_engine::source_path_spelling(std::path::Path::new("/tmp/literal%FF.toml")),
+            "/tmp/literal%25FF.toml",
+            "a literal percent escape remains distinct from an encoded raw path byte"
+        );
+    }
+
+    #[test]
+    fn activation_provenance_explains_unselected_roots_and_skipped_and_joins() {
+        let (root, ritual) = project(CONTRADICTS);
+        assert!(awaken(root.path(), &ritual, &["a"]));
+        let recorded = reopen(root.path());
+        let unselected = recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "b")
+            .expect("all declared entry roots are durably visited")
+            .activation_id();
+
+        let answer = explain_activation(&recorded, &unselected.to_string()).unwrap();
+        assert_eq!(answer.state, "no_attempt_authorized");
+        let provenance = answer.provenance.as_ref().expect("durable origin");
+        assert_eq!(provenance.origin, "entry");
+        assert_eq!(provenance.selected, Some(false));
+        assert_eq!(provenance.selection.as_deref(), Some("explicit"));
+        let rendered = render_activation(&answer);
+        assert!(rendered.contains("entry 'b' was not selected (explicit)"));
+
+        let join = recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "consume")
+            .expect("the downstream AND-join is visited")
+            .activation_id();
+        let joined = explain_activation(&recorded, &join.to_string()).unwrap();
+        assert_eq!(joined.state, "no_attempt_authorized");
+        let edges = &joined.provenance.as_ref().unwrap().incoming_edges;
+        assert_eq!(edges.len(), 4);
+        assert!(
+            edges
+                .iter()
+                .any(|edge| edge.producer == "b" && !edge.activated)
+        );
+        let rendered = render_activation(&joined);
+        assert!(rendered.contains("incoming AND-join edges"));
+        assert!(rendered.contains("b (summon) via Activation"));
+        assert!(rendered.contains("did not satisfy the join"));
+    }
+
+    #[test]
+    fn activation_provenance_refuses_missing_links() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let mut missing_continuation = reopen(root.path());
+        let root_id = activation_for(&missing_continuation, "build");
+        missing_continuation.continuations.clear();
+        let error = explain_activation(&missing_continuation, &root_id.to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Activation names no continuation")
+        );
+
+        let mut missing_instance = reopen(root.path());
+        let root_id = activation_for(&missing_instance, "build");
+        missing_instance.graph_instances.clear();
+        let error = explain_activation(&missing_instance, &root_id.to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("continuation names no GraphInstance")
+        );
+
+        let mut missing_predecessor = reopen(root.path());
+        let predecessor = activation_for(&missing_predecessor, "build");
+        let consumer = activation_for(&missing_predecessor, "report");
+        missing_predecessor
+            .activations
+            .retain(|activation| activation.activation_id() != predecessor);
+        let error = explain_activation(&missing_predecessor, &consumer.to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("incoming edge names no predecessor Activation")
+        );
+    }
+
+    #[test]
+    fn activation_provenance_retains_gather_edges_without_summon_ancestry() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut gather_origin = reopen(root.path());
+        let consumer = activation_for(&gather_origin, "report");
+        let row = gather_origin
+            .activations
+            .iter_mut()
+            .find(|activation| activation.activation_id() == consumer)
+            .unwrap();
+        *row = activation_with_origin(
+            row,
+            &giwri_domain::CanonicalJson::object_of_distinct_members(vec![
+                (
+                    "edges".to_owned(),
+                    giwri_domain::CanonicalJson::array([
+                        giwri_domain::CanonicalJson::object_of_distinct_members(vec![
+                            (
+                                "activated".to_owned(),
+                                giwri_domain::CanonicalJson::boolean(false),
+                            ),
+                            (
+                                "producer".to_owned(),
+                                giwri_domain::CanonicalJson::string("results"),
+                            ),
+                            (
+                                "producer_kind".to_owned(),
+                                giwri_domain::CanonicalJson::string("gather"),
+                            ),
+                        ]),
+                    ]),
+                ),
+                (
+                    "kind".to_owned(),
+                    giwri_domain::CanonicalJson::string("incoming_edges"),
+                ),
+            ]),
+        );
+        let answer = explain_activation(&gather_origin, &consumer.to_string()).unwrap();
+        let edge = &answer.provenance.as_ref().unwrap().incoming_edges[0];
+        assert_eq!(edge.producer_kind, "gather");
+        assert_eq!(edge.source_activation, None);
+        assert!(!edge.activated);
+        let rendered = render_activation(&answer);
+        assert!(rendered.contains("results (gather) via no predecessor Activation"));
+        assert!(rendered.contains("did not satisfy the join"));
+    }
+
+    #[test]
+    fn graph_instance_renderer_explains_empty_and_skipped_execution_states() {
+        fn answer(activations: Vec<WhyGraphInstanceActivation>) -> WhyGraphInstance {
+            WhyGraphInstance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                started_at_utc_ms: 1_724_700_000_000,
+                clock_quality: "synchronized".to_owned(),
+                executor_profile: "linux-namespaces".to_owned(),
+                giwri_version: "0.1.0".to_owned(),
+                project: "project".to_owned(),
+                admission_capture: "capture".to_owned(),
+                admission_tree: "tree".to_owned(),
+                definition_text: WhyPinnedContent {
+                    identity: "definition".to_owned(),
+                    content: "source".to_owned(),
+                },
+                normalized_ritual: "ritual".to_owned(),
+                normalized_fault_overlay: None,
+                normalized_run_metadata: None,
+                elaborated_graph: "graph".to_owned(),
+                effective_configuration: WhyPinnedContent {
+                    identity: "configuration".to_owned(),
+                    content: "{}".to_owned(),
+                },
+                source: WhyGraphInstanceSource {
+                    kind: "external_local_path".to_owned(),
+                    path: "/outside/ritual.toml".to_owned(),
+                    captured_kind: None,
+                    captured_value: None,
+                    matches_loaded_text: None,
+                },
+                ritual_revision: None,
+                activations,
+            }
+        }
+
+        let empty = render_graph_instance(&answer(Vec::new()));
+        assert!(empty.contains("no Activation visits were recorded"));
+        assert!(empty.contains("external_local_path path '/outside/ritual.toml'"));
+
+        let skipped_entry = WhyGraphInstanceActivation {
+            activation: "entry-activation".to_owned(),
+            summon: "unused".to_owned(),
+            state: "no_attempt_authorized".to_owned(),
+            provenance: WhyActivationProvenance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                summon: "unused".to_owned(),
+                origin: "entry".to_owned(),
+                selected: Some(false),
+                selection: None,
+                incoming_edges: Vec::new(),
+            },
+        };
+        let skipped_join = WhyGraphInstanceActivation {
+            activation: "join-activation".to_owned(),
+            summon: "report".to_owned(),
+            state: "no_attempt_authorized".to_owned(),
+            provenance: WhyActivationProvenance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                summon: "report".to_owned(),
+                origin: "incoming_edges".to_owned(),
+                selected: None,
+                selection: None,
+                incoming_edges: vec![WhyActivationEdge {
+                    producer: "unused".to_owned(),
+                    producer_kind: "summon".to_owned(),
+                    source_activation: None,
+                    activated: false,
+                }],
+            },
+        };
+        let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));
+        assert!(rendered.contains("entry root: not selected (unknown selection rule)"));
+        assert!(rendered.contains("did not satisfy the AND-join"));
+    }
+
+    #[test]
     fn every_recorded_question_locates_its_own_rejections() {
         for (question, location) in [
             (RecordedQuestion::Waking, "why.waking"),
@@ -5396,6 +6730,7 @@ mod tests {
                 RecordedQuestion::RuntimeResolution,
                 "why.runtime-resolution",
             ),
+            (RecordedQuestion::GraphInstance, "why.graph-instance"),
         ] {
             assert_eq!(question.location(), location);
             assert!(!format!("{question:?}").is_empty());
@@ -5408,9 +6743,36 @@ mod tests {
             RecordedQuestion::Activation.location(),
             RecordedQuestion::InputConflict.location(),
             RecordedQuestion::RuntimeResolution.location(),
+            RecordedQuestion::GraphInstance.location(),
         ];
         let distinct: std::collections::BTreeSet<&str> = locations.into_iter().collect();
         assert_eq!(distinct.len(), locations.len());
+    }
+
+    #[test]
+    fn graph_instance_question_locates_malformed_unknown_and_wrong_family_ids() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let recorded = reopen(root.path());
+
+        let malformed = explain_graph_instance(&recorded, "not-a-record").unwrap_err();
+        assert_eq!(malformed.location(), "why.graph-instance");
+        assert_eq!(
+            crate::error_code::code(&malformed),
+            "malformed_graph_instance_id"
+        );
+
+        let unknown = RecordId::generate(RecordKind::GraphInstance).to_string();
+        let unknown = explain_graph_instance(&recorded, &unknown).unwrap_err();
+        assert_eq!(crate::error_code::code(&unknown), "unknown_graph_instance");
+
+        let capture = recorded.captures[0].id().to_string();
+        let wrong_family = explain_graph_instance(&recorded, &capture).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&wrong_family),
+            "record_kind_mismatch"
+        );
+        assert!(wrong_family.to_string().contains("capture family"));
     }
 
     /// `why boundary` explains one engine-side crossing from the crossing's own

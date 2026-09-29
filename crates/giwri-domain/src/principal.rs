@@ -294,6 +294,12 @@ pub enum InvocationCause {
     Direct {
         interface: Interface,
     },
+    /// The Capture that establishes project state for a new execution root.
+    /// This is an invocation cause, not a reference implying the Capture was
+    /// caused by the later-admitted `GraphInstance` record.
+    InstanceAdmission {
+        interface: Interface,
+    },
     Workflow {
         graph_instance: GraphInstanceId,
         activation: ActivationId,
