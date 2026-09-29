@@ -221,11 +221,13 @@
       canvas.hidden = mode === "off";
       if (mode === "off") return;
 
-      // First-run is an explicit appearance preview, so non-semantic field
-      // motion is allowed there. Operational workstation surfaces remain
-      // static until canonical GIWRI state exists to justify motion.
+      // Deranged explicitly spends presentation bandwidth on an animated
+      // non-semantic field. The profile itself is the displayed source of this
+      // motion: it never reports workflow liveness, health, progress, or
+      // execution. Operational opacity is reduced by the workstation CSS so
+      // host-backed graph state remains visually dominant.
       if (
-        mode === "preview" &&
+        activeIntensity === "deranged" &&
         gpuTokens.policy.ambientField === "state-bound" &&
         !reducedMotion.matches
       ) {
