@@ -140,6 +140,8 @@
 }
 
 .intensity-shell .specimen-heading {
+  position: relative;
+  z-index: 2;
   grid-column: 1 / -1;
   min-height: 38px;
   display: flex;
@@ -165,6 +167,7 @@
 
 .intensity-shell .specimen-field {
   position: relative;
+  z-index: 2;
   min-height: 248px;
   overflow: hidden;
   border-right: 1px solid
@@ -392,6 +395,8 @@
 }
 
 .intensity-shell .specimen-copy {
+  position: relative;
+  z-index: 2;
   align-self: stretch;
   display: grid;
   align-content: center;
