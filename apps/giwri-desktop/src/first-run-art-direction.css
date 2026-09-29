@@ -1382,62 +1382,69 @@
   margin-top: 12px;
 }
 
-/* Deranged: the Ritual machine is still visible, but registration no longer
- * agrees with enclosure. The controls keep their logical order while their
- * physical rail and contained masses are deliberately displaced. */
+/* Deranged: Ritual at maximal presentation bandwidth.
+ *
+ * The calibration machine keeps the Ritual chassis and graph registration.
+ * Difference comes from field density, animated conduit energy, spectral
+ * echoes, luminous secondary contours, and richer ornament—not from making
+ * the controls or durable apparatus look mechanically broken.
+ */
 .intensity-shell[data-intensity="deranged"] .selector {
-  left: 186px;
-  right: 184px;
-  top: 100px;
+  left: 205px;
+  right: 180px;
+  top: 104px;
 }
 
 .intensity-shell[data-intensity="deranged"] .selector::before {
-  left: -52px;
-  top: -62px;
-  font-size: clamp(5.4rem, 9.2vw, 8.8rem);
-  transform: rotate(-3deg);
-  color: color-mix(in srgb, var(--giwri-color-historical) 8%, transparent);
+  left: -34px;
+  top: -48px;
+  font-size: clamp(5.2rem, 8.9vw, 8.5rem);
+  transform: none;
+  color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
+  text-shadow: 18px 0 0
+    color-mix(in srgb, var(--giwri-color-inspection) 2.5%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .selector::after {
-  left: -2px;
-  top: 98px;
-  bottom: 4px;
-  transform: rotate(2deg);
+  left: -12px;
+  top: 86px;
+  bottom: 18px;
+  transform: none;
   border-left-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 30%,
+    var(--giwri-color-historical) 32%,
     transparent
   );
+  box-shadow: 5px 0 14px
+    color-mix(in srgb, var(--giwri-color-historical) 7%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .selector h1 {
-  max-width: 720px;
-  translate: -18px 0;
-  transform: rotate(-1deg);
-  font-size: clamp(3.15rem, 5.25vw, 5.15rem);
-  letter-spacing: -0.06em;
+  max-width: 760px;
+  translate: none;
+  transform: none;
+  font-size: clamp(3rem, 5vw, 5rem);
+  letter-spacing: -0.055em;
 }
 
 .intensity-shell[data-intensity="deranged"] .selector .lede {
-  max-width: 620px;
-  translate: 12px 0;
+  max-width: 650px;
+  translate: none;
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-frame {
-  width: calc(100% + 12px);
-  margin-left: -14px;
-  margin-top: 22px;
-  transform: rotate(-0.35deg);
-  transform-origin: 52% 42%;
+  width: calc(100% + 22px);
+  margin-left: -8px;
+  margin-top: 19px;
+  transform: none;
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-frame::before {
-  left: 34px;
-  top: -16px;
+  left: 18px;
+  top: -13px;
   color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 70%,
+    var(--giwri-color-historical) 72%,
     var(--giwri-color-text-muted)
   );
 }
@@ -1446,95 +1453,123 @@
   content: "";
   position: absolute;
   z-index: 4;
-  left: 4%;
-  right: 9%;
-  top: 19px;
-  height: 78%;
+  right: 8%;
+  bottom: 61px;
+  width: 31%;
+  height: 22px;
   border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 36%, transparent);
-  border-bottom: 1px dashed
-    color-mix(in srgb, var(--giwri-color-authority) 20%, transparent);
-  transform: rotate(1.6deg);
+    color-mix(in srgb, var(--giwri-color-historical) 46%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 34%, transparent);
+  transform: none;
   pointer-events: none;
+  animation: giwri-calibration-rail-breathe 2.8s ease-in-out infinite;
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-specimen {
-  min-height: 306px;
-  grid-template-columns: minmax(0, 1.7fr) 190px;
+  min-height: 302px;
+  grid-template-columns: minmax(0, 1.72fr) 206px;
   overflow: visible;
-  border: 0;
   border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 52%, transparent);
+    color-mix(in srgb, var(--giwri-color-authority) 52%, transparent);
   border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
-  background: linear-gradient(
-    112deg,
-    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent),
-    color-mix(in srgb, var(--giwri-color-field) 54%, transparent) 63%,
-    transparent 86%
-  );
-  clip-path: polygon(
-    0 0,
-    78% 0,
-    80% 9px,
-    100% 9px,
-    98% 74%,
-    94% 78%,
-    96% 100%,
-    20% 100%,
-    17% 96%,
-    0 98%
-  );
+    color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 30%, transparent);
+  background:
+    radial-gradient(
+      circle at 48% 48%,
+      color-mix(in srgb, var(--giwri-color-historical) 11%, transparent),
+      transparent 38%
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 80%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 82%, transparent) 78%,
+      transparent
+    );
+  clip-path: none;
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--giwri-color-historical) 5%, transparent),
+    0 0 28px
+      color-mix(in srgb, var(--giwri-color-historical) 5%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-specimen::before {
   content: "";
   position: absolute;
   z-index: 4;
-  left: 24px;
-  right: 40px;
-  top: 44px;
-  bottom: 26px;
-  border-top: 1px dashed
-    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+  inset: 10px 16px 13px 10px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 30%, transparent);
   border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 30%, transparent);
-  transform: rotate(-1.8deg);
+    color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent);
+  clip-path: polygon(
+    0 0,
+    72% 0,
+    76% 8px,
+    100% 8px,
+    100% 72%,
+    96% 77%,
+    96% 100%,
+    17% 100%,
+    14% calc(100% - 7px),
+    0 calc(100% - 7px)
+  );
+  transform: none;
   pointer-events: none;
+  animation: giwri-calibration-contour-energy 3.4s ease-in-out infinite;
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-specimen::after {
-  right: 24px;
-  top: 68px;
-  bottom: 6px;
+  right: 4px;
+  top: 52px;
+  bottom: 18px;
+  transform: none;
   border-right-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 34%,
+    var(--giwri-color-historical) 42%,
     transparent
   );
-  transform: rotate(3deg);
+  box-shadow: 0 0 12px
+    color-mix(in srgb, var(--giwri-color-historical) 10%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .specimen-heading {
-  padding-left: 22px;
-  transform: translateX(-8px);
+  padding-left: 12px;
+  transform: none;
   border-bottom-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 24%,
+    var(--giwri-color-historical) 28%,
     transparent
   );
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-graph {
   display: block;
-  left: -34px;
-  right: -34px;
-  top: 34px;
-  width: calc(100% + 56px);
-  height: calc(100% - 24px);
-  opacity: 0.95;
-  transform: translate(8px, 8px) rotate(2.4deg) skewX(-2deg);
-  transform-origin: 52% 44%;
+  left: 2px;
+  right: -10px;
+  top: 42px;
+  width: calc(100% + 8px);
+  height: calc(100% - 46px);
+  opacity: 1;
+  transform: none;
+  filter: drop-shadow(
+      0 0 5px color-mix(in srgb, var(--giwri-color-historical) 14%, transparent)
+    )
+    drop-shadow(
+      0 0 9px color-mix(in srgb, var(--giwri-color-inspection) 7%, transparent)
+    );
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .graph-trace {
+  stroke-dashoffset: 0;
+  will-change: stroke-dashoffset, opacity;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1542,11 +1577,12 @@
   .trace-primary {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-historical) 58%,
+    var(--giwri-color-authority) 66%,
     transparent
   );
-  stroke-dasharray: 34 7 3 7;
-  transform: translate(-12px, 4px);
+  stroke-dasharray: 34 8 3 8;
+  transform: none;
+  animation: giwri-calibration-trace-forward 2.4s linear infinite;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1554,11 +1590,12 @@
   .trace-secondary {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 52%,
+    var(--giwri-color-inspection) 62%,
     transparent
   );
-  stroke-dasharray: 48 5 2 11;
-  transform: translate(14px, -8px);
+  stroke-dasharray: 24 6 2 6;
+  transform: none;
+  animation: giwri-calibration-trace-reverse 3.2s linear infinite;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1566,23 +1603,25 @@
   .trace-echo {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-authority) 38%,
+    var(--giwri-color-historical) 58%,
     transparent
   );
-  stroke-dasharray: 2 8 22 5;
-  transform: translate(-7px, 12px);
+  stroke-dasharray: 3 8 18 7;
+  transform: none;
+  animation:
+    giwri-calibration-trace-forward 4.6s linear infinite,
+    giwri-calibration-echo 2.8s ease-in-out infinite;
 }
 
 .intensity-shell[data-intensity="deranged"]
   .calibration-graph
-  .register-a {
+  .graph-register {
   stroke: color-mix(
     in srgb,
     var(--giwri-color-inspection) 28%,
     transparent
   );
-  transform: translate(-12px, 8px) rotate(-3deg);
-  transform-origin: 142px 136px;
+  transform: none;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1590,12 +1629,10 @@
   .register-b {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-authority) 30%,
+    var(--giwri-color-authority) 34%,
     transparent
   );
   stroke-dasharray: 16 7 2 7;
-  transform: translate(9px, -4px) rotate(5deg);
-  transform-origin: 354px 138px;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1603,11 +1640,9 @@
   .register-c {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-historical) 30%,
+    var(--giwri-color-historical) 36%,
     transparent
   );
-  transform: translate(16px, 6px) rotate(-6deg);
-  transform-origin: 570px 138px;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1615,31 +1650,12 @@
   .graph-rank-cap {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-authority) 36%,
+    var(--giwri-color-authority) 48%,
     transparent
   );
   stroke-dasharray: 9 5 2 5;
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cap-a {
-  transform: translate(-10px, 5px) rotate(-3deg);
-  transform-origin: 142px 32px;
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cap-b {
-  transform: translate(8px, -4px) rotate(4deg);
-  transform-origin: 354px 26px;
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cap-c {
-  transform: translate(14px, 8px) rotate(-5deg);
-  transform-origin: 570px 50px;
+  transform: none;
+  animation: giwri-calibration-cap-phase 3.8s ease-in-out infinite;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1647,61 +1663,26 @@
   .graph-cradle {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-historical) 38%,
+    var(--giwri-color-historical) 48%,
     transparent
   );
   stroke-dasharray: 18 4 2 4;
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cradle-a {
-  transform: translate(-12px, 4px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cradle-b {
-  transform: translate(14px, -7px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cradle-c {
-  transform: translate(-15px, 10px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .cradle-d {
-  transform: translate(18px, 5px);
+  transform: none;
 }
 
 .intensity-shell[data-intensity="deranged"]
   .calibration-graph
   .graph-node {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-field) 88%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-field) 88%, transparent);
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-historical) 64%,
+    var(--giwri-color-historical) 72%,
     transparent
   );
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .node-a {
-  transform: translate(-10px, 4px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .node-b {
-  transform: translate(12px, -8px);
+  transform: none;
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--giwri-color-historical) 30%, transparent)
+  );
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1709,16 +1690,11 @@
   .node-c {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-selected) 68%,
+    var(--giwri-color-selected) 82%,
     transparent
   );
-  transform: translate(-14px, 11px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .node-d {
-  transform: translate(18px, 5px);
+  transform: none;
+  animation: giwri-calibration-selected-node 2s ease-in-out infinite;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1726,23 +1702,12 @@
   .graph-port {
   stroke: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 54%,
+    var(--giwri-color-inspection) 64%,
     transparent
   );
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .port-a {
-  transform: translate(7px, -9px) rotate(45deg);
-  transform-origin: 354px 92px;
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .port-b {
-  transform: translate(-11px, 12px) rotate(45deg);
-  transform-origin: 570px 178px;
+  transform: rotate(45deg);
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 .intensity-shell[data-intensity="deranged"]
@@ -1750,124 +1715,180 @@
   .graph-rank {
   fill: color-mix(
     in srgb,
-    var(--giwri-color-historical) 10%,
+    var(--giwri-color-historical) 14%,
     transparent
   );
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .rank-a {
-  transform: translate(-18px, -2px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .rank-b {
-  transform: translate(11px, 3px);
-}
-
-.intensity-shell[data-intensity="deranged"]
-  .calibration-graph
-  .rank-c {
-  transform: translate(22px, -7px);
+  transform: none;
 }
 
 .intensity-shell[data-intensity="deranged"] .specimen-field {
-  min-height: 266px;
+  min-height: 264px;
   overflow: visible;
   border-right: 0;
-  transform: translate(-8px, 6px);
+  transform: none;
 }
 
 .intensity-shell[data-intensity="deranged"] .specimen-field::before {
-  left: 8px;
-  right: -12px;
-  top: 45%;
-  transform: rotate(-4deg);
+  left: 20px;
+  right: 14px;
+  top: 47%;
+  transform: none;
   border-top-color: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 30%,
+    var(--giwri-color-authority) 28%,
     transparent
   );
 }
 
 .intensity-shell[data-intensity="deranged"] .specimen-field::after {
-  left: 57%;
-  top: 2px;
-  bottom: 9px;
-  transform: rotate(8deg);
+  left: 54%;
+  top: 18px;
+  bottom: 18px;
+  transform: none;
   border-left-color: color-mix(
     in srgb,
-    var(--giwri-color-authority) 24%,
+    var(--giwri-color-inspection) 26%,
     transparent
   );
 }
 
-.intensity-shell[data-intensity="deranged"] .specimen-copy {
-  align-self: start;
-  min-height: 154px;
-  margin: 34px 6px 0 -10px;
-  padding: 19px 14px 15px 18px;
-  transform: rotate(1.15deg);
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 32%, transparent);
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+.intensity-shell[data-intensity="deranged"] .plate-a {
+  translate: -50% -50%;
+  transform: none;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 66%,
+    transparent
+  );
+  box-shadow: 0 0 18px
+    color-mix(in srgb, var(--giwri-color-historical) 8%, transparent);
+}
+
+.intensity-shell[data-intensity="deranged"] .plate-b {
+  translate: -50% -50%;
+  transform: translate(30px, -22px) rotate(4deg);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 54%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .rail-a {
+  transform: translateY(-2px);
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+}
+
+.intensity-shell[data-intensity="deranged"] .rail-b {
+  transform: none;
+}
+
+.intensity-shell[data-intensity="deranged"] .rail-c {
+  transform: rotate(-7deg);
   background: color-mix(
     in srgb,
-    var(--giwri-color-field) 72%,
-    var(--giwri-color-plate) 28%
+    var(--giwri-color-historical) 52%,
+    transparent
   );
+  animation: giwri-calibration-rail-breathe 3.2s ease-in-out infinite;
+}
+
+.intensity-shell[data-intensity="deranged"] .axis-a {
+  transform: none;
+}
+
+.intensity-shell[data-intensity="deranged"] .axis-b {
+  transform: rotate(90deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-locus {
+  translate: -50% -50%;
+  border-color: var(--giwri-color-selected);
+  color: var(--giwri-color-selected);
+  box-shadow:
+    0 0 16px color-mix(in srgb, var(--giwri-color-selected) 24%, transparent),
+    0 0 30px color-mix(in srgb, var(--giwri-color-historical) 16%, transparent);
+  animation: giwri-calibration-locus 2.1s ease-in-out infinite;
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-copy {
+  align-self: end;
+  min-height: 178px;
+  margin: 0 10px 18px -4px;
+  padding: 22px 16px 17px;
+  transform: none;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 30%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
+  background:
+    radial-gradient(
+      circle at 24% 32%,
+      color-mix(in srgb, var(--giwri-color-historical) 8%, transparent),
+      transparent 48%
+    ),
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--giwri-color-authority) 5%, transparent),
+      color-mix(in srgb, var(--giwri-color-plate) 58%, transparent) 48%,
+      transparent
+    );
 }
 
 .intensity-shell[data-intensity="deranged"] .specimen-copy strong {
   font-size: 2.2rem;
-  translate: -5px 0;
+  translate: none;
+  text-shadow:
+    2px 0 0 color-mix(in srgb, var(--giwri-color-historical) 12%, transparent),
+    -2px 0 0 color-mix(in srgb, var(--giwri-color-inspection) 7%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .profile-detents {
-  width: calc(100% - 26px);
-  min-height: 72px;
-  margin-left: 18px;
-  transform: translateY(7px) rotate(0.45deg);
-  border-bottom: 0;
+  width: 93%;
+  min-height: 70px;
+  margin-left: 5%;
+  transform: none;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 34%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .profile-detents::before {
-  left: 4%;
-  right: 1%;
-  transform: rotate(-1.8deg);
-  border-top-style: dashed;
+  left: 0;
+  right: 0;
+  transform: none;
+  border-top-style: solid;
   border-top-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 34%,
+    var(--giwri-color-historical) 40%,
     transparent
   );
 }
 
 .intensity-shell[data-intensity="deranged"] .profile-detent {
-  background: color-mix(in srgb, var(--giwri-color-field) 76%, transparent);
+  transform: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--giwri-color-historical) 3%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 78%, transparent)
+  );
   border-left-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 22%,
+    var(--giwri-color-historical) 24%,
     transparent
   );
 }
 
-.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(1) {
-  transform: translateY(2px);
-}
-
-.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(2) {
-  transform: translateY(-5px);
+.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(1),
+.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(2),
+.intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(3) {
+  transform: none;
 }
 
 .intensity-shell[data-intensity="deranged"] .profile-detent:nth-child(3) {
-  transform: translateY(8px);
   border-right-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 26%,
+    var(--giwri-color-historical) 30%,
     transparent
   );
 }
@@ -1875,31 +1896,188 @@
 .intensity-shell[data-intensity="deranged"] .profile-detent::before {
   border-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 50%,
+    var(--giwri-color-historical) 54%,
     transparent
   );
 }
 
 .intensity-shell[data-intensity="deranged"] .continue {
-  min-width: 312px;
-  margin-top: 20px;
-  margin-right: 28px;
-  transform: translateY(4px) rotate(-0.25deg);
+  min-width: 326px;
+  margin-top: 12px;
+  margin-right: 16px;
+  transform: none;
   border-top-color: color-mix(
     in srgb,
-    var(--giwri-color-historical) 48%,
+    var(--giwri-color-historical) 52%,
     transparent
   );
   border-right-color: color-mix(
     in srgb,
-    var(--giwri-color-selected) 38%,
+    var(--giwri-color-selected) 44%,
     transparent
   );
+  box-shadow: 0 0 18px
+    color-mix(in srgb, var(--giwri-color-historical) 7%, transparent);
 }
 
 .intensity-shell[data-intensity="deranged"] .fixture-note {
-  margin-right: 18px;
-  transform: translateY(4px);
+  margin-right: 16px;
+  transform: none;
+}
+
+.intensity-shell[data-intensity="deranged"] .field-a {
+  animation: giwri-calibration-field-a 17s linear infinite;
+  will-change: transform, opacity;
+}
+
+.intensity-shell[data-intensity="deranged"] .field-b {
+  animation: giwri-calibration-field-b 13s linear infinite;
+  will-change: transform, opacity;
+}
+
+.intensity-shell[data-intensity="deranged"] .field::before {
+  animation: giwri-calibration-orbit-a 11s linear infinite;
+  will-change: transform;
+}
+
+.intensity-shell[data-intensity="deranged"] .field::after {
+  animation: giwri-calibration-orbit-b 15s linear infinite reverse;
+  will-change: transform;
+}
+
+@keyframes giwri-calibration-trace-forward {
+  to {
+    stroke-dashoffset: -96;
+  }
+}
+
+@keyframes giwri-calibration-trace-reverse {
+  to {
+    stroke-dashoffset: 96;
+  }
+}
+
+@keyframes giwri-calibration-echo {
+  0%,
+  100% {
+    opacity: 0.46;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes giwri-calibration-cap-phase {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-calibration-selected-node {
+  0%,
+  100% {
+    filter: drop-shadow(
+      0 0 2px color-mix(in srgb, var(--giwri-color-selected) 28%, transparent)
+    );
+  }
+  50% {
+    filter: drop-shadow(
+      0 0 8px color-mix(in srgb, var(--giwri-color-selected) 58%, transparent)
+    );
+  }
+}
+
+@keyframes giwri-calibration-contour-energy {
+  0%,
+  100% {
+    opacity: 0.68;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-calibration-rail-breathe {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-calibration-locus {
+  0%,
+  100% {
+    filter: drop-shadow(
+      0 0 3px color-mix(in srgb, var(--giwri-color-selected) 28%, transparent)
+    );
+  }
+  50% {
+    filter: drop-shadow(
+      0 0 9px color-mix(in srgb, var(--giwri-color-selected) 58%, transparent)
+    );
+  }
+}
+
+@keyframes giwri-calibration-field-a {
+  0% {
+    transform: rotate(-7deg) scale(1);
+    opacity: 0.62;
+  }
+  50% {
+    transform: rotate(5deg) scale(1.025);
+    opacity: 0.82;
+  }
+  100% {
+    transform: rotate(17deg) scale(1);
+    opacity: 0.62;
+  }
+}
+
+@keyframes giwri-calibration-field-b {
+  0% {
+    transform: rotate(13deg) scale(1);
+    opacity: 0.56;
+  }
+  50% {
+    transform: rotate(-2deg) scale(1.04);
+    opacity: 0.78;
+  }
+  100% {
+    transform: rotate(-17deg) scale(1);
+    opacity: 0.56;
+  }
+}
+
+@keyframes giwri-calibration-orbit-a {
+  to {
+    transform: rotate(389deg);
+  }
+}
+
+@keyframes giwri-calibration-orbit-b {
+  to {
+    transform: rotate(-398deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intensity-shell[data-intensity="deranged"] .field,
+  .intensity-shell[data-intensity="deranged"] .field::before,
+  .intensity-shell[data-intensity="deranged"] .field::after,
+  .intensity-shell[data-intensity="deranged"] .calibration-frame::after,
+  .intensity-shell[data-intensity="deranged"] .calibration-specimen::before,
+  .intensity-shell[data-intensity="deranged"] .calibration-graph *,
+  .intensity-shell[data-intensity="deranged"] .rail-c,
+  .intensity-shell[data-intensity="deranged"] .specimen-locus {
+    animation: none !important;
+  }
 }
 
 @media (max-width: 1180px) {
