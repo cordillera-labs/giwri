@@ -115,6 +115,32 @@ The native screenshot workflow may automate this test by comparing heavily blurr
 
 This criterion is not a demand for gratuitous variation. It exists to prevent presentation profiles from degenerating into palette swaps.
 
+### 2.5 Startup surfaces are instruments, not onboarding pages
+
+The first-run and project/Ritual selection surfaces should use the same authored
+workstation grammar as the Viewer rather than falling back to conventional
+centered product-choice or setup-page composition.
+
+The first-run surface is a **presentation calibration instrument**. It owns one
+decision only: the local Subdued / Ritual / Deranged presentation preference.
+The three choices may preview different materialities and spatial postures, but
+they must not read as product tiers, setup progress, or capability differences.
+Structural typography, calibration datums, and one integrated selection assembly
+are preferable to three equal cards.
+
+The selection surface is a **resolution machine**. Its visible facts are
+host/project resolution, project-authored tracked bindings, the current selected
+binding, and the available continuation into the Viewer. Those facts may be
+registered spatially as a host/project register facing an authored-binding
+chamber with a downstream Viewer terminus. Static registration seams are useful;
+arrows, pulses, or other marks that imply runtime dataflow are not.
+
+Both surfaces should remain recognizable as part of the same instrument family
+as the operational Viewer: severe sans display type, peripheral reference rails,
+asymmetric massing, hard constructed boundaries, and sparse conjured geometry.
+They should not become visually quieter merely because they occur before the
+Viewer.
+
 ---
 
 ## 3. Anti-real magitek direction
