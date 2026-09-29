@@ -1,15 +1,15 @@
 /*
  * Deranged operational presentation.
  *
- * This layer deliberately increases spatial/conjured construction without
- * introducing motion or workflow-derived meaning. The Ritual Viewer is still
- * a projection of the same host-backed static definition: no traversal,
- * execution, health, empirical, or analytical state is implied here.
+ * Deranged is Ritual at maximal presentation bandwidth. The host-backed graph,
+ * node positions, durable controls, rank buses, and instrument chassis remain
+ * mechanically coherent; the renderer spends more on field animation, spectral
+ * echoes, luminous contours, conduit energy, texture, and ornament.
  *
- * Continuous field motion remains reserved for explicit appearance preview or
- * future canonical state mappings. Operational Deranged mode gets a denser
- * static field grammar instead: containment contours, registration geometry,
- * stronger authored conduits, and a more visibly suspended graph plane.
+ * Presentation-scoped motion is allowed here because the selected Deranged
+ * profile is itself the explicit displayed source. It must never resemble or
+ * imply traversal, execution, health, readiness, progress, empirical state, or
+ * analytical state. Host-backed state remains visually dominant.
  */
 .profile-host[data-intensity="deranged"] .ritual-field {
   isolation: isolate;
@@ -23,13 +23,13 @@
  * primary object on screen.
  */
 body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
-  opacity: 0.38;
+  opacity: 0.46;
 }
 
 /*
- * A pair of static, off-axis containment contours gives the graph its own
- * conjured plane without enclosing it in a dashboard card. These marks are
- * presentation-only and intentionally do not encode graph or execution state.
+ * Conjured field contours give the graph a richer presentation plane without
+ * moving the authored machine itself. Their slow precession is presentation-only
+ * ornament and intentionally does not encode graph or execution state.
  */
 .profile-host[data-intensity="deranged"] .ritual-field::before,
 .profile-host[data-intensity="deranged"] .ritual-field::after {
@@ -45,6 +45,8 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   border: 1px solid rgba(170, 124, 255, 0.16);
   border-radius: 50%;
   transform: rotate(-7deg);
+  animation: giwri-deranged-field-precession-a 24s linear infinite;
+  will-change: transform, opacity;
   box-shadow:
     0 0 42px rgba(170, 124, 255, 0.04),
     inset 0 0 42px rgba(101, 217, 223, 0.025);
@@ -56,6 +58,8 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   border-color: rgba(213, 184, 107, 0.13);
   border-style: dashed;
   transform: rotate(11deg);
+  animation: giwri-deranged-field-precession-b 19s linear infinite reverse;
+  will-change: transform, opacity;
   box-shadow: none;
 }
 
@@ -132,10 +136,75 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
     0 0 22px rgba(170, 124, 255, 0.045);
 }
 
+
+@keyframes giwri-deranged-conduit-forward {
+  to {
+    stroke-dashoffset: -96;
+  }
+}
+
+@keyframes giwri-deranged-conduit-reverse {
+  to {
+    stroke-dashoffset: 96;
+  }
+}
+
+@keyframes giwri-deranged-cap-energy {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-deranged-field-precession-a {
+  0% {
+    transform: rotate(-7deg) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: rotate(5deg) scale(1.018);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(17deg) scale(1);
+    opacity: 0.72;
+  }
+}
+
+@keyframes giwri-deranged-field-precession-b {
+  0% {
+    transform: rotate(11deg) scale(1);
+    opacity: 0.58;
+  }
+  50% {
+    transform: rotate(-3deg) scale(1.03);
+    opacity: 0.9;
+  }
+  100% {
+    transform: rotate(-17deg) scale(1);
+    opacity: 0.58;
+  }
+}
+
+@keyframes giwri-deranged-overprint-phase {
+  0%,
+  100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 0 rgba(170, 124, 255, 0));
+  }
+  50% {
+    opacity: 0.94;
+    filter: drop-shadow(0 0 7px rgba(170, 124, 255, 0.08));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  /* This file currently contains no animation. Keep that contract explicit. */
   .profile-host[data-intensity="deranged"] .ritual-field,
-  .profile-host[data-intensity="deranged"] .ritual-field * {
+  .profile-host[data-intensity="deranged"] .ritual-field *,
+  .profile-host[data-intensity="deranged"] .ritual-overprint {
     animation: none !important;
     transition-duration: 0s !important;
   }
@@ -143,9 +212,9 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 
 /* Major mode-differentiation pass.
  *
- * Deranged keeps the same host-backed graph but changes the spatial grammar:
- * containment is field-defined, node plates are asymmetrical, and the graph
- * sits inside multiple off-axis registrations rather than the Ritual chassis.
+ * Deranged keeps the Ritual chassis and host-backed graph registration intact.
+ * Differentiation comes from denser field construction, richer secondary
+ * contours, stronger conduit energy, and additional animated ornament.
  */
 .profile-host[data-intensity="deranged"] .deranged-containment {
   display: block;
@@ -257,9 +326,9 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   );
 }
 
-/* Typography inherits Ritual's sans-serif visual culture but becomes more
- * spatially displaced. Background type remains fill-only: Deranged may phase
- * or shimmer only when a real displayed-state source exists. */
+/* Typography inherits Ritual's sans-serif visual culture. Deranged may add
+ * presentation-scoped phase echoes or shimmer to secondary/overprint type, but
+ * durable labels and exact identities remain fixed and readable. */
 .profile-host[data-intensity="deranged"] .identity-anchor strong,
 .profile-host[data-intensity="deranged"] .selection-field h1,
 .profile-host[data-intensity="deranged"] .choice-copy strong,
@@ -310,10 +379,11 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   -webkit-text-stroke: 0;
 }
 
-/* ---- Deranged = Ritual apparatus losing registration -------------------
+/* ---- Deranged = Ritual apparatus at maximal rendering bandwidth --------
  *
- * The canonical Ritual machine remains visible. Deranged does not replace it;
- * it breaks continuity, alignment, and containment around the same graph.
+ * Durable graph construction stays registered. Extra energy lives in dash
+ * travel, halos, spectral copies, and field ornament rather than geometry
+ * looking physically knocked out of alignment.
  */
 .profile-host[data-intensity="deranged"] .ritual-field {
   inset: 68px 20px 42px 16px;
@@ -321,149 +391,147 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 
 .profile-host[data-intensity="deranged"] .ritual-machine {
   display: block;
-  opacity: 0.9;
+  opacity: 0.96;
+  filter:
+    drop-shadow(0 0 7px rgba(170, 124, 255, 0.055))
+    drop-shadow(0 0 10px rgba(101, 217, 223, 0.035));
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine .machine-spine.upper {
-  stroke: rgba(213, 184, 107, 0.62);
+  stroke: rgba(213, 184, 107, 0.68);
   stroke-dasharray: 34 8 3 8;
-  transform: translateY(-7px);
+  transform: none;
+  animation: giwri-deranged-conduit-forward 3.4s linear infinite;
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine .machine-spine.lower {
-  stroke: rgba(170, 124, 255, 0.5);
+  stroke: rgba(170, 124, 255, 0.56);
   stroke-dasharray: 18 7 2 10;
-  transform: translate(10px, 8px);
+  transform: none;
+  animation: giwri-deranged-conduit-reverse 4.2s linear infinite;
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine .machine-ingress,
 .profile-host[data-intensity="deranged"] .ritual-machine .machine-egress {
-  opacity: 0.62;
+  opacity: 0.76;
   stroke-dasharray: 11 5 2 7;
-}
-
-.profile-host[data-intensity="deranged"] .ritual-machine .machine-ingress {
-  transform: translateX(-7px);
-}
-
-.profile-host[data-intensity="deranged"] .ritual-machine .machine-egress {
-  transform: translateX(9px);
+  transform: none;
+  animation: giwri-deranged-conduit-forward 3.8s linear infinite;
 }
 
 .profile-host[data-intensity="deranged"] .machine-aperture {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: rotate(-5deg) scale(1.08, 0.94);
+  transform: none;
+  filter: drop-shadow(0 0 9px rgba(170, 124, 255, 0.09));
 }
 
 .profile-host[data-intensity="deranged"]
   .machine-aperture
   > circle:first-child {
-  stroke: rgba(170, 124, 255, 0.34);
+  stroke: rgba(170, 124, 255, 0.4);
   stroke-dasharray: 24 8 2 13;
+  animation: giwri-deranged-conduit-forward 5.2s linear infinite;
 }
 
 .profile-host[data-intensity="deranged"] .machine-aperture .aperture-inner {
-  stroke: rgba(101, 217, 223, 0.2);
+  stroke: rgba(101, 217, 223, 0.26);
   stroke-dasharray: 1 10 5 7;
+  animation: giwri-deranged-conduit-reverse 4.6s linear infinite;
 }
 
 .profile-host[data-intensity="deranged"] .machine-aperture .aperture-diamond {
-  stroke: rgba(213, 184, 107, 0.28);
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: rotate(8deg) scale(1.08);
+  stroke: rgba(213, 184, 107, 0.34);
+  transform: none;
+  filter: drop-shadow(0 0 5px rgba(213, 184, 107, 0.1));
 }
 
 .profile-host[data-intensity="deranged"]
   .machine-rank-bus
   > path:first-of-type {
-  stroke: rgba(101, 217, 223, 0.2);
+  stroke: rgba(101, 217, 223, 0.26);
   stroke-dasharray: 2 10 13 7;
-  opacity: 0.72;
+  opacity: 0.8;
+  animation: giwri-deranged-conduit-reverse 5.4s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus {
+  transform: none;
 }
 
 .profile-host[data-intensity="deranged"] .machine-rank-bus .bus-cap {
-  stroke: rgba(213, 184, 107, 0.32);
+  stroke: rgba(213, 184, 107, 0.4);
   stroke-dasharray: 8 3 1 5;
-}
-
-.profile-host[data-intensity="deranged"] .machine-rank-bus:nth-of-type(even) {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: translateX(5px);
-}
-
-.profile-host[data-intensity="deranged"] .machine-rank-bus:nth-of-type(odd) {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: translateX(-4px);
+  animation: giwri-deranged-cap-energy 3.6s ease-in-out infinite;
 }
 
 .profile-host[data-intensity="deranged"] .machine-node-cradle path {
-  stroke: rgba(170, 124, 255, 0.3);
+  stroke: rgba(170, 124, 255, 0.38);
   stroke-dasharray: 12 4 2 6;
-  opacity: 0.82;
+  opacity: 0.9;
+  animation: giwri-deranged-conduit-forward 4.8s linear infinite;
 }
 
 .profile-host[data-intensity="deranged"] .machine-node-cradle .cradle-crown {
-  stroke: rgba(213, 184, 107, 0.36);
+  stroke: rgba(213, 184, 107, 0.44);
   stroke-dasharray: 7 3 1 5;
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine-monument {
-  fill: rgba(170, 124, 255, 0.075);
-  opacity: 0.86;
-  transform-box: fill-box;
-  transform-origin: left center;
-  transform: translate(10px, -3px) skewX(-4deg) scaleX(0.94);
+  fill: rgba(170, 124, 255, 0.09);
+  opacity: 0.92;
+  transform: none;
+  filter: drop-shadow(10px 0 0 rgba(101, 217, 223, 0.018));
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine-kicker {
-  fill: rgba(101, 217, 223, 0.58);
+  fill: rgba(101, 217, 223, 0.64);
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine-title {
-  fill: rgba(213, 184, 107, 0.84);
+  fill: rgba(213, 184, 107, 0.9);
   letter-spacing: 3.4px;
 }
 
 .profile-host[data-intensity="deranged"] .ritual-machine-subtitle,
 .profile-host[data-intensity="deranged"] .rank-inscription {
-  fill: rgba(101, 217, 223, 0.34);
+  fill: rgba(101, 217, 223, 0.4);
 }
 
 .profile-host[data-intensity="deranged"] .rank-monument {
-  fill: rgba(170, 124, 255, 0.07);
-  opacity: 0.8;
+  fill: rgba(170, 124, 255, 0.085);
+  opacity: 0.9;
 }
 
 .profile-host[data-intensity="deranged"] .graph .entry-ward {
   fill: none;
-  stroke: rgba(213, 184, 107, 0.58);
+  stroke: rgba(213, 184, 107, 0.66);
   stroke-width: 1.2;
   stroke-dasharray: 12 4 2 7;
+  animation: giwri-deranged-conduit-forward 3.9s linear infinite;
 }
 
-/* The same authored identity is present, but its registration copy slips away
- * from the durable text rather than becoming a separate font or glowing logo. */
+/* Durable identity remains fixed; the overprint is the presentation echo. */
 .profile-host[data-intensity="deranged"] .identity-anchor {
-  transform: translate(4px, 1px);
+  transform: none;
   border-top-color: rgba(170, 124, 255, 0.24);
 }
 
 .profile-host[data-intensity="deranged"] .ritual-overprint {
-  color: rgba(170, 124, 255, 0.085);
-  opacity: 0.82;
-  transform: translate(12px, -3px) rotate(-1.2deg) scaleX(0.7);
+  color: rgba(170, 124, 255, 0.1);
+  opacity: 0.88;
+  transform: scaleX(0.7);
+  transform-origin: left center;
+  text-shadow:
+    9px 0 0 rgba(101, 217, 223, 0.018),
+    -7px 0 0 rgba(213, 184, 107, 0.014);
+  animation: giwri-deranged-overprint-phase 4.4s ease-in-out infinite;
 }
 
 .profile-host[data-intensity="deranged"] .ritual-identity-serial::after {
-  color: rgba(170, 124, 255, 0.34);
+  color: rgba(170, 124, 255, 0.4);
 }
 
-/* Projection and camera are still the Ritual register, but its containment is
- * partially dissolved into the field. Controls remain stable hit targets. */
+/* Projection and camera keep Ritual geometry; Deranged spends extra rendering
+ * on their contours and surrounding field while controls remain stable. */
 .profile-host[data-intensity="deranged"] .mode-anchor {
   right: 9px;
   border-left-color: rgba(170, 124, 255, 0.2);
@@ -500,17 +568,17 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 }
 
 .profile-host[data-intensity="deranged"] .attention-rail {
-  left: 46%;
-  transform: translateX(-50%) skewX(-4deg);
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0 -1px 14px rgba(170, 124, 255, 0.055);
 }
 
 .profile-host[data-intensity="deranged"] .attention-rail > * {
-  transform: skewX(4deg);
+  transform: none;
 }
 
-/* Instrument deformation follows the same inheritance rule as the graph:
- * controls remain stable, while housing, rails, and registration lose perfect
- * alignment around them. */
+/* Instrument geometry remains stable; Deranged intensifies its field and
+ * contour treatment instead of deforming the housing. */
 .profile-host[data-intensity="deranged"] .mode-anchor {
   border-right-color: rgba(170, 124, 255, 0.34);
   border-bottom-color: rgba(101, 217, 223, 0.16);
