@@ -389,7 +389,7 @@
     z-index: 2;
     left: 50%;
     top: 50%;
-    width: min(66%, 228px);
+    width: min(62%, 214px);
     aspect-ratio: 1;
     translate: -50% -50%;
     border: 1px solid
@@ -403,14 +403,14 @@
     position: absolute;
     left: 100%;
     top: 50%;
-    width: 38px;
+    width: 8px;
     border-top: 1px solid
       color-mix(in srgb, var(--giwri-color-authority) 32%, transparent);
   }
 
   .memory-envelope b {
     position: absolute;
-    left: calc(100% + 42px);
+    left: calc(100% + 11px);
     top: calc(50% - 5px);
     white-space: nowrap;
     color: color-mix(
