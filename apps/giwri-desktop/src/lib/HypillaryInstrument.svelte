@@ -123,36 +123,55 @@
     {:else if telemetry && !telemetry.available}
       <div class="telemetry-refusal">
         <strong>HOST CHANNEL UNAVAILABLE</strong>
-        <span>{telemetry.message ?? "No host resource telemetry is available."}</span>
+        <span
+          >{telemetry.message ??
+            "No host resource telemetry is available."}</span
+        >
       </div>
     {:else}
-      <div class="telemetry-spine" aria-label="Host resource telemetry channels">
+      <div
+        class="telemetry-spine"
+        aria-label="Host resource telemetry channels"
+      >
         <div class="telemetry-channel">
           <span>CPU / ROTATION</span>
           <strong>{percent(projection?.cpu)}</strong>
-          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.cpu ?? 0}%`}></i></span>
+          <span class="meter" aria-hidden="true"
+            ><i style={`width: ${projection?.cpu ?? 0}%`}></i></span
+          >
           <small>XY · XZ · YZ</small>
         </div>
         <div class="telemetry-channel">
           <span>MEMORY / ENVELOPE</span>
           <strong>{percent(projection?.memory)}</strong>
-          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.memory ?? 0}%`}></i></span>
+          <span class="meter" aria-hidden="true"
+            ><i style={`width: ${projection?.memory ?? 0}%`}></i></span
+          >
           <small>{bytes(telemetry?.memory_available_bytes)} available</small>
         </div>
         <div class="telemetry-channel">
           <span>NETWORK / WAVE</span>
           <strong>{percent(projection?.network)}</strong>
-          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.network ?? 0}%`}></i></span>
-          <small>{formatByteRate(projection?.networkBytesPerSecond ?? null)}</small>
+          <span class="meter" aria-hidden="true"
+            ><i style={`width: ${projection?.network ?? 0}%`}></i></span
+          >
+          <small
+            >{formatByteRate(projection?.networkBytesPerSecond ?? null)}</small
+          >
         </div>
         <div
           class="telemetry-channel"
-          class:unbound={projection?.gpu === null || projection?.gpu === undefined}
+          class:unbound={projection?.gpu === null ||
+            projection?.gpu === undefined}
         >
           <span>GPU / ZW TWIST</span>
           <strong>{percent(projection?.gpu)}</strong>
-          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.gpu ?? 0}%`}></i></span>
-          <small>{telemetry?.gpu_source ?? "no trusted utilization counter"}</small>
+          <span class="meter" aria-hidden="true"
+            ><i style={`width: ${projection?.gpu ?? 0}%`}></i></span
+          >
+          <small
+            >{telemetry?.gpu_source ?? "no trusted utilization counter"}</small
+          >
         </div>
         <div class="telemetry-channel unbound workers">
           <span>WORKERS / FIBERS</span>
@@ -190,13 +209,12 @@
       color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent);
     border-bottom: 1px solid
       color-mix(in srgb, var(--giwri-color-inspection) 17%, transparent);
-    background:
-      linear-gradient(
-        90deg,
-        color-mix(in srgb, var(--giwri-color-plate) 97%, transparent),
-        color-mix(in srgb, var(--giwri-color-field) 93%, transparent) 76%,
-        transparent
-      );
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 97%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 93%, transparent) 76%,
+      transparent
+    );
     box-shadow:
       inset 4px 0
         color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent),
@@ -240,11 +258,7 @@
     z-index: 0;
     left: 12px;
     top: 54px;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-authority) 5%,
-      transparent
-    );
+    color: color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
     font-size: clamp(3.4rem, 5.6vw, 5.2rem);
     font-weight: 950;
     letter-spacing: -0.055em;
@@ -463,11 +477,7 @@
     justify-content: space-between;
     gap: 12px;
     pointer-events: none;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-inspection) 62%,
-      transparent
-    );
+    color: color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent);
     font:
       0.37rem ui-monospace,
       SFMono-Regular,
@@ -479,11 +489,7 @@
   .stage-index {
     position: absolute;
     z-index: 5;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-authority) 42%,
-      transparent
-    );
+    color: color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
     font:
       0.34rem ui-monospace,
       SFMono-Regular,
@@ -620,11 +626,7 @@
     border-left: 2px solid var(--giwri-color-severe);
     border-top: 1px solid
       color-mix(in srgb, var(--giwri-color-severe) 22%, transparent);
-    background: color-mix(
-      in srgb,
-      var(--giwri-color-severe) 5%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--giwri-color-severe) 5%, transparent);
     font:
       0.48rem ui-monospace,
       SFMono-Regular,
@@ -708,11 +710,7 @@
   :global(.profile-host[data-intensity="deranged"]) .instrument-overprint {
     left: -8px;
     top: 63px;
-    color: color-mix(
-      in srgb,
-      var(--giwri-color-historical) 8%,
-      transparent
-    );
+    color: color-mix(in srgb, var(--giwri-color-historical) 8%, transparent);
     transform: rotate(-4deg);
   }
 
@@ -744,7 +742,8 @@
     );
   }
 
-  :global(.profile-host[data-intensity="deranged"]) .hypillary-instrument::before {
+  :global(.profile-host[data-intensity="deranged"])
+    .hypillary-instrument::before {
     background: linear-gradient(
       90deg,
       color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent),
