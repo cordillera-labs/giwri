@@ -88,6 +88,37 @@ pub trait ActivationDecider {
         activation: ActivationId,
     ) -> Result<Disposition, Self::Error>;
 
+    /// Replays one already-settled Activation without performing its effect
+    /// again. A durable execution decider uses this hook to seed immutable
+    /// output values for downstream routing; table-only deciders need no
+    /// additional work.
+    ///
+    /// # Errors
+    ///
+    /// Returns the implementation's own failure, which stops the traversal.
+    fn replay(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+        _disposition: Disposition,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// The disposition whose policy outcomes this traversal may treat as
+    /// activated after a decision. Ordinary execution uses the disposition
+    /// returned by [`Self::decide`]; a metadata-only recovery probe may return
+    /// `None` when that pending decision has no recorded outcome yet, so the
+    /// probe never guesses which successors were authorized.
+    fn disposition_for_routing(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+        disposition: Disposition,
+    ) -> Option<Disposition> {
+        Some(disposition)
+    }
+
     /// Records that `summon`'s Activation is `skipped` because an incoming
     /// Summon-produced dependency was decided as not activated.
     ///
@@ -183,6 +214,53 @@ pub struct ActivationContext {
     summon: Name,
     activation: ActivationId,
     origin: ActivationOrigin,
+}
+
+/// The prior durable state for one visited Activation when continuing a
+/// selected branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumedActivation {
+    activation: ActivationId,
+    origin: ActivationOrigin,
+    disposition: Option<Disposition>,
+}
+
+impl ResumedActivation {
+    /// Creates one replay input from its original identity and origin.
+    ///
+    /// `disposition` is absent when the Activation remains unresolved or was
+    /// only observed before its first attempt. A settled Activation is replayed
+    /// through [`ActivationDecider::replay`] instead of being decided again.
+    #[must_use]
+    pub fn new(
+        activation: ActivationId,
+        origin: ActivationOrigin,
+        disposition: Option<Disposition>,
+    ) -> Self {
+        Self {
+            activation,
+            origin,
+            disposition,
+        }
+    }
+
+    /// The identity this selected branch already recorded.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    /// The original scheduler origin, which must still match the pinned graph.
+    #[must_use]
+    pub const fn origin(&self) -> &ActivationOrigin {
+        &self.origin
+    }
+
+    /// The prior semantic fate, absent while this Activation remains open.
+    #[must_use]
+    pub const fn disposition(&self) -> Option<Disposition> {
+        self.disposition
+    }
 }
 
 impl ActivationContext {
@@ -292,6 +370,13 @@ pub enum TraversalError<E> {
     /// The decider failed, and the traversal stopped rather than continuing
     /// against a frontier it no longer knows.
     Decision(E),
+    /// The selected pinned graph no longer reproduces one recorded Activation
+    /// origin, so branch-local routing cannot be resumed faithfully.
+    ResumeOriginMismatch(Name),
+    /// A prior fate contradicts the pinned graph's current AND-join result.
+    ResumeDispositionMismatch(Name),
+    /// A prior Activation names no visitable Summon in this graph.
+    UnknownPriorActivation(Name),
 }
 
 /// A root-entry selection that does not resolve against a Ritual's declared
@@ -367,6 +452,18 @@ impl<E: fmt::Display> fmt::Display for TraversalError<E> {
                     .join(", ")
             ),
             Self::Decision(error) => error.fmt(f),
+            Self::ResumeOriginMismatch(name) => write!(
+                f,
+                "the pinned graph no longer reproduces the recorded origin of Activation '{name}'"
+            ),
+            Self::ResumeDispositionMismatch(name) => write!(
+                f,
+                "the recorded fate of Activation '{name}' contradicts the pinned graph's routing"
+            ),
+            Self::UnknownPriorActivation(name) => write!(
+                f,
+                "the selected branch contains an Activation for unknown or unvisited Summon '{name}'"
+            ),
         }
     }
 }
@@ -402,6 +499,46 @@ impl<E: std::error::Error + 'static> std::error::Error for TraversalError<E> {
 pub fn traverse<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
+    decider: &mut D,
+) -> Result<Traversal, TraversalError<D::Error>> {
+    traverse_inner(graph, selected, None, decider)
+}
+
+/// Replays the pinned graph from recorded Activation identities and fates.
+///
+/// Existing Activations keep both their identity and original origin. Settled
+/// Activations are supplied to [`ActivationDecider::replay`] so their immutable
+/// outputs can be restored without repeating execution or boundary effects;
+/// unresolved Activations are decided again under their original identity.
+/// Summons absent at the selected cut receive fresh identities in this
+/// continuation. `selected` must be the pinned entry selection.
+///
+/// # Errors
+///
+/// Returns the same selection, ordering, producer, and decider failures as
+/// [`traverse`], plus a refusal for unknown prior Activations or an origin or
+/// fate inconsistent with the pinned graph.
+pub fn traverse_resuming<D: ActivationDecider>(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+    prior: &BTreeMap<Name, ResumedActivation>,
+    decider: &mut D,
+) -> Result<Traversal, TraversalError<D::Error>> {
+    let visitable: BTreeSet<&Name> = graph
+        .summons()
+        .iter()
+        .filter(|summon| !graph.templates().contains(*summon))
+        .collect();
+    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
+        return Err(TraversalError::UnknownPriorActivation(name.clone()));
+    }
+    traverse_inner(graph, selected, Some(prior), decider)
+}
+
+fn traverse_inner<D: ActivationDecider>(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+    prior: Option<&BTreeMap<Name, ResumedActivation>>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
     let selection_source = if selected.is_empty() {
@@ -446,84 +583,167 @@ pub fn traverse<D: ActivationDecider>(
 
     let order = order_of(&visitable, graph.edges())?;
 
-    let mut visits = Vec::with_capacity(order.len());
-    let mut activated: BTreeSet<(&Name, &Name)> = BTreeSet::new();
-    let mut activation_by_summon = BTreeMap::new();
+    let mut state = TraversalState {
+        visits: Vec::with_capacity(order.len()),
+        ..TraversalState::default()
+    };
     for summon in order {
-        let incoming: Vec<&DerivedEdge> = graph
-            .edges()
-            .iter()
-            .filter(|edge| &edge.consumer == summon)
-            .collect();
-
-        // The AND-join, and the entry rule, are the same question asked of
-        // different things: is every dependency of this Activation activated?
-        // An entry's dependencies are the selection.
-        let eligible = if incoming.is_empty() {
-            selected.contains(summon)
-        } else {
-            incoming
-                .iter()
-                .all(|edge| activated.contains(&(&edge.producer, &edge.consumer)))
-        };
-
-        let activation = ActivationId::generate();
-        let origin = if incoming.is_empty() {
-            ActivationOrigin::Entry {
-                selected: selected.contains(summon),
-                selection: selection_source,
-            }
-        } else {
-            ActivationOrigin::IncomingEdges(
-                incoming
-                    .iter()
-                    .map(|edge| {
-                        let producer_kind = graph
-                            .producer_kind(&edge.producer)
-                            .expect("every validated edge has a declared producer");
-                        ActivationEdgeOrigin {
-                            producer: edge.producer.clone(),
-                            producer_kind,
-                            source_activation: activation_by_summon.get(&edge.producer).copied(),
-                            activated: activated.contains(&(&edge.producer, &edge.consumer)),
-                        }
-                    })
-                    .collect(),
-            )
-        };
-        let context = ActivationContext {
-            summon: summon.clone(),
-            activation,
-            origin,
-        };
-        decider.visit(&context).map_err(TraversalError::Decision)?;
-        activation_by_summon.insert(summon.clone(), activation);
-        let disposition = if eligible {
-            decider
-                .decide(summon, activation)
-                .map_err(TraversalError::Decision)?
-        } else {
-            decider
-                .skip(summon, activation)
-                .map_err(TraversalError::Decision)?;
-            Disposition::Skipped
-        };
-
-        // The producer's own effective policy routes what happens next,
-        // whatever its disposition was — including `skipped`, which is why
-        // non-activation needs no propagation rule of its own.
-        if let Some(policy) = graph.policy(summon) {
-            record_activations(policy, disposition, summon, graph.edges(), &mut activated);
-        }
-
-        visits.push(Visit {
-            summon: summon.clone(),
-            activation,
-            disposition,
-            attempted: eligible,
-        });
+        let visit = visit_summon(
+            graph,
+            summon,
+            &selected,
+            selection_source,
+            prior,
+            decider,
+            &mut state,
+        )?;
+        state.visits.push(visit);
     }
-    Ok(Traversal { visits })
+    Ok(Traversal {
+        visits: state.visits,
+    })
+}
+
+#[derive(Default)]
+struct TraversalState<'graph> {
+    activated: BTreeSet<(&'graph Name, &'graph Name)>,
+    activation_by_summon: BTreeMap<Name, ActivationId>,
+    visits: Vec<Visit>,
+}
+
+fn visit_summon<'graph, D: ActivationDecider>(
+    graph: &'graph ValidatedRitual,
+    summon: &'graph Name,
+    selected: &BTreeSet<&'graph Name>,
+    selection_source: EntrySelectionSource,
+    prior: Option<&BTreeMap<Name, ResumedActivation>>,
+    decider: &mut D,
+    state: &mut TraversalState<'graph>,
+) -> Result<Visit, TraversalError<D::Error>> {
+    let incoming: Vec<&DerivedEdge> = graph
+        .edges()
+        .iter()
+        .filter(|edge| &edge.consumer == summon)
+        .collect();
+    let eligible = if incoming.is_empty() {
+        selected.contains(summon)
+    } else {
+        incoming
+            .iter()
+            .all(|edge| state.activated.contains(&(&edge.producer, &edge.consumer)))
+    };
+    let origin = activation_origin(
+        graph,
+        summon,
+        &incoming,
+        selected,
+        selection_source,
+        &state.activated,
+        &state.activation_by_summon,
+    );
+    let resumed = prior.and_then(|prior| prior.get(summon));
+    if resumed.is_some_and(|prior| prior.origin() != &origin) {
+        return Err(TraversalError::ResumeOriginMismatch(summon.clone()));
+    }
+    let activation = resumed.map_or_else(ActivationId::generate, ResumedActivation::activation);
+    let origin = resumed.map_or(origin, |prior| prior.origin().clone());
+    let context = ActivationContext {
+        summon: summon.clone(),
+        activation,
+        origin,
+    };
+    decider.visit(&context).map_err(TraversalError::Decision)?;
+    state
+        .activation_by_summon
+        .insert(summon.clone(), activation);
+    let disposition = decide_disposition(summon, activation, eligible, resumed, decider)?;
+    if let Some(policy) = graph.policy(summon)
+        && let Some(routing_disposition) =
+            decider.disposition_for_routing(summon, activation, disposition)
+    {
+        record_activations(
+            policy,
+            routing_disposition,
+            summon,
+            graph.edges(),
+            &mut state.activated,
+        );
+    }
+    Ok(Visit {
+        summon: summon.clone(),
+        activation,
+        disposition,
+        attempted: eligible,
+    })
+}
+
+fn activation_origin<'graph>(
+    graph: &'graph ValidatedRitual,
+    summon: &Name,
+    incoming: &[&'graph DerivedEdge],
+    selected: &BTreeSet<&'graph Name>,
+    selection_source: EntrySelectionSource,
+    activated: &BTreeSet<(&'graph Name, &'graph Name)>,
+    activation_by_summon: &BTreeMap<Name, ActivationId>,
+) -> ActivationOrigin {
+    if incoming.is_empty() {
+        return ActivationOrigin::Entry {
+            selected: selected.contains(summon),
+            selection: selection_source,
+        };
+    }
+    ActivationOrigin::IncomingEdges(
+        incoming
+            .iter()
+            .map(|edge| {
+                let producer_kind = graph
+                    .producer_kind(&edge.producer)
+                    .expect("every validated edge has a declared producer");
+                ActivationEdgeOrigin {
+                    producer: edge.producer.clone(),
+                    producer_kind,
+                    source_activation: activation_by_summon.get(&edge.producer).copied(),
+                    activated: activated.contains(&(&edge.producer, &edge.consumer)),
+                }
+            })
+            .collect(),
+    )
+}
+
+fn decide_disposition<D: ActivationDecider>(
+    summon: &Name,
+    activation: ActivationId,
+    eligible: bool,
+    resumed: Option<&ResumedActivation>,
+    decider: &mut D,
+) -> Result<Disposition, TraversalError<D::Error>> {
+    if eligible {
+        match resumed.and_then(ResumedActivation::disposition) {
+            Some(Disposition::Skipped) => {
+                Err(TraversalError::ResumeDispositionMismatch(summon.clone()))
+            }
+            Some(disposition) => {
+                decider
+                    .replay(summon, activation, disposition)
+                    .map_err(TraversalError::Decision)?;
+                Ok(disposition)
+            }
+            None => decider
+                .decide(summon, activation)
+                .map_err(TraversalError::Decision),
+        }
+    } else {
+        if resumed
+            .and_then(ResumedActivation::disposition)
+            .is_some_and(|disposition| disposition != Disposition::Skipped)
+        {
+            return Err(TraversalError::ResumeDispositionMismatch(summon.clone()));
+        }
+        decider
+            .skip(summon, activation)
+            .map_err(TraversalError::Decision)?;
+        Ok(Disposition::Skipped)
+    }
 }
 
 /// Marks every outgoing edge this producer's policy activates for its
@@ -775,6 +995,7 @@ mod tests {
         skipped: Vec<String>,
         contexts: Vec<ActivationContext>,
         lifecycle: Vec<(String, &'static str)>,
+        replayed: Vec<String>,
     }
 
     impl Default for Tabulated {
@@ -786,6 +1007,7 @@ mod tests {
                 skipped: Vec::new(),
                 contexts: Vec::new(),
                 lifecycle: Vec::new(),
+                replayed: Vec::new(),
             }
         }
     }
@@ -848,6 +1070,17 @@ mod tests {
                 return Err(REFUSED.to_owned());
             }
             self.skipped.push(summon.as_str().to_owned());
+            Ok(())
+        }
+
+        fn replay(
+            &mut self,
+            summon: &Name,
+            _activation: ActivationId,
+            _disposition: Disposition,
+        ) -> Result<(), Self::Error> {
+            self.lifecycle.push((summon.as_str().to_owned(), "replay"));
+            self.replayed.push(summon.as_str().to_owned());
             Ok(())
         }
     }
@@ -935,6 +1168,203 @@ mod tests {
         assert_eq!(traversal.disposition(&name("absent")), None);
         assert!(format!("{traversal:?}").contains("Traversal"));
         assert_eq!(traversal.clone(), traversal);
+    }
+
+    #[test]
+    fn an_unknown_pending_outcome_does_not_guess_successor_routing() {
+        struct UnknownOutcome;
+
+        impl ActivationDecider for UnknownOutcome {
+            type Error = std::convert::Infallible;
+
+            fn decide(&mut self, _: &Name, _: ActivationId) -> Result<Disposition, Self::Error> {
+                Ok(Disposition::ExecutionFailed)
+            }
+
+            fn disposition_for_routing(
+                &mut self,
+                summon: &Name,
+                _: ActivationId,
+                disposition: Disposition,
+            ) -> Option<Disposition> {
+                (summon.as_str() != "build").then_some(disposition)
+            }
+
+            fn skip(&mut self, _: &Name, _: ActivationId) -> Result<(), Self::Error> {
+                Ok(())
+            }
+        }
+
+        let ritual = graph(concat!(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"unknown-outcome\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "policy.execution_failed = [\"diagnose\"]\n\n",
+            "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
+        ));
+
+        let traversal = traverse(&ritual, &BTreeSet::new(), &mut UnknownOutcome).unwrap();
+
+        assert_eq!(traversal.attempted(), [&name("build")]);
+        assert_eq!(
+            traversal.disposition(&name("diagnose")),
+            Some(Disposition::Skipped)
+        );
+    }
+
+    #[test]
+    fn resuming_replays_settled_identity_and_allocates_new_downstream_visits() {
+        let ritual = graph(CHAIN);
+        let mut first_decider = Tabulated::default();
+        let first = traverse(&ritual, &BTreeSet::new(), &mut first_decider).unwrap();
+        let build_origin = first_decider
+            .contexts
+            .iter()
+            .find(|context| context.summon().as_str() == "build")
+            .unwrap()
+            .origin()
+            .clone();
+        let build_activation = first
+            .visits()
+            .iter()
+            .find(|visit| visit.summon().as_str() == "build")
+            .unwrap()
+            .activation();
+        let prior = BTreeMap::from([(
+            name("build"),
+            ResumedActivation::new(build_activation, build_origin, Some(Disposition::Resolved)),
+        )]);
+
+        let mut resumed_decider = Tabulated::default();
+        let resumed =
+            traverse_resuming(&ritual, &BTreeSet::new(), &prior, &mut resumed_decider).unwrap();
+
+        let resumed_build = resumed
+            .visits()
+            .iter()
+            .find(|visit| visit.summon().as_str() == "build")
+            .unwrap();
+        assert_eq!(resumed_build.activation(), build_activation);
+        assert_eq!(resumed_build.disposition(), Disposition::Resolved);
+        assert_eq!(resumed_decider.replayed, ["build"]);
+        assert_eq!(resumed_decider.decided, ["test", "report"]);
+        assert_ne!(
+            resumed
+                .visits()
+                .iter()
+                .find(|visit| visit.summon().as_str() == "test")
+                .unwrap()
+                .activation(),
+            build_activation
+        );
+    }
+
+    #[test]
+    fn resuming_refuses_when_the_pinned_graph_changes_an_activation_origin() {
+        let prior = BTreeMap::from([(
+            name("build"),
+            ResumedActivation::new(
+                ActivationId::generate(),
+                ActivationOrigin::Entry {
+                    selected: false,
+                    selection: EntrySelectionSource::AutomaticSoleEntry,
+                },
+                None,
+            ),
+        )]);
+        let error = traverse_resuming(
+            &graph(CHAIN),
+            &BTreeSet::new(),
+            &prior,
+            &mut Tabulated::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error, TraversalError::ResumeOriginMismatch(name("build")));
+    }
+
+    #[test]
+    fn resuming_rejects_unknown_prior_names_and_inconsistent_recorded_fates() {
+        let ritual = graph(CHAIN);
+        let unknown = BTreeMap::from([(
+            name("not_a_summon"),
+            ResumedActivation::new(
+                ActivationId::generate(),
+                ActivationOrigin::Entry {
+                    selected: true,
+                    selection: EntrySelectionSource::AutomaticSoleEntry,
+                },
+                None,
+            ),
+        )]);
+        assert_eq!(
+            traverse_resuming(
+                &ritual,
+                &BTreeSet::new(),
+                &unknown,
+                &mut Tabulated::default()
+            )
+            .unwrap_err(),
+            TraversalError::UnknownPriorActivation(name("not_a_summon"))
+        );
+
+        let mut completed = Tabulated::default();
+        let settled = traverse(&ritual, &BTreeSet::new(), &mut completed).unwrap();
+        let build = settled
+            .visits()
+            .iter()
+            .find(|visit| visit.summon().as_str() == "build")
+            .unwrap();
+        let build_origin = completed
+            .contexts
+            .iter()
+            .find(|context| context.summon().as_str() == "build")
+            .unwrap()
+            .origin()
+            .clone();
+        let skipped_eligible = BTreeMap::from([(
+            name("build"),
+            ResumedActivation::new(build.activation(), build_origin, Some(Disposition::Skipped)),
+        )]);
+        assert_eq!(
+            traverse_resuming(
+                &ritual,
+                &BTreeSet::new(),
+                &skipped_eligible,
+                &mut Tabulated::default(),
+            )
+            .unwrap_err(),
+            TraversalError::ResumeDispositionMismatch(name("build"))
+        );
+
+        let mut failed = Tabulated::answering(&[("build", Disposition::ExecutionFailed)]);
+        let first = traverse(&ritual, &BTreeSet::new(), &mut failed).unwrap();
+        let prior: BTreeMap<_, _> = first
+            .visits()
+            .iter()
+            .map(|visit| {
+                let origin = failed
+                    .contexts
+                    .iter()
+                    .find(|context| context.summon() == visit.summon())
+                    .unwrap()
+                    .origin()
+                    .clone();
+                let disposition = match visit.summon().as_str() {
+                    "build" => Disposition::ExecutionFailed,
+                    "test" => Disposition::Resolved,
+                    _ => Disposition::Skipped,
+                };
+                (
+                    visit.summon().clone(),
+                    ResumedActivation::new(visit.activation(), origin, Some(disposition)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            traverse_resuming(&ritual, &BTreeSet::new(), &prior, &mut Tabulated::default())
+                .unwrap_err(),
+            TraversalError::ResumeDispositionMismatch(name("test"))
+        );
     }
 
     /// The default policy activates nothing but `resolved`, so a failure stops

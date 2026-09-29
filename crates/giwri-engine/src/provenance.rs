@@ -364,17 +364,22 @@ impl GraphInstanceRecord {
 pub struct EffectiveConfigurationSnapshot {
     digest: ContentDigest,
     canonical_bytes: Vec<u8>,
+    entries: Vec<Name>,
+    selection_source: EntrySelectionSource,
 }
 
 impl EffectiveConfigurationSnapshot {
     /// Creates the V1 snapshot of effective selection and execution-resource defaults.
     #[must_use]
     pub fn new(entries: &[Name], selection: EntrySelectionSource) -> Self {
-        let entries = entries
+        let mut entries = entries.to_vec();
+        entries.sort();
+        entries.dedup();
+        let entry_values = entries
             .iter()
             .map(|entry| CanonicalJson::string(entry.as_str()));
         let bytes = CanonicalJson::object_of_distinct_members(vec![
-            member("entries", CanonicalJson::array(entries)),
+            member("entries", CanonicalJson::array(entry_values)),
             member(
                 "resource_defaults",
                 CanonicalJson::object_of_distinct_members(vec![
@@ -419,7 +424,92 @@ impl EffectiveConfigurationSnapshot {
         Self {
             digest,
             canonical_bytes: bytes,
+            entries,
+            selection_source: selection,
         }
+    }
+
+    /// Reads and validates one pinned V1 effective configuration.
+    ///
+    /// The snapshot is executable authority on resume, so this decoder accepts
+    /// only the schema and resource defaults this build can enforce. It also
+    /// requires the exact canonical spelling produced by [`Self::new`]; an
+    /// unknown member, reordered/duplicate entry, or changed default is a
+    /// refusal rather than a request to reinterpret historical work.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the JSON is malformed, its schema/defaults are
+    /// unsupported, a selected entry is invalid, or the bytes are not this
+    /// build's canonical V1 snapshot.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value = parsed(bytes)?;
+        let (entries, selection_source) = BodyReader::of_record_schema(&value, 1, |reader| {
+            let entries = reader
+                .array("entries")?
+                .iter()
+                .map(|value| {
+                    value
+                        .text()
+                        .and_then(|text| text.parse::<Name>().ok())
+                        .ok_or_else(|| BodyReader::wrong_shape("entries", "an array of names"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let selection_source = reader.named("selection_source", selection_of_keyword)?;
+            reader.object("resource_defaults", |defaults| {
+                for (name, expected) in [
+                    (
+                        "core_file_bytes",
+                        i64::try_from(crate::CORE_FILE_BYTES).unwrap_or(i64::MAX),
+                    ),
+                    (
+                        "scratch_bytes",
+                        i64::try_from(crate::DEFAULT_SCRATCH_BYTES).unwrap_or(i64::MAX),
+                    ),
+                    (
+                        "scratch_entries",
+                        i64::try_from(crate::DEFAULT_SCRATCH_ENTRIES).unwrap_or(i64::MAX),
+                    ),
+                    (
+                        "stderr_bytes",
+                        i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
+                    ),
+                    (
+                        "stdout_bytes",
+                        i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
+                    ),
+                    (
+                        "wall_clock_ms",
+                        i64::try_from(crate::DEFAULT_CEILING.as_millis()).unwrap_or(i64::MAX),
+                    ),
+                ] {
+                    let actual = defaults.integral(name)?;
+                    if actual != expected {
+                        return Err(RecordDecodeError::UnreadableValue {
+                            member: format!("resource_defaults.{name}"),
+                            value: actual.to_string(),
+                        });
+                    }
+                }
+                Ok(())
+            })?;
+            Ok((entries, selection_source))
+        })?;
+
+        if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(BodyReader::wrong_shape(
+                "entries",
+                "strictly sorted, duplicate-free entry names",
+            ));
+        }
+        let snapshot = Self::new(&entries, selection_source);
+        if snapshot.canonical_bytes != bytes {
+            return Err(BodyReader::wrong_shape(
+                "effective_configuration",
+                "the exact canonical V1 encoding",
+            ));
+        }
+        Ok(snapshot)
     }
 
     /// Content identity of the exact canonical configuration bytes.
@@ -432,6 +522,18 @@ impl EffectiveConfigurationSnapshot {
     #[must_use]
     pub fn canonical_bytes(&self) -> &[u8] {
         &self.canonical_bytes
+    }
+
+    /// The exact selected entry set pinned by this configuration.
+    #[must_use]
+    pub fn entries(&self) -> &[Name] {
+        &self.entries
+    }
+
+    /// Whether entry selection was explicit or the automatic sole-entry rule.
+    #[must_use]
+    pub const fn selection_source(&self) -> EntrySelectionSource {
+        self.selection_source
     }
 }
 
@@ -646,6 +748,44 @@ where
     transaction.finalize()
 }
 
+/// Preserves and admits one child continuation after its branch and exact
+/// parent cut have been validated from a single admitted registry snapshot.
+///
+/// This writes no new `GraphInstance`, source text, effective configuration, or
+/// admission Capture. The caller must pass a child produced from the verified
+/// selected leaf's direct segment; the record constructor enforces the closed
+/// frontier family, canonical order, parent identity, and typed links.
+///
+/// # Errors
+///
+/// Returns an error when the record is a root rather than a child, its body
+/// cannot be preserved, or its registry transaction cannot be finalized.
+pub fn admit_execution_continuation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    continuation: &ExecutionContinuationRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if continuation.parent.is_none() || continuation.frontier.is_none() {
+        return Err(StoreError::new(
+            continuation.id.to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(
+                "a resumed execution must admit a child continuation".to_owned(),
+            ),
+        ));
+    }
+    let body = content.preserve(
+        ExecutionContinuationRecord::DOMAIN,
+        &continuation.to_canonical_bytes(),
+    )?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(continuation.id, body)?;
+    transaction.finalize()
+}
+
 /// Preserves and admits one Activation before the decider performs any other
 /// per-Activation work.
 ///
@@ -668,11 +808,7 @@ where
     transaction.finalize()
 }
 
-/// The immutable root from which one execution continuation proceeds.
-///
-/// This first slice writes roots only. The optional parent and frontier members
-/// are reserved for a later continuation/resume implementation and are omitted
-/// for roots rather than encoded as null values.
+/// One continuation in a `GraphInstance`'s immutable parent/frontier lineage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionContinuationRecord {
     id: RecordId,
@@ -713,16 +849,50 @@ impl ExecutionContinuationRecord {
         self.graph_instance
     }
 
-    /// The parent continuation, if this is a future non-root continuation.
+    /// The parent continuation, if this is not the `GraphInstance` root.
     #[must_use]
     pub const fn parent(&self) -> Option<RecordId> {
         self.parent
     }
 
-    /// The explicit activation frontier, if this is a future child continuation.
+    /// This child's exact direct execution-record segment from its parent.
     #[must_use]
     pub fn frontier(&self) -> Option<&[RecordId]> {
         self.frontier.as_deref()
+    }
+
+    /// Creates a child continuation from one exact parent segment.
+    ///
+    /// An empty `frontier` is valid: it means the parent had no direct records
+    /// in the cut, not that the composed ancestry contains no resumable work.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an identity has the wrong record family, the
+    /// parent is the child itself, or the frontier is not a strictly sorted,
+    /// duplicate-free list of allowed execution record families.
+    pub fn child(
+        id: RecordId,
+        graph_instance: RecordId,
+        parent: RecordId,
+        frontier: Vec<RecordId>,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(id, RecordKind::ExecutionContinuation, "id")?;
+        validate_record_kind(graph_instance, RecordKind::GraphInstance, "graph_instance")?;
+        validate_record_kind(parent, RecordKind::ExecutionContinuation, "parent")?;
+        if id == parent {
+            return Err(BodyReader::wrong_shape(
+                "parent",
+                "a different execution-continuation identity",
+            ));
+        }
+        validate_frontier(&frontier)?;
+        Ok(Self {
+            id,
+            graph_instance,
+            parent: Some(parent),
+            frontier: Some(frontier),
+        })
     }
 
     /// Encodes this value as its one canonical record body.
@@ -775,10 +945,10 @@ impl ExecutionContinuationRecord {
                     let text = item.text().ok_or_else(|| {
                         BodyReader::wrong_shape(
                             "frontier",
-                            "an array of activation record identities",
+                            "an array of execution-segment record identities",
                         )
                     })?;
-                    frontier.push(parse_reference(text, "frontier", RecordKind::Activation)?);
+                    frontier.push(parse_frontier_reference(text)?);
                 }
                 validate_frontier(&frontier)?;
                 Some(frontier)
@@ -789,6 +959,12 @@ impl ExecutionContinuationRecord {
                 return Err(BodyReader::wrong_shape(
                     "parent/frontier",
                     "both absent on a root or both present on a child",
+                ));
+            }
+            if parent == Some(id) {
+                return Err(BodyReader::wrong_shape(
+                    "parent",
+                    "a different execution-continuation identity",
                 ));
             }
             Ok(Self {
@@ -964,17 +1140,54 @@ fn source_activation_reference(value: &str) -> Result<RecordId, RecordDecodeErro
 fn validate_frontier(frontier: &[RecordId]) -> Result<(), RecordDecodeError> {
     if frontier
         .iter()
-        .any(|id| id.kind() != RecordKind::Activation)
+        .any(|id| !is_execution_segment_family(id.kind()))
         || frontier
             .windows(2)
             .any(|pair| pair[0].to_string() >= pair[1].to_string())
     {
         return Err(BodyReader::wrong_shape(
             "frontier",
-            "a strictly sorted list of distinct activation references",
+            "a strictly sorted list of distinct execution-segment references",
         ));
     }
     Ok(())
+}
+
+fn parse_frontier_reference(value: &str) -> Result<RecordId, RecordDecodeError> {
+    let id = value.parse::<RecordId>().map_err(|_| {
+        crate::record_encoding::RecordDecodeError::UnreadableValue {
+            member: "frontier".to_owned(),
+            value: value.to_owned(),
+        }
+    })?;
+    if is_execution_segment_family(id.kind()) {
+        Ok(id)
+    } else {
+        Err(BodyReader::wrong_shape(
+            "frontier",
+            "a reference to a resumable execution-segment record family",
+        ))
+    }
+}
+
+pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
+    matches!(
+        kind,
+        RecordKind::Activation
+            | RecordKind::ResolvedInputSet
+            | RecordKind::InputConflict
+            | RecordKind::RuntimeResolution
+            | RecordKind::RuntimeResolutionResult
+            | RecordKind::ReuseDecision
+            | RecordKind::Waking
+            | RecordKind::WakingResult
+            | RecordKind::ActivationResolution
+            | RecordKind::TerminalDisposition
+            | RecordKind::Capture
+            | RecordKind::PublishAttempt
+            | RecordKind::BoundaryFailure
+            | RecordKind::StdioFragment
+    )
 }
 
 fn validate_origin(origin: &ActivationOrigin) -> Result<(), RecordDecodeError> {
@@ -1140,7 +1353,10 @@ mod tests {
     };
     use giwri_grammar::{Disposition, Name, RitualDocument};
     use giwri_ritual::{ProducerKind, ValidatedRitual};
-    use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+    use giwri_store::{
+        AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, RecordRegistry,
+        StoreErrorKind,
+    };
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
@@ -1732,6 +1948,52 @@ mod tests {
             !encoded.contains(local_path.to_str().unwrap()),
             "the typed external locator is provenance, not effective execution configuration"
         );
+
+        let decoded = EffectiveConfigurationSnapshot::decode(snapshot.canonical_bytes()).unwrap();
+        assert_eq!(decoded, snapshot);
+        assert_eq!(decoded.entries(), std::slice::from_ref(&entry));
+        assert_eq!(
+            decoded.selection_source(),
+            EntrySelectionSource::AutomaticSoleEntry
+        );
+
+        assert!(
+            EffectiveConfigurationSnapshot::decode(&rewrite_member(
+                snapshot.canonical_bytes(),
+                "schema",
+                Some(CanonicalJson::integer(2)),
+            ))
+            .is_err()
+        );
+        assert!(
+            EffectiveConfigurationSnapshot::decode(&rewrite_nested_member(
+                snapshot.canonical_bytes(),
+                "resource_defaults",
+                "wall_clock_ms",
+                Some(CanonicalJson::integer(1)),
+            ))
+            .is_err()
+        );
+
+        let duplicated = rewrite_member(
+            snapshot.canonical_bytes(),
+            "entries",
+            Some(CanonicalJson::array(vec![
+                CanonicalJson::string(entry.as_str()),
+                CanonicalJson::string(entry.as_str()),
+            ])),
+        );
+        assert!(
+            EffectiveConfigurationSnapshot::decode(&duplicated).is_err(),
+            "the pinned entry list must remain strictly sorted and duplicate-free"
+        );
+
+        let mut noncanonical = snapshot.canonical_bytes().to_vec();
+        noncanonical.push(b' ');
+        assert!(
+            EffectiveConfigurationSnapshot::decode(&noncanonical).is_err(),
+            "semantically equivalent but noncanonical bytes are not pinned authority"
+        );
     }
 
     #[test]
@@ -1797,6 +2059,27 @@ mod tests {
     }
 
     #[test]
+    fn a_child_continuation_round_trips_its_parent_and_closed_execution_segment() {
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        let parent = record_id(RecordKind::ExecutionContinuation);
+        let id = record_id(RecordKind::ExecutionContinuation);
+        let mut frontier = [
+            record_id(RecordKind::Activation),
+            record_id(RecordKind::Waking),
+        ];
+        frontier.sort_by_key(ToString::to_string);
+
+        let child =
+            ExecutionContinuationRecord::child(id, graph_instance, parent, frontier.to_vec())
+                .expect("a well-formed child continuation is accepted");
+        let decoded = ExecutionContinuationRecord::decode(&child.to_canonical_bytes()).unwrap();
+
+        assert_eq!(decoded, child);
+        assert_eq!(decoded.parent(), Some(parent));
+        assert_eq!(decoded.frontier(), Some(frontier.as_slice()));
+    }
+
+    #[test]
     fn a_root_continuation_rejects_missing_unknown_ill_typed_and_wrong_family_fields() {
         let continuation = ExecutionContinuationRecord::root(
             record_id(RecordKind::ExecutionContinuation),
@@ -1845,6 +2128,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one malformed-continuation matrix checks every frontier shape before any body is admitted"
+    )]
     fn continuation_rejects_invalid_family_ids_and_frontier_shapes() {
         let graph_instance = record_id(RecordKind::GraphInstance);
         assert!(
@@ -1865,6 +2152,24 @@ mod tests {
         )
         .unwrap();
         let bytes = root.to_canonical_bytes();
+        assert!(
+            ExecutionContinuationRecord::child(root.id(), graph_instance, root.id(), Vec::new(),)
+                .is_err(),
+            "the typed constructor refuses a self-parenting child"
+        );
+        assert!(
+            ExecutionContinuationRecord::decode(&rewrite_member(
+                &rewrite_member(
+                    &bytes,
+                    "parent",
+                    Some(CanonicalJson::string(root.id().to_string())),
+                ),
+                "frontier",
+                Some(CanonicalJson::array(Vec::new())),
+            ))
+            .is_err(),
+            "a continuation cannot name itself as its parent"
+        );
         let parent =
             CanonicalJson::string(record_id(RecordKind::ExecutionContinuation).to_string());
         assert!(
@@ -1878,7 +2183,8 @@ mod tests {
 
         let activation_a = record_id(RecordKind::Activation);
         let activation_b = record_id(RecordKind::Activation);
-        let mut sorted = [activation_a, activation_b];
+        let waking = record_id(RecordKind::Waking);
+        let mut sorted = [activation_a, activation_b, waking];
         sorted.sort_by_key(ToString::to_string);
         let frontier = |items: Vec<CanonicalJson>| CanonicalJson::array(items);
         let valid_child = rewrite_member(
@@ -1910,8 +2216,12 @@ mod tests {
 
         for invalid_frontier in [
             frontier(vec![CanonicalJson::integer(1)]),
+            frontier(vec![CanonicalJson::string("not-a-record-id")]),
             frontier(vec![CanonicalJson::string(
                 record_id(RecordKind::GraphInstance).to_string(),
+            )]),
+            frontier(vec![CanonicalJson::string(
+                record_id(RecordKind::Promotion).to_string(),
             )]),
             frontier(vec![
                 CanonicalJson::string(sorted[1].to_string()),
@@ -1934,6 +2244,62 @@ mod tests {
             ])),
         );
         assert!(ExecutionContinuationRecord::decode(&duplicate).is_err());
+    }
+
+    #[test]
+    fn resumed_continuation_admission_refuses_a_root_and_admits_a_child() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let root =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        assert!(super::admit_execution_continuation(&content, &registry, &root).is_err());
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::ExecutionContinuation))
+                .unwrap()
+                .is_empty(),
+            "refusing a root as a resumed child admits no record"
+        );
+
+        let child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph,
+            root.id(),
+            Vec::new(),
+        )
+        .unwrap();
+        super::admit_execution_continuation(&content, &registry, &child)
+            .expect("a resumed child continuation is durably admitted");
+        let admitted = registry
+            .enumerate(Some(RecordKind::ExecutionContinuation))
+            .unwrap();
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].id(), child.id());
+
+        let unclaimed_content = ContentStore::new(MemoryObjectStore::new());
+        let unclaimed_registry = MemoryRecordRegistry::new();
+        let unclaimed_child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph,
+            root.id(),
+            Vec::new(),
+        )
+        .unwrap();
+        let refusal = super::admit_execution_continuation(
+            &unclaimed_content,
+            &unclaimed_registry,
+            &unclaimed_child,
+        )
+        .expect_err("child admission must propagate a missing durability claim");
+        assert_eq!(refusal.kind(), &StoreErrorKind::DurabilityNotClaimed);
+        assert!(
+            unclaimed_registry
+                .enumerate(Some(RecordKind::ExecutionContinuation))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2059,6 +2425,52 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_activation_refuses_unreadable_or_wrong_family_source_activation_links() {
+        let activation =
+            ActivationRecord::new(&consumer_context(), ExecutionContinuationId::generate());
+        let bytes = activation.to_canonical_bytes();
+        let body = CanonicalJson::parse(&bytes).unwrap();
+        let origin = body
+            .members()
+            .unwrap()
+            .iter()
+            .find(|(name, _)| name == "origin")
+            .map(|(_, value)| value)
+            .unwrap();
+        let edges = origin
+            .members()
+            .unwrap()
+            .iter()
+            .find(|(name, _)| name == "edges")
+            .map(|(_, value)| value)
+            .unwrap();
+        let edge = edges.items().unwrap().first().unwrap();
+
+        for source_activation in [
+            "not-a-record-id".to_owned(),
+            record_id(RecordKind::Capture).to_string(),
+        ] {
+            let malformed_edge = CanonicalJson::parse(&rewrite_member(
+                &edge.to_canonical_bytes(),
+                "source_activation",
+                Some(CanonicalJson::string(source_activation.clone())),
+            ))
+            .unwrap();
+            let malformed_origin = CanonicalJson::object_of_distinct_members(vec![
+                member("edges", CanonicalJson::array([malformed_edge])),
+                member("kind", CanonicalJson::string("incoming_edges")),
+            ]);
+            let malformed = rewrite_member(&bytes, "origin", Some(malformed_origin));
+
+            assert!(matches!(
+                ActivationRecord::decode(&malformed),
+                Err(RecordDecodeError::UnreadableValue { member, value })
+                    if member == "source_activation" && value == source_activation
+            ));
+        }
     }
 
     #[test]

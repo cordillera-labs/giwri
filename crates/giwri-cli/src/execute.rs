@@ -167,6 +167,13 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 err,
             );
         }
+        Command::Resume {
+            continuation,
+            events,
+            secret,
+        } => {
+            return dispatch_resume(&cli, continuation, *events, secret, out, err);
+        }
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
         }
@@ -465,6 +472,65 @@ fn dispatch_awaken(
         out,
         err,
     )
+}
+
+/// Resolves the project root and resumes one explicitly selected leaf
+/// continuation. Unlike `awaken`, this path has no mutable definition path or
+/// entry-selection argument: both are restored from the `GraphInstance` pins.
+fn dispatch_resume(
+    cli: &Cli,
+    continuation: &str,
+    events: bool,
+    secret: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if cli.json && events {
+        let _ = writeln!(err, "--json and --events cannot both be given");
+        return ExitCode::from(EXIT_USAGE);
+    }
+    let continuation = match continuation.parse::<giwri_domain::RecordId>() {
+        Ok(continuation)
+            if continuation.kind() == giwri_domain::RecordKind::ExecutionContinuation =>
+        {
+            giwri_domain::ExecutionContinuationId::from_uuid(continuation.as_uuid())
+                .expect("a typed record identity is a validated UUIDv7")
+        }
+        Ok(continuation) => {
+            let error = GiwriError::from(crate::exec_error::ExecError::new(
+                "continuation",
+                crate::exec_error::ExecErrorKind::GraphInstanceAdmission(format!(
+                    "expected an ExecutionContinuation record id, found {}",
+                    continuation.kind()
+                )),
+            ));
+            return report_error(&error, cli.json, Vec::new(), out, err);
+        }
+        Err(error) => {
+            let error = GiwriError::from(crate::exec_error::ExecError::new(
+                "continuation",
+                crate::exec_error::ExecErrorKind::GraphInstanceAdmission(format!(
+                    "expected a typed ExecutionContinuation record id: {error}"
+                )),
+            ));
+            return report_error(&error, cli.json, Vec::new(), out, err);
+        }
+    };
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    let render_json = cli.json || events;
+    let mut warnings = Vec::new();
+    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
+    let result = crate::awaken_command::run_resume_anchored(
+        &anchored,
+        continuation,
+        secret,
+        events_sink,
+        &mut warnings,
+    );
+    render_awaken_result(render_json, result, warnings, out, err)
 }
 
 fn prompt_history_association(
@@ -1607,6 +1673,149 @@ mod tests {
     }
 
     #[test]
+    fn resume_dispatches_a_typed_leaf_and_reports_no_work_without_a_child() {
+        use giwri_domain::RecordKind;
+        use giwri_engine::ExecutionContinuationRecord;
+
+        let (project, ritual) = awaken_project();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+            "--unlinked",
+        ]);
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        let objects = giwri_store::LocalObjectStore::create(project.path()).unwrap();
+        let content = std::sync::Arc::new(giwri_store::ContentStore::new(objects));
+        let registry =
+            giwri_store::DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+        let records = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        assert_eq!(
+            records.len(),
+            1,
+            "the completed run has one root continuation"
+        );
+        let root = records
+            .first()
+            .expect("the completed run admitted its root");
+        let root_id = root.id().to_string();
+        drop(registry);
+        drop(content);
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "resume",
+            &root_id,
+        ]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
+        assert_eq!(envelope["payload"]["resume"]["parent"], root_id);
+        assert!(envelope["payload"]["resume"]["child"].is_null());
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "resume",
+            &root_id,
+            "--events",
+        ]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn resume_dispatch_rejects_malformed_ids_wrong_families_and_conflicting_modes() {
+        let malformed = run_args_with_status(&["giwri", "--json", "resume", "not-a-record"]);
+        let envelope: serde_json::Value = serde_json::from_str(&malformed.0).unwrap();
+        assert_eq!(envelope["error"]["code"], "graph_instance_admission");
+        assert!(malformed.1.is_empty());
+        assert_eq!(malformed.2, ExitCode::from(EXIT_FAILURE));
+
+        let capture = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Capture);
+        let wrong_family =
+            run_args_with_status(&["giwri", "--json", "resume", &capture.to_string()]);
+        let envelope: serde_json::Value = serde_json::from_str(&wrong_family.0).unwrap();
+        assert_eq!(envelope["error"]["code"], "graph_instance_admission");
+        assert!(
+            envelope["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("found capture")
+        );
+        assert!(wrong_family.1.is_empty());
+        assert_eq!(wrong_family.2, ExitCode::from(EXIT_FAILURE));
+
+        let continuation =
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::ExecutionContinuation);
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            ".",
+            "resume",
+            &continuation.to_string(),
+            "--events",
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("--json and --events cannot both be given"));
+        assert_eq!(status, ExitCode::from(EXIT_USAGE));
+    }
+
+    #[test]
+    fn resume_dispatch_reports_project_resolution_failure_for_a_valid_continuation() {
+        let project = tempfile::TempDir::new().unwrap();
+        let continuation =
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::ExecutionContinuation);
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "resume",
+            &continuation.to_string(),
+        ]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "project_not_initialized");
+        assert!(
+            envelope["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("giwri.toml")
+        );
+        assert!(stderr.is_empty());
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
     fn headless_awaken_requires_an_association_choice_before_creating_engine_state() {
         let (project, ritual) = awaken_project();
         let (stdout, stderr, status) = run_args_with_status(&[
@@ -1655,6 +1864,7 @@ mod tests {
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),
+            resume: None,
         };
 
         let mut human_out = Vec::new();

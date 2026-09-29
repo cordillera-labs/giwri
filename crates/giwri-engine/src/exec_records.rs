@@ -1332,9 +1332,11 @@ impl fmt::Display for CaptureRetention {
 /// `head` and `tail` are separate content identities rather than one joined
 /// value, so that a diagnostic fragment's discontinuity is *structural*:
 /// nothing a payload can write makes its own output look continuous across the
-/// gap. A semantic capture has a `head` and no `tail`; a diagnostic fragment
-/// has a `tail` only when something was dropped between the two; a resolved
-/// Waking's diagnostic streams and every discarded stream have neither.
+/// gap. A semantic capture has a `head` and no `tail`; a successful collection
+/// stream names its canonical `CollectionValue` there, while file captures and
+/// diagnostic fragments name `FileContent`. A diagnostic fragment has a
+/// `tail` only when something was dropped between the two; a resolved Waking's
+/// diagnostic streams and every discarded stream have neither.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamFact {
     mode: CaptureRetention,
@@ -1448,16 +1450,37 @@ impl StreamFact {
     }
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let mode = reader.named("mode", CaptureRetention::of_keyword)?;
         Ok(Self {
-            mode: reader.named("mode", CaptureRetention::of_keyword)?,
+            mode,
             complete: reader.boolean("complete")?,
             truncated: reader.boolean("truncated")?,
             retained_bytes: reader.count("retained_bytes")?,
             limit_bytes: reader.count("limit_bytes")?,
-            head: reader.optional_digest("head", DigestDomain::FileContent)?,
+            head: optional_stream_digest(reader, "head", mode == CaptureRetention::Semantic)?,
             tail: reader.optional_digest("tail", DigestDomain::FileContent)?,
         })
     }
+}
+
+/// A semantic stream can name a file or its canonical collection value; every
+/// retained diagnostic fragment is ordinary file content.
+fn optional_stream_digest(
+    reader: &BodyReader<'_>,
+    member: &str,
+    collection_allowed: bool,
+) -> Result<Option<ContentDigest>, RecordDecodeError> {
+    if reader.optional_member(member).is_none() {
+        return Ok(None);
+    }
+    reader
+        .named(member, |value| {
+            let digest = value.parse::<ContentDigest>().ok()?;
+            let allowed = digest.domain() == DigestDomain::FileContent
+                || (collection_allowed && digest.domain() == DigestDomain::CollectionValue);
+            allowed.then_some(digest)
+        })
+        .map(Some)
 }
 
 /// Both of a payload's streams, as one recorded member.
@@ -2071,8 +2094,10 @@ pub struct ActivationResolutionFacts {
     id: RecordId,
     activation: ActivationId,
     basis: Basis,
+    continuation: Option<ExecutionContinuationId>,
 }
 
+// clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
 impl ActivationResolutionFacts {
     /// The resolution facts one recorded `ActivationResolution` body states.
     ///
@@ -2087,6 +2112,7 @@ impl ActivationResolutionFacts {
                 id: record_identity(reader, RecordKind::ActivationResolution)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 basis: reader.named("basis", Basis::of_recorded)?,
+                continuation: reader.optional_continuation()?,
             })
         })
     }
@@ -2107,6 +2133,12 @@ impl ActivationResolutionFacts {
     #[must_use]
     pub const fn basis(&self) -> Basis {
         self.basis
+    }
+
+    /// The continuation that owns this resolution, when recorded.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
     }
 }
 
@@ -2194,9 +2226,11 @@ pub struct ActivationResolution {
     id: RecordId,
     activation: ActivationId,
     basis: Basis,
+    continuation: Option<ExecutionContinuationId>,
     slots: Vec<SlotCandidate>,
 }
 
+// clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
 impl ActivationResolution {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::ActivationResolution;
@@ -2213,8 +2247,16 @@ impl ActivationResolution {
             id,
             activation,
             basis,
+            continuation: None,
             slots,
         }
+    }
+
+    /// Assigns this resolution to its owning continuation.
+    #[must_use]
+    pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
+        self.continuation = Some(continuation);
+        self
     }
 
     /// The resolution every satisfied observation of `candidates` supports.
@@ -2284,6 +2326,12 @@ impl ActivationResolution {
         self.basis
     }
 
+    /// The continuation that owns this resolution, when recorded.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
+    }
+
     /// The declared slot values now available to downstream dataflow.
     #[must_use]
     pub fn slots(&self) -> &[SlotCandidate] {
@@ -2308,7 +2356,7 @@ impl ActivationResolution {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
+        let members = vec![
             member(
                 "activation",
                 CanonicalJson::string(self.activation.to_string()),
@@ -2329,7 +2377,18 @@ impl ActivationResolution {
                         .collect(),
                 ),
             ),
-        ])
+        ];
+        body(
+            members
+                .into_iter()
+                .chain(self.continuation.map(|continuation| {
+                    member(
+                        "continuation",
+                        CanonicalJson::string(continuation.to_string()),
+                    )
+                }))
+                .collect(),
+        )
     }
 }
 
@@ -3610,10 +3669,34 @@ mod tests {
             assert_eq!(facts.basis(), resolution.basis());
             assert_eq!(facts.id(), resolution.id());
             assert_eq!(
+                facts.continuation(),
+                None,
+                "legacy resolutions remain readable"
+            );
+            assert_eq!(
                 recorded_slot_values(&resolution.to_canonical_bytes()).expect("the values project"),
                 vec![(name("report"), digest(b"an answer"))],
             );
         }
+
+        let continuation = ExecutionContinuationId::generate();
+        let owned = attempted.clone().in_continuation(continuation);
+        let owned_bytes = owned.to_canonical_bytes();
+        let owned_facts = ActivationResolutionFacts::decode(&owned_bytes)
+            .expect("the owner survives the recovery projection");
+        assert_eq!(owned.continuation(), Some(continuation));
+        assert_eq!(owned_facts.continuation(), Some(continuation));
+        let foreign_owner = RecordId::generate(RecordKind::Activation).to_string();
+        let malformed_owner =
+            encoded(owned_bytes).replace(&continuation.to_string(), &foreign_owner);
+        assert_eq!(
+            ActivationResolutionFacts::decode(malformed_owner.as_bytes())
+                .expect_err("a malformed typed owner is refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "continuation".to_owned(),
+                value: foreign_owner,
+            }
+        );
 
         // A substitution basis naming a record of any other family is a claim
         // this build cannot honour.

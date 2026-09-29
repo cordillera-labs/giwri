@@ -400,13 +400,18 @@ pub trait RecordRegistry {
     /// Returns the underlying storage failure when the backend cannot answer.
     fn lookup(&self, id: RecordId) -> StoreResult<Option<RegisteredRecord>>;
 
-    /// Every admission, or every admission of one record family, in
-    /// record-identity order.
+    /// A complete point-in-time view of every admission, or every admission of
+    /// one record family, in record-identity order.
     ///
-    /// This is the complete enumeration migration, verification, and index
-    /// rebuilding need. Completeness is the invariant: an adapter that cannot
-    /// yield every admission must fail rather than report a history it never
-    /// saw.
+    /// The returned vector represents the admitted records at one point
+    /// during this call: it includes every admission recorded at that point,
+    /// excludes transactions not yet finalized, and does not change when later
+    /// admissions are finalized. `None` selects all record families; `Some`
+    /// selects that family's admissions from the same kind of complete
+    /// snapshot. This is the view migration, verification, and index rebuilding
+    /// need. Completeness is the invariant: an adapter that cannot yield every
+    /// admission in its snapshot must fail rather than report a history it
+    /// never saw.
     ///
     /// # Errors
     ///

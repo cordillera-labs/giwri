@@ -52,7 +52,7 @@
 //! values is a different Activation.
 
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ActivationId, RecordId, RecordKind};
+use giwri_domain::{ActivationId, ExecutionContinuationId, RecordId, RecordKind};
 use giwri_grammar::{AccessMode, Name, ViewPath};
 use giwri_ritual::{EdgeBinding, ValueSource};
 use giwri_store::{
@@ -513,6 +513,7 @@ impl fmt::Display for ResolvedInput {
 pub struct ResolvedInputSet {
     id: RecordId,
     activation: ActivationId,
+    continuation: Option<ExecutionContinuationId>,
     inputs: Vec<ResolvedInput>,
     stdin: Option<ResolvedStdin>,
 }
@@ -531,6 +532,22 @@ impl ResolvedInputSet {
     #[must_use]
     pub const fn activation(&self) -> ActivationId {
         self.activation
+    }
+
+    /// The continuation that owns this input observation, when recorded.
+    ///
+    /// `None` is retained only for legacy bodies and for constructor callers
+    /// that have not yet assigned continuation provenance.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
+    }
+
+    /// Assigns this input observation to its owning continuation.
+    #[must_use]
+    pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
+        self.continuation = Some(continuation);
+        self
     }
 
     /// Every resolved input, in canonical order.
@@ -556,7 +573,6 @@ impl ResolvedInputSet {
 
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
-    // clone-accepted: same activation/id opening as InputConflict's body; each record body is written out whole rather than assembled from shared member helpers (docs/persistence-schema-freeze-requirements.md)
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         body(
             vec![
@@ -579,6 +595,12 @@ impl ResolvedInputSet {
                     .as_ref()
                     .map(|stdin| member("stdin", stdin.to_canonical_value())),
             )
+            .chain(self.continuation.map(|continuation| {
+                member(
+                    "continuation",
+                    CanonicalJson::string(continuation.to_string()),
+                )
+            }))
             .collect(),
         )
     }
@@ -601,6 +623,7 @@ impl ResolvedInputSet {
             Ok(Self {
                 id: record_identity(reader, RecordKind::ResolvedInputSet)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
+                continuation: reader.optional_continuation()?,
                 inputs: reader
                     .array("inputs")?
                     .iter()
@@ -698,6 +721,7 @@ pub fn resolve_inputs<P: PhysicalObjectStore>(
         Ok(Resolution::Coherent(ResolvedInputSet {
             id: RecordId::generate(RecordKind::ResolvedInputSet),
             activation,
+            continuation: None,
             inputs,
             stdin,
         }))
@@ -738,6 +762,30 @@ mod tests {
         let round_trip = ResolvedInputSet::decode(&set.to_canonical_bytes())
             .expect("what was written reads back");
         assert_eq!(round_trip, set);
+        assert_eq!(
+            round_trip.continuation(),
+            None,
+            "legacy bodies remain readable"
+        );
+
+        let continuation = ExecutionContinuationId::generate();
+        let owned = set.clone().in_continuation(continuation);
+        let owned_bytes = owned.to_canonical_bytes();
+        let owned_read = ResolvedInputSet::decode(&owned_bytes).expect("ownership reads back");
+        assert_eq!(owned_read, owned);
+        assert_eq!(owned_read.continuation(), Some(continuation));
+
+        let foreign_owner = RecordId::generate(RecordKind::Activation).to_string();
+        let malformed_owner = String::from_utf8(owned_bytes)
+            .expect("canonical JSON is UTF-8")
+            .replace(&continuation.to_string(), &foreign_owner);
+        assert_eq!(
+            ResolvedInputSet::decode(malformed_owner.as_bytes()).expect_err("bad owner refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "continuation".to_owned(),
+                value: foreign_owner,
+            }
+        );
 
         // And the body's own identity is held to this family. The registry is
         // content-opaque by contract, so a body admitted under another family's

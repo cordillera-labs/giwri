@@ -361,6 +361,9 @@ impl RecordRegistry for DurableRecordRegistry {
     }
 
     fn enumerate(&self, kind: Option<RecordKind>) -> StoreResult<Vec<RegisteredRecord>> {
+        // One read transaction spans the full table scan, so this vector is
+        // complete for one admitted redb view even if a writer finalizes
+        // concurrently.
         let transaction = self
             .database
             .begin_read()

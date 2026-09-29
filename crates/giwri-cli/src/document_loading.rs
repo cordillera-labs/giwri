@@ -37,6 +37,20 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
             CliErrorKind::UnreadableFile(source.to_string()),
         )
     })?;
+    load_text(text)
+}
+
+/// Parses and validates a Ritual document from already-pinned source text.
+///
+/// This is the disk-independent half of [`load`], used when an execution
+/// resumes from the exact `DefinitionText` preserved in its `GraphInstance`.
+/// It deliberately does not resolve a source path or consult mutable files.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the first parse, normalization, or graph
+/// validation failure in the pinned document.
+pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
     let (identity, document) = DocumentIdentity::compute(&text)?;
     let graph = ValidatedRitual::validate(document.ritual)?;
     let plan = StaticPlan::compute(&graph);
@@ -132,6 +146,14 @@ mod tests {
         assert_eq!(loaded.graph.summons().len(), 1);
         assert_eq!(loaded.plan.order().len(), 1);
         assert!(loaded.identity.normalized_fault_overlay().is_none());
+    }
+
+    #[test]
+    fn pinned_source_text_loads_without_consulting_a_path() {
+        let loaded = load_text(MINIMAL.to_owned()).unwrap();
+        assert_eq!(loaded.graph.summons().len(), 1);
+        assert_eq!(loaded.plan.order().len(), 1);
+        assert_eq!(loaded.source_text, MINIMAL);
     }
 
     /// Names which layer produced `error`, for a plain string comparison.
