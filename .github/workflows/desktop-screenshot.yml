@@ -118,6 +118,18 @@ jobs:
         continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --first-run-deranged artifacts/giwri-first-run-deranged.png
 
+      - name: Require blurred first-run mode differentiation
+        id: first-run-mode-differentiation
+        if: ${{ steps.capture-first-run.outcome == 'success' && steps.capture-first-run-subdued.outcome == 'success' && steps.capture-first-run-deranged.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          uv run --quiet --with 'pillow==11.3.0' python \
+            ./scripts/check-viewer-mode-differentiation.py \
+            --surface-label "first-run calibration" \
+            artifacts/giwri-first-run.png \
+            artifacts/giwri-first-run-subdued.png \
+            artifacts/giwri-first-run-deranged.png
+
       - name: Capture Project / Ritual selection surface
         id: capture-selection
         continue-on-error: true
@@ -399,6 +411,7 @@ jobs:
           FIRST_RUN: ${{ steps.capture-first-run.outcome }}
           FIRST_RUN_SUBDUED: ${{ steps.capture-first-run-subdued.outcome }}
           FIRST_RUN_DERANGED: ${{ steps.capture-first-run-deranged.outcome }}
+          FIRST_RUN_MODE_DIFFERENTIATION: ${{ steps.first-run-mode-differentiation.outcome }}
           SELECTION: ${{ steps.capture-selection.outcome }}
           SELECTION_SUBDUED: ${{ steps.capture-selection-subdued.outcome }}
           SELECTION_WARNING: ${{ steps.capture-selection-warning.outcome }}
@@ -416,6 +429,7 @@ jobs:
             "first-run=$FIRST_RUN" \
             "first-run-subdued=$FIRST_RUN_SUBDUED" \
             "first-run-deranged=$FIRST_RUN_DERANGED" \
+            "first-run-mode-differentiation=$FIRST_RUN_MODE_DIFFERENTIATION" \
             "selection=$SELECTION" \
             "selection-subdued=$SELECTION_SUBDUED" \
             "selection-warning=$SELECTION_WARNING" \
