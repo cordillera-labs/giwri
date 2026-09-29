@@ -1,0 +1,253 @@
+/*
+ * Decorative frame motifs.
+ *
+ * Frame families define containment. Motifs define authored corners, terminals,
+ * and ornamental rail endings. A partial frame must read as deliberate
+ * construction rather than a rectangle with missing sides.
+ */
+
+.motif-host,
+.motif-rule-host {
+  position: relative;
+}
+
+.frame-motif {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--giwri-color-authority);
+}
+
+.frame-motif path,
+.frame-motif rect,
+.frame-motif circle {
+  vector-effect: non-scaling-stroke;
+}
+
+.frame-motif .motif-primary,
+.frame-motif .motif-secondary,
+.frame-motif .motif-terminal,
+.frame-motif .motif-knot,
+.frame-motif .motif-spectral path {
+  fill: none;
+  stroke-linecap: square;
+  stroke-linejoin: round;
+}
+
+.frame-motif .motif-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 72%,
+    transparent
+  );
+  stroke-width: 1.15;
+}
+
+.frame-motif .motif-secondary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+  stroke-width: 0.9;
+}
+
+.frame-motif .motif-terminal,
+.frame-motif .motif-knot {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 66%,
+    transparent
+  );
+  stroke-width: 1.05;
+}
+
+.frame-motif .motif-locus {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-field) 92%,
+    transparent
+  );
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 66%,
+    transparent
+  );
+  stroke-width: 1;
+}
+
+.frame-motif .motif-spectral {
+  display: none;
+}
+
+.frame-motif .motif-spectral path {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 32%,
+    transparent
+  );
+  stroke-width: 0.8;
+  stroke-dasharray: 18 7 2 9;
+}
+
+/* A motif owns the visible partial-frame edge. Remove the old plain strokes. */
+.intensity-shell .brand.motif-host,
+.selection-surface .brand-anchor.motif-host,
+.profile-host .identity-anchor.motif-host {
+  border: 0;
+  clip-path: none;
+}
+
+.intensity-shell .brand.motif-host,
+.selection-surface .brand-anchor.motif-host {
+  padding-top: 14px;
+  padding-left: 17px;
+}
+
+.profile-host .identity-anchor.motif-host {
+  border: 0;
+}
+
+.motif-host > :not(.frame-motif),
+.motif-rule-host > :not(.frame-motif) {
+  position: relative;
+  z-index: 5;
+}
+
+/* Row rules replace dead-ended top borders with bracket/terminal construction. */
+.selection-surface .ritual-catalog button.motif-rule-host {
+  overflow: visible;
+  border-top: 0;
+  border-left: 0;
+  padding-top: 12px;
+}
+
+.selection-surface
+  .ritual-catalog
+  button.motif-rule-host
+  .frame-motif--rule {
+  top: -1px;
+  height: 28px;
+  opacity: 0.78;
+}
+
+.intensity-shell .profile-detent.motif-rule-host {
+  overflow: visible;
+}
+
+.intensity-shell .profile-detent.motif-rule-host .frame-motif--rule {
+  top: -2px;
+  height: 31px;
+  opacity: 0.52;
+}
+
+/* Subdued uses a hard machined corner/terminal rather than ceremonial loops. */
+.intensity-shell[data-intensity="subdued"] .frame-motif .motif-ritual,
+.profile-host[data-intensity="subdued"] .frame-motif .motif-ritual {
+  display: none;
+}
+
+.intensity-shell[data-intensity="subdued"] .frame-motif .motif-machined,
+.profile-host[data-intensity="subdued"] .frame-motif .motif-machined {
+  display: block;
+}
+
+.intensity-shell[data-intensity="subdued"] .frame-motif .motif-primary,
+.profile-host[data-intensity="subdued"] .frame-motif .motif-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 56%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .frame-motif .motif-secondary,
+.profile-host[data-intensity="subdued"] .frame-motif .motif-secondary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-structure) 38%,
+    transparent
+  );
+}
+
+/* Ritual makes the authored curl/terminal family canonical. */
+.intensity-shell[data-intensity="ritual"] .frame-motif .motif-machined,
+.profile-host[data-intensity="ritual"] .frame-motif .motif-machined {
+  display: none;
+}
+
+.intensity-shell[data-intensity="ritual"] .frame-motif .motif-ritual,
+.profile-host[data-intensity="ritual"] .frame-motif .motif-ritual {
+  display: block;
+}
+
+/* Deranged keeps the same frame skeleton and spends more on rendering it. */
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-machined,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-machined {
+  display: none;
+}
+
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-ritual,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-ritual,
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-spectral {
+  display: block;
+}
+
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-primary,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 78%,
+    transparent
+  );
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--giwri-color-authority) 14%, transparent)
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-secondary,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-secondary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 54%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-spectral {
+  animation: giwri-frame-motif-phase 4.8s ease-in-out infinite;
+}
+
+.intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral path,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-spectral path {
+  animation: giwri-frame-motif-travel 5.8s linear infinite;
+}
+
+@keyframes giwri-frame-motif-phase {
+  0%,
+  100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes giwri-frame-motif-travel {
+  to {
+    stroke-dashoffset: -72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame-motif .motif-spectral,
+  .frame-motif .motif-spectral path {
+    animation: none !important;
+  }
+}
