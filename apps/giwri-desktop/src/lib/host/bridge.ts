@@ -17,7 +17,6 @@ export interface SubstrateProbe {
   transport: "tauri" | "browser-mock";
 }
 
-
 /**
  * Read-only whole-machine resource telemetry. Raw host measurements cross this
  * boundary; visualization-specific normalization belongs to instruments such
