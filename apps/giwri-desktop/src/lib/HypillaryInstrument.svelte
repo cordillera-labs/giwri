@@ -72,6 +72,7 @@
 </script>
 
 <aside
+  id="hypillary-instrument"
   class="hypillary-instrument"
   aria-label={(groundedVocabulary ? "Resource sphere" : "Hypillary") +
     " host resource telemetry"}
