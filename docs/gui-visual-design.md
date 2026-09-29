@@ -308,6 +308,43 @@ The double frame discovered in the mobile Vigil prototype is a useful recurring 
 
 Do not double-frame every component. The effect is strongest when reserved for the graph viewport, the current selection, major inspector boundaries, and a small number of structural nodes. The gap between contours is also a natural place for a GPU field or short-lived state effect.
 
+### 4.5 Corner-first framing and terminal logic
+
+Open or asymmetric framing must look **authored**, not like a rectangle whose
+other edges failed to render.
+
+> **Design partial frames from the corner outward, not by deleting sides from a box.**
+
+A visible frame fragment should normally establish three things:
+
+1. a deliberate **corner turn** or structural joint;
+2. a **line hierarchy** such as a primary rail plus a secondary/echo rail;
+3. an explicit **terminal** where the open edge resolves.
+
+Useful terminals include a cap, notch, taper, diamond/locus, short perpendicular
+foot, hook, loop, split rail, or seal. A blunt line ending is valid only when the
+bluntness is itself clearly part of a repeated machined grammar.
+
+GIWRI uses three related motif postures:
+
+- **Machined** — Subdued: hard double rails, chamfered or stepped turns, datum
+  ticks, small registration pins, and restrained caps;
+- **Ritual** — canonical: doubled authored rails, softened turns, compact
+  hook/loop knots, seal-like loci, and ornamental terminals concentrated at
+  corners and edge endings rather than smeared over the whole perimeter;
+- **Spectral** — Deranged: the same Ritual skeleton with luminous echo rails,
+  traveling dash energy, phase copies, or halo treatment. The durable frame does
+  not physically fall apart.
+
+Frame **families** (Temple, Split Rail, Ward, Open Rail) and frame **motifs** are
+orthogonal. The family says whether a surface is closed, inset, redundant, or
+open. The motif says how its visible edges begin, turn, and terminate.
+
+High-visibility identity plates, selector rows, and other deliberately open
+frames should use this motif system instead of relying on bare one- or two-sided
+CSS borders. Ordinary technical datums may remain simple when their start/end
+logic is already obvious from the larger instrument.
+
 ---
 
 ## 5. GIWRI color system
