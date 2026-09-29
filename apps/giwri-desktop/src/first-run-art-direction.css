@@ -507,6 +507,24 @@
   color: var(--giwri-color-selected);
 }
 
+.intensity-shell .profile-detent:focus-visible {
+  outline: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 72%, transparent);
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+}
+
+.intensity-shell .profile-detent.selected:focus-visible {
+  outline-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 82%,
+    transparent
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--giwri-color-selected) 16%, transparent);
+}
+
 .intensity-shell .continue {
   justify-self: end;
   min-width: 330px;
@@ -1199,7 +1217,7 @@
  * physical rail and contained masses are deliberately displaced. */
 .intensity-shell[data-intensity="deranged"] .selector {
   left: 186px;
-  right: 164px;
+  right: 184px;
   top: 100px;
 }
 
@@ -1237,8 +1255,8 @@
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-frame {
-  width: calc(100% + 28px);
-  margin-left: -20px;
+  width: calc(100% + 12px);
+  margin-left: -14px;
   margin-top: 22px;
   transform: rotate(-0.35deg);
   transform-origin: 52% 42%;
@@ -1371,7 +1389,7 @@
 .intensity-shell[data-intensity="deranged"] .specimen-copy {
   align-self: start;
   min-height: 154px;
-  margin: 34px -4px 0 -10px;
+  margin: 34px 6px 0 -10px;
   padding: 19px 14px 15px 18px;
   transform: rotate(1.15deg);
   border-top: 1px solid
