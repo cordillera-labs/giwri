@@ -206,6 +206,19 @@ The Hypillary is therefore a useful review standard for future visual machinery:
 
 > **The strange object may be compressed and initially unfamiliar; every stateful deformation must still have a recoverable measurement and transform.**
 
+Its housing should reinforce that principle. The mathematical field is the
+conjured core; durable registration, interaction affordances, channel readouts,
+sampling facts, and source/refusal state belong to a constructed chassis around
+that core. In Ritual presentation the result should read as a hybrid optical /
+mathematical apparatus rather than a canvas placed above a telemetry dashboard.
+Subdued may flatten the same apparatus into a technical scope, while Deranged
+may displace its containment and registration geometry without changing the
+underlying measurements or channel mappings.
+
+Channel readouts should register directly against the geometry they explain
+where practical. Conventional equal-width dashboard rows are a fallback, not the
+default composition for a signature instrument.
+
 ---
 
 ## 5. Identity seals and instrument families
