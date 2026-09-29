@@ -159,7 +159,7 @@
             <span class="specimen-plate plate-b"></span>
             <span class="specimen-axis axis-a"></span>
             <span class="specimen-axis axis-b"></span>
-            <span class="specimen-locus">{selected.sigil}</span>
+            <span class="specimen-locus"><b>{selected.sigil}</b></span>
             <span class="specimen-index index-0">00</span>
             <span class="specimen-index index-1">01</span>
             <span class="specimen-index index-2">02</span>
