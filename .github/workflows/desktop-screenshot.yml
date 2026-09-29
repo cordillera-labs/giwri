@@ -165,6 +165,11 @@ jobs:
         continue-on-error: true
         run: bash ./scripts/desktop-screenshot.sh --viewer-static-plan artifacts/giwri-ritual-viewer-static-plan.png
 
+      - name: Capture live Hypillary instrument
+        id: capture-viewer-hypillary
+        continue-on-error: true
+        run: bash ./scripts/desktop-screenshot.sh --viewer-hypillary artifacts/giwri-ritual-viewer-hypillary.png
+
       - name: Retire older screenshot artifacts before upload
         # Free stale copies before asking GitHub for more account-wide artifact
         # storage. Quota recalculation is asynchronous, so this is preventive;
@@ -199,6 +204,7 @@ jobs:
             artifacts/giwri-ritual-viewer-deranged.png
             artifacts/giwri-ritual-viewer-inspector.png
             artifacts/giwri-ritual-viewer-static-plan.png
+            artifacts/giwri-ritual-viewer-hypillary.png
           if-no-files-found: warn
           retention-days: 14
 
@@ -215,6 +221,7 @@ jobs:
           SCREENSHOT_ARTIFACT_URL: ${{ steps.screenshot.outputs.artifact-url }}
           INSPECTOR_OUTCOME: ${{ steps.capture-viewer-inspector.outcome }}
           STATIC_PLAN_OUTCOME: ${{ steps.capture-viewer-static-plan.outcome }}
+          HYPILLARY_OUTCOME: ${{ steps.capture-viewer-hypillary.outcome }}
         run: |
           set -euo pipefail
           body="$(mktemp)"
@@ -290,6 +297,21 @@ jobs:
             cat >> "$body" <<'EOF'
 
           ⚠️ Supplemental inspector and Static Plan witnesses did not capture on this run; the workflow remains red.
+          EOF
+          fi
+
+          if [[ "$HYPILLARY_OUTCOME" == "success" && -f artifacts/giwri-ritual-viewer-hypillary.png ]]; then
+            attach_args+=(--attach artifacts/giwri-ritual-viewer-hypillary.png)
+            cat >> "$body" <<'EOF'
+
+          | Live host telemetry instrument |
+          | --- |
+          | ![Summoned live Hypillary host resource instrument](artifacts/giwri-ritual-viewer-hypillary.png) |
+          EOF
+          else
+            cat >> "$body" <<'EOF'
+
+          ⚠️ Live Hypillary witness did not capture on this run; the workflow remains red.
           EOF
           fi
 
@@ -386,6 +408,7 @@ jobs:
           MODE_DIFFERENTIATION: ${{ steps.mode-differentiation.outcome }}
           VIEWER_INSPECTOR: ${{ steps.capture-viewer-inspector.outcome }}
           VIEWER_STATIC_PLAN: ${{ steps.capture-viewer-static-plan.outcome }}
+          VIEWER_HYPILLARY: ${{ steps.capture-viewer-hypillary.outcome }}
         run: |
           set -euo pipefail
           failed=0
@@ -401,7 +424,8 @@ jobs:
             "viewer-deranged=$VIEWER_DERANGED" \
             "mode-differentiation=$MODE_DIFFERENTIATION" \
             "viewer-inspector=$VIEWER_INSPECTOR" \
-            "viewer-static-plan=$VIEWER_STATIC_PLAN"; do
+            "viewer-static-plan=$VIEWER_STATIC_PLAN" \
+            "viewer-hypillary=$VIEWER_HYPILLARY"; do
             printf '%s\n' "$pair"
             if [[ "$pair" != *=success ]]; then
               failed=1
