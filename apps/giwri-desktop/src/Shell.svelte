@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import App from "./App.svelte";
+  import FrameMotif from "./lib/FrameMotif.svelte";
 
   type UiIntensity = "subdued" | "ritual" | "deranged";
 
@@ -99,7 +100,8 @@
     <div class="field field-a" aria-hidden="true"></div>
     <div class="field field-b" aria-hidden="true"></div>
 
-    <header class="brand instrument">
+    <header class="brand instrument motif-host">
+      <FrameMotif kind="corner" />
       <div class="brand-sigil" aria-hidden="true">△</div>
       <div>
         <strong>GIWRI</strong>
@@ -240,10 +242,11 @@
               type="button"
               role="radio"
               aria-checked={intensity === profile.id}
-              class="profile-detent"
+              class="profile-detent motif-rule-host"
               class:selected={intensity === profile.id}
               onclick={() => (intensity = profile.id)}
             >
+              <FrameMotif kind="rule" />
               <small>0{index}</small>
               <strong>{profile.label}</strong>
               <span>{profile.posture}</span>
