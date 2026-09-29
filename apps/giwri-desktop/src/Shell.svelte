@@ -173,6 +173,14 @@
             <line class="graph-register register-a" x1="142" y1="24" x2="142" y2="248"></line>
             <line class="graph-register register-b" x1="354" y1="18" x2="354" y2="258"></line>
             <line class="graph-register register-c" x1="570" y1="42" x2="570" y2="236"></line>
+            <path class="graph-rank-cap cap-a" d="M 126 32 H 136 L 142 26 L 148 32 H 158"></path>
+            <path class="graph-rank-cap cap-b" d="M 338 26 H 348 L 354 20 L 360 26 H 370"></path>
+            <path class="graph-rank-cap cap-c" d="M 554 50 H 564 L 570 44 L 576 50 H 586"></path>
+
+            <path class="graph-cradle cradle-a" d="M 158 76 H 148 V 108 H 158 M 210 76 H 220 V 108 H 210"></path>
+            <path class="graph-cradle cradle-b" d="M 428 76 H 418 V 108 H 428 M 480 76 H 490 V 108 H 480"></path>
+            <path class="graph-cradle cradle-c" d="M 220 162 H 210 V 194 H 220 M 272 162 H 282 V 194 H 272"></path>
+            <path class="graph-cradle cradle-d" d="M 476 204 H 466 V 236 H 476 M 528 204 H 538 V 236 H 528"></path>
 
             <circle class="graph-node node-a" cx="184" cy="92" r="5"></circle>
             <circle class="graph-node node-b" cx="454" cy="92" r="5"></circle>
