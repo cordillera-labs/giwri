@@ -81,7 +81,7 @@
 mod host_telemetry;
 mod project_resolution;
 
-use host_telemetry::{host_telemetry_probe, HostTelemetrySampler};
+use host_telemetry::{HostTelemetrySampler, host_telemetry_probe};
 use project_resolution::{project_resolution_probe, ritual_catalog_probe, ritual_definition_probe};
 use serde::Serialize;
 use std::sync::Mutex;
