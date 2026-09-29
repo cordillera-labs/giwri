@@ -34,7 +34,7 @@ pub struct HostTelemetryProbe {
     pub message: Option<&'static str>,
 }
 
-pub struct HostTelemetrySampler {
+pub(crate) struct HostTelemetrySampler {
     system: System,
     networks: Networks,
     last_sample: Instant,
@@ -113,7 +113,7 @@ impl Default for HostTelemetrySampler {
 }
 
 #[tauri::command]
-pub fn host_telemetry_probe(
+pub(crate) fn host_telemetry_probe(
     state: tauri::State<'_, Mutex<HostTelemetrySampler>>,
 ) -> HostTelemetryProbe {
     match state.lock() {
