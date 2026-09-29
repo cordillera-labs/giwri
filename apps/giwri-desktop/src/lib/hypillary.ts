@@ -636,18 +636,18 @@ function fillRotationTrig(
   },
   rotation: Float64Array,
 ): void {
-  numberAt(rotation, 0) = Math.cos(angles.xy);
-  numberAt(rotation, 1) = Math.sin(angles.xy);
-  numberAt(rotation, 2) = Math.cos(angles.xz);
-  numberAt(rotation, 3) = Math.sin(angles.xz);
-  numberAt(rotation, 4) = Math.cos(angles.yz);
-  numberAt(rotation, 5) = Math.sin(angles.yz);
-  numberAt(rotation, 6) = Math.cos(angles.xw);
-  numberAt(rotation, 7) = Math.sin(angles.xw);
-  numberAt(rotation, 8) = Math.cos(angles.yw);
-  numberAt(rotation, 9) = Math.sin(angles.yw);
-  numberAt(rotation, 10) = Math.cos(angles.zw);
-  numberAt(rotation, 11) = Math.sin(angles.zw);
+  rotation[0] = Math.cos(angles.xy);
+  rotation[1] = Math.sin(angles.xy);
+  rotation[2] = Math.cos(angles.xz);
+  rotation[3] = Math.sin(angles.xz);
+  rotation[4] = Math.cos(angles.yz);
+  rotation[5] = Math.sin(angles.yz);
+  rotation[6] = Math.cos(angles.xw);
+  rotation[7] = Math.sin(angles.xw);
+  rotation[8] = Math.cos(angles.yw);
+  rotation[9] = Math.sin(angles.yw);
+  rotation[10] = Math.cos(angles.zw);
+  rotation[11] = Math.sin(angles.zw);
 }
 
 function canonicalColor(
