@@ -23,10 +23,9 @@ import "./workstation-materiality.css";
 import "./viewer-workflow-instruments.css";
 import "./viewer-schema-handoff.css";
 import "./frame-system.css";
-import "./frame-motifs.css";
 import "./prototype-convergence.css";
 import "./ritual-operational-art-direction.css";
-import "./deranged-operational-art-direction.css";
+import "./deranged-operational-art-direction.css";\nimport "./frame-motifs.css";
 
 const target = document.getElementById("app");
 if (!target) {
