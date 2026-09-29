@@ -29,12 +29,8 @@
     </g>
 
     <g class="motif-ritual">
-      <path class="motif-primary" d="M18 88V28L34 12H224L238 22H266L278 12H306"
-      ></path>
-      <path
-        class="motif-secondary"
-        d="M26 88V34L39 20H220L235 30H262L274 20H298"
-      ></path>
+      <path class="motif-primary" d="M18 88V28L34 12H260L272 20H306"></path>
+      <path class="motif-secondary" d="M26 88V34L39 20H256L268 27H298"></path>
       <path class="motif-terminal" d="M306 4V24M300 12H312M18 72H10V84H18"
       ></path>
       <path class="motif-knot" d="M8 12H11L18 5L25 12H30M18 5V0"></path>
@@ -46,20 +42,11 @@
         height="8"
         transform="rotate(45 18 12)"
       ></rect>
-      <rect
-        class="motif-locus motif-locus-secondary"
-        x="274"
-        y="8"
-        width="8"
-        height="8"
-        transform="rotate(45 278 12)"
-      ></rect>
     </g>
 
     <g class="motif-spectral">
-      <path d="M13 88V25L31 7H226L240 17H264L276 7H298"></path>
-      <path d="M31 88V38L43 25H216L232 35H258"></path>
-      <path d="M276 7H312"></path>
+      <path d="M13 88V25L31 7H256L268 15H312"></path>
+      <path d="M31 88V38L43 25H252L264 32H300"></path>
     </g>
   </svg>
 {:else}
