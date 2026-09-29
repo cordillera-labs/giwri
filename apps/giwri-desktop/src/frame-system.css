@@ -10,6 +10,11 @@
  * should not independently invent missing perimeter edges. Existing surfaces
  * are aliased into the same family selectors below so the canonical geometry is
  * literally shared rather than reimplemented per screen.
+ *
+ * Decorative corner turns and edge terminals are a separate layer owned by
+ * frame-motifs.css. Frame families answer "what is contained?"; motifs answer
+ * "how does an authored edge begin, turn, and end?" Open frames should use a
+ * motif or an explicit rail terminal rather than looking like clipped boxes.
  */
 
 :where(
