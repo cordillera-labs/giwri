@@ -25,7 +25,8 @@ import "./viewer-schema-handoff.css";
 import "./frame-system.css";
 import "./prototype-convergence.css";
 import "./ritual-operational-art-direction.css";
-import "./deranged-operational-art-direction.css";\nimport "./frame-motifs.css";
+import "./deranged-operational-art-direction.css";
+import "./frame-motifs.css";
 
 const target = document.getElementById("app");
 if (!target) {
