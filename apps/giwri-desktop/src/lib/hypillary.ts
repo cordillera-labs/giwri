@@ -263,7 +263,7 @@ export class HypillaryRenderer {
       fillWaveTrigLut(alpha, networkScale, waveCos, waveSin);
 
       for (let sampleIndex = 0; sampleIndex < SAMPLE_COUNT; sampleIndex += 1) {
-        const theta = sampleT[sampleIndex];
+        const theta = numberAt(sampleT, sampleIndex);
         const twisted =
           beta +
           gpuTwistBase +
@@ -369,55 +369,55 @@ export class HypillaryRenderer {
       let depthSum = 0;
 
       for (let sampleIndex = 0; sampleIndex < SAMPLE_COUNT; sampleIndex += 1) {
-        let phase = curve.wavePhase[sampleIndex] - networkWave;
+        let phase = numberAt(curve.wavePhase, sampleIndex) - networkWave;
         if (phase < 0) phase += THIRD_TAU;
         const lutPosition = phase * WAVE_LUT_SCALE;
         const lutIndex = Math.floor(lutPosition);
         const fraction = lutPosition - lutIndex;
         const cosine =
-          curve.waveCos[lutIndex] +
-          (curve.waveCos[lutIndex + 1] - curve.waveCos[lutIndex]) * fraction;
+          numberAt(curve.waveCos, lutIndex) +
+          (numberAt(curve.waveCos, lutIndex + 1) - numberAt(curve.waveCos, lutIndex)) * fraction;
         const sine =
-          curve.waveSin[lutIndex] +
-          (curve.waveSin[lutIndex + 1] - curve.waveSin[lutIndex]) * fraction;
+          numberAt(curve.waveSin, lutIndex) +
+          (numberAt(curve.waveSin, lutIndex + 1) - numberAt(curve.waveSin, lutIndex)) * fraction;
 
-        let x = cosine * sampleCos[sampleIndex];
-        let y = cosine * sampleSin[sampleIndex];
-        let z = sine * curve.zwCos[sampleIndex];
-        let w = sine * curve.zwSin[sampleIndex];
+        let x = cosine * numberAt(sampleCos, sampleIndex);
+        let y = cosine * numberAt(sampleSin, sampleIndex);
+        let z = sine * numberAt(curve.zwCos, sampleIndex);
+        let w = sine * numberAt(curve.zwSin, sampleIndex);
         let first: number;
         let second: number;
 
         first = x;
         second = y;
-        x = first * rotation[0] - second * rotation[1];
-        y = first * rotation[1] + second * rotation[0];
+        x = first * numberAt(rotation, 0) - second * numberAt(rotation, 1);
+        y = first * numberAt(rotation, 1) + second * numberAt(rotation, 0);
 
         first = x;
         second = z;
-        x = first * rotation[2] - second * rotation[3];
-        z = first * rotation[3] + second * rotation[2];
+        x = first * numberAt(rotation, 2) - second * numberAt(rotation, 3);
+        z = first * numberAt(rotation, 3) + second * numberAt(rotation, 2);
 
         first = y;
         second = z;
-        y = first * rotation[4] - second * rotation[5];
-        z = first * rotation[5] + second * rotation[4];
+        y = first * numberAt(rotation, 4) - second * numberAt(rotation, 5);
+        z = first * numberAt(rotation, 5) + second * numberAt(rotation, 4);
 
         first = x;
         second = w;
-        x = first * rotation[6] - second * rotation[7];
-        w = first * rotation[7] + second * rotation[6];
+        x = first * numberAt(rotation, 6) - second * numberAt(rotation, 7);
+        w = first * numberAt(rotation, 7) + second * numberAt(rotation, 6);
 
         first = y;
         second = w;
-        y = first * rotation[8] - second * rotation[9];
-        w = first * rotation[9] + second * rotation[8];
+        y = first * numberAt(rotation, 8) - second * numberAt(rotation, 9);
+        w = first * numberAt(rotation, 9) + second * numberAt(rotation, 8);
 
         if (this.target.gpu !== null) {
           first = z;
           second = w;
-          z = first * rotation[10] - second * rotation[11];
-          w = first * rotation[11] + second * rotation[10];
+          z = first * numberAt(rotation, 10) - second * numberAt(rotation, 11);
+          w = first * numberAt(rotation, 11) + second * numberAt(rotation, 10);
         }
 
         const denominator = Math.max(0.12, perspective - w);
@@ -465,8 +465,8 @@ export class HypillaryRenderer {
       const inside = new Path2D();
       const outside = new Path2D();
       const points = curve.points;
-      let previousX = points[0];
-      let previousY = points[1];
+      let previousX = numberAt(points, 0);
+      let previousY = numberAt(points, 1);
       let previousOutside =
         (previousX - this.centerX) ** 2 +
           (previousY - this.centerY) ** 2 >
@@ -475,8 +475,8 @@ export class HypillaryRenderer {
       (previousOutside ? outside : inside).moveTo(previousX, previousY);
 
       for (let offset = 2; offset < points.length; offset += 2) {
-        const x = points[offset];
-        const y = points[offset + 1];
+        const x = numberAt(points, offset);
+        const y = numberAt(points, offset + 1);
         const currentOutside =
           (x - this.centerX) ** 2 + (y - this.centerY) ** 2 > radiusSquared;
 
@@ -560,6 +560,14 @@ export class HypillaryRenderer {
   }
 }
 
+function numberAt(values: ArrayLike<number>, index: number): number {
+  const value = values[index];
+  if (value === undefined) {
+    throw new RangeError(`Hypillary numeric index ${index} is out of bounds`);
+  }
+  return value;
+}
+
 function finitePercent(value: number | null): number | null {
   return value === null || !Number.isFinite(value)
     ? null
@@ -628,18 +636,18 @@ function fillRotationTrig(
   },
   rotation: Float64Array,
 ): void {
-  rotation[0] = Math.cos(angles.xy);
-  rotation[1] = Math.sin(angles.xy);
-  rotation[2] = Math.cos(angles.xz);
-  rotation[3] = Math.sin(angles.xz);
-  rotation[4] = Math.cos(angles.yz);
-  rotation[5] = Math.sin(angles.yz);
-  rotation[6] = Math.cos(angles.xw);
-  rotation[7] = Math.sin(angles.xw);
-  rotation[8] = Math.cos(angles.yw);
-  rotation[9] = Math.sin(angles.yw);
-  rotation[10] = Math.cos(angles.zw);
-  rotation[11] = Math.sin(angles.zw);
+  numberAt(rotation, 0) = Math.cos(angles.xy);
+  numberAt(rotation, 1) = Math.sin(angles.xy);
+  numberAt(rotation, 2) = Math.cos(angles.xz);
+  numberAt(rotation, 3) = Math.sin(angles.xz);
+  numberAt(rotation, 4) = Math.cos(angles.yz);
+  numberAt(rotation, 5) = Math.sin(angles.yz);
+  numberAt(rotation, 6) = Math.cos(angles.xw);
+  numberAt(rotation, 7) = Math.sin(angles.xw);
+  numberAt(rotation, 8) = Math.cos(angles.yw);
+  numberAt(rotation, 9) = Math.sin(angles.yw);
+  numberAt(rotation, 10) = Math.cos(angles.zw);
+  numberAt(rotation, 11) = Math.sin(angles.zw);
 }
 
 function canonicalColor(
