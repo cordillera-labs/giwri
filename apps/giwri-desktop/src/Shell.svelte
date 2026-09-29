@@ -151,6 +151,56 @@
             <b>{selected.label.toUpperCase()}</b>
           </div>
 
+          <svg
+            class="calibration-graph"
+            viewBox="0 0 720 280"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path
+              class="graph-trace trace-primary"
+              d="M 18 92 H 184 L 224 58 H 410 L 454 92 H 704"
+            ></path>
+            <path
+              class="graph-trace trace-secondary"
+              d="M 62 214 H 210 L 246 178 H 454 L 502 220 H 676"
+            ></path>
+            <path
+              class="graph-trace trace-echo"
+              d="M 92 248 L 278 142 L 526 184 L 676 122"
+            ></path>
+
+            <line class="graph-register register-a" x1="142" y1="24" x2="142" y2="248"></line>
+            <line class="graph-register register-b" x1="354" y1="18" x2="354" y2="258"></line>
+            <line class="graph-register register-c" x1="570" y1="42" x2="570" y2="236"></line>
+
+            <circle class="graph-node node-a" cx="184" cy="92" r="5"></circle>
+            <circle class="graph-node node-b" cx="454" cy="92" r="5"></circle>
+            <circle class="graph-node node-c" cx="246" cy="178" r="5"></circle>
+            <circle class="graph-node node-d" cx="502" cy="220" r="5"></circle>
+
+            <rect
+              class="graph-port port-a"
+              x="350"
+              y="88"
+              width="8"
+              height="8"
+              transform="rotate(45 354 92)"
+            ></rect>
+            <rect
+              class="graph-port port-b"
+              x="566"
+              y="174"
+              width="8"
+              height="8"
+              transform="rotate(45 570 178)"
+            ></rect>
+
+            <text class="graph-rank rank-a" x="118" y="266">00</text>
+            <text class="graph-rank rank-b" x="336" y="266">01</text>
+            <text class="graph-rank rank-c" x="552" y="266">02</text>
+          </svg>
+
           <div class="specimen-field" aria-hidden="true">
             <span class="specimen-rail rail-a"></span>
             <span class="specimen-rail rail-b"></span>
