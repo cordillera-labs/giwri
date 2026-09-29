@@ -105,8 +105,8 @@
         <strong>GIWRI</strong>
         <span>
           {intensity === "subdued"
-            ? "DESKTOP WORKSTATION / FIRST-RUN PRESENTATION SETUP"
-            : "DREAMED ORDER NODE / FIRST-RUN PRESENTATION SETUP"}
+            ? "DESKTOP WORKSTATION / PRESENTATION CALIBRATION"
+            : "DREAMED ORDER NODE / PRESENTATION CALIBRATION"}
         </span>
       </div>
     </header>
@@ -136,12 +136,12 @@
       <span class="eyebrow center">PRESENTATION PROFILE</span>
       <h1 id="intensity-title">
         {intensity === "subdued"
-          ? "Choose your presentation profile"
-          : "Choose your interface expression"}
+          ? "Calibrate presentation"
+          : "Calibrate interface expression"}
       </h1>
       <p class="lede">
-        The same GIWRI system can be rendered with different visual intensity.
-        This choice changes presentation only.
+        Move the presentation detent and inspect the same GIWRI instrument under
+        each rendering posture. This setting changes presentation only.
       </p>
 
       <div class="calibration-frame">
