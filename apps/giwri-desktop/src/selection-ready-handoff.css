@@ -1,12 +1,10 @@
 /*
- * Resolved Project -> tracked Ritual -> Viewer registration path.
+ * Resolved Project -> tracked Ritual -> Viewer registration.
  *
- * This layer visualizes state that already exists in App.svelte: canonical
- * project resolution, an explicitly selected tracked Ritual binding, and the
- * enabled continuation into the static Ritual Viewer. It adds no execution,
- * readiness beyond those existing booleans, progress, health, or analysis.
- * Cyan remains neutral inspection/data registration; gold is stable authored
- * structure; green marks the current operator selection.
+ * This layer only visualizes state already owned by App.svelte: canonical
+ * project resolution, an explicitly selected tracked binding, and the enabled
+ * continuation into the static Viewer. Registration lines are static and have
+ * no arrowheads or motion so they cannot be mistaken for execution flow.
  */
 
 .selection-surface:has(.choice.project.chosen) .choice.project {
@@ -18,28 +16,23 @@
   );
 }
 
-/* The resolved project exposes a short registration lead rather than a status
- * animation. The line is deliberately static: it denotes an available binding
- * relationship, never work in progress. */
+/* The project register and authored-binding chamber face one another on the
+ * same construction datum. Green marks current resolved/selected context only
+ * at the project edge; cyan carries the neutral registration across the gap. */
 .selection-surface:has(.choice.project.chosen) .choice.project::after {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 100%;
-  width: 1px;
-  height: clamp(24px, 4.5vh, 40px);
+  left: 100%;
+  top: 50%;
+  width: clamp(22px, 5vw, 70px);
+  height: 1px;
   background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--giwri-color-selected) 72%, transparent),
-    color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent),
+    90deg,
+    color-mix(in srgb, var(--giwri-color-selected) 60%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
     transparent
   );
-  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.24)
-    color-mix(
-      in srgb,
-      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 34%),
-      transparent
-    );
+  box-shadow: none;
   pointer-events: none;
 }
 
@@ -47,30 +40,24 @@
   position: fixed;
 }
 
-/* A matching inlet on the catalog chamber makes the project dependency read as
- * one registered assembly even when the responsive gap between the two regions
- * changes. The two short leads are preferable to a viewport-spanning wire that
- * would imply a stronger runtime/dataflow semantic than the UI actually owns. */
 .selection-surface:has(.choice.project.chosen) .resolution-stack::before {
   content: "";
   position: absolute;
-  left: 50%;
-  bottom: 100%;
-  width: 1px;
-  height: clamp(24px, 4.5vh, 40px);
+  right: 100%;
+  left: auto;
+  top: 47px;
+  bottom: auto;
+  width: clamp(18px, 3vw, 44px);
+  height: 1px;
   background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--giwri-color-authority) 58%, transparent),
-    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
-    transparent
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent),
+    color-mix(in srgb, var(--giwri-color-authority) 54%, transparent)
   );
   pointer-events: none;
 }
 
-/* Once the host has resolved, the catalog is no longer a separate card waiting
- * for input. Register it as the receiving half of the same physical instrument.
- * The inscription names only facts already exposed by the host bridge: a
- * resolved project and project-authored bindings. */
 .selection-surface:has(.choice.project.chosen) .ritual-availability {
   position: relative;
   padding-top: 22px;
@@ -120,9 +107,6 @@
   );
 }
 
-/* The selected authored binding is the operator's durable detent in this
- * assembly. Cyan marks the binding/register relation, green only the current
- * selection, and the row stays static so it cannot be read as execution flow. */
 .selection-surface:has(.choice.project.chosen) .ritual-catalog button.selected {
   border-left-color: color-mix(
     in srgb,
@@ -135,18 +119,32 @@
       color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
 }
 
-/* Native 1100x750 capture showed the pre-existing selected-Ritual spine ending
- * in empty space well above the Viewer control. Extend that same static
- * registration relation until it meets the receiving notch below; the mark is
- * still a selection/handoff cue, not animated flow or execution progress. */
-.selection-surface:has(.choice.project.chosen)
+/* Selection-to-Viewer handoff is the one vertical relation on this surface:
+ * the selected authored binding is directly above the continuation control. */
+.selection-surface
   .resolution-stack:has(.ritual-catalog button.selected)::after {
-  height: clamp(82px, 13vh, 112px);
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: calc(100% - 2px);
+  width: 1px;
+  height: clamp(58px, 9vh, 82px);
+  background: linear-gradient(
+    to bottom,
+    var(--giwri-color-selected),
+    color-mix(in srgb, var(--giwri-color-authority) 50%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.28)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 38%),
+      transparent
+    );
+  pointer-events: none;
 }
 
-/* The existing selected-Ritual spine points toward this control. Give the
- * enabled terminus a small receiving notch so the path lands on an instrument
- * boundary instead of visually stopping in empty space. */
 .selection-surface .enter-workstation:not(:disabled)::before {
   content: "";
   position: absolute;
@@ -170,7 +168,10 @@
   .choice.project::after,
 .profile-host[data-intensity="subdued"]
   .selection-surface:has(.choice.project.chosen)
-  .resolution-stack::before {
+  .resolution-stack::before,
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
   box-shadow: none;
 }
 
