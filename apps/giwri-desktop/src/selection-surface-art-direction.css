@@ -432,8 +432,9 @@
 .selection-surface .host-link {
   position: fixed;
   right: 58px;
-  bottom: 106px;
-  width: min(39vw, 360px);
+  top: 112px;
+  bottom: auto;
+  width: 270px;
   padding: 8px 10px;
   clip-path: none;
   border: 0;
@@ -596,7 +597,8 @@
 
   .selection-surface .host-link {
     right: 42px;
-    width: 41vw;
+    top: 106px;
+    width: 244px;
   }
 
   .selection-surface .selection-field h1 {
