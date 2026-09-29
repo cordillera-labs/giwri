@@ -150,9 +150,11 @@
         <span class="channel-meter" aria-hidden="true"
           ><i style={`width: ${projection?.gpu ?? 0}%`}></i></span
         >
-        <small>{projection?.gpu === null || projection?.gpu === undefined
+        <small
+          >{projection?.gpu === null || projection?.gpu === undefined
             ? "channel unbound"
-            : "ZW rotation · fibre twist"}</small>
+            : "ZW rotation · fibre twist"}</small
+        >
       </div>
 
       <div class="channel-callout callout-workers unbound">
@@ -525,8 +527,7 @@
       transparent
     );
     pointer-events: none;
-    font-family:
-      ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   .channel-callout > span:first-child {
@@ -619,8 +620,7 @@
     text-align: right;
   }
 
-  .callout-gpu .channel-meter,
-  .callout-workers .channel-meter {
+  .callout-gpu .channel-meter {
     margin-left: auto;
   }
 
@@ -831,11 +831,7 @@
       var(--giwri-color-inspection) 34%,
       transparent
     );
-    background: color-mix(
-      in srgb,
-      var(--giwri-color-field) 94%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--giwri-color-field) 94%, transparent);
   }
 
   :global(.profile-host[data-intensity="subdued"]) .telemetry-ledger {
