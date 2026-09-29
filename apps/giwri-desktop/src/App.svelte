@@ -1237,8 +1237,14 @@
                   class:active={inspectorPinned}
                   type="button"
                   aria-pressed={inspectorPinned}
+                  aria-label={inspectorPinned
+                    ? "Return inspector to local node registration"
+                    : "Pin inspector to the right instrument rail"}
+                  title={inspectorPinned
+                    ? "Return to local node registration"
+                    : "Pin to instrument rail"}
                   onclick={() => (inspectorPinned = !inspectorPinned)}
-                  >{inspectorPinned ? "LOCAL" : "PIN"}</button
+                  >{inspectorPinned ? "PINNED" : "PIN"}</button
                 >
                 <button
                   type="button"
