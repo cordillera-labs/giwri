@@ -77,10 +77,13 @@ state and interactions. The profile resolves only the final rendering contract:
   DOM/SVG construction and restrained state-bound effects. GPU rendering is
   allowed for optional instruments such as the Hypillary when it is the useful
   data display rather than ambient spectacle.
-- **Deranged** expresses the same geometry and state through the full field
-  vocabulary: particle materialization, registered energy, reactive loci,
-  bloom, and distortion where authoritative state or an explicit UI transition
-  justifies them.
+- **Deranged** keeps the Ritual apparatus mechanically coherent but uses the
+  full presentation bandwidth: the animated WebGL field, particle
+  materialization, conduit energy, spectral echoes, reactive loci, bloom,
+  layered ornament, and distortion. State-like effects still require
+  authoritative state or an explicit UI transition; clearly presentation-scoped
+  ambient field motion may persist because the selected profile itself is the
+  displayed source and is not evidence of workflow activity.
 
 The render-policy tokens make those boundaries available to DOM, SVG, and GPU
 renderers without letting presentation intensity choose page composition or
