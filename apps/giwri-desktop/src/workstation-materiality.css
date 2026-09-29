@@ -295,7 +295,28 @@
     12px 100%,
     0 calc(100% - 12px)
   );
-  opacity: 0.72;
+  opacity: 0.82;
+  cursor: pointer;
+}
+
+.profile-host .hypillary-seal:hover,
+.profile-host .hypillary-seal.active {
+  opacity: 1;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 72%,
+    var(--giwri-color-inspection)
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 64%,
+    var(--giwri-color-selected)
+  );
+}
+
+.profile-host .hypillary-seal.active {
+  box-shadow: inset 3px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 44%, transparent);
 }
 
 .profile-host .hypillary-seal::before {
@@ -358,9 +379,9 @@
     var(--giwri-color-historical) 68%,
     var(--giwri-color-text)
   );
-  font:
-    0.6rem Georgia,
-    serif;
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.6rem;
+  font-weight: 900;
   letter-spacing: 0.13em;
 }
 
