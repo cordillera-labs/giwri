@@ -8,7 +8,11 @@ The test intentionally removes text/detail and most color information:
 - subtract each signature's own mean luminance.
 
 What remains is broad spatial massing, enclosure, density, and field geometry.
-This is presentation acceptance only; it says nothing about GIWRI semantics.
+Subdued must separate strongly from the authored profiles. Ritual and Deranged
+are allowed to share a durable chassis, so their coarse-distance floor is lower:
+Deranged may differentiate through field density and rendering energy rather
+than physically deforming the interface. This is presentation acceptance only;
+it says nothing about GIWRI semantics.
 """
 
 from __future__ import annotations
@@ -58,7 +62,16 @@ def main() -> int:
         "--minimum-rms",
         type=float,
         default=2.0,
-        help="Minimum mean-centered blurred grayscale RMS difference per pair.",
+        help="Minimum coarse RMS difference for pairs involving Subdued.",
+    )
+    parser.add_argument(
+        "--minimum-ritual-deranged-rms",
+        type=float,
+        default=0.75,
+        help=(
+            "Lower coarse RMS floor for Ritual vs Deranged, which intentionally "
+            "share durable apparatus geometry."
+        ),
     )
     args = parser.parse_args()
 
@@ -85,18 +98,24 @@ def main() -> int:
 
     for left, right in pairs:
         score = rms_difference(signatures[left], signatures[right])
-        result = "PASS" if score >= args.minimum_rms else "FAIL"
+        minimum = (
+            args.minimum_ritual_deranged_rms
+            if {left, right} == {"ritual", "deranged"}
+            else args.minimum_rms
+        )
+        result = "PASS" if score >= minimum else "FAIL"
         print(
             f"  {left:8s} vs {right:8s}: RMS={score:.2f} "
-            f"(minimum {args.minimum_rms:.2f}) {result}"
+            f"(minimum {minimum:.2f}) {result}"
         )
-        failed |= score < args.minimum_rms
+        failed |= score < minimum
 
     if failed:
         print(
-            f"{args.surface_label} profiles converge after blur: change silhouette, massing, "
-            "enclosure, density, or spatial organization rather than relying "
-            "on text, fine ornament, hue, or global brightness."
+            f"{args.surface_label} profiles converge after blur. Keep Subdued "
+            "structurally quiet; Ritual and Deranged may share the same chassis, "
+            "with Deranged differentiating through field extent, density, layering, "
+            "and rendering energy rather than physical misregistration."
         )
         return 1
 
