@@ -41,11 +41,11 @@
       ></path>
       <path
         class="motif-terminal"
-        d="M306 6V18M300 12H312M18 72H10V84H18M266 12L278 0L290 12"
+        d="M306 4V24M300 12H312M18 72H10V84H18"
       ></path>
       <path
         class="motif-knot"
-        d="M8 12H11L18 5L25 12H30M18 5V0M238 22L246 14L254 22"
+        d="M8 12H11L18 5L25 12H30M18 5V0"
       ></path>
       <rect
         class="motif-locus"
@@ -68,7 +68,7 @@
     <g class="motif-spectral">
       <path d="M13 88V25L31 7H226L240 17H264L276 7H298"></path>
       <path d="M31 88V38L43 25H216L232 35H258"></path>
-      <path d="M270 17L282 5L294 17H312"></path>
+      <path d="M276 7H312"></path>
     </g>
   </svg>
 {:else}
