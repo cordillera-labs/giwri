@@ -16,8 +16,16 @@
     <g class="motif-machined">
       <path class="motif-primary" d="M18 86V24L30 12H250L264 20H306"></path>
       <path class="motif-secondary" d="M25 86V29L34 20H248L259 27H300"></path>
-      <path class="motif-terminal" d="M306 14V26M300 20H312M12 80H24M18 74V86"></path>
-      <rect class="motif-locus" x="14" y="8" width="8" height="8" transform="rotate(45 18 12)"></rect>
+      <path class="motif-terminal" d="M306 14V26M300 20H312M12 80H24M18 74V86"
+      ></path>
+      <rect
+        class="motif-locus"
+        x="14"
+        y="8"
+        width="8"
+        height="8"
+        transform="rotate(45 18 12)"
+      ></rect>
     </g>
 
     <g class="motif-ritual">
@@ -57,19 +65,21 @@
     <g class="motif-machined">
       <path class="motif-primary" d="M24 9H302"></path>
       <path class="motif-secondary" d="M30 15H292"></path>
-      <path class="motif-terminal" d="M18 4V20M12 12H24M302 5V13M298 9H306"></path>
-      <rect class="motif-locus" x="14" y="8" width="8" height="8" transform="rotate(45 18 12)"></rect>
+      <path class="motif-terminal" d="M18 4V20M12 12H24M302 5V13M298 9H306"
+      ></path>
+      <rect
+        class="motif-locus"
+        x="14"
+        y="8"
+        width="8"
+        height="8"
+        transform="rotate(45 18 12)"
+      ></rect>
     </g>
 
     <g class="motif-ritual">
-      <path
-        class="motif-primary"
-        d="M34 9H282C293 9 300 13 306 20"
-      ></path>
-      <path
-        class="motif-secondary"
-        d="M39 15H272C285 15 291 19 296 26"
-      ></path>
+      <path class="motif-primary" d="M34 9H282C293 9 300 13 306 20"></path>
+      <path class="motif-secondary" d="M39 15H272C285 15 291 19 296 26"></path>
       <path
         class="motif-terminal"
         d="M33 9C24 4 15 5 10 12C6 18 9 24 15 25C21 26 26 22 27 17C28 13 26 10 22 9C17 8 13 11 13 15M305 20C311 21 314 25 313 29C312 33 308 35 304 34C300 33 298 30 299 27C300 24 302 22 305 20"
