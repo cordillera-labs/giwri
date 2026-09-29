@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
+  import HypillaryInstrument from "./lib/HypillaryInstrument.svelte";
   import { selectHostBridge } from "./lib/host/bridge";
   import {
     fitRitualCamera,
@@ -63,6 +64,7 @@
   let selectedNodeName: string | undefined = $state(undefined);
   let legendVisible = $state(false);
   let schemaLensVisible = $state(false);
+  let hypillaryVisible = $state(false);
   let inspectorVisible = $state(true);
   let inspectorExpanded = $state(false);
   let inspectorPinned = $state(false);
@@ -263,6 +265,7 @@
     selectedNodeName = undefined;
     mode = "structure";
     schemaLensVisible = false;
+    hypillaryVisible = false;
     inspectorVisible = true;
     inspectorExpanded = false;
     inspectorPinned = false;
@@ -400,7 +403,23 @@
   function activateMode(nextMode: ViewMode) {
     mode = nextMode;
     focusedRank = undefined;
-    if (nextMode === "schema") schemaLensVisible = true;
+    if (nextMode === "schema") {
+      schemaLensVisible = true;
+      hypillaryVisible = false;
+    }
+  }
+
+  function toggleSchemaLens() {
+    schemaLensVisible = !schemaLensVisible;
+    if (schemaLensVisible) hypillaryVisible = false;
+  }
+
+  function toggleHypillary() {
+    hypillaryVisible = !hypillaryVisible;
+    if (hypillaryVisible) {
+      schemaLensVisible = false;
+      legendVisible = false;
+    }
   }
 
   function focusRankFromStaticPlan(rank: number) {
@@ -1462,7 +1481,7 @@
       class:active={schemaLensVisible}
       aria-expanded={schemaLensVisible}
       aria-controls="static-plan-lens"
-      onclick={() => (schemaLensVisible = !schemaLensVisible)}
+      onclick={toggleSchemaLens}
     >
       <span aria-hidden="true">◇</span>
       <strong>STATIC PLAN</strong>
@@ -1512,10 +1531,13 @@
     <button
       type="button"
       class="hypillary-seal"
+      class:active={hypillaryVisible}
       data-renderer={renderPolicy.instrumentGpu}
-      disabled
-      title="Requires authoritative execution resource telemetry"
-      aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} resource telemetry instrument unavailable in static projection`}
+      aria-expanded={hypillaryVisible}
+      aria-controls="hypillary-instrument"
+      title="Whole-machine resource telemetry"
+      aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} live host resource telemetry instrument`}
+      onclick={toggleHypillary}
     >
       <span class="hypillary-glyph" aria-hidden="true">
         <i class="ring ring-a"></i>
@@ -1525,13 +1547,19 @@
       </span>
       <span class="hypillary-copy">
         <strong>{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong>
-        <small>RESOURCE TELEMETRY</small>
+        <small>HOST RESOURCE TELEMETRY</small>
       </span>
-      <b>LATENT</b>
+      <b>{hypillaryVisible ? "LIVE" : "HOST"}</b>
     </button>
+    {#if hypillaryVisible}
+      <HypillaryInstrument
+        {groundedVocabulary}
+        onDismiss={() => (hypillaryVisible = false)}
+      />
+    {/if}
     <aside class="attention-rail frame-split">
       <span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span
-        >execution + empirical state intentionally absent</span
+        >workflow execution + empirical state absent · host telemetry separate</span
       >
     </aside>
   {/if}
