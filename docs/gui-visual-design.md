@@ -97,23 +97,23 @@ This is preferable to hiding the technical model in favor of metaphor.
 
 The desktop currently exposes **Subdued**, **Ritual**, and **Deranged** presentation profiles over the same canonical system. They are not three semantic modes and should not collapse into a single interface with different brightness, saturation, or ornament density.
 
-Their defaults should remain visibly distinct at the level of composition:
+Their defaults should remain visibly distinct at the level of expressive bandwidth:
 
-- **Subdued** — grounded technical registration: orthogonal geometry, restrained drafting marks, explicit datums, hard housings, and minimal ceremonial field structure;
-- **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, circuit-like authored conduits, hybrid frames, and peripheral seals that summon instruments;
-- **Deranged** — Ritual's apparatus under deliberate spatial destabilization: the same machine skeleton, authored identity, rank buses, cradles, and instrument registers remain recognizable, while alignment, containment, registration, and field geometry become displaced, broken, or more strongly suspended. Deranged should build on Ritual rather than replace it with a parallel theme.
+- **Subdued** — grounded technical registration: orthogonal geometry, restrained drafting marks, explicit datums, hard housings, sparse ornament, and minimal motion;
+- **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, circuit-like authored conduits, hybrid frames, ceremonial typography, peripheral seals, and restrained state-bound effects;
+- **Deranged** — **Ritual at maximal presentation bandwidth**: the same machine skeleton, node positions, rank buses, cradles, instrument registers, and durable control geometry remain stable while the renderer adds richer field layers, animated conduits, spectral echoes, particles, luminous secondary contours, stronger parallax, denser ornament, and more elaborate GPU/WebGL/WebGPU effects where available.
 
-The profiles may share exact node positions, graph connectivity, ports, identities, and host-backed facts. Their presentation geometry may differ so long as it remains semantically inert and inspectable as presentation.
+The profiles may share exact node positions, graph connectivity, ports, identities, host-backed facts, and most durable instrument geometry. That continuity is desirable: Deranged is not a damaged or mechanically unstable Ritual interface. Small phase offsets, echo copies, field drift, or registration noise may appear as **effects**, but tilting panels, scattering controls, breaking rank alignment, or making the apparatus look physically disassembled should not be the primary distinction.
 
-Ritual is the canonical high-authorship machine grammar. Deranged should inherit that grammar first and then deform it. A user moving from Ritual to Deranged should still recognize the same authored apparatus beneath the added displacement, broken registration, dissolved containment, and stronger spatial field. This preserves learned visual structure while giving Deranged permission to become substantially less stable.
+Ritual is the canonical high-authorship machine grammar. Deranged inherits that grammar and spends a much larger rendering budget on top of it. A user moving from Ritual to Deranged should recognize the same authored apparatus immediately; what changes is the amount of animated, luminous, layered, and ornamental information the presentation system is willing to render.
 
-A useful acceptance test is deliberately coarse:
+A useful coarse acceptance test is:
 
-> **Blur the three Viewer screenshots until labels, fine ornament, and most color cues disappear. The profiles should still be distinguishable by silhouette, massing, enclosure, density, and spatial organization.**
+> **Blur the three Viewer screenshots until labels and fine ornament disappear. Subdued should remain obviously quieter; Ritual and Deranged may retain substantially similar durable silhouettes, but Deranged should still read as denser, more field-filled, and more visually energetic.**
 
-The native screenshot workflow may automate this test by comparing heavily blurred grayscale coarse signatures. Global brightness should be removed before comparison so a profile cannot pass merely by being lighter or darker.
+The native screenshot workflow may automate a coarse-signature check, but that check must not force Deranged to distort the physical chassis merely to obtain a larger pixel-distance score. Density, field extent, layering, and energy are valid differentiators.
 
-This criterion is not a demand for gratuitous variation. It exists to prevent presentation profiles from degenerating into palette swaps.
+This criterion exists to prevent presentation profiles from degenerating into palette swaps without turning structural instability into a requirement.
 
 ### 2.5 Startup surfaces are instruments, not onboarding pages
 
@@ -131,15 +131,16 @@ equal cards, recommendation badges, and duplicated current-profile panels should
 be avoided because they restore conventional onboarding-page hierarchy. Ritual
 may remain the initial/default detent without being marketed as a superior tier.
 
-The calibration apparatus itself must inherit the selected profile's structural
-grammar, not merely recolour or rearrange the drawing inside a fixed chassis.
-Subdued should become a compact orthogonal drafting/scope machine with explicit
-datums and restrained type. Ritual should become the canonical asymmetric hybrid
-apparatus, with constructed plates, open registration, authored conduits, and
-larger structural typography. Deranged should visibly retain that Ritual machine
-while displacing enclosure, selector registration, contained masses, and type.
-The three first-run captures should therefore remain distinguishable after the
-same heavy blur/grayscale reduction used to review Viewer profile differentiation.
+The calibration apparatus itself must inherit the selected profile's rendering
+grammar, not merely recolour a fixed drawing. Subdued should become a compact
+orthogonal drafting/scope machine with explicit datums and restrained type.
+Ritual should become the canonical asymmetric hybrid apparatus, with constructed
+plates, authored conduits, ceremonial typography, and restrained effects.
+Deranged should keep that same apparatus mechanically coherent while demonstrating
+the additional rendering bandwidth of the profile: denser field layers, animated
+route traces, spectral echo geometry, stronger bloom, richer orbital/ritual
+ornament, phase copies, and more elaborate motion. The first-run capture should
+teach that Deranged means **more rendering**, not **a machine falling apart**.
 
 Ritual and Deranged calibration may also borrow the Viewer's **graph field
 grammar** so the profile preview teaches the operational visual language before
@@ -147,9 +148,11 @@ a project is opened. Long-span conduits, rank-like registers, sparse node/port
 marks, ghost indices, and shallow route traces are appropriate as
 presentation-only specimen geometry. They must not depict a real project graph,
 execution state, readiness, progress, or host-backed topology. Ritual should
-show this grammar as authored and registered; Deranged should reuse the same
-marks while breaking their alignment, continuity, and containment. Subdued
-should retain only ordinary drafting datums rather than the richer graph field.
+show this grammar crisply with restrained motion. Deranged should reuse the same
+geometry and connectivity while adding animated dash travel, spectral copies,
+field modulation, halos, and ornamental overlays; the graph chassis itself
+should remain registered. Subdued should retain only ordinary drafting datums
+rather than the richer graph field.
 
 The selection surface is a **resolution machine**. Its visible facts are
 host/project resolution, project-authored tracked bindings, the current selected
@@ -522,10 +525,19 @@ Good uses:
 Bad uses:
 
 - constantly moving "intelligence" backgrounds with no information;
-- undulating strategy manifolds;
-- random particles attached to idle nodes;
-- perpetual pulsing of every live system;
+- undulating strategy manifolds presented as if they encode system state when they do not;
+- random particles attached to idle nodes with no presentation or semantic explanation;
+- perpetual pulsing that can be mistaken for liveness, health, progress, or execution;
 - motion whose only purpose is to imply sophistication.
+
+A narrow exception exists for **explicit presentation-profile demonstration**.
+The first-run calibration specimen may animate non-semantic field, conduit,
+particle, halo, and phase treatments specifically to demonstrate what Ritual or
+Deranged rendering looks like. Operational Deranged may also retain clearly
+presentation-scoped ambient motion when it cannot reasonably be confused with
+workflow state. Such effects must stay visually subordinate to host-backed state,
+must not resemble progress/activity indicators, and must respect reduced-motion
+preferences.
 
 ### 9.1 GPU effects
 
