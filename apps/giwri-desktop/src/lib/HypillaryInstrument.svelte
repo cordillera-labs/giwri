@@ -99,6 +99,12 @@
       <span class="aperture-frame" aria-hidden="true"></span>
       <span class="aperture-axis axis-x" aria-hidden="true"></span>
       <span class="aperture-axis axis-y" aria-hidden="true"></span>
+      <span class="memory-envelope" aria-hidden="true">
+        <b>MEMORY ENVELOPE</b>
+      </span>
+      {#if projection?.gpu !== null && projection?.gpu !== undefined}
+        <span class="zw-axis" aria-hidden="true"><b>ZW / GPU</b></span>
+      {/if}
       <canvas
         bind:this={canvas}
         aria-label="Four-dimensional telemetry sphere. Drag to orbit and use the mouse wheel to zoom."
@@ -107,9 +113,9 @@
         <span>S³ → ℝ³</span>
         <span>XY · XZ · YZ · XW · YW · ZW</span>
       </div>
-      <span class="stage-index index-a" aria-hidden="true">00</span>
-      <span class="stage-index index-b" aria-hidden="true">04</span>
-      <span class="stage-index index-c" aria-hidden="true">π/2</span>
+      <span class="interaction-register" aria-hidden="true"
+        >DRAG ORBIT · WHEEL ZOOM</span
+      >
       {#if telemetry?.gpu_utilization_pct === null}
         <span class="colour-unbound">CPU↔GPU FIELD · GPU UNBOUND</span>
       {/if}
@@ -371,49 +377,87 @@
       color-mix(in srgb, var(--giwri-color-authority) 13%, transparent);
     border-bottom: 1px solid
       color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
-    background:
-      radial-gradient(
-        circle at 50% 51%,
-        color-mix(in srgb, var(--giwri-color-historical) 11%, transparent),
-        transparent 42%
-      ),
-      linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--giwri-color-plate) 42%, transparent),
-        color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
-      );
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--giwri-color-plate) 42%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
+    );
   }
 
-  .hypillary-stage::before,
-  .hypillary-stage::after {
-    content: "";
+  .memory-envelope {
     position: absolute;
-    z-index: 1;
+    z-index: 2;
     left: 50%;
     top: 50%;
-    pointer-events: none;
-    translate: -50% -50%;
-  }
-
-  .hypillary-stage::before {
-    width: min(82%, 286px);
+    width: min(66%, 228px);
     aspect-ratio: 1;
+    translate: -50% -50%;
     border: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
+      color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
     border-radius: 50%;
-    box-shadow:
-      0 0 0 7px color-mix(in srgb, var(--giwri-color-field) 64%, transparent),
-      0 0 0 8px
-        color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+    pointer-events: none;
   }
 
-  .hypillary-stage::after {
-    width: min(68%, 238px);
-    aspect-ratio: 0.7;
-    border: 1px solid
-      color-mix(in srgb, var(--giwri-color-historical) 24%, transparent);
-    border-radius: 50%;
-    transform: rotate(31deg);
+  .memory-envelope::after {
+    content: "";
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    width: 38px;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 32%, transparent);
+  }
+
+  .memory-envelope b {
+    position: absolute;
+    left: calc(100% + 42px);
+    top: calc(50% - 5px);
+    white-space: nowrap;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-authority) 68%,
+      var(--giwri-color-text-muted)
+    );
+    font:
+      0.34rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    font-weight: 500;
+    letter-spacing: 0.09em;
+  }
+
+  .zw-axis {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    top: 50%;
+    width: min(58%, 204px);
+    translate: -50% -50%;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-historical) 34%, transparent);
+    transform: rotate(-34deg);
+    transform-origin: center;
+    pointer-events: none;
+  }
+
+  .zw-axis b {
+    position: absolute;
+    right: 0;
+    top: -12px;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-historical) 62%,
+      var(--giwri-color-text-muted)
+    );
+    font:
+      0.32rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    transform: rotate(34deg);
   }
 
   .aperture-frame {
@@ -486,32 +530,23 @@
     letter-spacing: 0.1em;
   }
 
-  .stage-index {
+  .interaction-register {
     position: absolute;
     z-index: 5;
-    color: color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
+    left: 9px;
+    bottom: 8px;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-inspection) 48%,
+      var(--giwri-color-text-muted)
+    );
     font:
       0.34rem ui-monospace,
       SFMono-Regular,
       Menlo,
       monospace;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.09em;
     pointer-events: none;
-  }
-
-  .index-a {
-    left: 8px;
-    bottom: 8px;
-  }
-
-  .index-b {
-    right: 8px;
-    top: 50%;
-  }
-
-  .index-c {
-    right: 8px;
-    bottom: 8px;
   }
 
   .colour-unbound {
@@ -672,21 +707,16 @@
     box-shadow: none;
   }
 
-  :global(.profile-host[data-intensity="subdued"]) .instrument-overprint,
-  :global(.profile-host[data-intensity="subdued"]) .hypillary-stage::after {
+  :global(.profile-host[data-intensity="subdued"]) .instrument-overprint {
     display: none;
   }
 
-  :global(.profile-host[data-intensity="subdued"]) .hypillary-stage::before {
-    border-radius: 0;
-    width: 68%;
-    aspect-ratio: 1;
+  :global(.profile-host[data-intensity="subdued"]) .memory-envelope {
     border-color: color-mix(
       in srgb,
-      var(--giwri-color-inspection) 26%,
+      var(--giwri-color-inspection) 34%,
       transparent
     );
-    box-shadow: none;
   }
 
   :global(.profile-host[data-intensity="subdued"]) .aperture-frame {
@@ -712,25 +742,6 @@
     top: 63px;
     color: color-mix(in srgb, var(--giwri-color-historical) 8%, transparent);
     transform: rotate(-4deg);
-  }
-
-  :global(.profile-host[data-intensity="deranged"]) .hypillary-stage::before {
-    translate: -53% -49%;
-    border-color: color-mix(
-      in srgb,
-      var(--giwri-color-authority) 36%,
-      var(--giwri-color-historical)
-    );
-  }
-
-  :global(.profile-host[data-intensity="deranged"]) .hypillary-stage::after {
-    translate: -46% -52%;
-    transform: rotate(47deg) scaleX(0.88);
-    border-color: color-mix(
-      in srgb,
-      var(--giwri-color-historical) 40%,
-      transparent
-    );
   }
 
   :global(.profile-host[data-intensity="deranged"]) .telemetry-spine {
