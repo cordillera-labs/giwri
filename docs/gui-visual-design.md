@@ -462,7 +462,7 @@ Microtext has two distinct roles and should not blur them:
 
 > **Dominant Ritual typography is sans-serif. Maximalism comes from scale, compression, weight, spacing, layering, orientation, and composition—not from switching to a decorative type genre.**
 
-Subdued should remain comparatively conventional: horizontal baselines, restrained scale contrast, condensed technical labels, and monospace exact values. Ritual should use type as structural geometry. Deranged may spatially displace, crop, phase, or register-offset that same sans-serif grammar without obscuring exact machine-readable identities. Any shimmer, pulse, phase motion, or other temporal treatment must still obey the motion doctrine: it requires an explicit displayed-state or transition source rather than idle decorative animation.
+Subdued should remain comparatively conventional: horizontal baselines, restrained scale contrast, condensed technical labels, and monospace exact values. Ritual should use type as structural geometry. Deranged should keep durable labels and exact machine-readable identities registered while allowing secondary overprints, ghost copies, cropped display mass, shimmer, or phase echoes to become more elaborate. Any temporal treatment must still obey the motion doctrine and remain clearly attributable either to real state or to the explicitly selected presentation profile.
 
 Runic/sigil notation should behave like engineering notation: repeatable, learnable, and sparse.
 
