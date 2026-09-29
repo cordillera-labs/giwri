@@ -329,7 +329,7 @@ jobs:
 
           cat >> "$body" <<'EOF'
 
-          First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary pointer controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path. Supplemental witness failures remain acceptance failures but do not suppress the successfully captured core visual review set.
+          First-run posture frames and the operational Subdued/Deranged frames select their real profiles through ordinary accessible controls. Selection uses canonical host project resolution and the tracked-Ritual catalog. Viewer structure comes from GIWRI's canonical load/inspect path. Supplemental witness failures remain acceptance failures but do not suppress the successfully captured core visual review set.
           EOF
 
           if [[ -n "$SCREENSHOT_ARTIFACT_URL" ]]; then
