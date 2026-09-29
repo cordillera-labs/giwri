@@ -501,9 +501,9 @@ fn states_itself_truthfully(failure: &BoundaryFailure) -> Result<(), BoundaryPai
         });
     }
     match failure.authority().invocation() {
-        InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => {
-            Err(BoundaryPairError::NonBoundaryProvenance)
-        }
+        InvocationCause::Direct { .. }
+        | InvocationCause::InstanceAdmission { .. }
+        | InvocationCause::Workflow { .. } => Err(BoundaryPairError::NonBoundaryProvenance),
         InvocationCause::Boundary { activation, .. } if *activation != failure.activation() => {
             Err(BoundaryPairError::DivergentProvenance {
                 detail: failure.activation(),

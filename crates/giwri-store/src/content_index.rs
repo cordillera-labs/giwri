@@ -49,6 +49,9 @@ impl ContentKind {
             | DigestDomain::HistoryBloodline
             | DigestDomain::HistoryBloodlineAdvance
             | DigestDomain::HistoryGrimoireDerivation
+            | DigestDomain::GraphInstance
+            | DigestDomain::ExecutionContinuation
+            | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet
             | DigestDomain::InputConflict
             | DigestDomain::RuntimeResolution

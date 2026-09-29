@@ -182,6 +182,7 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - ~~Add local CAS and Merkle-style directory/state trees.~~ **Done in Milestone 2.**
 - ~~Keep logical content identity independent of whole-file/chunk physical representation and physical location.~~ **Done in Milestone 2.**
 - ~~Implement exact reuse for controlled contracts and recorded task records.~~ **Done:** `reuse = "exact"` substitutes an eligible prior resolved result without a Waking, keyed on the process-visible execution contract, recorded as its own `ReuseDecision` family and explained by `why`. Evidence-based substitution stays out of the first durable schema by decision.
+- **In progress — first execution-provenance slice (implemented and validated in the current, uncommitted worktree):** give each successful fresh `awaken` a pinned `GraphInstance`, root `ExecutionContinuation`, and causal `Activation` records; preserve the exact loaded definition and effective non-secret invocation snapshot after admission Capture; explain the root with `why graph-instance`; and associate a uniquely matching bound RitualRevision automatically without treating it as source origin or ancestry. This closes the run-root join for static traversal, not M3 as a whole; it is not yet landed on the shared branch.
 - Complete the deterministic typed **causal history/provenance** surface with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis; do not introduce one authoritative global event order where the causal fact graph is only partially ordered.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
@@ -192,6 +193,8 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - Ensure `stash` inspection cannot mutate historical retention.
 - Add differential clean/incremental and reclamation-root safety fixtures.
 - Add merge and force Publish, and the built-in Publish node. M2 landed only the safe/create-only mode, which is the one that displaces nothing; both remaining modes overwrite destination state and therefore inherit the preservation-first obligation that the displaced state be recoverable through recorded immutable content before it is displaced.
+
+The M3 run-root slice does not implement child/resumed continuations, mapped expansion or gather, analysis/telemetry, repeated cross-replica merge validation, or broader provenance consumers. Those remain open M3/M4 work rather than implied by the initial `why graph-instance` surface.
 
 ### Milestone 4: V1 declared mapped expansion and gather
 

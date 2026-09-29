@@ -18,6 +18,9 @@ pub struct Loaded {
     pub graph: ValidatedRitual,
     pub identity: DocumentIdentity,
     pub plan: StaticPlan,
+    /// The exact source text read for this invocation, retained so execution
+    /// provenance can preserve it only after project admission succeeds.
+    pub source_text: String,
 }
 
 /// Reads `path`, parses it, and validates its graph.
@@ -41,6 +44,7 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
         graph,
         identity,
         plan,
+        source_text: text,
     })
 }
 

@@ -211,6 +211,7 @@ mod materialization_cache;
 mod name_acquisition;
 mod process_environment;
 mod projection;
+mod provenance;
 mod publish;
 mod publish_mutation;
 mod record_encoding;
@@ -393,6 +394,12 @@ pub use publish::{
 };
 pub use publish_mutation::MergeConflict;
 
+pub use provenance::{
+    ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
+    GraphInstanceRecord, GraphInstanceSource, admit_execution_root, record_activation,
+    source_path_spelling,
+};
+
 pub use record_encoding::RecordDecodeError;
 
 pub use resource_ceilings::{
@@ -436,7 +443,9 @@ pub use projection::{
     relation_keyword,
 };
 pub use scheduler::{
-    ActivationDecider, Traversal, TraversalError, Visit, reachable_from, traverse,
+    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
+    EntrySelectionError, EntrySelectionSource, Traversal, TraversalError, Visit, reachable_from,
+    resolve_entry_selection, traverse,
 };
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,

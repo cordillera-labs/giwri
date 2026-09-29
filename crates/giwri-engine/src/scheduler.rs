@@ -61,6 +61,21 @@ pub trait ActivationDecider {
     /// GIWRI does not actually know.
     type Error;
 
+    /// Records the identity and invocation-time origin of every visited
+    /// Activation before the traversal asks whether it runs or is skipped.
+    ///
+    /// Implementations that do not persist provenance may leave this hook
+    /// alone. A provenance writer uses it to durably admit the Activation
+    /// before any input resolution, boundary crossing, reuse planning, or
+    /// Waking authorization begins.
+    ///
+    /// # Errors
+    ///
+    /// Returns the implementation's own failure, which stops the traversal.
+    fn visit(&mut self, _context: &ActivationContext) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Decides the Activation `activation` of the Summon `summon`, which every
     /// incoming dependency activated.
     ///
@@ -84,6 +99,110 @@ pub trait ActivationDecider {
     ///
     /// Returns the implementation's own failure, which stops the traversal.
     fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error>;
+}
+
+/// Whether a root Activation's effective selection came from an explicit
+/// invocation choice or the automatic one-entry rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntrySelectionSource {
+    /// The invocation explicitly named one or more entries.
+    Explicit,
+    /// A sole declared entry was selected automatically.
+    AutomaticSoleEntry,
+}
+
+/// One declared incoming edge and the predecessor Activation fact that
+/// satisfies or fails it under the traversal's AND-join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationEdgeOrigin {
+    producer: Name,
+    producer_kind: ProducerKind,
+    source_activation: Option<ActivationId>,
+    activated: bool,
+}
+
+impl ActivationEdgeOrigin {
+    /// Reconstructs the typed edge fact from a closed Activation record.
+    pub(crate) fn from_recorded(
+        producer: Name,
+        producer_kind: ProducerKind,
+        source_activation: Option<ActivationId>,
+        activated: bool,
+    ) -> Self {
+        Self {
+            producer,
+            producer_kind,
+            source_activation,
+            activated,
+        }
+    }
+
+    /// The producer Summon at the source of this edge.
+    #[must_use]
+    pub const fn producer(&self) -> &Name {
+        &self.producer
+    }
+
+    /// Whether the declared producer is a Summon or a Gather.
+    #[must_use]
+    pub const fn producer_kind(&self) -> ProducerKind {
+        self.producer_kind
+    }
+
+    /// The predecessor Activation this edge depends on.
+    #[must_use]
+    pub const fn source_activation(&self) -> Option<ActivationId> {
+        self.source_activation
+    }
+
+    /// Whether the predecessor's recorded disposition activated this edge.
+    #[must_use]
+    pub const fn activated(&self) -> bool {
+        self.activated
+    }
+}
+
+/// Why the traversal created one visit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationOrigin {
+    /// A root Summon records whether this invocation selected it and how that
+    /// selection was made. Unselected roots remain durable skipped visits.
+    Entry {
+        selected: bool,
+        selection: EntrySelectionSource,
+    },
+    /// A non-root Summon records the full incoming edge set used by its
+    /// AND-join, including edges that were not activated.
+    IncomingEdges(Vec<ActivationEdgeOrigin>),
+}
+
+/// The identity and cause of one visit, made available to the decider before
+/// it performs work for that Activation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationContext {
+    summon: Name,
+    activation: ActivationId,
+    origin: ActivationOrigin,
+}
+
+impl ActivationContext {
+    /// The Summon this Activation visits.
+    #[must_use]
+    pub const fn summon(&self) -> &Name {
+        &self.summon
+    }
+
+    /// This visit's durable Activation identity.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    /// The root-selection or predecessor-edge cause of this visit.
+    #[must_use]
+    pub const fn origin(&self) -> &ActivationOrigin {
+        &self.origin
+    }
 }
 
 /// One Activation the traversal decided.
@@ -175,6 +294,47 @@ pub enum TraversalError<E> {
     Decision(E),
 }
 
+/// A root-entry selection that does not resolve against a Ritual's declared
+/// entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntrySelectionError {
+    /// An explicit choice is not one of the declared entries.
+    UndeclaredEntry(Name),
+    /// Several entries exist, but the invocation did not choose any.
+    NoEntrySelected(BTreeSet<Name>),
+}
+
+/// Resolves the invocation's explicit entries or the automatic sole-entry
+/// rule, without visiting the graph or creating Activation identities.
+///
+/// # Errors
+///
+/// Returns [`EntrySelectionError`] when an explicit entry is undeclared or
+/// multiple entries require an explicit invocation choice.
+pub fn resolve_entry_selection(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+) -> Result<BTreeSet<Name>, EntrySelectionError> {
+    let declared = graph.entries();
+    for name in selected {
+        if !declared.contains(name) {
+            return Err(EntrySelectionError::UndeclaredEntry(name.clone()));
+        }
+    }
+    if !selected.is_empty() {
+        return Ok(declared
+            .iter()
+            .filter(|name| selected.contains(*name))
+            .cloned()
+            .collect());
+    }
+    let mut entries = declared.iter();
+    match (entries.next(), entries.next()) {
+        (Some(sole), None) => Ok(BTreeSet::from([sole.clone()])),
+        _ => Err(EntrySelectionError::NoEntrySelected(declared.clone())),
+    }
+}
+
 // clone-accepted: owner-decision: giwri-cli's ExecErrorKind restates these two entry-selection messages; whether the CLI delegates to this Display or keeps its own wording is a cross-crate decision (giwri-cli already depends on giwri-engine)
 impl<E: fmt::Display> fmt::Display for TraversalError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -233,11 +393,22 @@ impl<E: std::error::Error + 'static> std::error::Error for TraversalError<E> {
 /// Returns [`TraversalError`] when the entry selection is not one this Ritual
 /// offers, when the graph declares a producer this traversal cannot route
 /// through, or when the decider failed.
+///
+/// # Panics
+///
+/// Panics if the supposedly validated Ritual contains an edge whose producer
+/// is absent from its graph; validated graph construction guarantees that
+/// producer exists.
 pub fn traverse<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
+    let selection_source = if selected.is_empty() {
+        EntrySelectionSource::AutomaticSoleEntry
+    } else {
+        EntrySelectionSource::Explicit
+    };
     let selected = resolve_selection(graph, selected)?;
     // Every producer this traversal will have to route through must be one it
     // can route through. A gather reaches no terminal disposition and declares
@@ -277,6 +448,7 @@ pub fn traverse<D: ActivationDecider>(
 
     let mut visits = Vec::with_capacity(order.len());
     let mut activated: BTreeSet<(&Name, &Name)> = BTreeSet::new();
+    let mut activation_by_summon = BTreeMap::new();
     for summon in order {
         let incoming: Vec<&DerivedEdge> = graph
             .edges()
@@ -296,6 +468,36 @@ pub fn traverse<D: ActivationDecider>(
         };
 
         let activation = ActivationId::generate();
+        let origin = if incoming.is_empty() {
+            ActivationOrigin::Entry {
+                selected: selected.contains(summon),
+                selection: selection_source,
+            }
+        } else {
+            ActivationOrigin::IncomingEdges(
+                incoming
+                    .iter()
+                    .map(|edge| {
+                        let producer_kind = graph
+                            .producer_kind(&edge.producer)
+                            .expect("every validated edge has a declared producer");
+                        ActivationEdgeOrigin {
+                            producer: edge.producer.clone(),
+                            producer_kind,
+                            source_activation: activation_by_summon.get(&edge.producer).copied(),
+                            activated: activated.contains(&(&edge.producer, &edge.consumer)),
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let context = ActivationContext {
+            summon: summon.clone(),
+            activation,
+            origin,
+        };
+        decider.visit(&context).map_err(TraversalError::Decision)?;
+        activation_by_summon.insert(summon.clone(), activation);
         let disposition = if eligible {
             decider
                 .decide(summon, activation)
@@ -468,26 +670,15 @@ fn resolve_selection<'graph, E>(
     graph: &'graph ValidatedRitual,
     selected: &BTreeSet<Name>,
 ) -> Result<BTreeSet<&'graph Name>, TraversalError<E>> {
-    let declared = graph.entries();
-    for name in selected {
-        if !declared.contains(name) {
-            return Err(TraversalError::UndeclaredEntry(name.clone()));
-        }
-    }
-    if !selected.is_empty() {
-        return Ok(declared
-            .iter()
-            .filter(|name| selected.contains(*name))
-            .collect());
-    }
-    // The sole entry of a single-entry Ritual needs no selection; two or more
-    // do, and an invocation without one is told which are on offer rather than
-    // having one guessed for it.
-    let mut entries = declared.iter();
-    match (entries.next(), entries.next()) {
-        (Some(sole), None) => Ok(BTreeSet::from([sole])),
-        _ => Err(TraversalError::NoEntrySelected(declared.clone())),
-    }
+    let resolved = resolve_entry_selection(graph, selected).map_err(|error| match error {
+        EntrySelectionError::UndeclaredEntry(name) => TraversalError::UndeclaredEntry(name),
+        EntrySelectionError::NoEntrySelected(entries) => TraversalError::NoEntrySelected(entries),
+    })?;
+    Ok(graph
+        .entries()
+        .iter()
+        .filter(|entry| resolved.contains(*entry))
+        .collect())
 }
 
 /// A deterministic order in which every producer follows its predecessors.
@@ -544,6 +735,13 @@ mod tests {
         Name::new(value).expect("a canonical producer name")
     }
 
+    fn incoming_edges(origin: &ActivationOrigin) -> Option<&[ActivationEdgeOrigin]> {
+        match origin {
+            ActivationOrigin::IncomingEdges(edges) => Some(edges),
+            ActivationOrigin::Entry { .. } => None,
+        }
+    }
+
     fn graph(body: &str) -> ValidatedRitual {
         let document = format!("giwri_schema = \"0.5.0\"\n\n{body}");
         ValidatedRitual::validate(
@@ -575,6 +773,8 @@ mod tests {
         refuses: Refuses,
         decided: Vec<String>,
         skipped: Vec<String>,
+        contexts: Vec<ActivationContext>,
+        lifecycle: Vec<(String, &'static str)>,
     }
 
     impl Default for Tabulated {
@@ -584,6 +784,8 @@ mod tests {
                 refuses: Refuses::Nothing,
                 decided: Vec::new(),
                 skipped: Vec::new(),
+                contexts: Vec::new(),
+                lifecycle: Vec::new(),
             }
         }
     }
@@ -616,11 +818,19 @@ mod tests {
     impl ActivationDecider for Tabulated {
         type Error = String;
 
+        fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
+            self.contexts.push(context.clone());
+            self.lifecycle
+                .push((context.summon().as_str().to_owned(), "visit"));
+            Ok(())
+        }
+
         fn decide(
             &mut self,
             summon: &Name,
             _activation: ActivationId,
         ) -> Result<Disposition, Self::Error> {
+            self.lifecycle.push((summon.as_str().to_owned(), "decide"));
             if self.refuses == Refuses::Deciding {
                 return Err(REFUSED.to_owned());
             }
@@ -633,6 +843,7 @@ mod tests {
         }
 
         fn skip(&mut self, summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
+            self.lifecycle.push((summon.as_str().to_owned(), "skip"));
             if self.refuses == Refuses::Skipping {
                 return Err(REFUSED.to_owned());
             }
@@ -891,6 +1102,106 @@ mod tests {
         assert_eq!(sole.visits().len(), 3);
     }
 
+    /// Provenance receives each invocation-time origin before a decision is
+    /// made. Root selection records distinguish explicit selection from the
+    /// automatic sole-entry rule, and an AND-join records every predecessor,
+    /// including the edge that caused the consumer to be skipped.
+    #[test]
+    fn each_visit_carries_its_entry_or_full_and_join_origin() {
+        let automatic = graph(CHAIN);
+        let mut decider = Tabulated::default();
+        traverse(&automatic, &BTreeSet::new(), &mut decider).unwrap();
+        let root = decider
+            .contexts
+            .iter()
+            .find(|context| context.summon() == &name("build"))
+            .unwrap();
+        assert!(incoming_edges(root.origin()).is_none());
+        assert_eq!(
+            root.origin(),
+            &ActivationOrigin::Entry {
+                selected: true,
+                selection: EntrySelectionSource::AutomaticSoleEntry,
+            }
+        );
+        assert_eq!(
+            &decider.lifecycle[..2],
+            &[
+                ("build".to_owned(), "visit"),
+                ("build".to_owned(), "decide")
+            ]
+        );
+
+        let joined = r#"
+[ritual]
+runtime.local.capabilities = []
+default-runtime = "local"
+name = "join"
+entries = ["left", "right"]
+
+[ritual.summon.left]
+command = ["l"]
+slots.out = { path = "/l", kind = "tree" }
+
+[ritual.summon.right]
+command = ["r"]
+slots.out = { path = "/r", kind = "tree" }
+
+[ritual.summon.merge]
+command = ["m"]
+input = [{ from = "left.out", target = "/left", access = "read" }, { from = "right.out", target = "/right", access = "read" }]
+"#;
+        let mut decider = Tabulated::answering(&[("right", Disposition::ExecutionFailed)]);
+        traverse(
+            &graph(joined),
+            &BTreeSet::from([name("left"), name("right")]),
+            &mut decider,
+        )
+        .unwrap();
+
+        let left = decider
+            .contexts
+            .iter()
+            .find(|context| context.summon() == &name("left"))
+            .unwrap();
+        assert_eq!(
+            left.origin(),
+            &ActivationOrigin::Entry {
+                selected: true,
+                selection: EntrySelectionSource::Explicit,
+            }
+        );
+        let merge = decider
+            .contexts
+            .iter()
+            .find(|context| context.summon() == &name("merge"))
+            .unwrap();
+        let edges = incoming_edges(merge.origin()).expect("the consumer records predecessor edges");
+        assert_eq!(edges.len(), 2);
+        let left_edge = edges
+            .iter()
+            .find(|edge| edge.producer() == &name("left"))
+            .unwrap();
+        let right_edge = edges
+            .iter()
+            .find(|edge| edge.producer() == &name("right"))
+            .unwrap();
+        assert_eq!(left_edge.source_activation(), Some(left.activation()));
+        assert!(left_edge.activated());
+        let right = decider
+            .contexts
+            .iter()
+            .find(|context| context.summon() == &name("right"))
+            .unwrap();
+        assert_eq!(right_edge.source_activation(), Some(right.activation()));
+        assert!(!right_edge.activated());
+        assert_eq!(
+            &decider.lifecycle[decider.lifecycle.len() - 2..],
+            &[("merge".to_owned(), "visit"), ("merge".to_owned(), "skip"),],
+            "even a join skip is recorded before the traversal reports it"
+        );
+    }
+
     /// Neither half of a decider's contract may be lost: a decision that fails
     /// stops the traversal, and so does a skip that cannot be recorded, because
     /// a skip is a durable terminal fact rather than bookkeeping.
@@ -1053,6 +1364,20 @@ mod tests {
                     && visit.disposition == Disposition::Resolved),
             "the selected ordinary branch actually ran: {traversal:?}"
         );
+        let report = decider
+            .contexts
+            .iter()
+            .find(|context| context.summon() == &name("report"))
+            .unwrap();
+        let edges =
+            incoming_edges(report.origin()).expect("the report records its Gather dependency");
+        let population = edges
+            .iter()
+            .find(|edge| edge.producer() == &name("results"))
+            .unwrap();
+        assert_eq!(population.producer_kind(), ProducerKind::Gather);
+        assert_eq!(population.source_activation(), None);
+        assert!(!population.activated());
 
         let mut decider = Tabulated::default();
         let refused = traverse(&graph, &BTreeSet::from([name("list")]), &mut decider)

@@ -52,10 +52,21 @@ pub enum ExecErrorKind {
         /// What the producer did instead of producing it.
         instead: String,
     },
-    /// The `GraphInstance`'s admission Capture could not be completed and
-    /// recorded, so graph execution never began. This is an instance-admission
-    /// failure, not a failed Activation and not a Waking outcome.
+    /// The admission Capture and `GraphInstance`/root-continuation boundary
+    /// could not be completed, so graph execution never began. This is an
+    /// instance-admission failure, not a failed Activation or Waking outcome.
     GraphInstanceAdmission(String),
+    /// A `GraphInstance`, continuation, or Activation provenance fact could not
+    /// be made durable, so execution cannot safely continue.
+    ExecutionProvenance(String),
+    /// The bound history could not associate a valid matching `RitualRevision`
+    /// with this execution definition.
+    RitualRevisionAssociation(String),
+    /// Automatic association could not decide and headless execution supplied
+    /// no explicit matching revision or unlinked choice.
+    RitualRevisionAssociationChoiceRequired(String),
+    /// An interactive operator cancelled the required association choice.
+    RitualRevisionAssociationCancelled,
     /// The declared inputs of one Activation could not be composed into one
     /// coherent execution view.
     InputResolution(String),
@@ -185,6 +196,14 @@ pub enum ExecErrorKind {
         /// What the parser said.
         detail: String,
     },
+    /// `why graph-instance`: the value is not a family-tagged durable record
+    /// identity.
+    MalformedGraphInstanceId {
+        /// What was given.
+        value: String,
+        /// The identity parser's diagnosis.
+        detail: String,
+    },
     /// `why waking`: no admitted Waking record names this attempt.
     UnknownWaking(String),
     /// `why activation`: no admitted record mentions this Activation.
@@ -192,6 +211,8 @@ pub enum ExecErrorKind {
     /// `why runtime-resolution`: no admitted `RuntimeResolution` or
     /// `RuntimeResolutionResult` record names this identity.
     UnknownRuntimeResolution(String),
+    /// `why graph-instance`: no admitted `GraphInstance` has this identity.
+    UnknownGraphInstance(String),
     /// `awaken --secret`: the given value is not `<reference>=<VARIABLE>`, or
     /// names a reference that is not a valid authored name.
     MalformedSecretSelection(String),
@@ -292,8 +313,24 @@ impl fmt::Display for ExecErrorKind {
             ),
             Self::GraphInstanceAdmission(message) => write!(
                 f,
-                "the GraphInstance's admission Capture did not complete, so no entry ran: \
+                "GraphInstance admission did not complete, so no entry ran: \
                  {message}"
+            ),
+            Self::ExecutionProvenance(message) => write!(
+                f,
+                "execution provenance could not be made durable, so no later work may proceed: {message}"
+            ),
+            Self::RitualRevisionAssociation(message) => write!(
+                f,
+                "RitualRevision association was refused before Capture: {message}"
+            ),
+            Self::RitualRevisionAssociationChoiceRequired(message) => write!(
+                f,
+                "RitualRevision association needs an explicit choice before Capture: {message}"
+            ),
+            Self::RitualRevisionAssociationCancelled => write!(
+                f,
+                "RitualRevision association was cancelled; no Capture or execution history was written"
             ),
             Self::InputResolution(message) => write!(f, "input resolution failed: {message}"),
             Self::InputConflicted(message) => {
@@ -375,7 +412,8 @@ impl fmt::Display for ExecErrorKind {
                 "'{value}' does not name a durable observation: {expected} identities are \
                  version 7 UUIDs"
             ),
-            Self::MalformedRuntimeResolutionId { value, detail } => write!(
+            Self::MalformedRuntimeResolutionId { value, detail }
+            | Self::MalformedGraphInstanceId { value, detail } => write!(
                 f,
                 "'{value}' does not name a durable record identity: {detail}"
             ),
@@ -392,6 +430,9 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "no recorded RuntimeResolution or RuntimeResolutionResult is identified by '{id}'"
             ),
+            Self::UnknownGraphInstance(id) => {
+                write!(f, "no recorded GraphInstance is identified by '{id}'")
+            }
             Self::MalformedSecretSelection(value) => write!(
                 f,
                 "'--secret' must be '<reference>=<VARIABLE>': '{value}' is not"
@@ -525,8 +566,27 @@ mod tests {
             ),
             (
                 ExecErrorKind::GraphInstanceAdmission("the root is unreadable".to_owned()),
-                "the GraphInstance's admission Capture did not complete, so no entry ran: the \
+                "GraphInstance admission did not complete, so no entry ran: the \
                  root is unreadable",
+            ),
+            (
+                ExecErrorKind::ExecutionProvenance("the Activation record failed".to_owned()),
+                "execution provenance could not be made durable, so no later work may proceed: \
+                 the Activation record failed",
+            ),
+            (
+                ExecErrorKind::RitualRevisionAssociation("wrong Grimoire".to_owned()),
+                "RitualRevision association was refused before Capture: wrong Grimoire",
+            ),
+            (
+                ExecErrorKind::RitualRevisionAssociationChoiceRequired("use --unlinked".to_owned()),
+                "RitualRevision association needs an explicit choice before Capture: use \
+                 --unlinked",
+            ),
+            (
+                ExecErrorKind::RitualRevisionAssociationCancelled,
+                "RitualRevision association was cancelled; no Capture or execution history was \
+                 written",
             ),
             (
                 ExecErrorKind::InputResolution("bad".to_owned()),
@@ -687,9 +747,21 @@ mod tests {
                  written as `kind:uuid`",
             ),
             (
+                ExecErrorKind::MalformedGraphInstanceId {
+                    value: "nope".to_owned(),
+                    detail: "record identity must be written as `kind:uuid`".to_owned(),
+                },
+                "'nope' does not name a durable record identity: record identity must be \
+                 written as `kind:uuid`",
+            ),
+            (
                 ExecErrorKind::UnknownRuntimeResolution("018f".to_owned()),
                 "no recorded RuntimeResolution or RuntimeResolutionResult is identified by \
                  '018f'",
+            ),
+            (
+                ExecErrorKind::UnknownGraphInstance("graph_instance:018f".to_owned()),
+                "no recorded GraphInstance is identified by 'graph_instance:018f'",
             ),
             (
                 ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
@@ -768,6 +840,10 @@ mod tests {
                 slot: "items".to_owned(),
             },
             ExecErrorKind::GraphInstanceAdmission("bad".to_owned()),
+            ExecErrorKind::ExecutionProvenance("bad".to_owned()),
+            ExecErrorKind::RitualRevisionAssociation("bad".to_owned()),
+            ExecErrorKind::RitualRevisionAssociationChoiceRequired("bad".to_owned()),
+            ExecErrorKind::RitualRevisionAssociationCancelled,
             ExecErrorKind::InputResolution("bad".to_owned()),
             ExecErrorKind::InputConflicted("bad".to_owned()),
             ExecErrorKind::BoundaryTerminal("bad".to_owned()),
@@ -809,9 +885,14 @@ mod tests {
                 value: "nope".to_owned(),
                 detail: "bad".to_owned(),
             },
+            ExecErrorKind::MalformedGraphInstanceId {
+                value: "bad".to_owned(),
+                detail: "bad".to_owned(),
+            },
             ExecErrorKind::UnknownWaking("018f".to_owned()),
             ExecErrorKind::UnknownActivation("018f".to_owned()),
             ExecErrorKind::UnknownRuntimeResolution("018f".to_owned()),
+            ExecErrorKind::UnknownGraphInstance("018f".to_owned()),
             ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
             ExecErrorKind::RecordKindMismatch {
                 value: "018f".to_owned(),

@@ -31,6 +31,9 @@
 //!   `--json` prints [`giwri_protocol::MachineEnvelope`] around
 //!   [`why_command::WhyEdge`], [`why_command::WhySummon`], or
 //!   [`why_command::WhySkippedIf`] respectively.
+//! - `giwri why graph-instance <graph-instance-id>` — the exact definition,
+//!   effective selection/configuration, admission Capture, optional semantic
+//!   `RitualRevision` association, and Activation origins pinned by one run root.
 //! - `giwri why waking <waking-id>` / `giwri why activation <activation-id>` /
 //!   `giwri why input-conflict <activation-id>` — a causal explanation over
 //!   the project's *recorded execution facts*: one attempt, one Activation's
@@ -92,6 +95,7 @@ mod document_loading;
 mod error_code;
 mod exec_error;
 mod execute;
+mod history_association;
 mod identity_payload;
 mod init_command;
 mod inspect_command;

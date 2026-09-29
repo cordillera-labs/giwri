@@ -129,6 +129,18 @@ pub enum Command {
         /// `unconfigured` and its Waking never launches.
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
+        /// Explicitly link to this matching existing `RitualRevision` when
+        /// automatic project-history association cannot decide.
+        #[arg(
+            long = "history-revision",
+            value_name = "RITUAL_REVISION",
+            conflicts_with = "unlinked"
+        )]
+        history_revision: Option<String>,
+        /// Explicitly continue without a history link when automatic
+        /// association cannot decide.
+        #[arg(long, conflicts_with = "history_revision")]
+        unlinked: bool,
     },
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
@@ -361,6 +373,10 @@ pub enum WhyQuestion {
     /// neither.
     #[command(name = "runtime-resolution")]
     RuntimeResolution { id: String },
+    /// The immutable source, selection, Capture, configuration, and Activation
+    /// history pinned by one execution root.
+    #[command(name = "graph-instance")]
+    GraphInstance { id: String },
 }
 
 /// One question about a validated Ritual document, narrowed away from the
@@ -409,6 +425,7 @@ impl WhyQuestion {
             Self::RuntimeResolution { id } => {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
             }
+            Self::GraphInstance { id } => WhyTarget::Recorded(RecordedQuestion::GraphInstance, id),
         }
     }
 }
@@ -440,6 +457,7 @@ mod tests {
                     WhyQuestion::InputConflict { .. } => "input-conflict",
                     WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
+                    WhyQuestion::GraphInstance { .. } => "graph-instance",
                 }
             ),
             Command::Ritual { action } => format!(
@@ -632,6 +650,10 @@ mod tests {
                 WhyQuestion::RuntimeResolution { id: named("i") },
                 "recorded why.runtime-resolution i",
             ),
+            (
+                WhyQuestion::GraphInstance { id: named("i") },
+                "recorded why.graph-instance i",
+            ),
         ];
         for (question, expected) in cases {
             assert_eq!(narrowed(&question), expected);
@@ -665,6 +687,7 @@ mod tests {
             ("input-conflict", "why.input-conflict"),
             ("boundary", "why.boundary"),
             ("runtime-resolution", "why.runtime-resolution"),
+            ("graph-instance", "why.graph-instance"),
         ] {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
             assert_eq!(shape(&cli.command), shape_name);
@@ -778,7 +801,51 @@ mod tests {
                 events: false,
                 unsandboxed: true,
                 secret: Vec::new(),
+                history_revision: None,
+                unlinked: false,
             }
+        );
+    }
+
+    #[test]
+    fn awaken_parses_explicit_history_association_choices_and_rejects_both() {
+        let revision = "ritual_revision:blake3:0123456789abcdef";
+        let linked =
+            Cli::try_parse_from(["giwri", "awaken", "r.toml", "--history-revision", revision])
+                .unwrap();
+        assert_eq!(
+            linked.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: Vec::new(),
+                events: false,
+                unsandboxed: false,
+                secret: Vec::new(),
+                history_revision: Some(revision.to_owned()),
+                unlinked: false,
+            }
+        );
+
+        let unlinked = Cli::try_parse_from(["giwri", "awaken", "r.toml", "--unlinked"]).unwrap();
+        assert!(matches!(
+            unlinked.command,
+            Command::Awaken {
+                history_revision: None,
+                unlinked: true,
+                ..
+            }
+        ));
+
+        assert!(
+            Cli::try_parse_from([
+                "giwri",
+                "awaken",
+                "r.toml",
+                "--history-revision",
+                revision,
+                "--unlinked",
+            ])
+            .is_err()
         );
     }
 
@@ -807,6 +874,8 @@ mod tests {
                     "agent-api=OPENAI_API_KEY".to_owned(),
                     "github=GITHUB_TOKEN".to_owned(),
                 ],
+                history_revision: None,
+                unlinked: false,
             }
         );
     }
@@ -827,6 +896,8 @@ mod tests {
                 events: true,
                 unsandboxed: false,
                 secret: Vec::new(),
+                history_revision: None,
+                unlinked: false,
             }
         );
     }

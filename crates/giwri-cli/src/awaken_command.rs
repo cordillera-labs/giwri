@@ -45,14 +45,17 @@ use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
 use giwri_domain::{
-    ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
+    ActivationId, ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId,
+    ObservationTimestamp, RecordId, RecordKind, TreeEntryKind,
 };
 use giwri_engine::{
-    ActivationDecider, ActivationPlan, ActivationResolution, BoundScope, BoundaryCrossing,
-    BoundaryFailure, ExecutionFailure, Executor, ImmutableValue, MaterializationCache,
-    MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure, Resolution,
-    ResolvedStdin, RoutedInput, TerminalDisposition, Traversal, TraversalError, ViewSpec,
-    record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
+    ActivationDecider, ActivationPlan, ActivationRecord, ActivationResolution, BoundScope,
+    BoundaryCrossing, BoundaryFailure, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
+    ExecutionFailure, Executor, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
+    MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure,
+    Resolution, ResolvedStdin, RoutedInput, TerminalDisposition, Traversal, TraversalError,
+    ViewSpec, admit_execution_root, record_activation, record_boundary_terminal,
+    record_input_conflict, record_resolved_inputs, resolve_entry_selection, resolve_inputs,
     safe_publish_disposition, traverse,
 };
 use giwri_grammar::{
@@ -433,10 +436,11 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
 /// and handed to every consumer of `project.capture` in the instance. It is a
 /// value rather than a lookup precisely so that no consumer can re-observe the
 /// mutable root and see a different project than its sibling did.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct AdmissionCapture {
     observation: RecordId,
     tree: giwri_domain::ContentDigest,
+    warnings: Vec<MachineWarning>,
 }
 
 /// Performs the one Capture that admits this `GraphInstance`, before any entry
@@ -449,17 +453,16 @@ struct AdmissionCapture {
 /// already pre-flighted and warned about, and admission is precisely the moment
 /// at which the authority has to be the one the invocation established.
 ///
-/// `policy` arrives resolved for the same reason, and `warnings` arrives at all
-/// because this is the frame that holds the `CaptureOutcome`: the host
-/// observations the admission walk made have nowhere else to come out.
+/// `policy` arrives resolved for the same reason. The returned value carries
+/// the host observations made by the admission walk alongside its durable IDs.
 fn admit_graph_instance(
     anchored: &ProjectAnchor,
     config: &ProjectConfig,
     policy: &crate::local_config::PolicyProvenance,
     unmapped: giwri_grammar::UnmappedPolicy,
+    executor_instance: ExecutorInstanceId,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
-    warnings: &mut Vec<MachineWarning>,
 ) -> Result<AdmissionCapture, GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
@@ -478,7 +481,7 @@ fn admit_graph_instance(
         anchored,
         config,
         unmapped,
-        crate::provenance::invocation_authority(config.project.id),
+        crate::provenance::instance_admission_authority(executor_instance, config.project.id),
         content,
         registry,
     )
@@ -493,16 +496,63 @@ fn admit_graph_instance(
         }
     })?;
 
-    // The first thing to come out of the outcome on this path: the authored
-    // narrowings reach the operator because `run_observed` seeds them from the
-    // configuration, and these could not.
-    warnings.extend(crate::capture_warning_report::host_warnings(
-        outcome.host_warnings(),
-    ));
-
     Ok(AdmissionCapture {
         observation: outcome.record().id(),
         tree: outcome.tree(),
+        warnings: crate::capture_warning_report::host_warnings(outcome.host_warnings()),
+    })
+}
+
+/// Pins where the loaded Ritual came from and, for a project-relative file,
+/// whether the just-completed admission Capture holds the same bytes there.
+fn graph_instance_source(
+    ritual_path: &Path,
+    anchored: &ProjectAnchor,
+    admission_tree: ContentDigest,
+    source_text: &[u8],
+    content: &ContentStore<LocalObjectStore>,
+) -> Result<GraphInstanceSource, String> {
+    let project_root = std::fs::canonicalize(anchored.path()).map_err(|error| {
+        format!("cannot resolve the held project root for source attribution: {error}")
+    })?;
+    let loaded_path = std::fs::canonicalize(ritual_path).map_err(|error| {
+        format!("cannot resolve the loaded Ritual path for source attribution: {error}")
+    })?;
+    let Ok(relative) = loaded_path.strip_prefix(&project_root) else {
+        return Ok(GraphInstanceSource::ExternalLocalPath(
+            ritual_path.to_path_buf(),
+        ));
+    };
+    let relative = relative.to_str().ok_or_else(|| {
+        "project-relative Ritual path is not UTF-8 and cannot be a portable LogicalPath".to_owned()
+    })?;
+    let path = giwri_domain::LogicalPath::new(relative).map_err(|error| {
+        format!("project-relative Ritual path is not a valid LogicalPath: {error}")
+    })?;
+
+    let captured = content
+        .resolve_path(&admission_tree, &path)
+        .map_err(|error| error.to_string())?;
+    let (captured_kind, captured_value, matches_loaded_text) = match captured {
+        Some(entry) => {
+            let kind = entry.kind();
+            let matches = if matches!(kind, TreeEntryKind::File | TreeEntryKind::ExecutableFile) {
+                let bytes = content
+                    .load(entry.child())
+                    .map_err(|error| error.to_string())?;
+                Some(bytes == source_text)
+            } else {
+                None
+            };
+            (Some(kind), Some(*entry.child()), matches)
+        }
+        None => (None, None, None),
+    };
+    Ok(GraphInstanceSource::ProjectRelative {
+        path,
+        captured_kind,
+        captured_value,
+        matches_loaded_text,
     })
 }
 
@@ -1369,6 +1419,17 @@ fn publish_failure_reason(failure: &PublishFailure) -> String {
 impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     type Error = ExecError;
 
+    fn visit(&mut self, context: &giwri_engine::ActivationContext) -> Result<(), Self::Error> {
+        let record = ActivationRecord::new(context, self.continuation);
+        record_activation(self.content, self.registry, &record).map_err(|error| {
+            ExecError::new(
+                context.summon().to_string(),
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        Ok(())
+    }
+
     fn decide(
         &mut self,
         summon: &Name,
@@ -1568,6 +1629,7 @@ pub fn run(
 ///
 /// As [`run`].
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn run_anchored(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
@@ -1577,7 +1639,49 @@ pub(crate) fn run_anchored(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
-    run_observed(
+    let mut choose = unlinked_association_answer;
+    run_anchored_with_association(
+        anchored,
+        ritual_path,
+        entry,
+        unsandboxed,
+        secret,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+        events_out,
+        warnings,
+    )
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "this test adapter implements the fallible history chooser contract"
+)]
+fn unlinked_association_answer(
+    _: &crate::history_association::AssociationQuestion,
+) -> Result<crate::history_association::AssociationAnswer, String> {
+    Ok(crate::history_association::AssociationAnswer::Unlinked)
+}
+
+/// Production entry point carrying an explicit or interactive `RitualRevision`
+/// association decision into the pre-Capture admission stage.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_anchored_with_association(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    unsandboxed: bool,
+    secret: &[String],
+    request: crate::history_association::AssociationRequest,
+    choose: &mut dyn FnMut(
+        &crate::history_association::AssociationQuestion,
+    ) -> Result<crate::history_association::AssociationAnswer, String>,
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    run_observed_with_local_config(
         anchored,
         ritual_path,
         entry,
@@ -1587,6 +1691,9 @@ pub(crate) fn run_anchored(
         DurabilityObservation::unobserved(),
         &default_workspace_root(),
         warnings,
+        &search,
+        request,
+        choose,
     )
 }
 
@@ -1684,6 +1791,7 @@ fn default_workspace_root() -> std::path::PathBuf {
 /// disturbing the shared system temporary directory every other test (and
 /// every concurrently running `awaken` invocation) also uses.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn run_observed(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
@@ -1696,6 +1804,7 @@ fn run_observed(
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
     run_observed_with_local_config(
         anchored,
         ritual_path,
@@ -1707,6 +1816,8 @@ fn run_observed(
         workspace_root,
         warnings,
         &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
     )
 }
 
@@ -1716,6 +1827,10 @@ fn run_observed(
 /// the process search above, while a test can state a file without mutating
 /// process-wide environment.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this is the linear preflight-to-Capture-to-root-to-traversal state machine; +              keeping its ordered refusal and durability boundaries visible in one place +              makes it harder to accidentally preserve or execute before authority"
+)]
 fn run_observed_with_local_config(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
@@ -1727,6 +1842,13 @@ fn run_observed_with_local_config(
     workspace_root: &Path,
     warnings: &mut Vec<MachineWarning>,
     local_config_search: &crate::local_config::LocalConfigSearch,
+    association_request: crate::history_association::AssociationRequest,
+    choose_association: &mut dyn FnMut(
+        &crate::history_association::AssociationQuestion,
+    ) -> Result<
+        crate::history_association::AssociationAnswer,
+        String,
+    >,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     // The project configuration is read exactly once, here, and the value is
     // carried to every stage that needs it.
@@ -1772,6 +1894,25 @@ fn run_observed_with_local_config(
         })?;
         selected.insert(parsed);
     }
+    let resolved_entries = resolve_entry_selection(&loaded.graph, &selected).map_err(|error| {
+        let kind = match error {
+            giwri_engine::EntrySelectionError::UndeclaredEntry(name) => {
+                ExecErrorKind::UndeclaredEntry(name.to_string())
+            }
+            giwri_engine::EntrySelectionError::NoEntrySelected(entries) => {
+                ExecErrorKind::NoEntrySelected(entries.iter().map(ToString::to_string).collect())
+            }
+        };
+        GiwriError::from(ExecError::new("--entry", kind))
+    })?;
+    let ritual_revision = crate::history_association::resolve(
+        project_root,
+        ritual_path,
+        &config,
+        &loaded.identity,
+        association_request,
+        choose_association,
+    )?;
 
     // Assembly refuses any view that resolves into the project's
     // engine-private root (the same `.giwri` the CAS and registry live
@@ -1834,6 +1975,7 @@ fn run_observed_with_local_config(
     )
     .resolving_secrets(&secrets);
 
+    let instance_started_at = ObservationTimestamp::observe(ClockQuality::Unknown);
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
@@ -1842,15 +1984,77 @@ fn run_observed_with_local_config(
         &config,
         &policy,
         unmapped,
+        executor_instance,
         content.as_ref(),
         &registry,
-        warnings,
     )?;
+    warnings.extend(admission.warnings.iter().cloned());
+
+    // No source/configuration bytes are preserved until the project Capture
+    // has completed and become authoritative. The two root records then join
+    // that Capture and each other in one registry transaction.
+    let selection_source = if selected.is_empty() {
+        giwri_engine::EntrySelectionSource::AutomaticSoleEntry
+    } else {
+        giwri_engine::EntrySelectionSource::Explicit
+    };
+    let effective_names: Vec<Name> = resolved_entries.iter().cloned().collect();
+    let effective_configuration =
+        EffectiveConfigurationSnapshot::new(&effective_names, selection_source);
+    let source_result = graph_instance_source(
+        ritual_path,
+        anchored,
+        admission.tree,
+        loaded.source_text.as_bytes(),
+        content.as_ref(),
+    );
+    let source = graph_instance_admission_result(ritual_path, source_result)?;
+    let instance_id = RecordId::generate(RecordKind::GraphInstance);
+    let continuation = ExecutionContinuationId::generate();
+    let continuation_record_id =
+        RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
+            .expect("an ExecutionContinuationId is already a UUIDv7");
+    let instance_result = GraphInstanceRecord::new(
+        instance_id,
+        loaded.identity.definition_text(),
+        loaded.identity.normalized_definition(),
+        loaded.identity.normalized_fault_overlay(),
+        loaded.identity.normalized_run_metadata(),
+        giwri_ritual::elaborated_graph_digest(&loaded.graph),
+        effective_configuration.digest(),
+        admission.observation,
+        admission.tree,
+        source,
+        instance_started_at,
+        sandbox_kind.keyword(),
+        env!("CARGO_PKG_VERSION"),
+        ritual_revision,
+    );
+    let instance = graph_instance_admission_result(ritual_path, instance_result)?;
+    let continuation_result =
+        ExecutionContinuationRecord::root(continuation_record_id, instance.id());
+    let continuation_record = graph_instance_admission_result(ritual_path, continuation_result)?;
+    match admit_execution_root(
+        content.as_ref(),
+        &registry,
+        &instance,
+        &continuation_record,
+        loaded.source_text.as_bytes(),
+        &effective_configuration,
+    ) {
+        Ok(_) => {}
+        Err(error) => {
+            return Err(graph_instance_admission_error(
+                ritual_path,
+                error.to_string(),
+            ));
+        }
+    }
 
     let mut engine = Engine {
         graph: &loaded.graph,
         executor,
-        continuation: ExecutionContinuationId::generate(),
+        continuation,
         resolutions: BTreeMap::new(),
         captures: BTreeMap::new(),
         content: content.as_ref(),
@@ -1882,6 +2086,23 @@ fn run_observed_with_local_config(
     // removes the same directory through the same guard.
     drop(invocation);
     Ok((rendered_payload, sound))
+}
+
+fn graph_instance_admission_error(location: &Path, detail: String) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location.display().to_string(),
+        ExecErrorKind::GraphInstanceAdmission(detail),
+    ))
+}
+
+fn graph_instance_admission_result<T, E: std::fmt::Display>(
+    location: &Path,
+    result: Result<T, E>,
+) -> Result<T, GiwriError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(graph_instance_admission_error(location, error.to_string())),
+    }
 }
 
 /// Whether this invocation can put an ordinary command in front of the engine,
@@ -1957,7 +2178,8 @@ mod tests {
         ProjectAnchor::open(root).expect("a fixture project root opens")
     }
     use giwri_store::{
-        Continue, DurabilityObserver, RecordRegistry, RecordingDurability, RegistryFailPoint,
+        ContentIndex, Continue, DurabilityObserver, DurableRecordRegistry, RecordRegistry,
+        RecordingDurability, RegistryFailPoint,
     };
     use std::fs;
     use std::sync::Arc;
@@ -2005,7 +2227,7 @@ mod tests {
         }
     }
 
-    const LINEAR: &str = concat!(
+    pub(super) const LINEAR: &str = concat!(
         "giwri_schema = \"0.5.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         // Unsandboxed sets the payload's working directory to the view
@@ -2067,6 +2289,183 @@ mod tests {
         Project(directory)
     }
 
+    fn source_test_store(root: &Path) -> ContentStore<LocalObjectStore> {
+        ContentStore::new(LocalObjectStore::create(root).expect("the fixture store opens"))
+    }
+
+    fn source_test_tree(
+        content: &ContentStore<LocalObjectStore>,
+        entries: Vec<giwri_domain::TreeEntry>,
+        children: &[giwri_store::Preserved],
+    ) -> ContentDigest {
+        let tree = giwri_domain::TreeRecord::new(entries).expect("the fixture tree is ordered");
+        content
+            .preserve_tree(&tree, children)
+            .expect("the fixture tree is preserved")
+            .digest()
+    }
+
+    #[test]
+    fn graph_instance_source_distinguishes_portable_and_external_paths_and_capture_state() {
+        let project = project();
+        let ritual_path = write_ritual(project.path(), "source text");
+        let anchored = held(project.path());
+        let content = source_test_store(project.path());
+
+        let external_directory = TempDir::new().unwrap();
+        let external_path = external_directory.path().join("external.toml");
+        fs::write(&external_path, "external source").unwrap();
+        let external = graph_instance_source(
+            &external_path,
+            &anchored,
+            ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"unused"),
+            b"external source",
+            &content,
+        )
+        .unwrap();
+        assert_eq!(
+            external,
+            GraphInstanceSource::ExternalLocalPath(external_path)
+        );
+
+        let empty_tree = source_test_tree(&content, Vec::new(), &[]);
+        let missing = graph_instance_source(
+            &ritual_path,
+            &anchored,
+            empty_tree,
+            b"source text",
+            &content,
+        )
+        .unwrap();
+        assert!(matches!(
+            missing,
+            GraphInstanceSource::ProjectRelative {
+                captured_kind: None,
+                captured_value: None,
+                matches_loaded_text: None,
+                ..
+            }
+        ));
+
+        let bytes = content
+            .preserve(giwri_domain::DigestDomain::FileContent, b"source text")
+            .unwrap();
+        let entry =
+            giwri_domain::TreeEntry::new("r.toml", TreeEntryKind::File, bytes.digest()).unwrap();
+        let same_tree =
+            source_test_tree(&content, vec![entry.clone()], std::slice::from_ref(&bytes));
+        let same =
+            graph_instance_source(&ritual_path, &anchored, same_tree, b"source text", &content)
+                .unwrap();
+        assert!(matches!(
+            same,
+            GraphInstanceSource::ProjectRelative {
+                captured_kind: Some(TreeEntryKind::File),
+                matches_loaded_text: Some(true),
+                ..
+            }
+        ));
+
+        let different = graph_instance_source(
+            &ritual_path,
+            &anchored,
+            same_tree,
+            b"different loaded source",
+            &content,
+        )
+        .unwrap();
+        assert!(matches!(
+            different,
+            GraphInstanceSource::ProjectRelative {
+                matches_loaded_text: Some(false),
+                ..
+            }
+        ));
+
+        let directory = content
+            .preserve_tree(&giwri_domain::TreeRecord::new(Vec::new()).unwrap(), &[])
+            .unwrap();
+        let directory_entry =
+            giwri_domain::TreeEntry::new("r.toml", TreeEntryKind::Directory, directory.digest())
+                .unwrap();
+        let directory_tree = source_test_tree(
+            &content,
+            vec![directory_entry],
+            std::slice::from_ref(&directory),
+        );
+        let captured_directory = graph_instance_source(
+            &ritual_path,
+            &anchored,
+            directory_tree,
+            b"source text",
+            &content,
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_directory,
+            GraphInstanceSource::ProjectRelative {
+                captured_kind: Some(TreeEntryKind::Directory),
+                matches_loaded_text: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn graph_instance_source_refuses_unresolvable_or_nonportable_paths_and_missing_children() {
+        let project = project();
+        let ritual_path = write_ritual(project.path(), "source text");
+        let anchored = held(project.path());
+        let content = source_test_store(project.path());
+        let tree = source_test_tree(&content, Vec::new(), &[]);
+
+        let missing = project.path().join("missing.toml");
+        assert!(graph_instance_source(&missing, &anchored, tree, b"", &content).is_err());
+
+        let missing_tree = ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"not stored");
+        assert!(
+            graph_instance_source(&ritual_path, &anchored, missing_tree, b"", &content).is_err()
+        );
+
+        let nonportable_path = project.path().join("bad\\logical-name.toml");
+        fs::write(&nonportable_path, "not portable").unwrap();
+        let error =
+            graph_instance_source(&nonportable_path, &anchored, tree, b"", &content).unwrap_err();
+        assert!(error.contains("valid LogicalPath"));
+
+        let moved = project.path().with_extension("held");
+        fs::rename(project.path(), &moved).unwrap();
+        let error =
+            graph_instance_source(&ritual_path, &anchored, tree, b"", &content).unwrap_err();
+        assert!(error.contains("held project root"));
+        fs::rename(moved, project.path()).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let invalid_path = project
+                .path()
+                .join(std::ffi::OsString::from_vec(vec![b'n', 0xff, b'm']));
+            fs::write(&invalid_path, "not portable").unwrap();
+            let error =
+                graph_instance_source(&invalid_path, &anchored, tree, b"", &content).unwrap_err();
+            assert!(error.contains("not UTF-8"));
+        }
+
+        let missing_child =
+            ContentDigest::compute(giwri_domain::DigestDomain::FileContent, b"absent");
+        let broken_entry =
+            giwri_domain::TreeEntry::new("r.toml", TreeEntryKind::File, missing_child).unwrap();
+        let broken_record = giwri_domain::TreeRecord::new(vec![broken_entry]).unwrap();
+        let broken_tree = content
+            .preserve(giwri_domain::DigestDomain::Tree, &broken_record.encode())
+            .unwrap()
+            .digest();
+        let error =
+            graph_instance_source(&ritual_path, &anchored, broken_tree, b"", &content).unwrap_err();
+        assert!(!error.is_empty());
+    }
+
     pub(super) fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {
         let path = project.join("r.toml");
         fs::write(&path, text).unwrap();
@@ -2089,11 +2488,27 @@ mod tests {
             &default_workspace_root(),
             &mut Vec::new(),
             &search,
+            crate::history_association::AssociationRequest::Unlinked,
+            &mut super::unlinked_association_answer,
         )
         .expect_err("an explicitly named but absent machine config is a refusal");
 
         assert_eq!(crate::error_code::code(&error), "unreadable_file");
         assert_eq!(error.location(), missing.display().to_string());
+        assert_eq!(
+            super::unlinked_association_answer(
+                &crate::history_association::AssociationQuestion::NoBinding
+            )
+            .unwrap(),
+            crate::history_association::AssociationAnswer::Unlinked
+        );
+        let admission_error =
+            super::graph_instance_admission_error(&missing, "fixture refusal".to_owned());
+        assert_eq!(
+            crate::error_code::code(&admission_error),
+            "graph_instance_admission"
+        );
+        assert!(admission_error.to_string().contains("fixture refusal"));
     }
 
     #[test]
@@ -2535,15 +2950,15 @@ mod tests {
             "]\n",
         );
         let path = write_ritual(project.path(), text);
-        // `a` and `b` each cross the registry's finalization barrier five
-        // times (their resolved input set, the bootstrap Runtime's
-        // `RuntimeResolution` and `RuntimeResolutionResult` (R3), their
-        // Waking, then their terminal group); `consume` resolves no input
-        // set at all, because its inputs contradict — so the eleventh
-        // crossing is its own conflict record, which this observer aborts.
+        // The admission Capture and pinned graph-root pair are the first two
+        // crossings. `a` and `b` each then cross six times (their Activation,
+        // resolved input set, the bootstrap Runtime's `RuntimeResolution`
+        // and `RuntimeResolutionResult` (R3), their Waking, then their
+        // terminal group); `consume`'s Activation is crossing fifteen and its
+        // conflict record is crossing sixteen, which this observer aborts.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            12,
+            16,
         ));
         let error = run_observed(
             &held(project.path()),
@@ -2560,42 +2975,29 @@ mod tests {
         assert_eq!(crate::error_code::code(&error), "input_conflicted");
     }
 
-    /// A `Write` adapter that, having observed `after` NDJSON event lines,
-    /// makes the project's content-addressed objects unreadable — modelling
-    /// a real storage fault arriving between two producers finishing and a
-    /// downstream consumer trying to compose their outputs, so that
-    /// `decide_inner`'s own call to `resolve_inputs` (not a standalone call
-    /// to it) is what fails.
-    struct LockObjectsAfter {
+    /// Locks CAS objects immediately after a chosen transaction has become
+    /// durable. This lets the test reach consumer input resolution only after
+    /// its Activation provenance is safely recorded.
+    struct LockObjectsAfterTransaction {
         objects_directory: std::path::PathBuf,
-        buffered: String,
-        lines_seen: u32,
-        after_lines: u32,
-        locked: bool,
+        remaining: AtomicU32,
     }
 
-    impl std::io::Write for LockObjectsAfter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    impl DurabilityObserver for LockObjectsAfterTransaction {
+        fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
             use std::os::unix::fs::PermissionsExt as _;
 
-            // `write_event`'s `writeln!` may split one NDJSON line across
-            // several `write` calls (the formatted content, then the
-            // newline), so this counts *complete lines* rather than calls,
-            // and locks down the object store exactly once, the first
-            // moment the requested number of full events have been seen.
-            self.buffered.push_str(&String::from_utf8_lossy(buf));
-            self.lines_seen = u32::try_from(self.buffered.matches('\n').count()).unwrap();
-            if !self.locked && self.lines_seen >= self.after_lines {
-                self.locked = true;
-                let mut permissions = fs::metadata(&self.objects_directory)?.permissions();
+            if point == RegistryFailPoint::AfterFinalizationBarrier
+                && self.remaining.fetch_sub(1, Ordering::SeqCst) == 1
+            {
+                let mut permissions = fs::metadata(&self.objects_directory)
+                    .expect("the fixture object store remains present")
+                    .permissions();
                 permissions.set_mode(0o000);
-                fs::set_permissions(&self.objects_directory, permissions)?;
+                fs::set_permissions(&self.objects_directory, permissions)
+                    .expect("the fixture object directory can be sealed");
             }
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
+            Continue::Proceed
         }
     }
 
@@ -2640,13 +3042,12 @@ mod tests {
             )
             .join("store")
             .join("objects");
-        let mut sink = LockObjectsAfter {
+        // Capture + graph root (2), then two complete producer Activations
+        // (6 transactions each), then the consumer's Activation (15).
+        let observer = Arc::new(LockObjectsAfterTransaction {
             objects_directory: objects_directory.clone(),
-            buffered: String::new(),
-            lines_seen: 0,
-            after_lines: 2,
-            locked: false,
-        };
+            remaining: AtomicU32::new(15),
+        });
 
         let error = run_observed(
             &held(project.path()),
@@ -2654,14 +3055,12 @@ mod tests {
             &["a".to_owned(), "b".to_owned()],
             true,
             &[],
-            Some(&mut sink),
-            DurabilityObservation::unobserved(),
+            None,
+            DurabilityObservation::by(observer),
             &default_workspace_root(),
             &mut Vec::new(),
         )
         .unwrap_err();
-        std::io::Write::flush(&mut sink).unwrap();
-
         let mut permissions = fs::metadata(&objects_directory).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&objects_directory, permissions).unwrap();
@@ -3319,6 +3718,34 @@ mod tests {
             warnings.is_empty(),
             "a refused admission reports no host warning, because it recorded nothing"
         );
+        let (content, index) =
+            open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+                .expect("the substrate opens");
+        assert!(
+            index.enumerate().unwrap().is_empty(),
+            "refusal leaves no CAS objects"
+        );
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            DurabilityObservation::unobserved(),
+            index.as_ref(),
+        );
+        for kind in [
+            RecordKind::Capture,
+            RecordKind::GraphInstance,
+            RecordKind::ExecutionContinuation,
+            RecordKind::Activation,
+        ] {
+            assert!(registry.enumerate(Some(kind)).unwrap().is_empty());
+        }
+        let source_digest = ContentDigest::compute(
+            giwri_domain::DigestDomain::DefinitionText,
+            &fs::read(path).expect("the loaded definition remains on disk"),
+        );
+        assert!(
+            !content.contains(&source_digest).unwrap(),
+            "refusal happens before the source DefinitionText is preserved"
+        );
     }
 
     #[test]
@@ -3464,17 +3891,17 @@ mod tests {
         }
     }
 
-    /// The *first* registry transaction of an Activation is now its resolved
-    /// input set, which the Waking about to be authorized names. Losing that
-    /// one stops the attempt before any authority exists to run it, and is a
-    /// dataflow-infrastructure failure rather than an authorization failure.
+    /// Activation provenance and the run-root records precede input
+    /// resolution. Losing the resolved-input record still stops the attempt
+    /// before any authority exists to run it, and is a dataflow-infrastructure
+    /// failure rather than an authorization failure.
     #[test]
     fn an_unrecordable_resolved_input_set_stops_the_activation_before_authorization() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            2,
+            4,
         ));
         let error = run_observed(
             &held(project.path()),
@@ -3499,11 +3926,12 @@ mod tests {
     fn a_bootstrap_runtime_resolution_failure_is_reported_distinctly() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
-        // The second crossing is `build`'s own `RuntimeResolution` admission
-        // (the first is its resolved, empty input set).
+        // The fifth crossing is `build`'s own `RuntimeResolution` admission:
+        // Capture, root, Activation, and the resolved empty input set precede
+        // it.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            3,
+            5,
         ));
         let error = run_observed(
             &held(project.path()),
@@ -3527,14 +3955,11 @@ mod tests {
     fn an_authorization_failure_stops_the_waking_before_it_ever_runs() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
-        // `build` crosses the finalization barrier four times before its own
-        // Waking's transaction finalizes: its resolved (empty) input set,
-        // then the bootstrap Runtime's `RuntimeResolution` and
-        // `RuntimeResolutionResult` (R3), then the Waking itself — which is
-        // the crossing this observer stops.
+        // Capture, the graph root, Activation, resolved inputs, and both
+        // bootstrap Runtime records precede `build`'s Waking.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            5,
+            7,
         ));
         let error = run_observed(
             &held(project.path()),
@@ -3558,12 +3983,11 @@ mod tests {
     fn an_unobserved_terminal_group_is_distinguished_from_an_authorization_failure() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
-        // One crossing further than the authorization-failure case above:
-        // `build`'s Waking (the fourth crossing) finalizes, and its terminal
-        // group (the fifth) is stopped instead.
+        // One crossing beyond the authorization-failure case: its Waking
+        // finalizes, and its terminal group is stopped instead.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            6,
+            8,
         ));
         let error = run_observed(
             &held(project.path()),
@@ -4295,6 +4719,16 @@ mod tests {
 
     #[test]
     fn traversal_errors_the_engine_itself_cannot_reach_still_map_to_stable_codes() {
+        let undeclared = traversal_error_to_giwri(TraversalError::UndeclaredEntry(
+            giwri_grammar::Name::new("missing").unwrap(),
+        ));
+        assert_eq!(crate::error_code::code(&undeclared), "undeclared_entry");
+
+        let unselected = traversal_error_to_giwri(TraversalError::NoEntrySelected(
+            [giwri_grammar::Name::new("one").unwrap()].into(),
+        ));
+        assert_eq!(crate::error_code::code(&unselected), "no_entry_selected");
+
         let undecidable = traversal_error_to_giwri(TraversalError::UndecidableProducer(
             giwri_grammar::Name::new("gather").unwrap(),
         ));
@@ -4307,6 +4741,19 @@ mod tests {
             [giwri_grammar::Name::new("a").unwrap()].into(),
         ));
         assert_eq!(crate::error_code::code(&unorderable), "graph_unorderable");
+    }
+
+    #[test]
+    fn graph_instance_admission_construction_errors_keep_the_source_location() {
+        let error = graph_instance_admission_result::<(), _>(
+            Path::new("ritual.toml"),
+            Err("fixture construction failure"),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.location(), "ritual.toml");
+        assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+        assert!(error.to_string().contains("fixture construction failure"));
     }
 
     #[test]
@@ -4680,6 +5127,130 @@ mod boundary_tests {
         recorded_family(content.as_ref(), &registry, kind, decode).expect("the family reads")
     }
 
+    #[test]
+    fn a_successful_awaken_admits_one_pinned_graph_root_and_activation_chain() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let (payload, sound) = awaken(&project, LINEAR);
+        assert!(sound, "{payload:?}");
+
+        let instances = recorded(
+            project.path(),
+            RecordKind::GraphInstance,
+            GraphInstanceRecord::decode,
+        );
+        let continuations = recorded(
+            project.path(),
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        );
+        let activations = recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        );
+        let captures = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode);
+
+        assert_eq!(instances.len(), 1);
+        assert_eq!(continuations.len(), 1);
+        assert_eq!(activations.len(), payload.visits.len());
+        let instance = &instances[0];
+        let continuation = &continuations[0];
+        assert_eq!(continuation.graph_instance(), instance.id());
+        assert_eq!(continuation.parent(), None);
+        assert_eq!(continuation.frontier(), None);
+        assert_eq!(instance.admission_capture(), captures[0].id());
+        assert_eq!(instance.admission_tree(), captures[0].tree());
+        assert!(matches!(
+            captures[0].authority().invocation(),
+            giwri_domain::InvocationCause::InstanceAdmission { .. }
+        ));
+        assert!(matches!(
+            instance.source(),
+            GraphInstanceSource::ProjectRelative {
+                path,
+                captured_kind: Some(TreeEntryKind::File),
+                captured_value: Some(_),
+                matches_loaded_text: Some(true),
+            } if path.as_str() == "r.toml"
+        ));
+        assert!(
+            activations
+                .iter()
+                .all(|activation| activation.continuation() == continuation.id())
+        );
+        let mut activation_ids: Vec<_> = activations.iter().map(ActivationRecord::id).collect();
+        activation_ids.sort_by_key(ToString::to_string);
+        activation_ids.dedup();
+        assert_eq!(activation_ids.len(), activations.len());
+
+        let (content, _index) =
+            open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+                .expect("the substrate opens");
+        assert_eq!(
+            content.load(&instance.definition_text()).unwrap(),
+            fs::read(path).unwrap()
+        );
+        let configuration = content.load(&instance.effective_configuration()).unwrap();
+        assert!(
+            !String::from_utf8(configuration)
+                .unwrap()
+                .contains(project.path().to_str().unwrap())
+        );
+    }
+
+    #[test]
+    fn interrupted_run_root_admission_exposes_neither_root_record() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            2,
+        ));
+        let result = run_observed(
+            &held(project.path()),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &std::env::temp_dir(),
+            &mut Vec::new(),
+        );
+        assert!(result.is_err(), "the second transaction is root admission");
+        assert!(
+            recorded::<GraphInstanceRecord>(
+                project.path(),
+                RecordKind::GraphInstance,
+                GraphInstanceRecord::decode,
+            )
+            .is_empty()
+        );
+        assert!(
+            recorded::<ExecutionContinuationRecord>(
+                project.path(),
+                RecordKind::ExecutionContinuation,
+                ExecutionContinuationRecord::decode,
+            )
+            .is_empty()
+        );
+        assert!(
+            recorded::<ActivationRecord>(
+                project.path(),
+                RecordKind::Activation,
+                ActivationRecord::decode,
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            recorded::<CaptureRecord>(project.path(), RecordKind::Capture, CaptureRecord::decode)
+                .len(),
+            1,
+            "the already-finalized admission Capture is independent of atomic root admission"
+        );
+    }
+
     /// The Activation a boundary-caused record names, and the continuation it
     /// ran under.
     fn caused_by(authority: &giwri_domain::AuthorityContext) -> Option<(String, String)> {
@@ -4688,7 +5259,9 @@ mod boundary_tests {
                 continuation,
                 activation,
             } => Some((continuation.to_string(), activation.to_string())),
-            InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => None,
+            InvocationCause::Direct { .. }
+            | InvocationCause::InstanceAdmission { .. }
+            | InvocationCause::Workflow { .. } => None,
         }
     }
 
@@ -4764,8 +5337,18 @@ mod boundary_tests {
             .iter()
             .filter(|record| caused_by(record.authority()).is_none())
             .collect();
-        assert_eq!(admission.len(), 1, "the admission Capture stays direct");
-        assert!(admission[0].authority().executor().is_none());
+        assert_eq!(
+            admission.len(),
+            1,
+            "one admission Capture is linked to the run root"
+        );
+        assert!(matches!(
+            admission[0].authority().invocation(),
+            giwri_domain::InvocationCause::InstanceAdmission {
+                interface: giwri_domain::Interface::Cli
+            }
+        ));
+        assert!(admission[0].authority().executor().is_some());
 
         let boundary: Vec<&CaptureRecord> = records
             .iter()

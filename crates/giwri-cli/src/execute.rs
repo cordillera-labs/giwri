@@ -50,7 +50,7 @@ use clap::Parser;
 use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning};
 use serde::Serialize;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -151,8 +151,21 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             events,
             unsandboxed,
             secret,
+            history_revision,
+            unlinked,
         } => {
-            return dispatch_awaken(&cli, path, entry, *events, *unsandboxed, secret, out, err);
+            return dispatch_awaken(
+                &cli,
+                path,
+                entry,
+                *events,
+                *unsandboxed,
+                secret,
+                history_revision.as_deref(),
+                *unlinked,
+                out,
+                err,
+            );
         }
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
@@ -258,6 +271,7 @@ fn report_awaken(
     events: bool,
     unsandboxed: bool,
     secret: &[String],
+    association_request: crate::history_association::AssociationRequest,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -278,12 +292,17 @@ fn report_awaken(
     // same reading before anything can fail, so each is reported exactly once
     // and none is lost to a failure earlier than admission.
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
-    let result = crate::awaken_command::run_anchored(
+    let mut choose = |question: &crate::history_association::AssociationQuestion| {
+        prompt_history_association(question, err)
+    };
+    let result = crate::awaken_command::run_anchored_with_association(
         anchored,
         path,
         entry,
         unsandboxed,
         secret,
+        association_request,
+        &mut choose,
         events_sink,
         &mut warnings,
     );
@@ -403,6 +422,8 @@ fn dispatch_awaken(
     events: bool,
     unsandboxed: bool,
     secret: &[String],
+    history_revision: Option<&str>,
+    unlinked: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -414,6 +435,24 @@ fn dispatch_awaken(
         Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
+    let association_request = if let Some(revision) = history_revision {
+        match revision.parse::<giwri_domain::RecordId>() {
+            Ok(revision) => crate::history_association::AssociationRequest::Revision(revision),
+            Err(error) => {
+                let error = GiwriError::from(crate::exec_error::ExecError::new(
+                    "--history-revision",
+                    crate::exec_error::ExecErrorKind::RitualRevisionAssociation(format!(
+                        "expected a typed RitualRevision record id: {error}"
+                    )),
+                ));
+                return report_error(&error, cli.json, Vec::new(), out, err);
+            }
+        }
+    } else if unlinked {
+        crate::history_association::AssociationRequest::Unlinked
+    } else {
+        crate::history_association::AssociationRequest::Automatic
+    };
     report_awaken(
         cli.json,
         &anchored,
@@ -422,9 +461,96 @@ fn dispatch_awaken(
         events,
         unsandboxed,
         secret,
+        association_request,
         out,
         err,
     )
+}
+
+fn prompt_history_association(
+    question: &crate::history_association::AssociationQuestion,
+    err: &mut dyn Write,
+) -> Result<crate::history_association::AssociationAnswer, String> {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    prompt_history_association_from(question, stdin.is_terminal(), &mut input, err)
+}
+
+fn prompt_history_association_from(
+    question: &crate::history_association::AssociationQuestion,
+    interactive: bool,
+    input: &mut dyn BufRead,
+    err: &mut dyn Write,
+) -> Result<crate::history_association::AssociationAnswer, String> {
+    if !interactive {
+        return Ok(crate::history_association::AssociationAnswer::ChoiceRequired(
+            "automatic association could not decide; pass --history-revision <RITUAL_REVISION> or --unlinked".to_owned(),
+        ));
+    }
+    let candidates = match question {
+        crate::history_association::AssociationQuestion::NoBinding => {
+            writeln!(
+                err,
+                "No project-bound definition history applies to this source."
+            )
+            .map_err(|error| error.to_string())?;
+            &[][..]
+        }
+        crate::history_association::AssociationQuestion::NoMatchingRevision { alias, grimoire } => {
+            writeln!(
+                err,
+                "No matching RitualRevision exists in bound history '{alias}' ({grimoire})."
+            )
+            .map_err(|error| error.to_string())?;
+            &[][..]
+        }
+        crate::history_association::AssociationQuestion::AmbiguousMatches {
+            alias,
+            grimoire,
+            candidates,
+        } => {
+            writeln!(
+                err,
+                "Several matching RitualRevisions exist in bound history '{alias}' ({grimoire}):"
+            )
+            .map_err(|error| error.to_string())?;
+            for candidate in candidates {
+                writeln!(err, "  {candidate}").map_err(|error| error.to_string())?;
+            }
+            candidates.as_slice()
+        }
+    };
+    loop {
+        let prompt = if candidates.is_empty() {
+            "Continue unlinked? Type 'unlinked' or 'cancel': "
+        } else {
+            "Enter an exact revision id, 'unlinked', or 'cancel': "
+        };
+        write!(err, "{prompt}").map_err(|error| error.to_string())?;
+        err.flush().map_err(|error| error.to_string())?;
+        let mut choice = String::new();
+        input
+            .read_line(&mut choice)
+            .map_err(|error| error.to_string())?;
+        let choice = choice.trim();
+        if choice == "unlinked" {
+            return Ok(crate::history_association::AssociationAnswer::Unlinked);
+        }
+        if choice == "cancel" || choice.is_empty() {
+            return Ok(crate::history_association::AssociationAnswer::Cancel);
+        }
+        if let Some(revision) = candidates
+            .iter()
+            .copied()
+            .find(|candidate| candidate.to_string() == choice)
+        {
+            return Ok(crate::history_association::AssociationAnswer::Revision(
+                revision,
+            ));
+        }
+        writeln!(err, "That is not one of the available choices.")
+            .map_err(|error| error.to_string())?;
+    }
 }
 
 /// Releases provider cache residency and reports it.
@@ -705,6 +831,67 @@ fn run_command(
 mod tests {
     use super::*;
     use giwri_grammar::WORKED_EXAMPLE;
+    use std::io::{Cursor, Error, ErrorKind, Read};
+
+    struct WriteFails;
+
+    impl Write for WriteFails {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            Err(Error::new(ErrorKind::BrokenPipe, "fixture writer refused"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(Error::new(ErrorKind::BrokenPipe, "fixture writer refused"))
+        }
+    }
+
+    struct FlushFails(Vec<u8>);
+
+    impl Write for FlushFails {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(Error::new(ErrorKind::BrokenPipe, "fixture flush refused"))
+        }
+    }
+
+    struct FailOnText {
+        needle: String,
+        output: Vec<u8>,
+    }
+
+    impl Write for FailOnText {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.output.extend_from_slice(bytes);
+            if String::from_utf8_lossy(&self.output).contains(&self.needle) {
+                return Err(Error::new(ErrorKind::BrokenPipe, "fixture writer refused"));
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct ReadFails;
+
+    impl Read for ReadFails {
+        fn read(&mut self, _bytes: &mut [u8]) -> std::io::Result<usize> {
+            Err(Error::other("fixture read refused"))
+        }
+    }
+
+    impl BufRead for ReadFails {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            Err(Error::other("fixture read refused"))
+        }
+
+        fn consume(&mut self, _amount: usize) {}
+    }
 
     fn fixture(text: &str) -> tempfile::NamedTempFile {
         let mut file = tempfile::NamedTempFile::new().unwrap();
@@ -715,6 +902,221 @@ mod tests {
     fn run_args(args: &[&str]) -> (String, String) {
         let (stdout, stderr, _) = run_args_with_status(args);
         (stdout, stderr)
+    }
+
+    #[test]
+    fn interactive_history_association_accepts_only_a_listed_revision_or_unlinked_choice() {
+        let revision = giwri_domain::RecordId::generate(giwri_domain::RecordKind::RitualRevision);
+        let question = crate::history_association::AssociationQuestion::AmbiguousMatches {
+            alias: "ci".to_owned(),
+            grimoire: giwri_domain::RecordId::generate(giwri_domain::RecordKind::Grimoire),
+            candidates: vec![revision],
+        };
+        let mut input = Cursor::new(format!("not-a-candidate\n{revision}\n"));
+        let mut output = Vec::new();
+        let answer =
+            prompt_history_association_from(&question, true, &mut input, &mut output).unwrap();
+        assert_eq!(
+            answer,
+            crate::history_association::AssociationAnswer::Revision(revision)
+        );
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("not one of the available choices")
+        );
+
+        let question = crate::history_association::AssociationQuestion::NoMatchingRevision {
+            alias: "ci".to_owned(),
+            grimoire: giwri_domain::RecordId::generate(giwri_domain::RecordKind::Grimoire),
+        };
+        for (input_text, expected) in [
+            (
+                "unlinked\n",
+                crate::history_association::AssociationAnswer::Unlinked,
+            ),
+            (
+                "cancel\n",
+                crate::history_association::AssociationAnswer::Cancel,
+            ),
+            ("\n", crate::history_association::AssociationAnswer::Cancel),
+        ] {
+            let mut input = Cursor::new(input_text);
+            let mut output = Vec::new();
+            assert_eq!(
+                prompt_history_association_from(&question, true, &mut input, &mut output).unwrap(),
+                expected
+            );
+        }
+
+        let question = crate::history_association::AssociationQuestion::NoBinding;
+        let mut input = Cursor::new("unlinked\n");
+        let mut output = Vec::new();
+        assert_eq!(
+            prompt_history_association_from(&question, true, &mut input, &mut output).unwrap(),
+            crate::history_association::AssociationAnswer::Unlinked
+        );
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("No project-bound")
+        );
+
+        let mut input = Cursor::new("");
+        let mut output = Vec::new();
+        assert!(matches!(
+            prompt_history_association_from(&question, false, &mut input, &mut output).unwrap(),
+            crate::history_association::AssociationAnswer::ChoiceRequired(_)
+        ));
+    }
+
+    #[test]
+    fn interactive_history_association_reports_input_and_output_failures() {
+        let question = crate::history_association::AssociationQuestion::NoBinding;
+        let mut input = Cursor::new("unlinked\n");
+        assert!(
+            prompt_history_association_from(&question, true, &mut input, &mut WriteFails).is_err()
+        );
+        assert!(WriteFails.flush().is_err());
+
+        let question = crate::history_association::AssociationQuestion::AmbiguousMatches {
+            alias: "ci".to_owned(),
+            grimoire: giwri_domain::RecordId::generate(giwri_domain::RecordKind::Grimoire),
+            candidates: vec![giwri_domain::RecordId::generate(
+                giwri_domain::RecordKind::RitualRevision,
+            )],
+        };
+        let mut input = Cursor::new("unlinked\n");
+        let mut output = FlushFails(Vec::new());
+        assert!(prompt_history_association_from(&question, true, &mut input, &mut output).is_err());
+        assert!(
+            String::from_utf8(output.0)
+                .unwrap()
+                .contains("Enter an exact revision id")
+        );
+
+        let mut input = ReadFails;
+        let mut output = Vec::new();
+        assert!(prompt_history_association_from(&question, true, &mut input, &mut output).is_err());
+        assert!(ReadFails.read(&mut [0; 1]).is_err());
+        ReadFails.consume(0);
+    }
+
+    #[test]
+    fn history_association_prompt_locates_failures_while_listing_choices() {
+        use crate::history_association::AssociationQuestion;
+
+        let no_match = AssociationQuestion::NoMatchingRevision {
+            alias: "ci".to_owned(),
+            grimoire: giwri_domain::RecordId::generate(giwri_domain::RecordKind::Grimoire),
+        };
+        let mut input = Cursor::new("unlinked\n");
+        assert!(
+            prompt_history_association_from(&no_match, true, &mut input, &mut WriteFails).is_err()
+        );
+
+        let revision = giwri_domain::RecordId::generate(giwri_domain::RecordKind::RitualRevision);
+        let ambiguous = AssociationQuestion::AmbiguousMatches {
+            alias: "ci".to_owned(),
+            grimoire: giwri_domain::RecordId::generate(giwri_domain::RecordKind::Grimoire),
+            candidates: vec![revision],
+        };
+        let mut input = Cursor::new("unlinked\n");
+        assert!(
+            prompt_history_association_from(&ambiguous, true, &mut input, &mut WriteFails).is_err()
+        );
+
+        let mut input = Cursor::new("unlinked\n");
+        let mut output = FailOnText {
+            needle: "ritual_revision:".to_owned(),
+            output: Vec::new(),
+        };
+        let candidate_write =
+            prompt_history_association_from(&ambiguous, true, &mut input, &mut output);
+        assert!(candidate_write.is_err());
+        assert!(String::from_utf8_lossy(&output.output).contains("ritual_revision:"));
+
+        let mut input = Cursor::new("unlinked\n");
+        let mut output = FailOnText {
+            needle: "Enter an exact revision id".to_owned(),
+            output: Vec::new(),
+        };
+        assert!(
+            prompt_history_association_from(&ambiguous, true, &mut input, &mut output).is_err()
+        );
+
+        let mut input = Cursor::new("not-a-choice\nunlinked\n");
+        let mut output = FailOnText {
+            needle: "That is not one of the available choices.".to_owned(),
+            output: Vec::new(),
+        };
+        assert!(
+            prompt_history_association_from(&ambiguous, true, &mut input, &mut output).is_err()
+        );
+    }
+
+    #[test]
+    fn process_os_arguments_use_the_same_utf8_conversion() {
+        let converted = convert_argv(std::env::args_os()).unwrap();
+        assert!(!converted.is_empty());
+    }
+
+    #[test]
+    fn awaken_rejects_a_malformed_explicit_history_identity_before_running() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().to_str().unwrap();
+        let ritual = project.path().join("r.toml");
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        std::fs::write(&ritual, "not read before the bad association is rejected").unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            ritual.to_str().unwrap(),
+            "--history-revision",
+            "not-a-record-id",
+        ]);
+        assert!(stdout.is_empty());
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(stderr.contains("expected a typed RitualRevision record id"));
+    }
+
+    #[test]
+    fn awaken_parses_a_typed_history_identity_before_resolving_its_association() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().to_str().unwrap();
+        let ritual = project.path().join("r.toml");
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &ritual,
+            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n",
+        )
+        .unwrap();
+        let wrong_family = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Activation);
+        let wrong_family_text = wrong_family.to_string();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            ritual.to_str().unwrap(),
+            "--history-revision",
+            &wrong_family_text,
+        ]);
+        assert!(stdout.is_empty());
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(
+            stderr.contains(&format!("cannot associate {wrong_family}")),
+            "{stderr}"
+        );
+        assert!(stderr.contains("before Capture"), "{stderr}");
     }
 
     #[test]
@@ -1194,12 +1596,41 @@ mod tests {
             "awaken",
             &ritual,
             "--unsandboxed",
+            "--unlinked",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
         assert!(stderr.is_empty());
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn headless_awaken_requires_an_association_choice_before_creating_engine_state() {
+        let (project, ritual) = awaken_project();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            value["error"]["code"], "ritual_revision_association_choice_required",
+            "a headless invocation with no binding must ask for --unlinked"
+        );
+        assert!(stderr.is_empty(), "machine errors are rendered on stdout");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+        assert!(
+            !project.path().join(".giwri").exists(),
+            "the unresolved choice must precede Capture, CAS, and registry creation"
         );
     }
 
@@ -1308,6 +1739,7 @@ mod tests {
             "awaken",
             &ritual,
             "--unsandboxed",
+            "--unlinked",
             "--events",
         ]);
         // Exactly one NDJSON event line, then the pretty-printed terminal
@@ -1336,6 +1768,7 @@ mod tests {
                 "--json",
                 "awaken",
                 &ritual,
+                "--unlinked",
                 "--events",
             ],
             "--json and --events",
@@ -1365,6 +1798,7 @@ mod tests {
             "awaken",
             path.to_str().unwrap(),
             "--unsandboxed",
+            "--unlinked",
         ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(
@@ -1410,6 +1844,7 @@ mod tests {
             "awaken",
             &ritual,
             "--unsandboxed",
+            "--unlinked",
         ]);
         assert_eq!(
             format!("{status:?}"),
@@ -1467,6 +1902,7 @@ mod tests {
             "awaken",
             &ritual,
             "--unsandboxed",
+            "--unlinked",
             "--events",
         ]);
         let first_line = events.split_once('\n').expect("at least one event").0;
@@ -1503,7 +1939,15 @@ mod tests {
         let waking = "01a04a1b-7343-71c2-8e05-21e9e50ed142";
         let commands: [&[&str]; 4] = [
             &["giwri", "--json", "--project", &root, "status"],
-            &["giwri", "--json", "--project", &root, "awaken", &ritual],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "awaken",
+                &ritual,
+                "--unlinked",
+            ],
             &[
                 "giwri",
                 "--json",
@@ -1984,6 +2428,7 @@ mod tests {
             "awaken",
             &ritual,
             "--unsandboxed",
+            "--unlinked",
         ]);
         assert!(
             stderr.starts_with("warning: capture.exclude[0]:"),
@@ -2004,6 +2449,7 @@ mod tests {
             "awaken",
             &ritual,
             "--unsandboxed",
+            "--unlinked",
         ]);
         assert!(json_stderr.is_empty(), "--json reports on stdout only");
         let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
@@ -2044,6 +2490,7 @@ mod tests {
             "awaken",
             path.to_str().unwrap(),
             "--unsandboxed",
+            "--unlinked",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
         assert!(stderr.is_empty(), "no narrowing, nothing to warn about");

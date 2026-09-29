@@ -848,6 +848,7 @@ fn boundary_activation(record: &CaptureRecord) -> Option<ActivationId> {
     match record.authority().invocation() {
         giwri_domain::InvocationCause::Boundary { activation, .. } => Some(*activation),
         giwri_domain::InvocationCause::Direct { .. }
+        | giwri_domain::InvocationCause::InstanceAdmission { .. }
         | giwri_domain::InvocationCause::Workflow { .. } => None,
     }
 }

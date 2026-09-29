@@ -61,6 +61,23 @@ pub fn invocation_authority(project: ProjectId) -> AuthorityContext {
     )
 }
 
+/// Authority context for the Capture that establishes the project state of a
+/// new execution root. The cause remains distinct from both a standalone
+/// Capture and the later evidence link from `GraphInstance` to Capture.
+#[must_use]
+pub fn instance_admission_authority(
+    executor: ExecutorInstanceId,
+    project: ProjectId,
+) -> AuthorityContext {
+    authority_for(
+        InvocationCause::InstanceAdmission {
+            interface: Interface::Cli,
+        },
+        Some(executor),
+        project,
+    )
+}
+
 /// The authority context one engine-side boundary Activation performs its
 /// filesystem crossing under.
 ///
@@ -107,6 +124,25 @@ mod tests {
         assert!(
             authority.executor().is_none(),
             "a directly requested operation names no execution environment"
+        );
+    }
+
+    #[test]
+    fn instance_admission_is_not_mislabeled_as_a_direct_capture() {
+        let project = project();
+        let executor = ExecutorInstanceId::generate();
+        let authority = instance_admission_authority(executor, project);
+        assert_eq!(authority.project(), project);
+        assert_eq!(authority.executor(), Some(executor));
+        assert!(matches!(
+            authority.invocation(),
+            InvocationCause::InstanceAdmission {
+                interface: Interface::Cli
+            }
+        ));
+        assert_eq!(
+            authority.principal(),
+            invocation_authority(project).principal()
         );
     }
 
