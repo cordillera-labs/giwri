@@ -123,10 +123,13 @@ centered product-choice or setup-page composition.
 
 The first-run surface is a **presentation calibration instrument**. It owns one
 decision only: the local Subdued / Ritual / Deranged presentation preference.
-The three choices may preview different materialities and spatial postures, but
-they must not read as product tiers, setup progress, or capability differences.
-Structural typography, calibration datums, and one integrated selection assembly
-are preferable to three equal cards.
+It should expose one dominant live specimen whose construction changes as the
+operator moves among indexed profile detents. The profile controls are positions
+on one instrument, not three miniature product previews. Structural typography,
+calibration datums, and the changing specimen should do the explanatory work;
+equal cards, recommendation badges, and duplicated current-profile panels should
+be avoided because they restore conventional onboarding-page hierarchy. Ritual
+may remain the initial/default detent without being marketed as a superior tier.
 
 The selection surface is a **resolution machine**. Its visible facts are
 host/project resolution, project-authored tracked bindings, the current selected
