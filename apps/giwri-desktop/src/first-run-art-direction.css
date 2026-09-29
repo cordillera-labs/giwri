@@ -1,10 +1,9 @@
 /*
  * First-run presentation calibration.
  *
- * This is one calibration instrument, not three product cards. The only state
- * selected here is local presentation preference. The assembly therefore uses
- * authored registration geometry and structural typography without implying
- * setup progress, workflow readiness, or engine state.
+ * One live specimen, one indexed selector, one local presentation decision.
+ * This surface demonstrates the selected presentation posture directly rather
+ * than presenting three product-like preview cards.
  */
 
 .intensity-shell .step-rail {
@@ -12,9 +11,9 @@
 }
 
 .intensity-shell .selector {
-  left: 236px;
-  right: 226px;
-  top: 128px;
+  left: 220px;
+  right: 208px;
+  top: 108px;
   width: auto;
   translate: none;
   text-align: left;
@@ -23,13 +22,13 @@
 }
 
 .intensity-shell .selector::before {
-  content: "PRESENTATION";
+  content: "CALIBRATE";
   position: absolute;
   z-index: -1;
-  left: -24px;
-  top: -48px;
+  left: -26px;
+  top: -42px;
   color: color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
-  font-size: clamp(4.7rem, 8.2vw, 8rem);
+  font-size: clamp(4.6rem, 8vw, 7.8rem);
   font-weight: 950;
   letter-spacing: -0.065em;
   line-height: 0.82;
@@ -41,8 +40,8 @@
   content: "";
   position: absolute;
   left: -18px;
-  top: 92px;
-  bottom: 42px;
+  top: 90px;
+  bottom: 28px;
   border-left: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
   pointer-events: none;
@@ -55,20 +54,20 @@
 }
 
 .intensity-shell .selector h1 {
-  max-width: 780px;
+  max-width: 760px;
   margin: 8px 0 4px;
   color: var(--giwri-color-ink);
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  font-size: clamp(2.8rem, 5vw, 5.1rem);
+  font-size: clamp(2.7rem, 4.7vw, 4.8rem);
   font-weight: 950;
-  letter-spacing: -0.045em;
-  line-height: 0.86;
+  letter-spacing: -0.05em;
+  line-height: 0.84;
   text-transform: uppercase;
   text-shadow: none;
 }
 
 .intensity-shell .selector .lede {
-  max-width: 640px;
+  max-width: 650px;
   margin: 10px 0 0;
   color: color-mix(
     in srgb,
@@ -76,121 +75,372 @@
     var(--giwri-color-historical) 22%
   );
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 550;
-  letter-spacing: 0.045em;
+  letter-spacing: 0.04em;
   line-height: 1.45;
 }
 
-.intensity-shell .profile-frame {
+.intensity-shell .calibration-frame {
   position: relative;
   width: 100%;
-  min-height: 310px;
-  margin-top: 24px;
-  display: grid;
-  grid-template-columns: 0.86fr 1.22fr 0.96fr;
-  align-items: end;
-  gap: 0;
-  border: 0;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 25%, transparent);
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 15%, transparent);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--giwri-color-field) 18%, transparent),
-    transparent
-  );
+  margin-top: 20px;
 }
 
-.intensity-shell .profile-frame::before {
-  content: "CALIBRATION DATUM / LOCAL PRESENTATION";
+.intensity-shell .calibration-frame::before {
+  content: "PRESENTATION CALIBRATION / LOCAL ONLY";
   position: absolute;
-  left: 10px;
-  top: -14px;
+  z-index: 4;
+  left: 12px;
+  top: -13px;
   padding: 0 7px;
   background: var(--giwri-color-field);
   color: color-mix(
     in srgb,
-    var(--giwri-color-inspection) 56%,
+    var(--giwri-color-inspection) 62%,
     var(--giwri-color-text-muted)
   );
   font:
-    0.42rem ui-monospace,
+    0.4rem ui-monospace,
     SFMono-Regular,
     Menlo,
     monospace;
   letter-spacing: 0.14em;
 }
 
-.intensity-shell .profile {
+.intensity-shell .calibration-specimen {
   position: relative;
-  min-height: 244px;
-  padding: 22px 16px 18px;
-  justify-items: start;
-  align-content: end;
-  gap: 5px;
-  overflow: visible;
-  border: 0;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-structure) 28%, transparent);
+  min-height: 288px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(190px, 0.72fr);
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
   border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-structure) 18%, transparent);
-  clip-path: none;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--giwri-color-plate) 58%, transparent),
-    color-mix(in srgb, var(--giwri-color-field) 76%, transparent)
-  );
-  text-align: left;
-  box-shadow: none;
-  transition:
-    transform 140ms ease-out,
-    border-color 140ms ease-out,
-    background 140ms ease-out;
-}
-
-.intensity-shell .profile:nth-child(2) {
-  min-height: 300px;
-  padding-top: 30px;
-  border-left-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 34%,
-    transparent
-  );
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 13%, transparent);
   background:
     linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--giwri-color-authority) 6%, transparent),
-      transparent 34%
-    ),
-    color-mix(in srgb, var(--giwri-color-plate) 74%, transparent);
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 70%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 82%, transparent) 72%,
+      transparent
+    );
 }
 
-.intensity-shell .profile:last-child {
-  min-height: 270px;
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 24%, transparent);
-  background:
-    radial-gradient(
-      circle at 47% 29%,
-      color-mix(in srgb, var(--giwri-color-historical) 11%, transparent),
-      transparent 34%
-    ),
-    color-mix(in srgb, var(--giwri-color-field) 79%, transparent);
-}
-
-.intensity-shell .profile::before {
+.intensity-shell .calibration-specimen::after {
   content: "";
   position: absolute;
-  left: 14px;
-  top: 12px;
-  width: 34px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent);
+  right: 0;
+  top: 40px;
+  bottom: 0;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
 }
 
-.intensity-shell .profile::after {
+.intensity-shell .specimen-heading {
+  grid-column: 1 / -1;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 12px 8px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+  color: var(--giwri-color-inspection);
+  font:
+    0.43rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.15em;
+}
+
+.intensity-shell .specimen-heading b {
+  color: var(--giwri-color-selected);
+  font-weight: 750;
+}
+
+.intensity-shell .specimen-field {
+  position: relative;
+  min-height: 248px;
+  overflow: hidden;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 15%, transparent);
+}
+
+.intensity-shell .specimen-field::before {
+  content: "";
+  position: absolute;
+  left: 34px;
+  right: 34px;
+  top: 50%;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+}
+
+.intensity-shell .specimen-field::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  bottom: 26px;
+  left: 50%;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+}
+
+.intensity-shell .specimen-rail,
+.intensity-shell .specimen-plate,
+.intensity-shell .specimen-axis,
+.intensity-shell .specimen-locus,
+.intensity-shell .specimen-index {
+  position: absolute;
+}
+
+.intensity-shell .specimen-rail {
+  left: 10%;
+  right: 10%;
+  height: 1px;
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 38%,
+    transparent
+  );
+  transform-origin: center;
+}
+
+.intensity-shell .rail-a {
+  top: 25%;
+}
+
+.intensity-shell .rail-b {
+  top: 72%;
+}
+
+.intensity-shell .rail-c {
+  top: 48%;
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 34%,
+    transparent
+  );
+}
+
+.intensity-shell .specimen-plate {
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.intensity-shell .plate-a {
+  width: 238px;
+  height: 142px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 56%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 24%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  clip-path: polygon(
+    0 0,
+    calc(100% - 20px) 0,
+    100% 20px,
+    100% 100%,
+    20px 100%,
+    0 calc(100% - 20px)
+  );
+}
+
+.intensity-shell .plate-b {
+  width: 128px;
+  height: 74px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 34%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 24%, transparent);
+  transform: translate(28px, -20px);
+}
+
+.intensity-shell .specimen-axis {
+  left: 50%;
+  top: 50%;
+  width: 176px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 40%, transparent);
+  transform-origin: center;
+}
+
+.intensity-shell .axis-a {
+  translate: -50% -50%;
+}
+
+.intensity-shell .axis-b {
+  translate: -50% -50%;
+  transform: rotate(90deg);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 32%,
+    transparent
+  );
+}
+
+.intensity-shell .specimen-locus {
+  left: 50%;
+  top: 50%;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  translate: -50% -50%;
+  transform: rotate(45deg);
+  border: 1px solid var(--giwri-color-selected);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-field) 82%,
+    transparent
+  );
+  color: var(--giwri-color-selected);
+  font-size: 1rem;
+  font-weight: 900;
+  box-shadow: 0 0 18px
+    color-mix(in srgb, var(--giwri-color-selected) 11%, transparent);
+}
+
+.intensity-shell .specimen-locus::first-letter {
+  transform: rotate(-45deg);
+}
+
+.intensity-shell .specimen-index {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 44%,
+    transparent
+  );
+  font:
+    0.39rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.1em;
+}
+
+.intensity-shell .index-0 {
+  left: 11%;
+  top: calc(25% - 14px);
+}
+
+.intensity-shell .index-1 {
+  right: 11%;
+  top: calc(48% - 14px);
+}
+
+.intensity-shell .index-2 {
+  left: 11%;
+  top: calc(72% - 14px);
+}
+
+.intensity-shell .specimen-copy {
+  align-self: stretch;
+  display: grid;
+  align-content: center;
+  gap: 7px;
+  padding: 20px 18px 18px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 48%, transparent),
+    transparent
+  );
+}
+
+.intensity-shell .specimen-copy strong {
+  color: var(--giwri-color-ink);
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 2rem;
+  font-weight: 950;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.intensity-shell .specimen-copy > span {
+  color: var(--giwri-color-inspection);
+  font-size: 0.46rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.intensity-shell .specimen-copy p {
+  margin: 2px 0 0;
+  color: var(--giwri-color-text-muted);
+  font:
+    0.52rem/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.025em;
+}
+
+.intensity-shell .profile-detents {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  min-height: 68px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+}
+
+.intensity-shell .profile-detents::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
+}
+
+.intensity-shell .profile-detent {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 1px 8px;
+  padding: 10px 12px 9px;
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-structure) 24%, transparent);
+  background: transparent;
+  color: var(--giwri-color-text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.intensity-shell .profile-detent:last-child {
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-structure) 24%, transparent);
+}
+
+.intensity-shell .profile-detent::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 7px;
+  height: 7px;
+  translate: -50% 0;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
+  background: var(--giwri-color-field);
+  transform: rotate(45deg);
+}
+
+.intensity-shell .profile-detent::after {
   content: "";
   position: absolute;
   left: 0;
@@ -198,260 +448,75 @@
   width: 0;
   height: 3px;
   background: var(--giwri-color-selected);
-  transition: width 140ms ease-out;
+  transition: width 120ms ease-out;
 }
 
-.intensity-shell .profile:hover {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--giwri-color-plate) 72%, transparent),
-    color-mix(in srgb, var(--giwri-color-field) 78%, transparent)
-  );
-}
-
-.intensity-shell .profile.selected {
-  z-index: 2;
-  transform: translateY(-10px);
-  outline: 0;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 56%,
-    transparent
-  );
-  border-left-color: var(--giwri-color-selected);
-  box-shadow:
-    inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 28%, transparent),
-    0 18px 34px rgb(0 0 0 / 0.2);
-}
-
-.intensity-shell .profile.selected::after {
-  width: 72%;
-}
-
-.intensity-shell .profile:first-child.selected {
-  border-left-color: var(--giwri-color-inspection);
-  box-shadow: inset 3px 0
-    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
-}
-
-.intensity-shell .profile:first-child.selected::after {
-  background: var(--giwri-color-inspection);
-}
-
-.intensity-shell .profile:last-child.selected {
-  border-left-color: var(--giwri-color-historical);
-  box-shadow:
-    inset 3px 0
-      color-mix(in srgb, var(--giwri-color-historical) 28%, transparent),
-    0 18px 34px rgb(0 0 0 / 0.2);
-}
-
-.intensity-shell .profile:last-child.selected::after {
-  background: var(--giwri-color-historical);
-}
-
-.intensity-shell .profile.recommended {
-  padding-top: 34px;
-}
-
-.intensity-shell .profile .recommendation {
-  top: 7px;
-  left: auto;
-  right: 12px;
-  width: auto;
-  height: 18px;
-  padding: 0 8px;
-  border: 0;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 58%, transparent);
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 32%, transparent);
-  background: transparent;
-  color: var(--giwri-color-selected);
-  font-size: 0.44rem;
-}
-
-.intensity-shell .preview {
-  width: 118px;
-  height: 118px;
-  margin: 0 0 10px;
-}
-
-.intensity-shell .profile:nth-child(2) .preview {
-  width: 148px;
-  height: 148px;
-  margin-top: -4px;
-}
-
-.intensity-shell .profile:first-child .preview-ring {
-  inset: 20px;
-  border-radius: 0;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 58%,
-    transparent
-  );
-}
-
-.intensity-shell .profile:first-child .preview-ring::before,
-.intensity-shell .profile:first-child .preview-ring::after {
-  display: none;
-}
-
-.intensity-shell .profile:first-child .preview-axis {
-  width: 66px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 52%,
-    transparent
-  );
-  transform: none;
-}
-
-.intensity-shell .profile:first-child .preview-axis::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -33px;
-  height: 66px;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
-}
-
-.intensity-shell .profile:nth-child(2) .preview-ring {
-  inset: 12px;
-  border-color: color-mix(
+.intensity-shell .profile-detent small {
+  grid-row: 1 / 3;
+  color: color-mix(
     in srgb,
     var(--giwri-color-authority) 58%,
-    transparent
+    var(--giwri-color-text-muted)
   );
-  transform: rotate(8deg) scaleY(0.82);
-}
-
-.intensity-shell .profile:nth-child(2) .preview-ring::before {
-  inset: 18px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 42%,
-    transparent
-  );
-  transform: rotate(-24deg) scaleY(0.78);
-}
-
-.intensity-shell .profile:nth-child(2) .preview-ring::after {
-  display: none;
-}
-
-.intensity-shell .profile:nth-child(2) .preview-axis {
-  width: 82px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 46%,
-    transparent
-  );
-  transform: rotate(36deg);
-}
-
-.intensity-shell .profile:nth-child(2).selected .preview-ring {
-  animation: ritual-preview-orbit 18s linear infinite;
-}
-
-.intensity-shell .profile:last-child .preview-ring {
-  inset: 5px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 62%,
-    transparent
-  );
-  transform: rotate(9deg) scaleY(0.92);
-}
-
-.intensity-shell .profile:last-child .preview-ring::before {
-  inset: 13px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 50%,
-    transparent
-  );
-  transform: rotate(41deg) scaleY(0.5);
-}
-
-.intensity-shell .profile:last-child .preview-ring::after {
-  inset: 25px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 52%,
-    transparent
-  );
-  transform: rotate(-48deg) scaleY(0.78);
-}
-
-.intensity-shell .profile:last-child .preview-axis {
-  width: 106px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 54%,
-    transparent
-  );
-  transform: rotate(72deg);
-}
-
-.intensity-shell .profile:last-child .preview-axis::before,
-.intensity-shell .profile:last-child .preview-axis::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -1px;
-  width: 106px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
-  transform-origin: center;
-}
-
-.intensity-shell .profile:last-child .preview-axis::before {
-  transform: rotate(58deg);
-}
-
-.intensity-shell .profile:last-child .preview-axis::after {
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 30%,
-    transparent
-  );
-  transform: rotate(-57deg);
-}
-
-.intensity-shell .profile > strong {
-  color: var(--giwri-color-ink);
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  font-size: 1.34rem;
-  font-weight: 900;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-
-.intensity-shell .profile > small {
-  color: var(--giwri-color-inspection);
-  font-size: 0.46rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-}
-
-.intensity-shell .profile p {
-  max-width: 245px;
-  margin: 3px 0 0;
-  color: var(--giwri-color-text-muted);
   font:
-    0.53rem/1.45 ui-monospace,
+    0.48rem ui-monospace,
     SFMono-Regular,
     Menlo,
     monospace;
+  letter-spacing: 0.12em;
+}
+
+.intensity-shell .profile-detent strong {
+  color: var(--giwri-color-text);
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.88rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.intensity-shell .profile-detent span {
+  grid-column: 2;
+  color: var(--giwri-color-text-muted);
+  font-size: 0.4rem;
+  letter-spacing: 0.09em;
+}
+
+.intensity-shell .profile-detent em {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  color: var(--giwri-color-authority);
+  font:
+    normal 0.38rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.12em;
+}
+
+.intensity-shell .profile-detent:hover strong {
+  color: var(--giwri-color-ink);
+}
+
+.intensity-shell .profile-detent.selected::after {
+  width: 100%;
+}
+
+.intensity-shell .profile-detent.selected::before {
+  border-color: var(--giwri-color-selected);
+  background: var(--giwri-color-selected);
+  box-shadow: 0 0 10px
+    color-mix(in srgb, var(--giwri-color-selected) 28%, transparent);
+}
+
+.intensity-shell .profile-detent.selected strong {
+  color: var(--giwri-color-selected);
 }
 
 .intensity-shell .continue {
   justify-self: end;
   min-width: 330px;
-  margin-top: 18px;
+  margin-top: 15px;
   padding: 8px 12px 8px 18px;
   border: 0;
   border-top: 1px solid
@@ -476,7 +541,7 @@
 .intensity-shell .continue span {
   color: var(--giwri-color-ink);
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 900;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -484,6 +549,7 @@
 
 .intensity-shell .fixture-note {
   justify-self: end;
+  margin-top: 7px;
 }
 
 .intensity-shell .brand,
@@ -542,7 +608,7 @@
 .intensity-shell .profile-datum {
   left: 28px;
   top: 112px;
-  width: 188px;
+  width: 176px;
   padding: 10px 8px 10px 12px;
   background: linear-gradient(
     90deg,
@@ -556,7 +622,7 @@
 .intensity-shell .advisory {
   right: 28px;
   top: 148px;
-  width: 184px;
+  width: 166px;
   padding: 10px 8px 10px 12px;
   background: linear-gradient(
     270deg,
@@ -570,110 +636,177 @@
 }
 
 .intensity-shell .profile-readout {
-  right: 28px;
-  bottom: 28px;
-  width: 184px;
-  padding: 10px 8px 10px 12px;
-  background: linear-gradient(
-    270deg,
-    color-mix(in srgb, var(--giwri-color-plate) 66%, transparent),
+  display: none;
+}
+
+/* The specimen is the preview. Profiles alter its construction, not a card. */
+.intensity-shell[data-intensity="subdued"] .calibration-specimen {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 36%,
     transparent
   );
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 22%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-field) 97%,
+    var(--giwri-color-plate) 3%
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .plate-a {
+  width: 220px;
+  height: 132px;
+  clip-path: none;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 38%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="subdued"] .plate-b {
+  width: 86px;
+  height: 86px;
+  transform: none;
   border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 28%, transparent);
+    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    transparent
+  );
 }
 
-.intensity-shell .profile-readout strong {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.intensity-shell[data-intensity="subdued"] .rail-c {
+  display: none;
 }
 
-.intensity-shell .field {
-  opacity: calc(var(--giwri-ambient-field-opacity) * 0.72);
+.intensity-shell[data-intensity="subdued"] .specimen-locus {
+  border-color: var(--giwri-color-inspection);
+  color: var(--giwri-color-inspection);
+  box-shadow: none;
 }
 
 .intensity-shell[data-intensity="subdued"] .field {
   opacity: 0;
 }
 
-.intensity-shell[data-intensity="subdued"] .selector::before {
-  color: color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent);
+.intensity-shell[data-intensity="ritual"] .plate-b {
+  transform: translate(30px, -22px) rotate(4deg);
+}
+
+.intensity-shell[data-intensity="ritual"] .rail-c {
+  transform: rotate(-7deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-specimen {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 48%,
+    var(--giwri-color-authority)
+  );
 }
 
 .intensity-shell[data-intensity="deranged"] .selector::before {
-  left: -34px;
-  top: -58px;
+  left: -36px;
+  top: -52px;
   transform: rotate(-3deg);
   color: color-mix(in srgb, var(--giwri-color-historical) 7%, transparent);
 }
 
-@keyframes ritual-preview-orbit {
-  from {
-    transform: rotate(8deg) scaleY(0.82);
-  }
-  to {
-    transform: rotate(368deg) scaleY(0.82);
-  }
+.intensity-shell[data-intensity="deranged"] .plate-a {
+  translate: -54% -47%;
+  transform: rotate(-3deg);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 54%,
+    var(--giwri-color-authority)
+  );
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .intensity-shell .profile:nth-child(2).selected .preview-ring {
-    animation: none;
-  }
+.intensity-shell[data-intensity="deranged"] .plate-b {
+  translate: -45% -58%;
+  transform: rotate(12deg);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 46%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"] .rail-a {
+  transform: translateX(-24px) rotate(-8deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .rail-b {
+  transform: translateX(18px) rotate(6deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .rail-c {
+  transform: translateX(-10px) rotate(18deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .axis-a {
+  transform: rotate(14deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .axis-b {
+  transform: rotate(103deg);
+}
+
+.intensity-shell[data-intensity="deranged"] .specimen-locus {
+  translate: -43% -57%;
+  border-color: var(--giwri-color-historical);
+  color: var(--giwri-color-historical);
+  box-shadow: 0 0 22px
+    color-mix(in srgb, var(--giwri-color-historical) 18%, transparent);
 }
 
 @media (max-width: 1180px) {
   .intensity-shell .selector {
-    left: 210px;
-    right: 198px;
-    top: 124px;
+    left: 208px;
+    right: 188px;
+    top: 106px;
   }
 
   .intensity-shell .selector h1 {
-    font-size: clamp(2.5rem, 4.6vw, 4rem);
+    font-size: clamp(2.45rem, 4.4vw, 4rem);
   }
 
-  .intensity-shell .profile-frame {
-    min-height: 286px;
+  .intensity-shell .calibration-specimen {
+    min-height: 276px;
+    grid-template-columns: minmax(0, 1.5fr) minmax(172px, 0.72fr);
   }
 
-  .intensity-shell .profile {
-    min-height: 220px;
-    padding-inline: 12px;
+  .intensity-shell .specimen-field {
+    min-height: 236px;
   }
 
-  .intensity-shell .profile:nth-child(2) {
-    min-height: 270px;
+  .intensity-shell .plate-a {
+    width: 214px;
+    height: 132px;
   }
 
-  .intensity-shell .profile:last-child {
-    min-height: 244px;
-  }
-
-  .intensity-shell .preview {
-    width: 96px;
-    height: 96px;
-  }
-
-  .intensity-shell .profile:nth-child(2) .preview {
-    width: 122px;
-    height: 122px;
-  }
-
-  .intensity-shell .profile p {
-    font-size: 0.49rem;
+  .intensity-shell .specimen-copy strong {
+    font-size: 1.65rem;
   }
 
   .intensity-shell .profile-datum {
     width: 164px;
   }
 
-  .intensity-shell .advisory,
-  .intensity-shell .profile-readout {
-    width: 164px;
+  .intensity-shell .advisory {
+    width: 150px;
+  }
+
+  .intensity-shell .profile-detent {
+    grid-template-columns: 27px 1fr auto;
+    padding-inline: 9px;
+  }
+
+  .intensity-shell .profile-detent span {
+    font-size: 0.36rem;
   }
 }
