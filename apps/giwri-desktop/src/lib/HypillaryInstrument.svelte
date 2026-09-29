@@ -77,68 +77,91 @@
   aria-label={(groundedVocabulary ? "Resource sphere" : "Hypillary") +
     " host resource telemetry"}
 >
+  <span class="instrument-overprint" aria-hidden="true">
+    {groundedVocabulary ? "RESOURCE" : "HYPILLARY"}
+  </span>
+
   <header>
-    <div>
+    <div class="identity">
       <span class="eyebrow">HOST RESOURCE INSTRUMENT / LIVE</span>
       <strong>{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong>
       <small>4D TELEMETRY PROJECTION · HOST SCOPE</small>
     </div>
+    <div class="header-register" aria-hidden="true">
+      <span>H-04</span>
+      <span>S³ / ℝ³</span>
+    </div>
     <button type="button" onclick={onDismiss}>DISMISS</button>
   </header>
 
-  <div class="hypillary-stage">
-    <canvas
-      bind:this={canvas}
-      aria-label="Four-dimensional telemetry sphere. Drag to orbit and use the mouse wheel to zoom."
-    ></canvas>
-    <div class="stage-register" aria-hidden="true">
-      <span>S³ → ℝ³</span>
-      <span>XY · XZ · YZ · XW · YW · ZW</span>
+  <div class="instrument-body">
+    <div class="hypillary-stage">
+      <span class="aperture-frame" aria-hidden="true"></span>
+      <span class="aperture-axis axis-x" aria-hidden="true"></span>
+      <span class="aperture-axis axis-y" aria-hidden="true"></span>
+      <canvas
+        bind:this={canvas}
+        aria-label="Four-dimensional telemetry sphere. Drag to orbit and use the mouse wheel to zoom."
+      ></canvas>
+      <div class="stage-register" aria-hidden="true">
+        <span>S³ → ℝ³</span>
+        <span>XY · XZ · YZ · XW · YW · ZW</span>
+      </div>
+      <span class="stage-index index-a" aria-hidden="true">00</span>
+      <span class="stage-index index-b" aria-hidden="true">04</span>
+      <span class="stage-index index-c" aria-hidden="true">π/2</span>
+      {#if telemetry?.gpu_utilization_pct === null}
+        <span class="colour-unbound">CPU↔GPU FIELD · GPU UNBOUND</span>
+      {/if}
     </div>
-    {#if telemetry?.gpu_utilization_pct === null}
-      <span class="colour-unbound">CPU↔GPU COLOUR FIELD / GPU UNBOUND</span>
+
+    {#if error}
+      <div class="telemetry-refusal">
+        <strong>TELEMETRY REFUSED</strong>
+        <span>{error}</span>
+      </div>
+    {:else if telemetry && !telemetry.available}
+      <div class="telemetry-refusal">
+        <strong>HOST CHANNEL UNAVAILABLE</strong>
+        <span>{telemetry.message ?? "No host resource telemetry is available."}</span>
+      </div>
+    {:else}
+      <div class="telemetry-spine" aria-label="Host resource telemetry channels">
+        <div class="telemetry-channel">
+          <span>CPU / ROTATION</span>
+          <strong>{percent(projection?.cpu)}</strong>
+          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.cpu ?? 0}%`}></i></span>
+          <small>XY · XZ · YZ</small>
+        </div>
+        <div class="telemetry-channel">
+          <span>MEMORY / ENVELOPE</span>
+          <strong>{percent(projection?.memory)}</strong>
+          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.memory ?? 0}%`}></i></span>
+          <small>{bytes(telemetry?.memory_available_bytes)} available</small>
+        </div>
+        <div class="telemetry-channel">
+          <span>NETWORK / WAVE</span>
+          <strong>{percent(projection?.network)}</strong>
+          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.network ?? 0}%`}></i></span>
+          <small>{formatByteRate(projection?.networkBytesPerSecond ?? null)}</small>
+        </div>
+        <div
+          class="telemetry-channel"
+          class:unbound={projection?.gpu === null || projection?.gpu === undefined}
+        >
+          <span>GPU / ZW TWIST</span>
+          <strong>{percent(projection?.gpu)}</strong>
+          <span class="meter" aria-hidden="true"><i style={`width: ${projection?.gpu ?? 0}%`}></i></span>
+          <small>{telemetry?.gpu_source ?? "no trusted utilization counter"}</small>
+        </div>
+        <div class="telemetry-channel unbound workers">
+          <span>WORKERS / FIBERS</span>
+          <strong>{projection?.workers ?? "UNBOUND"}</strong>
+          <small>GIWRI runtime channel pending</small>
+        </div>
+      </div>
     {/if}
   </div>
-
-  {#if error}
-    <div class="telemetry-refusal">
-      <strong>TELEMETRY REFUSED</strong>
-      <span>{error}</span>
-    </div>
-  {:else if telemetry && !telemetry.available}
-    <div class="telemetry-refusal">
-      <strong>HOST CHANNEL UNAVAILABLE</strong>
-      <span>{telemetry.message ?? "No host resource telemetry is available."}</span>
-    </div>
-  {:else}
-    <div class="telemetry-grid">
-      <div>
-        <span>CPU</span>
-        <strong>{percent(projection?.cpu)}</strong>
-        <small>XY / XZ / YZ</small>
-      </div>
-      <div>
-        <span>MEMORY</span>
-        <strong>{percent(projection?.memory)}</strong>
-        <small>{bytes(telemetry?.memory_available_bytes)} available</small>
-      </div>
-      <div>
-        <span>NETWORK</span>
-        <strong>{percent(projection?.network)}</strong>
-        <small>{formatByteRate(projection?.networkBytesPerSecond ?? null)}</small>
-      </div>
-      <div class:unbound={projection?.gpu === null || projection?.gpu === undefined}>
-        <span>GPU</span>
-        <strong>{percent(projection?.gpu)}</strong>
-        <small>{telemetry?.gpu_source ?? "no trusted utilization counter"}</small>
-      </div>
-      <div class="unbound">
-        <span>WORKERS</span>
-        <strong>{projection?.workers ?? "UNBOUND"}</strong>
-        <small>GIWRI runtime channel pending</small>
-      </div>
-    </div>
-  {/if}
 
   <footer>
     <span>MEM = 100 × (1 − available / total)</span>
@@ -154,27 +177,29 @@
   .hypillary-instrument {
     position: absolute;
     z-index: 18;
-    right: 92px;
-    bottom: 66px;
-    width: min(500px, 48vw);
-    padding: 12px 14px 12px 17px;
+    right: 86px;
+    bottom: 62px;
+    width: min(590px, 54vw);
+    min-width: 520px;
+    padding: 14px 16px 11px 20px;
+    overflow: visible;
     color: var(--giwri-color-text);
     border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 52%, transparent);
+      color-mix(in srgb, var(--giwri-color-authority) 58%, transparent);
     border-left: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent);
     border-bottom: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 17%, transparent);
     background:
       linear-gradient(
         90deg,
-        color-mix(in srgb, var(--giwri-color-plate) 96%, transparent),
-        color-mix(in srgb, var(--giwri-color-field) 90%, transparent) 72%,
+        color-mix(in srgb, var(--giwri-color-plate) 97%, transparent),
+        color-mix(in srgb, var(--giwri-color-field) 93%, transparent) 76%,
         transparent
       );
     box-shadow:
-      inset 3px 0
-        color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent),
+      inset 4px 0
+        color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent),
       -18px 22px 42px rgb(0 0 0 / 0.28);
     font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   }
@@ -182,52 +207,74 @@
   .hypillary-instrument::before {
     content: "";
     position: absolute;
-    right: -70px;
-    top: 27px;
-    width: 70px;
+    right: -66px;
+    top: 31px;
+    width: 66px;
     height: 1px;
     background: linear-gradient(
       90deg,
-      color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
-      color-mix(in srgb, var(--giwri-color-authority) 14%, transparent)
+      color-mix(in srgb, var(--giwri-color-inspection) 66%, transparent),
+      color-mix(in srgb, var(--giwri-color-authority) 16%, transparent)
     );
   }
 
   .hypillary-instrument::after {
     content: "";
     position: absolute;
-    right: -76px;
-    top: 23px;
+    right: -72px;
+    top: 27px;
     width: 8px;
     height: 8px;
     border: 1px solid
       color-mix(
         in srgb,
-        var(--giwri-color-inspection) 68%,
+        var(--giwri-color-inspection) 72%,
         var(--giwri-color-authority)
       );
     background: var(--giwri-color-field);
     transform: rotate(45deg);
   }
 
-  header {
-    display: flex;
-    align-items: start;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 9px;
+  .instrument-overprint {
+    position: absolute;
+    z-index: 0;
+    left: 12px;
+    top: 54px;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-authority) 5%,
+      transparent
+    );
+    font-size: clamp(3.4rem, 5.6vw, 5.2rem);
+    font-weight: 950;
+    letter-spacing: -0.055em;
+    line-height: 0.8;
+    pointer-events: none;
+    user-select: none;
   }
 
-  header > div {
+  header {
+    position: relative;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: start;
+    gap: 12px;
+    min-height: 44px;
+    margin-bottom: 8px;
+    padding-right: 2px;
+  }
+
+  .identity {
     display: grid;
     gap: 1px;
   }
 
   .eyebrow {
     color: var(--giwri-color-inspection);
-    font-size: 0.48rem;
-    font-weight: 700;
-    letter-spacing: 0.22em;
+    font-size: 0.46rem;
+    font-weight: 800;
+    letter-spacing: 0.24em;
   }
 
   header strong {
@@ -236,53 +283,172 @@
       var(--giwri-color-authority) 86%,
       var(--giwri-color-text)
     );
-    font-size: 1.24rem;
-    font-weight: 900;
-    letter-spacing: 0.16em;
+    font-size: 1.34rem;
+    font-weight: 950;
+    letter-spacing: 0.15em;
     line-height: 1;
   }
 
   header small,
   footer,
-  .telemetry-grid small {
+  .telemetry-channel small {
     color: var(--giwri-color-text-muted);
     font:
-      0.4rem ui-monospace,
+      0.39rem ui-monospace,
       SFMono-Regular,
       Menlo,
       monospace;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.075em;
+  }
+
+  .header-register {
+    display: grid;
+    min-width: 54px;
+    padding-left: 9px;
+    border-left: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-inspection) 74%,
+      var(--giwri-color-text-muted)
+    );
+    font:
+      0.4rem/1.45 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    letter-spacing: 0.12em;
   }
 
   header button {
-    border: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
-    background: transparent;
+    border: 0;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+    border-right: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+    background: linear-gradient(
+      270deg,
+      color-mix(in srgb, var(--giwri-color-plate) 64%, transparent),
+      transparent
+    );
     color: var(--giwri-color-text-muted);
-    padding: 5px 8px;
-    font-size: 0.5rem;
+    padding: 6px 8px 5px 12px;
+    font-size: 0.48rem;
     letter-spacing: 0.14em;
     cursor: pointer;
   }
 
+  .instrument-body {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 168px;
+    gap: 10px;
+    align-items: stretch;
+  }
+
   .hypillary-stage {
     position: relative;
-    height: 226px;
+    height: 326px;
     overflow: hidden;
     border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+      color-mix(in srgb, var(--giwri-color-authority) 24%, transparent);
+    border-left: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 13%, transparent);
     border-bottom: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
     background:
       radial-gradient(
-        circle at 50% 48%,
-        color-mix(in srgb, var(--giwri-color-historical) 9%, transparent),
-        transparent 48%
+        circle at 50% 51%,
+        color-mix(in srgb, var(--giwri-color-historical) 11%, transparent),
+        transparent 42%
       ),
-      color-mix(in srgb, var(--giwri-color-field) 94%, transparent);
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--giwri-color-plate) 42%, transparent),
+        color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
+      );
+  }
+
+  .hypillary-stage::before,
+  .hypillary-stage::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    top: 50%;
+    pointer-events: none;
+    translate: -50% -50%;
+  }
+
+  .hypillary-stage::before {
+    width: min(82%, 286px);
+    aspect-ratio: 1;
+    border: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 7px color-mix(in srgb, var(--giwri-color-field) 64%, transparent),
+      0 0 0 8px
+        color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+  }
+
+  .hypillary-stage::after {
+    width: min(68%, 238px);
+    aspect-ratio: 0.7;
+    border: 1px solid
+      color-mix(in srgb, var(--giwri-color-historical) 24%, transparent);
+    border-radius: 50%;
+    transform: rotate(31deg);
+  }
+
+  .aperture-frame {
+    position: absolute;
+    z-index: 2;
+    inset: 20px 24px;
+    pointer-events: none;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+    border-right: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+    clip-path: polygon(
+      0 0,
+      calc(100% - 16px) 0,
+      100% 16px,
+      100% 100%,
+      16px 100%,
+      0 calc(100% - 16px)
+    );
+  }
+
+  .aperture-axis {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    top: 50%;
+    pointer-events: none;
+    opacity: 0.38;
+  }
+
+  .axis-x {
+    width: 72%;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+    translate: -50% 0;
+  }
+
+  .axis-y {
+    height: 72%;
+    border-left: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+    translate: 0 -50%;
   }
 
   canvas {
+    position: relative;
+    z-index: 3;
     width: 100%;
     height: 100%;
     display: block;
@@ -291,35 +457,69 @@
 
   .stage-register {
     position: absolute;
-    inset: 7px 8px auto;
+    z-index: 5;
+    inset: 8px 9px auto;
     display: flex;
     justify-content: space-between;
     gap: 12px;
     pointer-events: none;
     color: color-mix(
       in srgb,
-      var(--giwri-color-inspection) 48%,
+      var(--giwri-color-inspection) 62%,
       transparent
     );
     font:
-      0.38rem ui-monospace,
+      0.37rem ui-monospace,
       SFMono-Regular,
       Menlo,
       monospace;
     letter-spacing: 0.1em;
   }
 
+  .stage-index {
+    position: absolute;
+    z-index: 5;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-authority) 42%,
+      transparent
+    );
+    font:
+      0.34rem ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    letter-spacing: 0.08em;
+    pointer-events: none;
+  }
+
+  .index-a {
+    left: 8px;
+    bottom: 8px;
+  }
+
+  .index-b {
+    right: 8px;
+    top: 50%;
+  }
+
+  .index-c {
+    right: 8px;
+    bottom: 8px;
+  }
+
   .colour-unbound {
     position: absolute;
-    right: 8px;
-    bottom: 7px;
+    z-index: 5;
+    right: 30px;
+    bottom: 8px;
     color: color-mix(
       in srgb,
       var(--giwri-color-authority) 68%,
       var(--giwri-color-text-muted)
     );
     font:
-      0.38rem ui-monospace,
+      0.36rem ui-monospace,
       SFMono-Regular,
       Menlo,
       monospace;
@@ -327,53 +527,55 @@
     pointer-events: none;
   }
 
-  .telemetry-grid {
+  .telemetry-spine {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    margin-top: 9px;
-    border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 14%, transparent);
-    border-bottom: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
-  }
-
-  .telemetry-grid > div {
-    min-width: 0;
-    padding: 7px 8px 8px;
+    grid-template-rows: repeat(5, minmax(0, 1fr));
     border-left: 1px solid
-      color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+      color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 70%, transparent),
+      transparent
+    );
   }
 
-  .telemetry-grid > div:first-child {
-    border-left: 0;
+  .telemetry-channel {
+    min-width: 0;
+    padding: 8px 7px 7px 11px;
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--giwri-color-text) 7%, transparent);
   }
 
-  .telemetry-grid span {
+  .telemetry-channel > span:first-child {
     display: block;
     color: var(--giwri-color-inspection);
-    font-size: 0.42rem;
-    letter-spacing: 0.16em;
+    font-size: 0.39rem;
+    font-weight: 800;
+    letter-spacing: 0.13em;
   }
 
-  .telemetry-grid strong {
+  .telemetry-channel strong {
     display: block;
-    margin: 2px 0 1px;
+    margin: 2px 0 2px;
     color: var(--giwri-color-text);
     font:
-      0.78rem ui-monospace,
+      0.88rem ui-monospace,
       SFMono-Regular,
       Menlo,
       monospace;
-    font-weight: 700;
+    font-weight: 750;
+    letter-spacing: -0.02em;
   }
 
-  .telemetry-grid small {
+  .telemetry-channel small {
     display: block;
     min-height: 1.9em;
     overflow-wrap: anywhere;
   }
 
-  .telemetry-grid .unbound strong {
+  .telemetry-channel.unbound strong {
     color: color-mix(
       in srgb,
       var(--giwri-color-authority) 58%,
@@ -381,19 +583,50 @@
     );
   }
 
+  .meter {
+    display: block;
+    width: 100%;
+    height: 3px;
+    margin: 4px 0 5px;
+    overflow: hidden;
+    background: color-mix(
+      in srgb,
+      var(--giwri-color-inspection) 9%,
+      transparent
+    );
+  }
+
+  .meter i {
+    display: block;
+    height: 100%;
+    max-width: 100%;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 78%, transparent),
+      color-mix(in srgb, var(--giwri-color-selected) 72%, transparent)
+    );
+  }
+
+  .workers {
+    border-bottom-color: transparent;
+  }
+
   .telemetry-refusal {
+    grid-column: 2;
     display: grid;
-    gap: 4px;
-    margin-top: 8px;
-    padding: 9px 10px;
+    align-content: start;
+    gap: 5px;
+    padding: 12px 10px;
     border-left: 2px solid var(--giwri-color-severe);
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-severe) 22%, transparent);
     background: color-mix(
       in srgb,
       var(--giwri-color-severe) 5%,
       transparent
     );
     font:
-      0.5rem ui-monospace,
+      0.48rem ui-monospace,
       SFMono-Regular,
       Menlo,
       monospace;
@@ -409,15 +642,21 @@
   }
 
   footer {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 6px 14px;
-    margin-top: 7px;
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 6px 12px;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 14%, transparent);
     text-transform: uppercase;
   }
 
   :global(.profile-host[data-intensity="subdued"]) .hypillary-instrument {
+    right: 84px;
+    min-width: 500px;
     border-color: color-mix(
       in srgb,
       var(--giwri-color-inspection) 34%,
@@ -431,7 +670,29 @@
     box-shadow: none;
   }
 
+  :global(.profile-host[data-intensity="subdued"]) .instrument-overprint,
+  :global(.profile-host[data-intensity="subdued"]) .hypillary-stage::after {
+    display: none;
+  }
+
+  :global(.profile-host[data-intensity="subdued"]) .hypillary-stage::before {
+    border-radius: 0;
+    width: 68%;
+    aspect-ratio: 1;
+    border-color: color-mix(
+      in srgb,
+      var(--giwri-color-inspection) 26%,
+      transparent
+    );
+    box-shadow: none;
+  }
+
+  :global(.profile-host[data-intensity="subdued"]) .aperture-frame {
+    clip-path: none;
+  }
+
   :global(.profile-host[data-intensity="deranged"]) .hypillary-instrument {
+    right: 78px;
     border-top-color: color-mix(
       in srgb,
       var(--giwri-color-authority) 42%,
@@ -444,11 +705,66 @@
     );
   }
 
+  :global(.profile-host[data-intensity="deranged"]) .instrument-overprint {
+    left: -8px;
+    top: 63px;
+    color: color-mix(
+      in srgb,
+      var(--giwri-color-historical) 8%,
+      transparent
+    );
+    transform: rotate(-4deg);
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .hypillary-stage::before {
+    translate: -53% -49%;
+    border-color: color-mix(
+      in srgb,
+      var(--giwri-color-authority) 36%,
+      var(--giwri-color-historical)
+    );
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .hypillary-stage::after {
+    translate: -46% -52%;
+    transform: rotate(47deg) scaleX(0.88);
+    border-color: color-mix(
+      in srgb,
+      var(--giwri-color-historical) 40%,
+      transparent
+    );
+  }
+
+  :global(.profile-host[data-intensity="deranged"]) .telemetry-spine {
+    transform: translateY(7px);
+    border-left-color: color-mix(
+      in srgb,
+      var(--giwri-color-historical) 34%,
+      var(--giwri-color-inspection)
+    );
+  }
+
   :global(.profile-host[data-intensity="deranged"]) .hypillary-instrument::before {
     background: linear-gradient(
       90deg,
       color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent),
       color-mix(in srgb, var(--giwri-color-historical) 18%, transparent)
     );
+  }
+
+  @media (max-width: 1180px) {
+    .hypillary-instrument {
+      width: 560px;
+      min-width: 0;
+      right: 72px;
+    }
+
+    .instrument-body {
+      grid-template-columns: minmax(0, 1fr) 154px;
+    }
+
+    .hypillary-stage {
+      height: 302px;
+    }
   }
 </style>
