@@ -238,8 +238,12 @@
     background: linear-gradient(
       90deg,
       color-mix(in srgb, var(--giwri-color-plate) 97%, transparent),
-      color-mix(in srgb, var(--giwri-color-field) 93%, transparent) 76%,
-      transparent
+      color-mix(in srgb, var(--giwri-color-field) 94%, transparent) 72%,
+      color-mix(
+        in srgb,
+        var(--giwri-color-plate) 88%,
+        var(--giwri-color-field) 12%
+      )
     );
     box-shadow:
       inset 4px 0
@@ -705,10 +709,14 @@
       color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
     border-top: 1px solid
       color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--giwri-color-plate) 68%, transparent),
-      transparent
+    border-right: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 12%, transparent);
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--giwri-color-plate) 94%,
+      var(--giwri-color-field) 6%
     );
   }
 
