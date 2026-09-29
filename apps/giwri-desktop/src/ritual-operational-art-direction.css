@@ -132,11 +132,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .machine-rank-bus .bus-cap {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 46%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
   stroke-dasharray: none;
 }
 
@@ -161,11 +157,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .machine-node-cradle .cradle-crown {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 52%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 52%, transparent);
 }
 
 .profile-host[data-intensity="ritual"] .machine-node-cradle circle {
@@ -188,22 +180,14 @@
 
 .profile-host[data-intensity="ritual"] .machine-aperture > circle:first-child {
   fill: color-mix(in srgb, var(--giwri-color-historical) 3.5%, transparent);
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 38%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 38%, transparent);
   stroke-width: 1.2;
   stroke-dasharray: 18 7 2 7;
 }
 
 .profile-host[data-intensity="ritual"] .machine-aperture .aperture-inner {
   fill: color-mix(in srgb, var(--giwri-color-inspection) 2%, transparent);
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 28%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
   stroke-width: 0.9;
   stroke-dasharray: 2 8;
 }
@@ -418,11 +402,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .ritual-machine-monument {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 8%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
   stroke: none;
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: 78px;
@@ -448,11 +428,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .ritual-machine-subtitle {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 70%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-text-muted) 70%, transparent);
   font:
     6px ui-monospace,
     SFMono-Regular,
@@ -462,11 +438,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .ritual-rail-inscription {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 48%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
   font:
     5.8px ui-monospace,
     SFMono-Regular,
@@ -484,11 +456,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .rank-monument {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 7%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-inspection) 7%, transparent);
   stroke: none;
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: 90px;
@@ -583,11 +551,7 @@
 
 .profile-host[data-intensity="ritual"] .ritual-identity-serial::after {
   content: "  // RITUAL / STATIC / AUTHORED";
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 48%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
 }
 
 .profile-host[data-intensity="ritual"] .ritual-overprint {
@@ -596,11 +560,7 @@
   left: 112px;
   top: 18px;
   display: block;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 9%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: clamp(2.8rem, 5.2vw, 4.7rem);
   font-weight: 900;
@@ -652,11 +612,7 @@
 
 .profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow::after {
   content: "  // VIEW / TRACE / PAN";
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 42%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
   font:
     0.36rem ui-monospace,
     monospace;
@@ -834,11 +790,7 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-machine-monument {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 8%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
   stroke: none;
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: 78px;
@@ -877,11 +829,7 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-machine-subtitle {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 70%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-text-muted) 70%, transparent);
   font:
     6px ui-monospace,
     SFMono-Regular,
@@ -892,11 +840,7 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-rail-inscription {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 48%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
   font:
     5.8px ui-monospace,
     SFMono-Regular,
@@ -931,11 +875,7 @@
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .machine-rank-bus
   .bus-cap {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 46%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
   stroke-dasharray: none;
 }
 
@@ -952,11 +892,7 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .rank-monument {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 7%,
-    transparent
-  );
+  fill: color-mix(in srgb, var(--giwri-color-inspection) 7%, transparent);
   stroke: none;
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: 90px;
@@ -996,11 +932,7 @@
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .machine-node-cradle
   .cradle-crown {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 52%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 52%, transparent);
 }
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
@@ -1029,11 +961,7 @@
   .machine-aperture
   > circle:first-child {
   fill: color-mix(in srgb, var(--giwri-color-historical) 3.5%, transparent);
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 38%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 38%, transparent);
   stroke-width: 1.2;
   stroke-dasharray: 18 7 2 7;
 }
@@ -1042,11 +970,7 @@
   .machine-aperture
   .aperture-inner {
   fill: color-mix(in srgb, var(--giwri-color-inspection) 2%, transparent);
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 28%,
-    transparent
-  );
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
   stroke-width: 0.9;
   stroke-dasharray: 2 8;
 }
@@ -1271,11 +1195,7 @@
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-identity-serial::after {
   content: "  // RITUAL / STATIC / AUTHORED";
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 48%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
 }
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
@@ -1285,11 +1205,7 @@
   left: 112px;
   top: 18px;
   display: block;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 9%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: clamp(2.8rem, 5.2vw, 4.7rem);
   font-weight: 900;
@@ -1333,13 +1249,12 @@
     var(--giwri-color-authority) 30%,
     transparent
   );
-  background:
-    linear-gradient(
-      270deg,
-      color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
-      color-mix(in srgb, var(--giwri-color-plate) 50%, transparent) 74%,
-      transparent
-    );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 50%, transparent) 74%,
+    transparent
+  );
   box-shadow: none;
 }
 
@@ -1390,13 +1305,12 @@
     var(--giwri-color-authority) 18%,
     transparent
   );
-  background:
-    linear-gradient(
-      270deg,
-      color-mix(in srgb, var(--giwri-color-field) 90%, transparent),
-      color-mix(in srgb, var(--giwri-color-plate) 46%, transparent) 78%,
-      transparent
-    );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 90%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 46%, transparent) 78%,
+    transparent
+  );
   box-shadow: none;
   clip-path: none;
 }
@@ -1475,12 +1389,11 @@
     var(--giwri-color-inspection) 26%,
     transparent
   );
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--giwri-color-plate) 95%, transparent) 0 49%,
-      color-mix(in srgb, var(--giwri-color-field) 90%, transparent) 49% 100%
-    );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 95%, transparent) 0 49%,
+    color-mix(in srgb, var(--giwri-color-field) 90%, transparent) 49% 100%
+  );
   box-shadow:
     inset 3px 0
       color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent),
@@ -1551,11 +1464,7 @@
     var(--giwri-color-inspection) 46%,
     transparent
   );
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-field) 86%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-field) 86%, transparent);
 }
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
@@ -1582,11 +1491,7 @@
     var(--giwri-color-selected) 54%,
     transparent
   );
-  background: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 5%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--giwri-color-selected) 5%, transparent);
 }
 
 /* Static Plan unfolds from the right rail as an open hybrid instrument. */
@@ -1605,13 +1510,12 @@
     color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
   border-bottom: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
-      color-mix(in srgb, var(--giwri-color-field) 84%, transparent) 76%,
-      transparent
-    );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 84%, transparent) 76%,
+    transparent
+  );
   box-shadow:
     inset 3px 0
       color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent),
@@ -1683,11 +1587,7 @@
   > span {
   display: block;
   margin-top: 3px;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 72%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 72%, transparent);
   font:
     0.43rem ui-monospace,
     monospace;
@@ -1742,14 +1642,9 @@
   p {
   margin: 8px 0 0;
   max-width: 92%;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-text-muted) 66%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 66%, transparent);
   font:
     0.43rem/1.45 ui-monospace,
     monospace;
   letter-spacing: 0.06em;
 }
-
