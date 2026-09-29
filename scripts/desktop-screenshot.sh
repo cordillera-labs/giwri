@@ -273,26 +273,34 @@ def selection_resolution_points(geo):
     return chamber_center, catalog_y, chamber_center, enter_y
 
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
-# Keep these in lock-step with first-run-art-direction.css at the native
-# 1100x750 witness size. Selection always begins in the canonical Ritual
-# posture, so the detent coordinates are measured on the Ritual calibration
-# rail. The selected profile then changes the machine's massing, including the
-# continuation terminus, so continuation coordinates are profile-specific.
-SUBDUED=(348,570); RITUAL=(576,570); DERANGED=(805,570)
-CONTINUE_SUBDUED=(735,585); CONTINUE_RITUAL=(741,640); CONTINUE_DERANGED=(752,665)
-if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
-elif surface == "first-run-deranged": click(*DERANGED, settle=0.75)
+# First-run profile selection deliberately uses the accessible control order
+# rather than screen coordinates. The calibration machine is allowed to change
+# silhouette and move its detent rail between presentation profiles without
+# making the native screenshot witness depend on those presentation details.
+# The first three focusable controls are Subdued, Ritual, Deranged; Continue is
+# fourth. Selecting a profile leaves focus on that detent.
+def select_presentation_profile(index, continue_into_app=False, settle=0.55):
+    for _ in range(index):
+        press_key("Tab")
+    press_key("Return", settle=0.2)
+    if not continue_into_app:
+        time.sleep(max(0, settle - 0.2))
+        return
+    for _ in range(4 - index):
+        press_key("Tab")
+    press_key("Return", settle=settle)
+
+if surface == "first-run-subdued":
+    select_presentation_profile(1, settle=0.55)
+elif surface == "first-run-deranged":
+    select_presentation_profile(3, settle=0.75)
 elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
-    if surface in {"selection-subdued","viewer-subdued"}:
-        profile = SUBDUED
-        continuation = CONTINUE_SUBDUED
-    elif surface == "viewer-deranged":
-        profile = DERANGED
-        continuation = CONTINUE_DERANGED
-    else:
-        profile = RITUAL
-        continuation = CONTINUE_RITUAL
-    click(*profile, settle=0.2); click(*continuation, settle=0.05 if surface == "selection-warning" else 1.1)
+    profile_index = 1 if surface in {"selection-subdued","viewer-subdued"} else 3 if surface == "viewer-deranged" else 2
+    select_presentation_profile(
+        profile_index,
+        continue_into_app=True,
+        settle=0.05 if surface == "selection-warning" else 1.1,
+    )
     if surface == "selection-warning":
         _, resolving_project = capture_window(); warning_box=(190,309,910,391)
         wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument",8.0)
