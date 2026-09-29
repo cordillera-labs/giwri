@@ -312,7 +312,10 @@
     color-mix(in srgb, var(--giwri-color-selected) 11%, transparent);
 }
 
-.intensity-shell .specimen-locus::first-letter {
+.intensity-shell .specimen-locus b {
+  display: block;
+  color: inherit;
+  font: inherit;
   transform: rotate(-45deg);
 }
 
