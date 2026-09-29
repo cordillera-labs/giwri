@@ -27,12 +27,37 @@ and a separately mounted WebGL field where the presentation policy permits it.
 That hybrid boundary follows `docs/gui-visual-design.md` §10 and may evolve
 without changing which layer owns state.
 
-The host currently exposes a validated static definition only. Structure and
-Schema therefore provide interactive inspection, rank isolation, incident
-binding readouts, and analyzer-derived Expansion/Gather basins. Realized and
-Empirical remain visibly unavailable until a later host contract supplies
-authoritative execution and longitudinal evidence. The Viewer does not fill
-those projections with illustrative state from the design prototypes.
+The host currently exposes a validated static Ritual definition plus a
+read-only **whole-machine resource telemetry** surface. Structure and Schema
+therefore provide interactive inspection, rank isolation, incident binding
+readouts, and analyzer-derived Expansion/Gather basins. Realized and Empirical
+remain visibly unavailable until a later host contract supplies authoritative
+GIWRI execution and longitudinal evidence. Whole-machine telemetry is a
+separate host-scope fact and does not make either workflow projection
+available.
+
+The summoned Hypillary polls the Tauri host at 2 Hz while visible and projects
+the measured host facts through the canonical prototype mapping:
+
+- CPU utilization -> XY/XZ/YZ rotational velocity and line weight;
+- memory capacity load, defined as `100 * (1 - available / total)` -> XW/YW
+  rotation, 4D perspective, envelope expansion, and breach inversion;
+- aggregate receive + transmit byte rate -> a documented logarithmic
+  0..100 network-activity channel using 1 GiB/s as the saturation reference,
+  which drives the travelling deformation;
+- GPU utilization -> ZW rotation, fiber twist, and the canonical CPU/GPU OKLab
+  colour projection when a trustworthy host counter exists;
+- GIWRI worker count remains explicitly unbound until the runtime provides that
+  fact. The renderer uses neutral structural density rather than inventing a
+  worker count.
+
+The host bridge transports raw measurements rather than Hypillary-normalized
+values. A missing GPU counter is `null`, never zero; in that state the
+CPU/GPU colour field is visibly unbound instead of falsely implying CPU
+dominance. The initial GPU probe reads Linux DRM
+`gpu_busy_percent` counters where exposed and otherwise reports the channel as
+unavailable. Additional platform providers can extend that optional fact
+without changing the Hypillary projection contract.
 
 ### Presentation tokens
 
