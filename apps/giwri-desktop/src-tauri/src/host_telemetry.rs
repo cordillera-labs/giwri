@@ -67,19 +67,18 @@ impl HostTelemetrySampler {
             .max(1);
         let cpu_ready = elapsed >= sysinfo::MINIMUM_CPU_UPDATE_INTERVAL;
 
-        let rx_delta = self
-            .networks
-            .values()
-            .fold(0_u64, |total, network| total.saturating_add(network.received()));
+        let rx_delta = self.networks.values().fold(0_u64, |total, network| {
+            total.saturating_add(network.received())
+        });
         let tx_delta = self.networks.values().fold(0_u64, |total, network| {
             total.saturating_add(network.transmitted())
         });
 
         let network_ready = elapsed >= MIN_SAMPLE_INTERVAL;
-        let network_rx_bytes_per_sec = network_ready
-            .then(|| rx_delta.saturating_mul(1_000) / elapsed_ms);
-        let network_tx_bytes_per_sec = network_ready
-            .then(|| tx_delta.saturating_mul(1_000) / elapsed_ms);
+        let network_rx_bytes_per_sec =
+            network_ready.then(|| rx_delta.saturating_mul(1_000) / elapsed_ms);
+        let network_tx_bytes_per_sec =
+            network_ready.then(|| tx_delta.saturating_mul(1_000) / elapsed_ms);
 
         let total_memory = self.system.total_memory();
         let available_memory = self.system.available_memory();
