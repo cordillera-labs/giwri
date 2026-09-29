@@ -172,6 +172,40 @@ For example, a project-resolution instrument might use a physical index arm for 
 
 The usual inspectability rule still applies: if an ambient visual channel derives from real state, the operator must be able to inspect its source and mapping.
 
+### 4.1 Hypillary as a reference live instrument
+
+The **Hypillary Sphere** is the canonical example of a conjured mathematical
+instrument whose strangeness is itself the data display rather than ornamental
+animation. Its current desktop projection consumes whole-machine host telemetry,
+not GIWRI workflow execution state:
+
+- CPU utilization drives the ordinary XY/XZ/YZ rotational family and contributes
+  to line weight;
+- physical-memory capacity load drives XW/YW rotation, 4D perspective, expansion,
+  and crossing of the fixed memory envelope;
+- aggregate receive/transmit activity drives a documented logarithmic network
+  channel and travelling deformation;
+- measured GPU utilization, when a trustworthy provider exists, drives ZW
+  rotation, fiber twist, and the canonical CPU/GPU OKLab colour field;
+- active GIWRI workers remain explicitly unbound until the execution runtime
+  supplies that fact, so the live renderer uses neutral structural density
+  instead of an invented count.
+
+The host boundary should transport raw measurements. Normalization into the
+Hypillary's visual channels belongs to the instrument and must remain documented
+and inspectable. An unavailable source is not zero: in particular, an absent GPU
+counter must produce an explicitly unbound colour/composition channel rather
+than a false CPU-dominant reading.
+
+Host-scope telemetry is also not evidence that a particular Ritual or Waking
+caused the observed load. A later GIWRI-scoped telemetry source may provide
+worker counts and attributable resource use, but it must remain distinguishable
+from the whole-machine instrument.
+
+The Hypillary is therefore a useful review standard for future visual machinery:
+
+> **The strange object may be compressed and initially unfamiliar; every stateful deformation must still have a recoverable measurement and transform.**
+
 ---
 
 ## 5. Identity seals and instrument families
