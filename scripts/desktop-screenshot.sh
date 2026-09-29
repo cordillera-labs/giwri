@@ -274,14 +274,25 @@ def selection_resolution_points(geo):
 
 wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
 # Keep these in lock-step with first-run-art-direction.css at the native
-# 1100x750 witness size. The three profile controls are detents on the shared
-# calibration rail; the continuation terminus remains lower-right.
-SUBDUED=(325,540); RITUAL=(560,540); DERANGED=(795,540); CONTINUE=(745,610)
+# 1100x750 witness size. Selection always begins in the canonical Ritual
+# posture, so the detent coordinates are measured on the Ritual calibration
+# rail. The selected profile then changes the machine's massing, including the
+# continuation terminus, so continuation coordinates are profile-specific.
+SUBDUED=(348,570); RITUAL=(576,570); DERANGED=(805,570)
+CONTINUE_SUBDUED=(735,585); CONTINUE_RITUAL=(741,640); CONTINUE_DERANGED=(752,665)
 if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
 elif surface == "first-run-deranged": click(*DERANGED, settle=0.75)
 elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
-    profile = SUBDUED if surface in {"selection-subdued","viewer-subdued"} else DERANGED if surface == "viewer-deranged" else RITUAL
-    click(*profile, settle=0.2); click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
+    if surface in {"selection-subdued","viewer-subdued"}:
+        profile = SUBDUED
+        continuation = CONTINUE_SUBDUED
+    elif surface == "viewer-deranged":
+        profile = DERANGED
+        continuation = CONTINUE_DERANGED
+    else:
+        profile = RITUAL
+        continuation = CONTINUE_RITUAL
+    click(*profile, settle=0.2); click(*continuation, settle=0.05 if surface == "selection-warning" else 1.1)
     if surface == "selection-warning":
         _, resolving_project = capture_window(); warning_box=(190,309,910,391)
         wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument",8.0)
