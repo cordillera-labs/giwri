@@ -217,7 +217,15 @@ underlying measurements or channel mappings.
 
 Channel readouts should register directly against the geometry they explain
 where practical. Conventional equal-width dashboard rows are a fallback, not the
-default composition for a signature instrument.
+default composition for a signature instrument. For the Hypillary specifically,
+the normalized channels belong as marginal instruments around the projection
+aperture: CPU beside the ordinary rotation family, memory at the fixed envelope,
+network beside the travelling deformation register, GPU beside the ZW/twist
+register when bound, and workers beside the fibre-density register. A narrow
+secondary ledger may carry exact host/source facts such as available memory,
+raw byte rate, provider identity, worker binding, and sample interval. This
+keeps the mathematical projection dominant while preserving inspectable values
+and provenance.
 
 The stage around the Hypillary must be stricter than ordinary ornament. The
 projected 4D object is the primary instrument; surrounding geometry must identify
