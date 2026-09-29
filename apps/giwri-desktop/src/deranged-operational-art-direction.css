@@ -172,9 +172,7 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   stroke-dasharray: 2 11 19 7;
 }
 
-.profile-host[data-intensity="deranged"]
-  .deranged-containment
-  .counter-orbit {
+.profile-host[data-intensity="deranged"] .deranged-containment .counter-orbit {
   stroke: rgba(101, 217, 223, 0.13);
   stroke-dasharray: 1 8;
 }
@@ -223,13 +221,12 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 
 .profile-host[data-intensity="deranged"] .camera-instrument {
   width: 232px;
-  background:
-    linear-gradient(
-      270deg,
-      rgba(9, 8, 16, 0.94),
-      rgba(5, 8, 11, 0.62) 76%,
-      transparent
-    );
+  background: linear-gradient(
+    270deg,
+    rgba(9, 8, 16, 0.94),
+    rgba(5, 8, 11, 0.62) 76%,
+    transparent
+  );
 }
 
 .profile-host[data-intensity="deranged"] .trace-control {
@@ -243,23 +240,21 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 .profile-host[data-intensity="deranged"] .attention-rail {
   min-width: min(520px, 52vw);
   border-color: rgba(170, 124, 255, 0.2);
-  background:
-    linear-gradient(
-      90deg,
-      transparent,
-      rgba(10, 7, 16, 0.76) 18% 82%,
-      transparent
-    );
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(10, 7, 16, 0.76) 18% 82%,
+    transparent
+  );
 }
 
 .profile-host[data-intensity="deranged"] .schema-lens-seal,
 .profile-host[data-intensity="deranged"] .legend-seal {
-  background:
-    linear-gradient(
-      135deg,
-      rgba(9, 7, 15, 0.92),
-      rgba(4, 8, 11, 0.84)
-    );
+  background: linear-gradient(
+    135deg,
+    rgba(9, 7, 15, 0.92),
+    rgba(4, 8, 11, 0.84)
+  );
 }
 
 /* Typography inherits Ritual's sans-serif visual culture but becomes more
@@ -300,11 +295,7 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   left: 108px;
   top: 16px;
   display: block;
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 11%,
-    transparent
-  );
+  color: color-mix(in srgb, var(--giwri-color-historical) 11%, transparent);
   font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
   font-size: clamp(3rem, 5.5vw, 5rem);
   font-weight: 900;
@@ -333,41 +324,29 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   opacity: 0.9;
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-machine
-  .machine-spine.upper {
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-spine.upper {
   stroke: rgba(213, 184, 107, 0.62);
   stroke-dasharray: 34 8 3 8;
   transform: translateY(-7px);
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-machine
-  .machine-spine.lower {
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-spine.lower {
   stroke: rgba(170, 124, 255, 0.5);
   stroke-dasharray: 18 7 2 10;
   transform: translate(10px, 8px);
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-machine
-  .machine-ingress,
-.profile-host[data-intensity="deranged"]
-  .ritual-machine
-  .machine-egress {
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-ingress,
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-egress {
   opacity: 0.62;
   stroke-dasharray: 11 5 2 7;
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-machine
-  .machine-ingress {
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-ingress {
   transform: translateX(-7px);
 }
 
-.profile-host[data-intensity="deranged"]
-  .ritual-machine
-  .machine-egress {
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-egress {
   transform: translateX(9px);
 }
 
@@ -384,23 +363,21 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   stroke-dasharray: 24 8 2 13;
 }
 
-.profile-host[data-intensity="deranged"]
-  .machine-aperture
-  .aperture-inner {
+.profile-host[data-intensity="deranged"] .machine-aperture .aperture-inner {
   stroke: rgba(101, 217, 223, 0.2);
   stroke-dasharray: 1 10 5 7;
 }
 
-.profile-host[data-intensity="deranged"]
-  .machine-aperture
-  .aperture-diamond {
+.profile-host[data-intensity="deranged"] .machine-aperture .aperture-diamond {
   stroke: rgba(213, 184, 107, 0.28);
   transform-box: fill-box;
   transform-origin: center;
   transform: rotate(8deg) scale(1.08);
 }
 
-.profile-host[data-intensity="deranged"] .machine-rank-bus > path:first-of-type {
+.profile-host[data-intensity="deranged"]
+  .machine-rank-bus
+  > path:first-of-type {
   stroke: rgba(101, 217, 223, 0.2);
   stroke-dasharray: 2 10 13 7;
   opacity: 0.72;
@@ -491,13 +468,12 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   right: 9px;
   border-left-color: rgba(170, 124, 255, 0.2);
   border-bottom-color: rgba(101, 217, 223, 0.12);
-  background:
-    linear-gradient(
-      270deg,
-      rgba(9, 8, 16, 0.9),
-      rgba(5, 8, 11, 0.46) 72%,
-      transparent
-    );
+  background: linear-gradient(
+    270deg,
+    rgba(9, 8, 16, 0.9),
+    rgba(5, 8, 11, 0.46) 72%,
+    transparent
+  );
 }
 
 .profile-host[data-intensity="deranged"] .mode-switch {
@@ -515,13 +491,12 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   width: 258px;
   border-top-color: rgba(101, 217, 223, 0.2);
   border-bottom-color: rgba(170, 124, 255, 0.12);
-  background:
-    linear-gradient(
-      270deg,
-      rgba(9, 8, 16, 0.92),
-      rgba(5, 8, 11, 0.5) 74%,
-      transparent
-    );
+  background: linear-gradient(
+    270deg,
+    rgba(9, 8, 16, 0.92),
+    rgba(5, 8, 11, 0.5) 74%,
+    transparent
+  );
 }
 
 .profile-host[data-intensity="deranged"] .attention-rail {
@@ -563,12 +538,11 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   .local-inspector[data-pinned="true"][data-expanded="true"] {
   border-top-color: rgba(213, 184, 107, 0.44);
   border-bottom-color: rgba(170, 124, 255, 0.22);
-  background:
-    linear-gradient(
-      90deg,
-      rgba(9, 8, 16, 0.94) 0 48%,
-      rgba(5, 10, 13, 0.84) 48% 100%
-    );
+  background: linear-gradient(
+    90deg,
+    rgba(9, 8, 16, 0.94) 0 48%,
+    rgba(5, 10, 13, 0.84) 48% 100%
+  );
   box-shadow:
     inset 3px 0 rgba(101, 217, 223, 0.17),
     -12px 18px 34px rgba(0, 0, 0, 0.26);
@@ -585,13 +559,12 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   border-left-color: rgba(101, 217, 223, 0.42);
   border-top-color: rgba(213, 184, 107, 0.34);
   border-bottom-color: rgba(170, 124, 255, 0.18);
-  background:
-    linear-gradient(
-      90deg,
-      rgba(9, 8, 16, 0.94),
-      rgba(6, 9, 14, 0.78) 72%,
-      transparent
-    );
+  background: linear-gradient(
+    90deg,
+    rgba(9, 8, 16, 0.94),
+    rgba(6, 9, 14, 0.78) 72%,
+    transparent
+  );
 }
 
 .profile-host[data-intensity="deranged"] .schema-lens::before {
@@ -610,4 +583,3 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   border-top-color: rgba(213, 184, 107, 0.18);
   border-bottom-color: rgba(170, 124, 255, 0.16);
 }
-
