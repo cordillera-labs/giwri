@@ -1308,3 +1308,448 @@
   min-width: min(470px, 48vw);
 }
 
+/* ---- Instrument-system consolidation -----------------------------------
+ *
+ * Durable view controls remain constructed apparatus. Summoned analytical
+ * surfaces register to the right-side rail and shed the generic card silhouette.
+ * These rules are presentation-only and shared by Ritual and Deranged.
+ */
+
+/* Projection + Field Camera are one constructed register. */
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 48%,
+    var(--giwri-color-authority)
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+  background:
+    linear-gradient(
+      270deg,
+      color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+      color-mix(in srgb, var(--giwri-color-plate) 50%, transparent) 74%,
+      transparent
+    );
+  box-shadow: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor::before {
+  right: 16px;
+  top: calc(100% - 1px);
+  height: 18px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor::after {
+  right: 16px;
+  bottom: -1px;
+  width: calc(100% - 50px);
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument {
+  top: 84px;
+  right: 31px;
+  width: 270px;
+  padding: 8px 0 8px 18px;
+  overflow: visible;
+  border-left: 0;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  background:
+    linear-gradient(
+      270deg,
+      color-mix(in srgb, var(--giwri-color-field) 90%, transparent),
+      color-mix(in srgb, var(--giwri-color-plate) 46%, transparent) 78%,
+      transparent
+    );
+  box-shadow: none;
+  clip-path: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument::before {
+  right: 11px;
+  top: -10px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    var(--giwri-color-authority)
+  );
+  box-shadow: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument::after {
+  right: 15px;
+  top: -17px;
+  height: 8px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  button {
+  background: transparent;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 20%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  .fit-camera {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 36%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .trace-control {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+}
+
+/* Pinned expanded inspection is a dense analytical aperture, not a tall card. */
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
+  width: min(430px, 43vw);
+  min-height: 202px;
+  max-height: 226px;
+  padding: 11px 12px 12px 16px;
+  overflow: hidden;
+  border-right: 0;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 58%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 26%,
+    transparent
+  );
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 95%, transparent) 0 49%,
+      color-mix(in srgb, var(--giwri-color-field) 90%, transparent) 49% 100%
+    );
+  box-shadow:
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent),
+    -12px 18px 34px rgb(0 0 0 / 0.22);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    18px 100%,
+    0 calc(100% - 18px)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > .instrument-heading,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > strong,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > p {
+  width: 184px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > strong {
+  margin-top: 8px;
+  font-size: 1.02rem;
+  letter-spacing: 0.035em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > p {
+  font-size: 0.51rem;
+  line-height: 1.35;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .inspector-tabs {
+  width: 184px;
+  margin-top: 8px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout {
+  top: 48px;
+  left: 205px;
+  width: calc(100% - 217px);
+  min-height: 122px;
+  max-height: 142px;
+  padding: 8px 9px 9px;
+  overflow: auto;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-field) 86%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout::before {
+  width: 10px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout::after {
+  right: calc(100% + 7px);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .local-inspector
+  .inspector-actions
+  button.active {
+  color: var(--giwri-color-selected);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 54%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 5%,
+    transparent
+  );
+}
+
+/* Static Plan unfolds from the right rail as an open hybrid instrument. */
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens {
+  right: 100px;
+  bottom: 72px;
+  width: min(350px, 34vw);
+  min-height: 0;
+  padding: 11px 14px 12px 18px;
+  overflow: visible;
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 42%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 84%, transparent) 76%,
+      transparent
+    );
+  box-shadow:
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent),
+    -12px 18px 34px rgb(0 0 0 / 0.2);
+  clip-path: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens::before {
+  right: -72px;
+  left: auto;
+  top: 24px;
+  width: 72px;
+  height: 1px;
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens::after {
+  left: auto;
+  right: -78px;
+  top: 20px;
+  width: 8px;
+  height: 8px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 68%,
+    var(--giwri-color-authority)
+  );
+  background: var(--giwri-color-field);
+  box-shadow: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  .instrument-heading {
+  padding-bottom: 6px;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  > strong {
+  display: block;
+  margin-top: 8px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 78%,
+    var(--giwri-color-text)
+  );
+  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-size: 0.92rem;
+  font-weight: 900;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  > span {
+  display: block;
+  margin-top: 3px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 72%,
+    transparent
+  );
+  font:
+    0.43rem ui-monospace,
+    monospace;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  .rank-register {
+  gap: 0;
+  margin-top: 10px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  .rank-register
+  button {
+  min-height: 34px;
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+  background: transparent;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  .rank-register
+  button:first-child {
+  border-left: 0;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  .rank-register
+  button.active {
+  color: var(--giwri-color-selected);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--giwri-color-selected) 6%, transparent),
+    transparent
+  );
+  box-shadow: inset 0 -2px var(--giwri-color-selected);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .schema-lens
+  p {
+  margin: 8px 0 0;
+  max-width: 92%;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 66%,
+    transparent
+  );
+  font:
+    0.43rem/1.45 ui-monospace,
+    monospace;
+  letter-spacing: 0.06em;
+}
+
