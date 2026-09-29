@@ -9,6 +9,7 @@
 //! execution-worker state. An absent value is materially different from zero.
 
 use serde::Serialize;
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
