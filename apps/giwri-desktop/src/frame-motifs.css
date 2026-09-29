@@ -2,8 +2,10 @@
  * Decorative frame motifs.
  *
  * Frame families define containment. Motifs define authored corners, terminals,
- * and ornamental rail endings. A partial frame must read as deliberate
- * construction rather than a rectangle with missing sides.
+ * and ornamental rail endings. GIWRI construction is deliberately faceted:
+ * straight rails, chamfers, stepped joints, diamonds, and explicit terminals.
+ * A partial frame must read as deliberate construction rather than a rectangle
+ * with missing sides.
  */
 
 .motif-host,
@@ -35,7 +37,7 @@
 .frame-motif .motif-spectral path {
   fill: none;
   stroke-linecap: square;
-  stroke-linejoin: round;
+  stroke-linejoin: miter;
 }
 
 .frame-motif .motif-primary {
@@ -58,6 +60,10 @@
   fill: color-mix(in srgb, var(--giwri-color-field) 92%, transparent);
   stroke: color-mix(in srgb, var(--giwri-color-selected) 66%, transparent);
   stroke-width: 1;
+}
+
+.frame-motif .motif-locus-secondary {
+  opacity: 0.58;
 }
 
 .frame-motif .motif-spectral {
@@ -232,7 +238,7 @@
   pointer-events: none;
 }
 
-/* Subdued uses a hard machined corner/terminal rather than ceremonial loops. */
+/* Subdued uses the sparsest expression of the canonical faceted grammar. */
 .intensity-shell[data-intensity="subdued"] .frame-motif .motif-ritual,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-ritual {
   display: none;
@@ -253,7 +259,9 @@
   stroke: color-mix(in srgb, var(--giwri-color-structure) 38%, transparent);
 }
 
-/* Ritual makes the authored curl/terminal family canonical. */
+/* Ritual keeps the same angular grammar and increases articulation instead
+ * of introducing ornamental curves. Diamonds, split rails, stepped branches,
+ * and chamfers should remain legible under arbitrary host aspect ratios. */
 .intensity-shell[data-intensity="ritual"] .frame-motif .motif-machined,
 .profile-host[data-intensity="ritual"] .frame-motif .motif-machined {
   display: none;
@@ -264,7 +272,8 @@
   display: block;
 }
 
-/* Deranged keeps the same frame skeleton and spends more on rendering it. */
+/* Deranged keeps the Ritual frame skeleton exactly coherent and spends more
+ * on spectral copies, light, and motion rather than geometric complication. */
 .intensity-shell[data-intensity="deranged"] .frame-motif .motif-machined,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-machined {
   display: none;

@@ -221,7 +221,7 @@
 
   function defaultEdgeStyle(intensity: PresentationIntensity): EdgeRenderStyle {
     if (intensity === "subdued") return "hard";
-    if (intensity === "deranged") return "free";
+    if (intensity === "deranged") return "bevel";
     return "bevel";
   }
 

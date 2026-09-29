@@ -100,7 +100,7 @@ The desktop currently exposes **Subdued**, **Ritual**, and **Deranged** presenta
 Their defaults should remain visibly distinct at the level of expressive bandwidth:
 
 - **Subdued** — grounded technical registration: orthogonal geometry, restrained drafting marks, explicit datums, hard housings, sparse ornament, and minimal motion;
-- **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, circuit-like authored conduits, hybrid frames, ceremonial typography, peripheral seals, and restrained state-bound effects;
+- **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, beveled circuit-like conduits, faceted authored frames, diamond/chevron loci, ceremonial typography, peripheral seals, and restrained state-bound effects;
 - **Deranged** — **Ritual at maximal presentation bandwidth**: the same machine skeleton, node positions, rank buses, cradles, instrument registers, and durable control geometry remain stable while the renderer adds richer field layers, animated conduits, spectral echoes, particles, luminous secondary contours, stronger parallax, denser ornament, and more elaborate GPU/WebGL/WebGPU effects where available.
 
 The profiles may share exact node positions, graph connectivity, ports, identities, host-backed facts, and most durable instrument geometry. That continuity is desirable: Deranged is not a damaged or mechanically unstable Ritual interface. Small phase offsets, echo copies, field drift, or registration noise may appear as **effects**, but tilting panels, scattering controls, breaking rank alignment, or making the apparatus look physically disassembled should not be the primary distinction.
@@ -243,6 +243,18 @@ Circles and rounded forms remain appropriate when their geometry has meaning, es
 - identity seals;
 - status or field indicators.
 
+For durable construction grammar, curves should be exceptional rather than a
+generic signal for "more magical" or "more expressive." GIWRI's strongest
+construction vocabulary is rectilinear, chamfered, stepped, and faceted.
+
+> **Curves are semantic geometry, not ornamental construction.**
+
+Smooth curves are strongest when they describe something intrinsically radial,
+orbital, optical, temporal, field-like, or otherwise continuous. Frames, rails,
+panel corners, graph housings, and ordinary conduit construction should default
+to straight runs, chamfers, diamonds, chevrons, stepped joints, and explicit
+angular terminals.
+
 ### 4.2 One instrument, not cards all the way down
 
 The screen should read as one integrated instrument whose surface contains chambers, rails, apertures, and inscriptions.
@@ -315,30 +327,80 @@ other edges failed to render.
 
 > **Design partial frames from the corner outward, not by deleting sides from a box.**
 
+GIWRI's canonical frame construction is **angular and faceted**. Presentation
+intensity may increase articulation, layering, light, and motion, but it should
+not progressively replace strong geometric construction with ornamental curves.
+
+> **GIWRI construction is rectilinear, chamfered, and faceted. Presentation intensity increases articulation, layering, and energy — not curvature.**
+
 A visible frame fragment should normally establish three things:
 
 1. a deliberate **corner turn** or structural joint;
 2. a **line hierarchy** such as a primary rail plus a secondary/echo rail;
-3. an explicit **terminal** where the open edge resolves.
+3. an explicit **terminal or locus** where the open edge resolves.
 
-Useful terminals include a cap, notch, taper, diamond/locus, short perpendicular
-foot, hook, loop, split rail, or seal. A blunt line ending is valid only when the
-bluntness is itself clearly part of a repeated machined grammar.
+Preferred construction primitives include:
 
-GIWRI uses three related motif postures:
+- 45-degree chamfers and short diagonal transfers;
+- stepped orthogonal joints;
+- single and double rails;
+- diamonds and nested diamonds;
+- chevrons and triangular branch marks;
+- split rails and short secondary branches;
+- datum ticks and perpendicular caps;
+- asymmetric bracket forms;
+- offset echo contours derived from the same angular skeleton.
 
-- **Machined** — Subdued: hard double rails, chamfered or stepped turns, datum
-  ticks, small registration pins, and restrained caps;
-- **Ritual** — canonical: doubled authored rails, softened turns, compact
-  hook/loop knots, seal-like loci, and ornamental terminals concentrated at
-  corners and edge endings rather than smeared over the whole perimeter;
-- **Spectral** — Deranged: the same Ritual skeleton with luminous echo rails,
-  traveling dash energy, phase copies, or halo treatment. The durable frame does
-  not physically fall apart.
+A blunt line ending is valid only when the bluntness is itself clearly part of a
+repeated machined grammar.
+
+The three presentation profiles use the **same family of primitives**:
+
+- **Machined / Subdued** — the sparsest expression: hard single/double rails,
+  simple chamfers, datum ticks, one diamond locus, restrained caps, little or no
+  secondary branching;
+- **Ritual** — a richer faceted construction: nested rails, stepped or doubled
+  chamfers, split terminals, offset diamonds, chevrons, articulated brackets,
+  and compact angular knots concentrated at corners and transitions;
+- **Spectral / Deranged** — the same Ritual skeleton with luminous echo rails,
+  traveling dash energy, phase copies, halo treatment, field interaction, and
+  activated loci. The durable geometry remains registered and mechanically
+  coherent.
+
+Ritual should therefore never become "Subdued plus curls." Deranged should never
+become "Ritual plus more complicated curves." The authored skeleton remains easy
+to reproduce with ordinary SVG/CSS geometry and robust under resizing,
+non-uniform scaling, and dense composition.
+
+Diamonds are especially useful as a canonical GIWRI construction primitive. A
+common motif sequence may read:
+
+```text
+rail -> chamfer -> diamond locus -> branch / termination
+```
+
+Ritual may elaborate that sequence:
+
+```text
+double rail -> stepped chamfer -> nested/offset diamond -> split terminal
+```
+
+Deranged then activates rather than redesigns it:
+
+```text
+same geometry -> luminous locus -> spectral copies -> travelling energy
+```
+
+Smooth curves remain appropriate when the geometry itself is semantic: orbital
+instruments, seals, lenses, radial diagrams, temporal coils, Hypillary
+projection geometry, field boundaries, and other genuinely continuous or
+rotational phenomena. They should not be used merely to make a frame feel more
+ceremonial.
 
 Frame **families** (Temple, Split Rail, Ward, Open Rail) and frame **motifs** are
 orthogonal. The family says whether a surface is closed, inset, redundant, or
-open. The motif says how its visible edges begin, turn, and terminate.
+open. The motif says how its visible edges begin, turn, branch, locate, and
+terminate.
 
 High-visibility identity plates, selector rows, and other deliberately open
 frames should use this motif system instead of relying on bare one- or two-sided
@@ -1147,7 +1209,7 @@ Presentation profiles may choose different routing defaults while still allowing
 
 - **Subdued → Hard orthogonal**;
 - **Ritual → Beveled orthogonal**;
-- **Deranged → Freeform**.
+- **Deranged → Beveled orthogonal**.
 
 An operator-selected routing override is a local presentation preference. It does not mutate authored Ritual state, and selecting Beveled routing in Subdued or Deranged does not change the active presentation profile.
 
@@ -1395,6 +1457,7 @@ Before accepting a GUI component or screen, ask:
 - Is glow applied uniformly instead of semantically?
 - Could the same UI be recolored and passed off as a crypto or AI dashboard?
 - Are decorative glyphs random, or do they belong to a repeatable grammar?
+- Are frame/rail curves carrying real radial or field meaning, or merely replacing stronger faceted construction?
 - Are there generic pill tabs where a stronger integrated control could exist?
 - Is the composition perfectly balanced simply because grid/flex made it easy?
 - Is literal fantasy decoration doing work the graphic system should do?
@@ -1421,7 +1484,8 @@ The following are not part of the current GIWRI direction:
 - fake confidence/intelligence meters without a real defined metric;
 - decorative 3D charts with no decision value;
 - large amounts of photoreal gothic furniture;
-- hard-coded lore concepts that redefine technical semantics.
+- hard-coded lore concepts that redefine technical semantics;
+- ornamental curls, loops, and spline-heavy frame terminals used merely as a shorthand for Ritual/Deranged intensity.
 
 ---
 
@@ -1444,7 +1508,8 @@ Useful findings so far:
 - keeping text/controls in DOM while placing GPU underlay/overlay effects around them is promising;
 - mobile requires a dedicated product surface;
 - the strongest current visual direction is anti-real magitek with purple/green GIWRI identity and restrained gold/blue secondary magic;
-- removing rounded-card defaults and industrial hazard motifs improves specificity.
+- removing rounded-card defaults and industrial hazard motifs improves specificity;
+- the strongest frame/rail identity is angular: chamfers, diamonds, stepped joints, split rails, and faceted terminals scale more coherently than decorative curves and match the graph language better.
 - Escher-like interlocking geometry and sacred-geometry scaffolds are promising when they are tied to real graph structure rather than used as arbitrary decoration;
 - derived schema regions and longitudinal statistics can provide data-driven "greebling" whose visual complexity remains explainable from analysis;
 
@@ -1472,3 +1537,7 @@ A concise statement for future UI work:
 And a corresponding visual target:
 
 > **More deranged, but reproducible.**
+
+And for construction grammar:
+
+> **Faceted machinery; curves only when the geometry itself earns them.**
