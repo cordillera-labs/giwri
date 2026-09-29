@@ -171,6 +171,57 @@
     color-mix(in srgb, var(--giwri-color-inspection) 15%, transparent);
 }
 
+.intensity-shell .calibration-graph {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  left: 14px;
+  right: 8px;
+  top: 40px;
+  width: calc(100% - 22px);
+  height: calc(100% - 52px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.intensity-shell .calibration-graph .graph-trace,
+.intensity-shell .calibration-graph .graph-register,
+.intensity-shell .calibration-graph .graph-node,
+.intensity-shell .calibration-graph .graph-port {
+  vector-effect: non-scaling-stroke;
+}
+
+.intensity-shell .calibration-graph .graph-trace {
+  fill: none;
+  stroke-width: 1.1;
+}
+
+.intensity-shell .calibration-graph .graph-register {
+  stroke-width: 0.9;
+}
+
+.intensity-shell .calibration-graph .graph-node {
+  fill: var(--giwri-color-field);
+  stroke-width: 1.15;
+}
+
+.intensity-shell .calibration-graph .graph-port {
+  fill: var(--giwri-color-field);
+  stroke-width: 1;
+}
+
+.intensity-shell .calibration-graph .graph-rank {
+  font:
+    700 28px "Arial Narrow",
+    "Roboto Condensed",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.05em;
+  paint-order: stroke;
+  stroke: transparent;
+  stroke-width: 0;
+}
+
 .intensity-shell .specimen-field::before {
   content: "";
   position: absolute;
@@ -197,6 +248,7 @@
 .intensity-shell .specimen-locus,
 .intensity-shell .specimen-index {
   position: absolute;
+  z-index: 2;
 }
 
 .intensity-shell .specimen-rail {
@@ -1105,8 +1157,99 @@
   );
 }
 
+.intensity-shell[data-intensity="ritual"] .calibration-graph {
+  display: block;
+  left: 2px;
+  right: -10px;
+  top: 42px;
+  width: calc(100% + 8px);
+  height: calc(100% - 46px);
+  opacity: 0.88;
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .trace-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 58%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .trace-secondary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 48%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .trace-echo {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 38%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .graph-register {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 22%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .graph-node {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 58%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .node-c {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 56%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .graph-port {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 54%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="ritual"]
+  .calibration-graph
+  .graph-rank {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 8%,
+    transparent
+  );
+}
+
 .intensity-shell[data-intensity="ritual"] .specimen-field {
   min-height: 264px;
+  overflow: visible;
   border-right: 0;
 }
 
@@ -1347,6 +1490,187 @@
     var(--giwri-color-historical) 24%,
     transparent
   );
+}
+
+.intensity-shell[data-intensity="deranged"] .calibration-graph {
+  display: block;
+  left: -34px;
+  right: -34px;
+  top: 34px;
+  width: calc(100% + 56px);
+  height: calc(100% - 24px);
+  opacity: 0.95;
+  transform: translate(8px, 8px) rotate(2.4deg) skewX(-2deg);
+  transform-origin: 52% 44%;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .trace-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 58%,
+    transparent
+  );
+  stroke-dasharray: 34 7 3 7;
+  transform: translate(-12px, 4px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .trace-secondary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 52%,
+    transparent
+  );
+  stroke-dasharray: 48 5 2 11;
+  transform: translate(14px, -8px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .trace-echo {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 38%,
+    transparent
+  );
+  stroke-dasharray: 2 8 22 5;
+  transform: translate(-7px, 12px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .register-a {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 28%,
+    transparent
+  );
+  transform: translate(-12px, 8px) rotate(-3deg);
+  transform-origin: 142px 136px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .register-b {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+  stroke-dasharray: 16 7 2 7;
+  transform: translate(9px, -4px) rotate(5deg);
+  transform-origin: 354px 138px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .register-c {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 30%,
+    transparent
+  );
+  transform: translate(16px, 6px) rotate(-6deg);
+  transform-origin: 570px 138px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .graph-node {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-field) 88%,
+    transparent
+  );
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 64%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .node-a {
+  transform: translate(-10px, 4px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .node-b {
+  transform: translate(12px, -8px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .node-c {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 68%,
+    transparent
+  );
+  transform: translate(-14px, 11px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .node-d {
+  transform: translate(18px, 5px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .graph-port {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 54%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .port-a {
+  transform: translate(7px, -9px) rotate(45deg);
+  transform-origin: 354px 92px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .port-b {
+  transform: translate(-11px, 12px) rotate(45deg);
+  transform-origin: 570px 178px;
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .graph-rank {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 10%,
+    transparent
+  );
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .rank-a {
+  transform: translate(-18px, -2px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .rank-b {
+  transform: translate(11px, 3px);
+}
+
+.intensity-shell[data-intensity="deranged"]
+  .calibration-graph
+  .rank-c {
+  transform: translate(22px, -7px);
 }
 
 .intensity-shell[data-intensity="deranged"] .specimen-field {
