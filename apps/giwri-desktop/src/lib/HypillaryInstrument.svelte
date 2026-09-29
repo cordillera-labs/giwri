@@ -99,8 +99,8 @@
       <span class="aperture-frame" aria-hidden="true"></span>
       <span class="aperture-axis axis-x" aria-hidden="true"></span>
       <span class="aperture-axis axis-y" aria-hidden="true"></span>
-      <span class="memory-envelope" aria-hidden="true">
-        <b>MEMORY ENVELOPE</b>
+      <span class="memory-envelope-label" aria-hidden="true">
+        MEMORY ENVELOPE
       </span>
       {#if projection?.gpu !== null && projection?.gpu !== undefined}
         <span class="zw-axis" aria-hidden="true"><b>ZW / GPU</b></span>
@@ -384,34 +384,12 @@
     );
   }
 
-  .memory-envelope {
+  .memory-envelope-label {
     position: absolute;
-    z-index: 2;
-    left: 50%;
-    top: 50%;
-    width: min(62%, 214px);
-    aspect-ratio: 1;
-    translate: -50% -50%;
-    border: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
-    border-radius: 50%;
-    pointer-events: none;
-  }
-
-  .memory-envelope::after {
-    content: "";
-    position: absolute;
-    left: 100%;
-    top: 50%;
-    width: 8px;
-    border-top: 1px solid
-      color-mix(in srgb, var(--giwri-color-authority) 32%, transparent);
-  }
-
-  .memory-envelope b {
-    position: absolute;
-    left: calc(100% + 11px);
-    top: calc(50% - 5px);
+    z-index: 5;
+    left: calc(50% + 112px);
+    top: 51%;
+    translate: 0 -50%;
     white-space: nowrap;
     color: color-mix(
       in srgb,
@@ -425,6 +403,17 @@
       monospace;
     font-weight: 500;
     letter-spacing: 0.09em;
+    pointer-events: none;
+  }
+
+  .memory-envelope-label::before {
+    content: "";
+    position: absolute;
+    right: calc(100% + 3px);
+    top: 50%;
+    width: 8px;
+    border-top: 1px solid
+      color-mix(in srgb, var(--giwri-color-authority) 32%, transparent);
   }
 
   .zw-axis {
@@ -711,11 +700,11 @@
     display: none;
   }
 
-  :global(.profile-host[data-intensity="subdued"]) .memory-envelope {
-    border-color: color-mix(
+  :global(.profile-host[data-intensity="subdued"]) .memory-envelope-label {
+    color: color-mix(
       in srgb,
-      var(--giwri-color-inspection) 34%,
-      transparent
+      var(--giwri-color-inspection) 56%,
+      var(--giwri-color-text-muted)
     );
   }
 
