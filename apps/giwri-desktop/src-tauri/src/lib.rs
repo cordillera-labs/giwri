@@ -78,10 +78,13 @@
 //! requirement rather than branding. Bundling stays off (`bundle.active` is
 //! `false`); replacing it is a later design decision.
 
+mod host_telemetry;
 mod project_resolution;
 
+use host_telemetry::{host_telemetry_probe, HostTelemetrySampler};
 use project_resolution::{project_resolution_probe, ritual_catalog_probe, ritual_definition_probe};
 use serde::Serialize;
+use std::sync::Mutex;
 
 /// The disposable scaffold shape the frontend's `HostBridge` reads.
 ///
@@ -147,11 +150,13 @@ fn substrate_probe() -> SubstrateProbe {
 /// is the only useful behavior for a desktop process whose window never opened.
 pub fn run() {
     tauri::Builder::default()
+        .manage(Mutex::new(HostTelemetrySampler::new()))
         .invoke_handler(tauri::generate_handler![
             substrate_probe,
             project_resolution_probe,
             ritual_catalog_probe,
-            ritual_definition_probe
+            ritual_definition_probe,
+            host_telemetry_probe
         ])
         .run(tauri::generate_context!())
         .expect("the GIWRI desktop host failed to start");
