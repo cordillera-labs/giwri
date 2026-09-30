@@ -1,7 +1,7 @@
 # Plan: Add the three-replica causal convergence fixture
 
 **Date:** 2026-09-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Complete the open M3/A3 convergence evidence with a deterministic three-replica history fixture that checks identity-preserving union across every merge ordering and grouping, then exercise the same copied and concurrent observations through the LoreStore admission/reopen path.
 **Consumes:** `docs/causal-history-and-convergence-semantics.md` §§2–5, 12.1–12.3; `docs/decentralized-project-state.md`'s identity-compatible execution-history union; assessment item 24.
 **Does not implement:** A network synchronization protocol, a new merge API, changing projection semantics, or using timestamp/UUID order as causality.
@@ -20,7 +20,7 @@
 3. **Close the evidence gap and validate**
    - [x] Update `DEFERRED.md` and assessment §5.14/item 24 with the new evidence; replace the stale `legacy_import.rs` reference with the current LoreStore record-admission evidence.
    - [x] Run formatting, repository pre-commit checks, focused and full history/lore tests, workspace Clippy, all-features workspace tests, and the unchanged workspace coverage gate.
-   - [ ] Review the fixture against the causal invariants, mark this plan complete, and open a PR stacked on the existing resume-fix baseline.
+   - [x] Review the fixture against the causal invariants, mark this plan complete, and open [PR #135](https://github.com/cordillera-labs/giwri/pull/135) stacked on the existing resume-fix baseline.
 
 ## Validation results
 
