@@ -1,7 +1,7 @@
 # Plan: Decompose the `why activation` explanation
 
 **Date:** 2026-09-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Give the operator-facing Activation explanation a purpose-named module containing its answer DTOs, recorded-fact projection and rendering logic, and focused tests, while keeping whole-history admission/loading and CLI dispatch in the existing facade.
 **Does not implement:** Changes to serialized shape, text output, errors, history reads, CLI syntax/dispatch, or Activation/provenance semantics; extraction of GraphInstance, boundary, or other `why` families.
 
@@ -18,7 +18,7 @@
    - [x] Run formatting, the focused Activation tests, strict Clippy for `giwri-cli` targets, and `git diff --check`; review that the production move is behavior-preserving. Formatting and diff checks passed; Activation 7/7, GraphInstance 12/12, mixed input-conflict 1/1, and strict all-target/all-feature Clippy passed.
    - [x] Run workspace Clippy, all-features workspace tests, and the official coverage gate.
 4. **Publish the validated slice**
-   - [ ] Commit the bounded extraction and open a PR against the resume-attribution prerequisite branch.
+   - [x] Commit the bounded extraction and open [PR #134](https://github.com/cordillera-labs/giwri/pull/134) against the resume-attribution prerequisite branch.
 
 ## Validation results
 
