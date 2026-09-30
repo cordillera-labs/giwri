@@ -555,12 +555,10 @@ const FRAGMENT_SOURCE=[
   "uniform sampler2D u_cyan;",
   "uniform sampler2D u_violet;",
   "uniform vec2 u_resolution;",
-  "uniform vec2 u_pointer;",
   "uniform vec2 u_regGold;",
   "uniform vec2 u_regCyan;",
   "uniform vec2 u_regViolet;",
   "uniform float u_time;",
-  "uniform float u_parallax;",
   "uniform float u_field;",
   "uniform float u_interference;",
   "uniform float u_warp;",
@@ -599,15 +597,10 @@ const FRAGMENT_SOURCE=[
   "  }",
   "  return sum;",
   "}",
-  "vec2 plateUv(vec2 uv,vec2 regPx,float depth){",
-  "  vec2 p=uv-0.5;",
-  "  // Depth is expressed as parallax only. Continuous scale breathing caused",
-  "  // texture LOD churn on thin geometry and is intentionally excluded here.",
-  "  p/=1.0;" ,
-  "  vec2 par=u_pointer*depth*u_parallax*u_deranged;",
-  "  p+=0.5;",
-  "  p-=(regPx+par)/u_resolution;",
-  "  return p;",
+  "vec2 plateUv(vec2 uv,vec2 offsetPx){",
+  "  // offsetPx is the complete per-colour motion in framebuffer pixels.",
+  "  // The vector plate receives the same motion in CSS pixels from JS.",
+  "  return uv-offsetPx/u_resolution;",
   "}",
   "float sampleMask(sampler2D tex,vec2 uv){",
   "  if(any(lessThan(uv,vec2(0.0)))||any(greaterThan(uv,vec2(1.0))))return 0.0;",
@@ -643,9 +636,9 @@ const FRAGMENT_SOURCE=[
   "  return vec3(fill,edge,halo);",
   "}",
   "void main(){",
-  "  vec2 ug=plateUv(v_uv,u_regGold,-0.85);",
-  "  vec2 uc=plateUv(v_uv,u_regCyan,0.25);",
-  "  vec2 uv=plateUv(v_uv,u_regViolet,0.92);",
+  "  vec2 ug=plateUv(v_uv,u_regGold);",
+  "  vec2 uc=plateUv(v_uv,u_regCyan);",
+  "  vec2 uv=plateUv(v_uv,u_regViolet);",
   "  vec3 g=maskInfo(u_gold,ug);",
   "  vec3 c=maskInfo(u_cyan,uc);",
   "  vec3 v=maskInfo(u_violet,uv);",
@@ -773,8 +766,8 @@ class PlateFieldRenderer{
     });
 
     this.uniform={};
-    ["u_resolution","u_pointer","u_regGold","u_regCyan","u_regViolet","u_time",
-     "u_parallax","u_field","u_interference","u_warp","u_ink","u_reveal","u_deranged","u_gpuFill"]
+    ["u_resolution","u_regGold","u_regCyan","u_regViolet","u_time",
+     "u_field","u_interference","u_warp","u_ink","u_reveal","u_deranged","u_gpuFill"]
       .forEach((name)=>{this.uniform[name]=gl.getUniformLocation(this.program,name);});
 
     gl.enable(gl.BLEND);
@@ -784,6 +777,7 @@ class PlateFieldRenderer{
 
   resize(){
     const dpr=Math.min(window.devicePixelRatio||1,2);
+    this.dpr=dpr;
     const w=Math.max(2,Math.round(this.canvas.clientWidth*dpr));
     const h=Math.max(2,Math.round(this.canvas.clientHeight*dpr));
     if(this.canvas.width!==w||this.canvas.height!==h){
@@ -804,12 +798,11 @@ class PlateFieldRenderer{
     const ritual=mode==="ritual";
     const fieldBase=Number(fieldEnergy.value)/100;
     gl.uniform2f(u.u_resolution,this.canvas.width,this.canvas.height);
-    gl.uniform2f(u.u_pointer,pointer[0],pointer[1]);
-    gl.uniform2f(u.u_regGold,this.offsets.gold[0],this.offsets.gold[1]);
-    gl.uniform2f(u.u_regCyan,this.offsets.cyan[0],this.offsets.cyan[1]);
-    gl.uniform2f(u.u_regViolet,this.offsets.violet[0],this.offsets.violet[1]);
+    const px=this.dpr||1;
+    gl.uniform2f(u.u_regGold,this.offsets.gold[0]*px,this.offsets.gold[1]*px);
+    gl.uniform2f(u.u_regCyan,this.offsets.cyan[0]*px,this.offsets.cyan[1]*px);
+    gl.uniform2f(u.u_regViolet,this.offsets.violet[0]*px,this.offsets.violet[1]*px);
     gl.uniform1f(u.u_time,now*0.001+this.index*0.37);
-    gl.uniform1f(u.u_parallax,Number(parallax.value)*(ritual?0.08:1));
     gl.uniform1f(u.u_field,fieldBase*(ritual?0.22:1));
     gl.uniform1f(u.u_interference,Number(interference.value)/100*(ritual?0.08:1));
     gl.uniform1f(u.u_warp,Number(warp.value)/100*(ritual?0.12:1));
@@ -833,7 +826,7 @@ objects.forEach(function(object,index){
   }
 });
 if(renderers.length===objects.length){
-  backendReadout.textContent="GPU BACKEND / WEBGL2 MASK FIELD";
+  backendReadout.textContent="GPU BACKEND / SHARED-TRANSFORM MASK FIELD";
 }else{
   backendReadout.textContent="GPU FALLBACK / SVG PLATES";
   backendReadout.style.color="var(--gold)";
@@ -842,26 +835,40 @@ if(renderers.length===objects.length){
 
 function applyOffsets(envelope,t){
   const amp=Number(amplitude.value)*envelope;
-  const vectors=[
-    {x:.92,y:-.48},
-    {x:-.76,y:.66},
-    {x:.38,y:.94}
-  ];
+  const registrationVectors={
+    cyan:{x:.92,y:-.48},
+    violet:{x:-.76,y:.66},
+    gold:{x:.38,y:.94}
+  };
+  const depths={gold:-.85,cyan:.25,violet:.92};
+  const parallaxGain=Number(parallax.value)*(mode==="ritual"?0.08:1);
 
   objects.forEach(function(object,index){
     const local=1+(index-.75)*.11;
     const wander=.9+.1*Math.sin(t*.72+index*1.4);
-    const a=amp*local*wander;
-    const gold=[vectors[2].x*a,vectors[2].y*a];
-    const cyan=[vectors[0].x*a,vectors[0].y*a];
-    const violet=[vectors[1].x*a,vectors[1].y*a];
+    const registration=amp*local*wander;
 
-    object.style.setProperty("--gx",gold[0].toFixed(2)+"px");
-    object.style.setProperty("--gy",gold[1].toFixed(2)+"px");
-    object.style.setProperty("--cx",cyan[0].toFixed(2)+"px");
-    object.style.setProperty("--cy",cyan[1].toFixed(2)+"px");
-    object.style.setProperty("--vx",violet[0].toFixed(2)+"px");
-    object.style.setProperty("--vy",violet[1].toFixed(2)+"px");
+    function movementFor(name){
+      const reg=registrationVectors[name];
+      const depth=depths[name];
+      return [
+        reg.x*registration + pointer[0]*depth*parallaxGain,
+        reg.y*registration + pointer[1]*depth*parallaxGain
+      ];
+    }
+
+    // These are the canonical presentation transforms for each colour.
+    // Both the vector ink and the GPU field consume these exact values.
+    const gold=movementFor("gold");
+    const cyan=movementFor("cyan");
+    const violet=movementFor("violet");
+
+    object.style.setProperty("--gx",gold[0].toFixed(3)+"px");
+    object.style.setProperty("--gy",gold[1].toFixed(3)+"px");
+    object.style.setProperty("--cx",cyan[0].toFixed(3)+"px");
+    object.style.setProperty("--cy",cyan[1].toFixed(3)+"px");
+    object.style.setProperty("--vx",violet[0].toFixed(3)+"px");
+    object.style.setProperty("--vy",violet[1].toFixed(3)+"px");
 
     if(renderers[index]){
       renderers[index].offsets.gold=gold;
