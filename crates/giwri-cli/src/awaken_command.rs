@@ -86,7 +86,7 @@ use report::{EventFact, is_sound, payload, summary_line, write_event};
 use resume::{
     BranchResumeFacts, ResumeProjection, ResumeProjectionContext, branch_record_body,
     continuation_record_id, load_pinned_ritual, load_pinned_selection, preflight_resume,
-    restore_frontier_state,
+    restore_frontier_state, run_resume_anchored_impl_with_observation,
 };
 
 pub(crate) fn run_resume_anchored(

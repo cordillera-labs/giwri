@@ -10,7 +10,7 @@ use giwri_domain::{InvocationCause, RecordKind};
 use giwri_engine::{CaptureRecord, PublishAttempt, recorded_family};
 use giwri_store::{
     DurabilityObservation, DurabilityPoint, DurableRecordRegistry, RecordRegistry,
-    RecordingDurability, RegistryFailPoint,
+    RecordTransaction, RecordingDurability, RegistryFailPoint,
 };
 use std::fs;
 use std::sync::Arc;
@@ -2478,6 +2478,43 @@ fn interrupted_linear_before_report_waking() -> (
     interrupted_linear_before_report_waking_with(LINEAR)
 }
 
+#[test]
+fn resume_child_admission_failure_does_not_expose_a_child_continuation() {
+    let (project, root, _, _, _) = interrupted_linear_before_report_waking();
+    let before = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    );
+    assert_eq!(before.len(), 1, "the interrupted run has only its root");
+
+    let observer = Arc::new(StopAtNthTransaction::new(
+        RegistryFailPoint::BeforeTransaction,
+        1,
+    ));
+    let error = run_resume_anchored_impl_with_observation(
+        &held(project.path()),
+        root,
+        &[],
+        None,
+        &mut Vec::new(),
+        DurabilityObservation::by(observer),
+    )
+    .expect_err("the child continuation admission is interrupted");
+
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error.to_string().contains("durability"),
+        "the refusal retains the registry failure: {error}"
+    );
+    let after = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    );
+    assert_eq!(after, before, "the failed transaction admits no child");
+}
+
 #[derive(Default)]
 struct ActivationContextProbe {
     visits: Vec<giwri_engine::ActivationContext>,
@@ -2500,12 +2537,17 @@ impl ActivationDecider for ActivationContextProbe {
     }
 }
 
-#[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "one valid AttemptObserved history proves retry identity, input reuse, and routing from the retry's actual result"
+    reason = "the authentic AttemptObserved fixture exercises the real executor and pins its durable result"
 )]
-fn resume_retries_an_attempt_observed_by_another_permitted_executor() {
+fn interrupted_attempt_observed_root() -> (
+    Project,
+    ExecutionContinuationId,
+    ActivationId,
+    giwri_domain::WakingId,
+    RecordId,
+) {
     let mut root_only = None;
     for nth in 1..40 {
         let project = project();
@@ -2584,8 +2626,6 @@ fn resume_retries_an_attempt_observed_by_another_permitted_executor() {
     let (project, _ritual, root_record, instance) =
         root_only.expect("a registry failpoint leaves the pinned root before its first Activation");
     let marker = project.path().join("attempt-observed.marker");
-    let diagnose_marker = project.path().join("diagnose-ran.marker");
-    let recover_marker = project.path().join("recover-ran.marker");
     let continuation = ExecutionContinuationId::from_uuid(root_record.as_uuid())
         .expect("the root identity is a typed ExecutionContinuation");
 
@@ -2698,6 +2738,16 @@ fn resume_retries_an_attempt_observed_by_another_permitted_executor() {
         marker.exists(),
         "the first attempted execution created the retry marker"
     );
+
+    (project, continuation, activation, prior_waking, input_set)
+}
+
+#[test]
+fn resume_retries_an_attempt_observed_by_another_permitted_executor() {
+    let (project, continuation, activation, prior_waking, input_set) =
+        interrupted_attempt_observed_root();
+    let diagnose_marker = project.path().join("diagnose-ran.marker");
+    let recover_marker = project.path().join("recover-ran.marker");
 
     let (resumed, sound) = run_resume_anchored(
         &held(project.path()),
@@ -3147,6 +3197,713 @@ fn resume_registry_snapshot(project: &Path) -> Vec<giwri_store::RegisteredRecord
         .expect("the full admission snapshot reads");
     admissions.sort_by_key(|admission| admission.id().to_string());
     admissions
+}
+
+/// Schedule the interleaving between recovery's verified CAS read and resume's
+/// second read of that same immutable admission with a gated remover thread.
+/// Only this isolated fixture's selected object is removed.
+fn assert_resume_refuses_a_post_recovery_missing_body(
+    project: &Project,
+    root: ExecutionContinuationId,
+    target: RecordId,
+    expected: &str,
+) {
+    let before = resume_registry_snapshot(project.path());
+    let anchor = held(project.path());
+    let config = crate::project_resolution::read_anchored_project(&anchor)
+        .expect("the authentic project config reads");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation)
+        .expect("the authentic content substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        content.as_ref(),
+        &registry,
+        root,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("recovery verifies the complete selected branch before damage");
+    let admission = branch
+        .selected_records()
+        .iter()
+        .find(|admission| admission.id() == target)
+        .expect("the target body belongs to the recovered branch");
+    let object = project
+        .path()
+        .join(
+            giwri_domain::EnginePrivateRoot::giwri_state()
+                .location()
+                .as_str(),
+        )
+        .join("store/objects")
+        .join(giwri_store::physical_identity(&admission.digest()).as_str());
+    let gate = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let remover = scope.spawn(|| {
+            gate.wait();
+            fs::remove_file(&object)
+        });
+        // Recovery has completed before this release; joining acknowledges
+        // that the other actor removed the body before resume rereads it.
+        gate.wait();
+        remover
+            .join()
+            .expect("the remover thread completes")
+            .expect("the verified object becomes unavailable");
+    });
+
+    let Err(error) = super::resume::prepare_resume(
+        content.as_ref(),
+        branch,
+        &config,
+        project.path(),
+        &mut Vec::new(),
+    ) else {
+        panic!("resume's second read must refuse the now-missing body");
+    };
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(error.to_string().contains(expected), "{error}");
+    drop(registry);
+    drop(content);
+    drop(index);
+    assert_eq!(
+        resume_registry_snapshot(project.path()),
+        before,
+        "refusal must not admit a continuation or other record"
+    );
+}
+
+#[test]
+fn resume_refuses_post_recovery_loss_of_each_reread_record_family() {
+    let (attempt, attempt_root, _, prior_waking, _) = interrupted_attempt_observed_root();
+    let result = recorded(
+        attempt.path(),
+        RecordKind::WakingResult,
+        giwri_engine::WakingResultFacts::decode,
+    )
+    .into_iter()
+    .find(|record| record.waking() == prior_waking)
+    .expect("the authentic attempt has a WakingResult");
+    assert_resume_refuses_a_post_recovery_missing_body(
+        &attempt,
+        attempt_root,
+        result.id(),
+        "cannot load selected record",
+    );
+
+    let (attempt, attempt_root, _, prior_waking, _) = interrupted_attempt_observed_root();
+    let waking = recorded(
+        attempt.path(),
+        RecordKind::Waking,
+        giwri_engine::Waking::decode,
+    )
+    .into_iter()
+    .find(|record| record.waking() == prior_waking)
+    .expect("the authentic attempt has a Waking");
+    assert_resume_refuses_a_post_recovery_missing_body(
+        &attempt,
+        attempt_root,
+        waking.id(),
+        "cannot load Waking",
+    );
+
+    let (resolved, resolved_root, list_activation, _, _) =
+        interrupted_collection_with_pending_report();
+    let resolution = recorded(
+        resolved.path(),
+        RecordKind::ActivationResolution,
+        giwri_engine::ActivationResolutionFacts::decode,
+    )
+    .into_iter()
+    .find(|record| record.activation() == list_activation)
+    .expect("the authentic list has a selected resolution");
+    assert_resume_refuses_a_post_recovery_missing_body(
+        &resolved,
+        resolved_root,
+        resolution.id(),
+        "cannot load ActivationResolution",
+    );
+
+    let (pending, pending_root, _, input_set, _) = interrupted_linear_before_report_waking();
+    assert_resume_refuses_a_post_recovery_missing_body(
+        &pending,
+        pending_root,
+        input_set,
+        "cannot load ResolvedInputSet",
+    );
+}
+
+fn copy_fixture_objects(source: &Path, target: &Path) {
+    fs::create_dir_all(target).expect("the target object directory is created");
+    for entry in fs::read_dir(source).expect("the source object directory reads") {
+        let entry = entry.expect("the source object entry reads");
+        let destination = target.join(entry.file_name());
+        if entry.file_type().expect("the object type reads").is_dir() {
+            copy_fixture_objects(&entry.path(), &destination);
+        } else {
+            fs::copy(entry.path(), destination).expect("the authentic object is copied");
+        }
+    }
+}
+
+/// Re-admit one authentic interrupted history in an isolated project while
+/// replacing exactly one persisted body under its original record identity.
+fn copied_history_with_record_damage(
+    source: &Path,
+    target: RecordId,
+    damage: impl Fn(&mut serde_json::Value),
+) -> Project {
+    let copied = project();
+    fs::copy(source.join("r.toml"), copied.path().join("r.toml"))
+        .expect("the pinned ritual source is copied");
+    let private_root = giwri_domain::EnginePrivateRoot::giwri_state();
+    let private = private_root.location().as_str();
+    copy_fixture_objects(
+        &source.join(private).join("store/objects"),
+        &copied.path().join(private).join("store/objects"),
+    );
+
+    let original = resume_registry_snapshot(source);
+    let (source_content, _) = open_content_substrate(source, &DurabilityObservation::unobserved())
+        .expect("the source substrate opens");
+    let (content, index) =
+        open_content_substrate(copied.path(), &DurabilityObservation::unobserved())
+            .expect("the copied substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let mut transaction = registry.begin().expect("the copied registry begins");
+    let mut damaged = false;
+    for admission in original {
+        let mut body = source_content
+            .load(&admission.digest())
+            .expect("the authentic admitted body reads");
+        if admission.id() == target {
+            let mut value: serde_json::Value =
+                serde_json::from_slice(&body).expect("the authentic record is JSON");
+            damage(&mut value);
+            body = serde_json::to_vec(&value).expect("the damaged record remains JSON");
+            damaged = true;
+        }
+        let preserved = content
+            .preserve(admission.digest().domain(), &body)
+            .expect("the copied body is preserved");
+        transaction
+            .admit(admission.id(), preserved)
+            .expect("the copied admission is staged");
+    }
+    assert!(damaged, "the selected record was replaced");
+    transaction
+        .finalize()
+        .expect("the copied history is admitted");
+    copied
+}
+
+#[test]
+fn resume_refuses_malformed_or_undeclared_slots_in_a_persisted_resolution() {
+    let (source, root, resolved_activation, _, _) = interrupted_collection_with_pending_report();
+    let resolution = recorded(
+        source.path(),
+        RecordKind::ActivationResolution,
+        giwri_engine::ActivationResolutionFacts::decode,
+    )
+    .into_iter()
+    .find(|facts| facts.activation() == resolved_activation)
+    .expect("the settled list has an admitted resolution");
+    for malformed in [true, false] {
+        let copied = copied_history_with_record_damage(source.path(), resolution.id(), |record| {
+            let slots = record["slot"]
+                .as_object_mut()
+                .expect("the authentic resolution has a slot object");
+            let (_, value) = slots
+                .iter()
+                .next()
+                .expect("the authentic list resolution has a slot");
+            let value = value.clone();
+            slots.clear();
+            if malformed {
+                slots.insert("items".to_owned(), serde_json::json!("not-a-digest"));
+            } else {
+                slots.insert("undeclared".to_owned(), value);
+            }
+        });
+        let before = resume_registry_snapshot(copied.path());
+        let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+            .expect_err("resume refuses the damaged selected resolution");
+        let expected = if malformed {
+            "cannot decode resolution values"
+        } else {
+            "names undeclared slot"
+        };
+        assert!(error.to_string().contains(expected), "{error}");
+        assert_eq!(resume_registry_snapshot(copied.path()), before);
+    }
+}
+
+#[test]
+fn resume_refuses_a_persisted_admission_capture_without_its_pinned_grant() {
+    let source = project();
+    let path = write_ritual(source.path(), LINEAR);
+    assert!(
+        run(source.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .unwrap()
+            .1
+    );
+    let root = recorded(
+        source.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the authentic run has a root");
+    let root_id = ExecutionContinuationId::from_uuid(root.id().as_uuid())
+        .expect("the root identity is typed");
+    let instance = recorded(
+        source.path(),
+        RecordKind::GraphInstance,
+        GraphInstanceRecord::decode,
+    )
+    .into_iter()
+    .find(|instance| instance.id() == root.graph_instance())
+    .expect("the root names its admitted GraphInstance");
+
+    for (member, expected) in [
+        ("include", "predates recorded include authority"),
+        ("reserved", "predates recorded reserved paths"),
+    ] {
+        let copied = copied_history_with_record_damage(
+            source.path(),
+            instance.admission_capture(),
+            |record| {
+                record["source"]
+                    .as_object_mut()
+                    .expect("the authentic Capture source is an object")
+                    .remove(member);
+            },
+        );
+        let before = resume_registry_snapshot(copied.path());
+        let error = run_resume_anchored(&held(copied.path()), root_id, &[], None, &mut Vec::new())
+            .expect_err("resume refuses to infer a missing Capture grant");
+        assert!(error.to_string().contains(expected), "{error}");
+        assert_eq!(resume_registry_snapshot(copied.path()), before);
+    }
+}
+
+#[test]
+fn resume_refuses_a_selected_activation_naming_an_unknown_summon() {
+    let (source, root, report_activation, _, _) = interrupted_linear_before_report_waking();
+    let activation = recorded(
+        source.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|record| record.activation_id() == report_activation)
+    .expect("the pending report has an admitted Activation");
+    let copied = copied_history_with_record_damage(source.path(), activation.id(), |record| {
+        record["summon"] = serde_json::json!("undeclared");
+    });
+    let before = resume_registry_snapshot(copied.path());
+    let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+        .expect_err("resume refuses an Activation outside its pinned Ritual");
+    assert!(
+        error.to_string().contains("unknown Summon 'undeclared'"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+#[test]
+fn resume_refuses_pending_work_that_reaches_a_collection_input() {
+    let ritual = concat!(
+        "giwri_schema = \"0.5.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"collection-input\"\nentries = [\"list\"]\n\n",
+        "[ritual.summon.list]\ncommand = [\"true\"]\n",
+        "slots.items = { stream = \"stdout\", limit = \"1MiB\", kind = \"collection\" }\n",
+        "policy.resolved = [\"report\"]\n\n",
+        "[ritual.summon.report]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"list.items\", target = \"/in/\", access = \"read\" }]\n",
+    );
+    for nth in 1..32 {
+        let project = project();
+        let path = write_ritual(project.path(), ritual);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            nth,
+        ));
+        if run_observed(
+            &held(project.path()),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+        )
+        .is_ok()
+        {
+            continue;
+        }
+        let roots = recorded(
+            project.path(),
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        );
+        let [root] = roots.as_slice() else {
+            continue;
+        };
+        if !recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        )
+        .is_empty()
+        {
+            continue;
+        }
+        let root_id = ExecutionContinuationId::from_uuid(root.id().as_uuid())
+            .expect("the authentic root has a typed identity");
+        let before = resume_registry_snapshot(project.path());
+        let error = run_resume_anchored(&held(project.path()), root_id, &[], None, &mut Vec::new())
+            .expect_err("resume preflight refuses an unsupported collection input");
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported collection input list.items"),
+            "{error}"
+        );
+        assert_eq!(resume_registry_snapshot(project.path()), before);
+        return;
+    }
+    panic!("a failpoint must leave the authentic root before its first Activation");
+}
+
+#[test]
+fn resume_refuses_a_persisted_retry_ordinal_that_cannot_advance() {
+    let (source, root, _, waking, _) = interrupted_attempt_observed_root();
+    let waking_record = recorded(
+        source.path(),
+        RecordKind::Waking,
+        giwri_engine::Waking::decode,
+    )
+    .into_iter()
+    .find(|record| record.waking() == waking)
+    .expect("the attempted Waking is durably admitted");
+    let copied = copied_history_with_record_damage(source.path(), waking_record.id(), |record| {
+        record["attempt_ordinal"] = serde_json::json!(u32::MAX);
+        // A nonzero persisted ordinal requires a predecessor in Waking's
+        // canonical shape. This deliberately corrupt storage is not asserted
+        // to be an authentic execution sequence.
+        record["previous_waking"] = serde_json::json!(waking.to_string());
+    });
+    let before = resume_registry_snapshot(copied.path());
+    let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+        .expect_err("resume refuses to wrap a persisted retry ordinal");
+    assert!(
+        error.to_string().contains("retry ordinal exhausted"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+/// Admit a canonical but semantically inconsistent pair through the durable
+/// store, so resume meets the damaged history at its ordinary read boundary.
+fn admit_corrupt_graph_root(
+    project: &Path,
+    original: &GraphInstanceRecord,
+    capture: &CaptureRecord,
+    configuration: ContentDigest,
+    definition: ContentDigest,
+    executor_profile: &str,
+) -> ExecutionContinuationId {
+    let instance = GraphInstanceRecord::new(
+        giwri_domain::RecordId::generate(RecordKind::GraphInstance),
+        definition,
+        original.normalized_ritual(),
+        original.normalized_fault_overlay(),
+        original.normalized_run_metadata(),
+        original.elaborated_graph(),
+        configuration,
+        capture.id(),
+        capture.tree(),
+        original.source().clone(),
+        original.started_at(),
+        executor_profile,
+        original.giwri_version(),
+        original.ritual_revision(),
+    )
+    .expect("the damaged association remains a canonical GraphInstance");
+    let root = ExecutionContinuationRecord::root(
+        giwri_domain::RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .expect("the new root is well formed");
+    let (content, index) = open_content_substrate(project, &DurabilityObservation::unobserved())
+        .expect("the content substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let graph_body = content
+        .preserve(GraphInstanceRecord::DOMAIN, &instance.to_canonical_bytes())
+        .expect("the GraphInstance body is preserved");
+    let root_body = content
+        .preserve(
+            ExecutionContinuationRecord::DOMAIN,
+            &root.to_canonical_bytes(),
+        )
+        .expect("the root body is preserved");
+    let mut transaction = registry.begin().expect("the registry begins");
+    transaction
+        .admit(instance.id(), graph_body)
+        .expect("GraphInstance admitted");
+    transaction
+        .admit(root.id(), root_body)
+        .expect("root admitted");
+    transaction
+        .finalize()
+        .expect("the pair becomes authoritative");
+    ExecutionContinuationId::from_uuid(root.id().as_uuid()).expect("the root ID is typed")
+}
+
+#[test]
+fn resume_refuses_a_persisted_graph_instance_linked_to_a_direct_capture() {
+    let project = project();
+    let path = write_ritual(project.path(), LINEAR);
+    assert!(
+        run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .unwrap()
+            .1
+    );
+    crate::capture_command::run(false, project.path(), &mut Vec::new())
+        .expect("a standalone Capture is admitted");
+    let original = recorded(
+        project.path(),
+        RecordKind::GraphInstance,
+        GraphInstanceRecord::decode,
+    )
+    .pop()
+    .expect("the completed run has a GraphInstance");
+    let direct = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        .into_iter()
+        .find(|capture| {
+            matches!(
+                capture.authority().invocation(),
+                InvocationCause::Direct { .. }
+            )
+        })
+        .expect("the standalone Capture has a direct cause");
+    let corrupt_root = admit_corrupt_graph_root(
+        project.path(),
+        &original,
+        &direct,
+        original.effective_configuration(),
+        original.definition_text(),
+        original.executor_profile(),
+    );
+    let before = resume_registry_snapshot(project.path());
+    let error = run_resume_anchored(
+        &held(project.path()),
+        corrupt_root,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect_err("a direct Capture cannot authorize instance admission");
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error
+            .to_string()
+            .contains("valid instance-admission Capture"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(project.path()), before);
+}
+
+#[test]
+fn resume_refuses_a_persisted_configuration_with_an_undeclared_entry() {
+    let project = project();
+    let path = write_ritual(project.path(), LINEAR);
+    assert!(
+        run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .unwrap()
+            .1
+    );
+    let original = recorded(
+        project.path(),
+        RecordKind::GraphInstance,
+        GraphInstanceRecord::decode,
+    )
+    .pop()
+    .expect("the completed run has a GraphInstance");
+    let admission = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        .into_iter()
+        .find(|capture| capture.id() == original.admission_capture())
+        .expect("the original admission Capture is recorded");
+    let configuration = EffectiveConfigurationSnapshot::new(
+        &[Name::new("not_declared").expect("a valid entry name")],
+        giwri_engine::EntrySelectionSource::Explicit,
+    );
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the content substrate opens");
+    content
+        .preserve(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            configuration.canonical_bytes(),
+        )
+        .expect("the mismatched configuration is valid preserved content");
+    drop(content);
+    drop(index);
+    let corrupt_root = admit_corrupt_graph_root(
+        project.path(),
+        &original,
+        &admission,
+        configuration.digest(),
+        original.definition_text(),
+        original.executor_profile(),
+    );
+    let before = resume_registry_snapshot(project.path());
+    let error = run_resume_anchored(
+        &held(project.path()),
+        corrupt_root,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect_err("the pinned selection must agree with the pinned Ritual");
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error
+            .to_string()
+            .contains("not declared by the pinned Ritual"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(project.path()), before);
+}
+
+fn assert_resume_pin_refused_before_admission(
+    project: &Project,
+    root: ExecutionContinuationId,
+    expected: &str,
+) {
+    let before = resume_registry_snapshot(project.path());
+    let error = run_resume_anchored(&held(project.path()), root, &[], None, &mut Vec::new())
+        .expect_err("malformed pinned authority is refused before a child is admitted");
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(error.to_string().contains(expected), "{error}");
+    assert_eq!(resume_registry_snapshot(project.path()), before);
+}
+
+#[test]
+fn resume_refuses_unsupported_or_malformed_persisted_pins_before_admission() {
+    enum Damage {
+        ExecutorProfile,
+        DefinitionText,
+        DefinitionSyntax,
+        ConfigurationEntry,
+    }
+    for damage in [
+        Damage::ExecutorProfile,
+        Damage::DefinitionText,
+        Damage::DefinitionSyntax,
+        Damage::ConfigurationEntry,
+    ] {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        assert!(
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+                .unwrap()
+                .1
+        );
+        let original = recorded(
+            project.path(),
+            RecordKind::GraphInstance,
+            GraphInstanceRecord::decode,
+        )
+        .pop()
+        .expect("the completed run has a GraphInstance");
+        let admission = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+            .into_iter()
+            .find(|capture| capture.id() == original.admission_capture())
+            .expect("the original admission Capture is recorded");
+        let (content, index) =
+            open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+                .expect("the content substrate opens");
+        let (definition, configuration, profile, expected) = match damage {
+            Damage::ExecutorProfile => (
+                original.definition_text(),
+                original.effective_configuration(),
+                "unknown-executor-profile",
+                "unsupported by this build",
+            ),
+            Damage::DefinitionText => (
+                content
+                    .preserve(giwri_domain::DigestDomain::DefinitionText, &[0xff])
+                    .expect("the invalid UTF-8 source is preserved")
+                    .digest(),
+                original.effective_configuration(),
+                original.executor_profile(),
+                "pinned DefinitionText is not UTF-8",
+            ),
+            Damage::DefinitionSyntax => (
+                content
+                    .preserve(
+                        giwri_domain::DigestDomain::DefinitionText,
+                        b"not a valid Ritual document",
+                    )
+                    .expect("the invalid Ritual source is preserved")
+                    .digest(),
+                original.effective_configuration(),
+                original.executor_profile(),
+                "invalid",
+            ),
+            Damage::ConfigurationEntry => {
+                let valid = EffectiveConfigurationSnapshot::new(
+                    &[Name::new("build").expect("the existing entry is valid")],
+                    giwri_engine::EntrySelectionSource::Explicit,
+                );
+                let source = String::from_utf8(valid.canonical_bytes().to_vec()).unwrap();
+                let malformed = source.replace("\"build\"", "\"bad name\"");
+                assert_ne!(malformed, source);
+                assert!(EffectiveConfigurationSnapshot::decode(malformed.as_bytes()).is_err());
+                (
+                    original.definition_text(),
+                    content
+                        .preserve(
+                            giwri_domain::DigestDomain::EffectiveConfiguration,
+                            malformed.as_bytes(),
+                        )
+                        .expect("the malformed persisted body is preserved")
+                        .digest(),
+                    original.executor_profile(),
+                    "an array of names",
+                )
+            }
+        };
+        drop(content);
+        drop(index);
+        let root = admit_corrupt_graph_root(
+            project.path(),
+            &original,
+            &admission,
+            configuration,
+            definition,
+            profile,
+        );
+        assert_resume_pin_refused_before_admission(&project, root, expected);
+    }
 }
 
 #[test]

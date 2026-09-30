@@ -903,14 +903,9 @@ mod tests {
 
         let (answer, found) = fixture.find(contract);
         let found = found.expect("both exact source attempts are eligible");
-        let mut ordered = [first, second];
-        ordered.sort_by_key(ToString::to_string);
-        let expected_source = ordered[0];
-        let expected_value = if expected_source == first {
-            b"first sibling".as_slice()
-        } else {
-            b"second sibling".as_slice()
-        };
+        assert_eq!(first, resolution_ids[1]);
+        assert_eq!(second, resolution_ids[0]);
+        let expected_source = second;
 
         assert_eq!(found.source(), expected_source);
         assert_eq!(found.witnesses(), 2, "the sibling attempts disagree");
@@ -918,7 +913,7 @@ mod tests {
             found.values(),
             &[(
                 name("report"),
-                ContentDigest::compute(DigestDomain::FileContent, expected_value)
+                ContentDigest::compute(DigestDomain::FileContent, b"second sibling")
             )]
         );
         assert_eq!(

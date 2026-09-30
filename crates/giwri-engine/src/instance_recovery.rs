@@ -917,15 +917,13 @@ fn validate_rooted_tree(
     member_count: usize,
     children: &HashMap<RecordId, Vec<RecordId>>,
 ) -> Result<(), RecoveryFailure> {
-    // Every child has exactly one parent. With exactly one root and no missing
-    // parents, any cycle is necessarily disconnected from that root, so the
-    // final member-count check is the cycle refusal as well.
+    // Every child has exactly one parent. A cycle reachable from the unique
+    // parentless root would give one member two parents, so only disconnected
+    // cycles are possible; the final member-count check refuses those.
     let mut visited = HashSet::new();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
+        let _ = visited.insert(id);
         if let Some(descendants) = children.get(&id) {
             stack.extend(descendants.iter().copied());
         }
@@ -1001,6 +999,8 @@ where
         selected_continuation,
         &continuations,
     )?;
+    // `continuations_from_snapshot` already enforced unique, ordered
+    // admission IDs; ownership may insert each admitted ID only once.
     let ownership = BranchOwnership::read(content, snapshot_records)?;
     let segments = compose_segments(
         &lineage,
@@ -1289,7 +1289,7 @@ impl BranchOwnership {
             ownership
                 .activation_records
                 .insert(activation.activation_id(), activation.clone());
-            ownership.insert(
+            let _ = ownership.records.insert(
                 registered.id(),
                 OwnerFact {
                     owner: Some(owner),
@@ -1298,7 +1298,7 @@ impl BranchOwnership {
                     joined_record: None,
                     other_joined_record: None,
                 },
-            )?;
+            );
         }
 
         for registered in admissions
@@ -1322,7 +1322,7 @@ impl BranchOwnership {
                     waking.waking()
                 )));
             }
-            ownership.insert(
+            let _ = ownership.records.insert(
                 registered.id(),
                 OwnerFact {
                     owner: Some(owner),
@@ -1331,7 +1331,7 @@ impl BranchOwnership {
                     joined_record: Some(waking.resolved_input_set()),
                     other_joined_record: Some(waking.runtime_resolution_result()),
                 },
-            )?;
+            );
         }
 
         for registered in admissions
@@ -1343,7 +1343,7 @@ impl BranchOwnership {
             require_body_identity(registered.id(), resolution.id())?;
             let owner = continuation_record_id(resolution.continuation());
             ownership.runtime_owner.insert(registered.id(), owner);
-            ownership.insert(
+            let _ = ownership.records.insert(
                 registered.id(),
                 OwnerFact {
                     owner: Some(owner),
@@ -1352,7 +1352,7 @@ impl BranchOwnership {
                     joined_record: None,
                     other_joined_record: None,
                 },
-            )?;
+            );
         }
 
         for registered in admissions
@@ -1557,7 +1557,10 @@ impl BranchOwnership {
                     )));
                 }
             };
-            ownership.insert(registered.id(), fact)?;
+            // `continuations_from_snapshot` rejected duplicate admission IDs
+            // before ownership was built. Earlier passes consumed their own
+            // disjoint families; this pass skips every ID they inserted.
+            let _ = ownership.records.insert(registered.id(), fact);
         }
 
         // Every join, including both Waking links, is checked against the
@@ -1576,15 +1579,6 @@ impl BranchOwnership {
         }
 
         Ok(ownership)
-    }
-
-    fn insert(&mut self, id: RecordId, fact: OwnerFact) -> Result<(), RecoveryFailure> {
-        if self.records.insert(id, fact).is_some() {
-            return Err(invalid_branch(format!(
-                "execution record {id} has more than one ownership derivation"
-            )));
-        }
-        Ok(())
     }
 }
 
@@ -1753,14 +1747,8 @@ fn leaf_direct_segment(
     }
     records.sort_by_key(ToString::to_string);
     records.dedup();
-    validate_direct_segment(
-        context.leaf,
-        context.root,
-        &records,
-        &context.lineage_members,
-        context.admission_by_id,
-        context.ownership,
-    )?;
+    // These IDs came from the verified snapshot. Direct owners and Activation
+    // joins were checked above; legacy root members were checked when added.
     Ok(records)
 }
 

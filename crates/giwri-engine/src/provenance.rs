@@ -1711,6 +1711,40 @@ mod tests {
     }
 
     #[test]
+    fn graph_instance_decode_refuses_corrupt_or_noncanonical_source_paths() {
+        let external = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/tmp/ritual.toml",
+        )));
+        let noncanonical_external_path = rewrite_nested_member(
+            &external.to_canonical_bytes(),
+            "source",
+            "path",
+            Some(CanonicalJson::string("/tmp/ritual%2f.toml")),
+        );
+        assert!(
+            GraphInstanceRecord::decode(&noncanonical_external_path).is_err(),
+            "an escaped separator is not the canonical spelling of this local path"
+        );
+
+        let project_relative = graph_instance(GraphInstanceSource::ProjectRelative {
+            path: LogicalPath::new("ritual.toml").unwrap(),
+            captured_kind: None,
+            captured_value: None,
+            matches_loaded_text: None,
+        });
+        let traversal_path = rewrite_nested_member(
+            &project_relative.to_canonical_bytes(),
+            "source",
+            "path",
+            Some(CanonicalJson::string("../ritual.toml")),
+        );
+        assert!(
+            GraphInstanceRecord::decode(&traversal_path).is_err(),
+            "a project-relative source cannot escape its project root"
+        );
+    }
+
+    #[test]
     fn a_graph_instance_rejects_missing_unknown_ill_typed_wrong_domain_and_wrong_family_fields() {
         let instance = graph_instance(GraphInstanceSource::ProjectRelative {
             path: LogicalPath::new("ritual.toml").unwrap(),

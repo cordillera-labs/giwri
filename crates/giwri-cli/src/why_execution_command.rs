@@ -59,7 +59,7 @@ use giwri_store::{
     RegisteredRecord,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// One question about recorded execution history, narrowed away from the
@@ -1811,7 +1811,7 @@ pub fn explain_graph_instance(
     .map_err(|error| unreadable(location, &error))?;
     let branches = branch_recoveries
         .iter()
-        .map(|branch| graph_instance_branch(recorded, branch, location))
+        .map(|branch| graph_instance_branch(recorded, branch))
         .collect::<Result<Vec<_>, _>>()?;
     let mut depth_by_continuation = BTreeMap::new();
     for branch in &branches {
@@ -2018,7 +2018,6 @@ fn pinned_instance_text(
 fn graph_instance_branch(
     recorded: &Recorded,
     branch: &giwri_engine::BranchRecovery,
-    location: &str,
 ) -> Result<WhyGraphInstanceBranch, GiwriError> {
     let mut activations = Vec::new();
     for activation in branch.activation_records() {
@@ -2037,24 +2036,6 @@ fn graph_instance_branch(
     }
     activations.sort_by(|left, right| left.activation.cmp(&right.activation));
 
-    let mut waking_owners = HashMap::new();
-    for registered in branch
-        .selected_records()
-        .iter()
-        .filter(|record| record.kind() == RecordKind::Waking)
-    {
-        let bytes = recorded
-            .content
-            .load(&registered.digest())
-            .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
-        let waking = Waking::decode(&bytes)
-            .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
-        // `BranchRecovery` is built only after validating every selected
-        // Waking body's identity against its registry admission. Reuse that
-        // validated projection here while extracting the continuation owner.
-        waking_owners.insert(registered.id(), waking.continuation());
-    }
-
     let segments = branch
         .segments()
         .iter()
@@ -2069,14 +2050,11 @@ fn graph_instance_branch(
                 })
                 .map(|activation| activation.id().to_string())
                 .collect();
+            // Recovery admits a Waking to this direct segment only after
+            // validating its continuation owner against the segment.
             let wakings = records
                 .iter()
-                .filter(|id| {
-                    id.kind() == RecordKind::Waking
-                        && waking_owners
-                            .get(id)
-                            .is_some_and(|owner| *owner == segment.continuation())
-                })
+                .filter(|id| id.kind() == RecordKind::Waking)
                 .map(ToString::to_string)
                 .collect();
             WhyContinuationSegment {
@@ -6495,6 +6473,69 @@ mod tests {
                 .is_empty(),
             "forked branch state is reported only under explicit leaves"
         );
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_persisted_child_with_a_missing_frontier_member() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let roots = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        assert_eq!(
+            roots.len(),
+            1,
+            "the completed run has one root continuation"
+        );
+        let parent = &roots[0];
+        let absent = RecordId::generate(RecordKind::Waking);
+        let child = ExecutionContinuationRecord::child(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            parent.graph_instance(),
+            parent.id(),
+            vec![absent],
+        )
+        .unwrap();
+        let preserved = content
+            .preserve(
+                ExecutionContinuationRecord::DOMAIN,
+                &child.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(child.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+        let before = registry.enumerate(None).unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &parent.graph_instance().to_string(),
+        )
+        .expect_err("the missing cut member must prevent a branch explanation");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains(&absent.to_string()), "{error}");
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::create(root.path(), content).unwrap();
+        assert_eq!(registry.enumerate(None).unwrap(), before);
     }
 
     /// The historical query reads exact retained source bytes and the typed

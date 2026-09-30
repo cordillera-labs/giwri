@@ -1005,6 +1005,13 @@ mod tests {
                 content: &content,
                 refused: format!("giwri record-registry conformance/{CASE}/{tag}").into_bytes(),
             };
+            let unrelated = refusing
+                .preserve_body(DigestDomain::FileContent, b"unrelated conformance body")
+                .expect("the fault adapter preserves unrelated content");
+            assert!(
+                refusing.holds_body(&unrelated.digest()).unwrap(),
+                "the selected refusal does not hide unrelated preserved content"
+            );
             let report = run_record_registry_conformance(&MemoryRecordRegistry::new, &refusing);
             let case = report
                 .cases()

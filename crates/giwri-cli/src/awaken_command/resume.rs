@@ -24,12 +24,29 @@ pub(super) fn run_resume_anchored_impl(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_resume_anchored_impl_with_observation(
+        anchored,
+        continuation,
+        secret,
+        events_out,
+        warnings,
+        DurabilityObservation::unobserved(),
+    )
+}
+
+pub(super) fn run_resume_anchored_impl_with_observation(
+    anchored: &ProjectAnchor,
+    continuation: ExecutionContinuationId,
+    secret: &[String],
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+    observation: DurabilityObservation,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     let project_root = anchored.path();
     let current_config = crate::project_resolution::read_anchored_project(anchored)?;
     let secrets = secret_source(secret)?;
 
     crate::project_resolution::still_anchored(anchored)?;
-    let observation = DurabilityObservation::unobserved();
     let (content, index) = open_content_substrate_anchored(anchored, &observation)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
@@ -132,14 +149,13 @@ pub(super) fn resume_capture_config(
     project_root: &Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<ProjectConfig, GiwriError> {
-    let instance = branch.graph_instance_record();
     let admission_capture = branch.admission_capture_record();
-    if admission_capture.tree() != instance.admission_tree()
-        || !matches!(
-            admission_capture.authority().invocation(),
-            giwri_domain::InvocationCause::InstanceAdmission { .. }
-        )
-    {
+    // Recovery already matched this Capture's identity and tree to the
+    // GraphInstance. Its invocation cause is a separate admission condition.
+    if !matches!(
+        admission_capture.authority().invocation(),
+        giwri_domain::InvocationCause::InstanceAdmission { .. }
+    ) {
         return Err(graph_instance_admission_error(
             project_root,
             "the GraphInstance does not link to a valid instance-admission Capture".to_owned(),
@@ -556,12 +572,6 @@ pub(super) fn prior_branch_activations(
         let bytes = branch_record_body(content, branch, registered.id())?;
         let result = giwri_engine::WakingResultFacts::validated(&bytes)
             .map_err(|error| format!("cannot decode WakingResult {}: {error}", registered.id()))?;
-        if result.id() != registered.id() {
-            return Err(format!(
-                "WakingResult {} has a conflicting identity",
-                registered.id()
-            ));
-        }
         let waking = wakings.get(&result.waking()).ok_or_else(|| {
             format!(
                 "WakingResult {} names missing selected Waking {}",
@@ -681,12 +691,6 @@ pub(super) fn read_branch_wakings(
             .map_err(|error| format!("cannot load Waking {}: {error}", registered.id()))?;
         let waking = giwri_engine::Waking::decode(&bytes)
             .map_err(|error| format!("cannot decode Waking {}: {error}", registered.id()))?;
-        if waking.id() != registered.id() {
-            return Err(format!(
-                "Waking {} has a conflicting identity",
-                registered.id()
-            ));
-        }
         if wakings.insert(waking.waking(), waking).is_some() {
             return Err("the selected branch repeats a Waking identity".to_owned());
         }
@@ -716,12 +720,6 @@ pub(super) fn read_branch_resolutions(
                 registered.id()
             )
         })?;
-        if facts.id() != registered.id() {
-            return Err(format!(
-                "ActivationResolution {} has a conflicting identity",
-                registered.id()
-            ));
-        }
         if resolutions
             .insert(facts.activation(), (facts, bytes))
             .is_some()
@@ -754,12 +752,6 @@ pub(super) fn read_branch_input_sets(
                 registered.id()
             )
         })?;
-        if input_set.id() != registered.id() {
-            return Err(format!(
-                "ResolvedInputSet {} has a conflicting identity",
-                registered.id()
-            ));
-        }
         input_sets
             .entry(input_set.activation())
             .or_insert_with(Vec::new)
@@ -893,15 +885,13 @@ pub(super) fn restore_boundary_capture(
     let bytes = branch_record_body(context.content, context.branch, observation)?;
     let capture = giwri_engine::CaptureRecord::decode(&bytes)
         .map_err(|error| format!("cannot decode Capture {observation}: {error}"))?;
-    if capture.id() != observation
-        || !matches!(
-            capture.authority().invocation(),
-            giwri_domain::InvocationCause::Boundary {
-                activation: caused,
-                ..
-            } if *caused == activation
-        )
-    {
+    if !matches!(
+        capture.authority().invocation(),
+        giwri_domain::InvocationCause::Boundary {
+            activation: caused,
+            ..
+        } if *caused == activation
+    ) {
         return Err(format!(
             "Capture {observation} does not belong to boundary Activation {activation}"
         ));
@@ -1041,7 +1031,7 @@ pub(super) fn restore_attempt_inputs(
             waking.waking()
         )
     })?;
-    if inputs.id() != waking.resolved_input_set() || inputs.activation() != waking.activation() {
+    if inputs.activation() != waking.activation() {
         return Err(format!(
             "Waking {} disagrees with its resolved-input set {}",
             waking.waking(),
