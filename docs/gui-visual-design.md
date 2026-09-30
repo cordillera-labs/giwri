@@ -204,6 +204,61 @@ Avoid trying to make every panel look physically made of brass, stone, glass, or
 
 The design should communicate magic by changing the **graphic logic of the system**, not by surrounding ordinary UI with fantasy objects.
 
+### 3.2 Plate-bearing conjured matter and Deranged registration
+
+Print-style misregistration is only visually useful when there is enough filled
+area for separate colour plates to become legible. Offsetting thin rails alone
+usually reads as glow, antialiasing error, or generic chromatic aberration.
+
+GIWRI therefore distinguishes **durable structural geometry** from a narrower
+class of **plate-bearing conjured matter**.
+
+Durable structure includes graph chassis, node housings, rank scaffolds, primary
+frame rails, permanent instrument registration, and other geometry that defines
+the machine itself. This geometry remains aligned in all presentation profiles.
+
+Plate-bearing conjured matter may include:
+
+- faceted underprints behind a summoned inspector;
+- narrow title or identity slabs;
+- stepped cartouches;
+- active projection plates;
+- rank bands;
+- asymmetric stencil fields;
+- blocked regions inside an otherwise open instrument;
+- summoned analytical lenses and similar apparition surfaces.
+
+These filled regions are not a return to SaaS cards. They should remain partial,
+faceted, asymmetric, and subordinate to the larger instrument. Their purpose is
+to provide graphic material that can behave like a printed spot-colour plate.
+
+Ritual may use these surfaces in **tight registration**. Deranged may render the
+same canonical silhouette as several hard-edged spot-colour layers whose
+registration periodically separates and returns to exact alignment.
+
+> **No plate, no misregistration.**
+
+The effect is presentation-scoped:
+
+> **The apparatus stays aligned. Only conjured representation may drift.**
+
+Misregistration should not move controls, text hit targets, graph topology, or
+durable framing. A stable dark/ink interaction layer may remain fixed while
+coloured underprint plates move behind it. This preserves readability and makes
+the effect look like unstable rendering rather than a mechanically broken
+interface.
+
+Deranged registration should normally vary **in and out of alignment**, not sit
+at one permanent offset. A shared alignment envelope can periodically bring all
+plates back to canonical registration while individual plate vectors determine
+how they separate between those moments. Reduced-motion presentation should
+prefer aligned plates.
+
+Presentation-driven registration drift does not imply failure, uncertainty,
+staleness, progress, or any other workflow state. If registration is later
+mapped to measured state on an operational surface, that mapping must be explicit
+and inspectable under the normal ambient-state rules.
+
 ---
 
 ## 4. Shape language
