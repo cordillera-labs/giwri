@@ -1,7 +1,7 @@
 # Plan: Decompose Waking tests by behavioral responsibility
 
 **Date:** 2026-09-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Move the large inline Waking unit-test suite into purpose-named library test modules while preserving the fixtures, test cases, and their coverage-gate participation.
 **Consumes:** `crates/giwri-engine/src/waking.rs`; `docs/engineering-rules.md`'s rule that test navigation should follow conceptual responsibility; `scripts/coverage.sh`; the resume-attribution prerequisite branch, whose fixes restore the repository rules gate on the current `main` baseline.
 **Does not implement:** Production-code extraction, execution or record behavior changes, altered assertions, integration-test relocation, or changes to coverage thresholds.
@@ -21,4 +21,4 @@
 4. **Run the repository validation gates**
    - [x] Run repository rules/pre-commit checks, strict workspace Clippy, all-features workspace tests, and `CARGO_INCREMENTAL=0 ./scripts/coverage.sh` without changing thresholds; fix any failures and record exact results. `bash scripts/pre-commit.sh --all` and `cargo +stable clippy --workspace --all-targets --all-features -- -D warnings` passed; `cargo +stable test --workspace --all-features` passed; coverage passed at 99.15% regions, 100.00% functions, 99.93% summary lines, and zero uncovered LCOV lines.
 5. **Publish the validated slice**
-   - [ ] Commit the test-only decomposition, push its branch, and open a stacked PR against `fix/resume-attribution-not-authorization`.
+   - [x] Commit the test-only decomposition, push its branch, and open [PR #136](https://github.com/cordillera-labs/giwri/pull/136) against `fix/resume-attribution-not-authorization`.
