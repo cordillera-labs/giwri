@@ -3,6 +3,7 @@ use super::super::graph_instance::{
     WhyGraphInstanceContinuation, WhyGraphInstanceSource, WhyPinnedContent, digest_spelling,
 };
 use super::*;
+use giwri_domain::InvocationCause;
 use giwri_history::HistoryIdentity;
 
 #[test]

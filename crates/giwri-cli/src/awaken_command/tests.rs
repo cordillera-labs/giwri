@@ -392,8 +392,10 @@ fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
         true,
         &[],
         None,
-        DurabilityObservation::unobserved(),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::unobserved(),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
         &search,
         crate::history_association::AssociationRequest::Unlinked,
@@ -703,8 +705,7 @@ fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
         true,
         &[],
         None,
-        DurabilityObservation::unobserved(),
-        workspace_root.path(),
+        ObservedRunOptions::new(DurabilityObservation::unobserved(), workspace_root.path()),
         &mut Vec::new(),
     )
     .unwrap();
@@ -739,8 +740,7 @@ fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
         true,
         &[],
         None,
-        DurabilityObservation::unobserved(),
-        workspace_root.path(),
+        ObservedRunOptions::new(DurabilityObservation::unobserved(), workspace_root.path()),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -875,8 +875,10 @@ fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_erro
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -964,8 +966,10 @@ fn resolve_inputs_failing_inside_a_real_run_is_a_located_infrastructure_error() 
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -1050,8 +1054,7 @@ fn a_workspace_root_the_engine_cannot_create_beneath_reports_a_storage_error() {
         true,
         &[],
         None,
-        DurabilityObservation::unobserved(),
-        workspace_parent.path(),
+        ObservedRunOptions::new(DurabilityObservation::unobserved(), workspace_parent.path()),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -1556,8 +1559,7 @@ fn an_unrecordable_admission_capture_stops_the_instance() {
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &std::env::temp_dir(),
+        ObservedRunOptions::new(DurabilityObservation::by(observer), &std::env::temp_dir()),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -1818,8 +1820,10 @@ fn an_unrecordable_resolved_input_set_stops_the_activation_before_authorization(
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -1848,8 +1852,10 @@ fn a_bootstrap_runtime_resolution_failure_is_reported_distinctly() {
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -1876,8 +1882,10 @@ fn an_authorization_failure_stops_the_waking_before_it_ever_runs() {
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -1904,8 +1912,10 @@ fn an_unobserved_terminal_group_is_distinguished_from_an_authorization_failure()
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .unwrap_err();
@@ -3176,8 +3186,7 @@ fn events_are_emitted_only_after_their_records_finalize() {
         true,
         &[],
         Some(&mut sink),
-        observation,
-        &default_workspace_root(),
+        ObservedRunOptions::new(observation, &default_workspace_root()),
         &mut Vec::new(),
     )
     .unwrap();
