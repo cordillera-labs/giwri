@@ -44,15 +44,23 @@ The fill is presentation material, not a new containment model.
 
 The prototype uses a shared periodic **alignment envelope**. All colour plates return to zero offset together, then separate along independent direction vectors before returning again. This makes the effect read as registration slipping in and out rather than permanent chromatic shadowing.
 
-The dark interaction/ink layer remains fixed for readability. The effect is therefore strongest at the perimeter of blocked underprints rather than by moving controls or text.
+Readable text and interaction geometry remain fixed for usability, but they float
+over the stable substrate rather than sitting on a fixed inner panel. The
+misregistration therefore remains visible at outer edges, internal seams,
+cutouts, bars, and stencil marks throughout the conjured graphic.
 
 Controls expose:
 
 - Ritual / Deranged presentation;
 - maximum separation;
 - alignment-cycle duration;
-- blocked plate density;
+- ink density;
+- field energy;
+- depth/parallax;
+- overlap interference;
+- field warp;
 - forced snap-to-registration;
+- re-conjuration;
 - optional plate-locus debug marks.
 
 Reduced-motion implementations should render the plates aligned rather than depending on animation.
