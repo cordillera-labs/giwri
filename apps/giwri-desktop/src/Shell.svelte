@@ -113,7 +113,11 @@
       </div>
     </header>
 
-    <aside class="profile-datum instrument" aria-label="Presentation boundary">
+    <aside
+      class="profile-datum instrument motif-rail-host"
+      aria-label="Presentation boundary"
+    >
+      <FrameMotif kind="rail" />
       <span class="eyebrow">PRESENTATION BOUNDARY</span>
       <div class="datum-row">
         <span>PROFILE</span><b>{selected.label.toUpperCase()}</b>
@@ -307,7 +311,8 @@
       </span>
     </section>
 
-    <aside class="advisory instrument">
+    <aside class="advisory instrument motif-rail-host motif-right">
+      <FrameMotif kind="rail" />
       <div class="instrument-heading">
         <span class="eyebrow">STARTUP ADVISORY</span><strong
           >DISPLAY ONLY</strong
