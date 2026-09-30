@@ -404,8 +404,26 @@ terminate.
 
 High-visibility identity plates, selector rows, and other deliberately open
 frames should use this motif system instead of relying on bare one- or two-sided
-CSS borders. Ordinary technical datums may remain simple when their start/end
-logic is already obvious from the larger instrument.
+CSS borders.
+
+This is an instrument-level coverage rule, not merely a preference for hero
+surfaces:
+
+> **A partial perimeter around an instrument is authored geometry. A plain CSS
+> side-border is only a datum or separator, never the instrument's frame.**
+
+Presentation Boundary, Startup Advisory, project/readout instruments, host
+linkage, projection controls, field-camera controls, compact inspectors, and
+similar peripheral instruments should therefore select an authored rail motif
+when they are intentionally open. Internal row dividers, measurement ticks,
+registration axes, table rules, and other subordinate technical datums may
+remain simple strokes when their start/end logic is already obvious from the
+larger instrument.
+
+Near a product mark or identity sigil, frame ornament should become quieter
+rather than more emblematic. Prefer one locus, one transfer, and one resolved
+terminal over repeated chevrons or triangular constructions that could read as
+a second logo.
 
 ---
 
