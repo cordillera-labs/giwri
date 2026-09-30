@@ -1,7 +1,7 @@
 # Plan: Extract the Publish record model
 
 **Date:** 2026-09-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Move Publish's canonical record vocabulary and codecs into a purpose-named private submodule while keeping `publish.rs` as the stable entry-point, effect, and persistence facade.
 **Consumes:** The settled Publish module decomposition recorded in `DEFERRED.md` and the destination-approach extraction in PR #130.
 **Does not implement:** Changes to canonical bytes, persisted schemas, Publish outcomes, filesystem effects, mutation/recovery behavior, public API paths, or the remaining apply/filesystem-walk decomposition.
@@ -23,4 +23,4 @@
    - [x] Run repository pre-commit checks: `bash scripts/pre-commit.sh --all` passed.
    - [x] Run workspace pedantic Clippy, all-features workspace tests with `GIWRI_REQUIRE_SANDBOX=1`, and `CARGO_INCREMENTAL=0 ./scripts/coverage.sh`; all passed. Coverage: 100.00% functions, 99.13% regions (99% floor), 99.92% lines, and zero uncovered LCOV lines.
    - [x] Review the diff as a move/re-export refactor; an independent audit found no semantic or public-visibility issues. The codec bodies, canonical member order, vocabulary proofs, and stable crate-root exports are unchanged; internal construction uses narrow module-scoped helpers. `git diff --check` passed.
-   - [ ] Commit and push `refactor/publish-record-model`, then open a PR targeting `refactor/publish-destination-approach` (PR #130).
+   - [x] Commit and push `refactor/publish-record-model`; open [PR #133](https://github.com/cordillera-labs/giwri/pull/133) targeting `refactor/publish-destination-approach` (PR #130).
