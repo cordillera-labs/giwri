@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>GIWRI — Deranged Print Registration Study</title>
+<style>
+  :root{
+    color-scheme:dark;
+    --void:#030506;
+    --field:#06090b;
+    --ink:#ede8d8;
+    --muted:#778589;
+    --gold:#d7bd64;
+    --cyan:#58d9df;
+    --violet:#a96cff;
+    --green:#b4f04a;
+    --plate-opacity:.46;
+    --line:rgba(215,189,100,.34);
+    --mono:"SFMono-Regular","Roboto Mono","Liberation Mono",monospace;
+    --sans:"Arial Narrow","Roboto Condensed","Liberation Sans Narrow",Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--void);color:var(--ink);font-family:var(--sans)}
+  body:after{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:50;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 4px);
+    mix-blend-mode:screen;opacity:.3
+  }
+  button,input{font:inherit}
+  .app{height:100vh;display:grid;grid-template-columns:minmax(0,1fr) 330px;background:
+    radial-gradient(circle at 45% 45%,rgba(169,108,255,.045),transparent 28%),
+    var(--void)}
+  .stage{position:relative;overflow:hidden;min-width:0}
+  .controls{border-left:1px solid rgba(88,217,223,.22);padding:20px 18px;background:rgba(5,8,10,.96);overflow:auto}
+  .eyebrow{font:7px var(--mono);letter-spacing:.19em;text-transform:uppercase;color:var(--cyan)}
+  h1{font:900 clamp(34px,5vw,72px)/.9 var(--sans);letter-spacing:-.035em;text-transform:uppercase;margin:10px 0 12px;max-width:800px}
+  .lede{font:10px/1.55 var(--mono);letter-spacing:.045em;color:#8d999b;max-width:690px}
+  .masthead{position:absolute;left:5.5vw;top:5vh;z-index:10}
+  .law{display:inline-block;margin-top:14px;padding:7px 10px 6px;border-left:1px solid var(--gold);border-top:1px solid rgba(215,189,100,.22);font:8px var(--mono);letter-spacing:.12em;color:var(--gold);text-transform:uppercase}
+  .structural-field{position:absolute;inset:0;pointer-events:none}
+  .structural-field svg{width:100%;height:100%;display:block}
+  .structural-field path,.structural-field line,.structural-field rect,.structural-field circle{vector-effect:non-scaling-stroke}
+  .datum{fill:none;stroke:rgba(88,217,223,.12);stroke-width:1}
+  .structure{fill:none;stroke:rgba(215,189,100,.48);stroke-width:1.2}
+  .structure2{fill:none;stroke:rgba(88,217,223,.35);stroke-width:.9}
+  .ghost{fill:none;stroke:rgba(169,108,255,.16);stroke-width:.8;stroke-dasharray:9 8}
+  .locus{fill:var(--void);stroke:var(--gold);stroke-width:1}
+  .struct-label{font:9px var(--mono);letter-spacing:.16em;fill:rgba(88,217,223,.55)}
+  .never{font:8px var(--mono);letter-spacing:.15em;fill:rgba(215,189,100,.56)}
+
+  .specimen{position:absolute;left:8vw;right:7vw;top:31vh;bottom:10vh}
+  .plate-stack{position:absolute;isolation:isolate}
+  .plate-stack .plate{
+    position:absolute;inset:0;
+    clip-path:polygon(0 0,calc(100% - 28px) 0,100% 28px,100% calc(100% - 18px),calc(100% - 18px) 100%,34px 100%,0 calc(100% - 34px));
+    opacity:var(--plate-opacity);
+    mix-blend-mode:screen;
+    will-change:transform;
+  }
+  .plate-stack .plate.gold{background:var(--gold);transform:translate(var(--gx,0px),var(--gy,0px))}
+  .plate-stack .plate.cyan{background:var(--cyan);transform:translate(var(--cx,0px),var(--cy,0px))}
+  .plate-stack .plate.violet{background:var(--violet);transform:translate(var(--vx,0px),var(--vy,0px))}
+  .plate-stack .plate.ink{
+    opacity:1;mix-blend-mode:normal;background:rgba(4,7,8,.86);
+    transform:none;inset:9px 10px 10px 9px;
+    clip-path:polygon(0 0,calc(100% - 20px) 0,100% 20px,100% calc(100% - 13px),calc(100% - 13px) 100%,24px 100%,0 calc(100% - 24px));
+  }
+  .plate-stack .content{position:absolute;inset:0;z-index:4;padding:18px 20px;pointer-events:none}
+  .plate-stack .content:before{content:"";position:absolute;left:18px;right:32%;top:12px;border-top:1px solid rgba(237,232,216,.68)}
+  .plate-stack .content:after{content:"";position:absolute;left:18px;bottom:14px;width:42%;border-bottom:1px solid rgba(88,217,223,.42)}
+  .plate-stack strong{display:block;font:800 20px var(--sans);letter-spacing:.06em;text-transform:uppercase}
+  .plate-stack small{display:block;margin-top:5px;font:7px var(--mono);letter-spacing:.15em;color:var(--cyan);text-transform:uppercase}
+  .plate-stack p{max-width:68%;margin:18px 0 0;font:8px/1.6 var(--mono);letter-spacing:.04em;color:#a6b0ae}
+  .plate-stack .index{position:absolute;right:18px;bottom:10px;font:700 42px/.8 var(--sans);color:rgba(237,232,216,.12)}
+  .plate-stack .diamond{position:absolute;right:18px;top:18px;width:10px;height:10px;border:1px solid var(--green);rotate:45deg}
+
+  .hero{left:15%;top:12%;width:55%;height:34%}
+  .hero .plate{clip-path:polygon(0 0,78% 0,82% 15px,100% 15px,100% 100%,28px 100%,0 calc(100% - 28px))}
+  .hero .plate.ink{clip-path:polygon(0 0,77% 0,81% 10px,100% 10px,100% 100%,20px 100%,0 calc(100% - 20px))}
+  .mini-a{left:4%;bottom:8%;width:34%;height:21%}
+  .mini-b{right:3%;bottom:15%;width:29%;height:18%}
+  .mini-a strong,.mini-b strong{font-size:14px}
+  .mini-a p,.mini-b p{display:none}
+
+  .mode-note{position:absolute;left:15%;top:49%;font:8px var(--mono);letter-spacing:.16em;color:var(--green);text-transform:uppercase}
+  .mode-note b{font-weight:500;color:var(--ink)}
+  .rule-note{position:absolute;right:2%;top:4%;width:220px;padding:10px 12px;border-top:1px solid rgba(215,189,100,.34);border-right:1px solid rgba(88,217,223,.24);font:7px/1.6 var(--mono);letter-spacing:.08em;color:#849092;text-transform:uppercase}
+  .rule-note b{color:var(--gold);font-weight:500}
+
+  .control-title{font:800 20px var(--sans);letter-spacing:.05em;text-transform:uppercase;margin:6px 0 4px}
+  .control-copy{font:8px/1.55 var(--mono);color:#7f8b8e;margin-bottom:16px}
+  .mode-buttons{display:grid;grid-template-columns:1fr 1fr;margin:10px 0 18px;border-top:1px solid rgba(215,189,100,.24);border-bottom:1px solid rgba(88,217,223,.16)}
+  .mode-buttons button{appearance:none;border:0;border-right:1px solid rgba(88,217,223,.16);background:transparent;padding:10px 8px;color:#879395;font:8px var(--mono);letter-spacing:.12em;text-transform:uppercase;cursor:pointer}
+  .mode-buttons button:last-child{border-right:0}
+  .mode-buttons button.active{color:var(--green);box-shadow:inset 0 -2px var(--green);background:rgba(180,240,74,.035)}
+  .group{margin:18px 0;padding-top:12px;border-top:1px solid rgba(215,189,100,.14)}
+  .row{display:grid;grid-template-columns:1fr 58px;gap:10px;align-items:center;margin:8px 0 4px;font:8px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#adb5b2}
+  .row output{text-align:right;color:var(--gold)}
+  input[type=range]{width:100%;accent-color:var(--green)}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+  .actions button{appearance:none;border:1px solid rgba(88,217,223,.26);background:transparent;color:var(--cyan);padding:9px;font:8px var(--mono);letter-spacing:.11em;text-transform:uppercase;cursor:pointer}
+  .actions button:hover{border-color:var(--green);color:var(--green)}
+  .legend{margin-top:20px;display:grid;gap:8px}
+  .legend-row{display:grid;grid-template-columns:32px 1fr;gap:10px;align-items:center;font:7px/1.45 var(--mono);color:#7e8a8c}
+  .swatch{height:14px;border:1px solid rgba(237,232,216,.18)}
+  .swatch.structure{background:linear-gradient(180deg,transparent 45%,var(--gold) 45% 55%,transparent 55%)}
+  .swatch.conjured{background:linear-gradient(90deg,var(--gold),var(--cyan),var(--violet));opacity:.75}
+  .principle{margin-top:18px;padding:10px 12px;border-left:2px solid var(--green);font:8px/1.55 var(--mono);letter-spacing:.07em;color:#a7b0ad}
+  .principle b{color:var(--green)}
+  .vector-debug .plate-stack:after{
+    content:"";position:absolute;z-index:8;left:50%;top:50%;width:1px;height:1px;
+    box-shadow:10px -6px 0 2px var(--cyan),-8px 7px 0 2px var(--violet),4px 9px 0 2px var(--gold)
+  }
+  @media(max-width:900px){
+    .app{grid-template-columns:1fr}
+    .controls{position:fixed;right:0;top:0;bottom:0;width:300px;z-index:40;background:rgba(5,8,10,.98)}
+    .stage{margin-right:300px}
+    .hero{width:64%}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .plate-stack .plate{transition:none!important}
+  }
+</style>
+</head>
+<body data-mode="deranged">
+<div class="app">
+  <main class="stage" id="stage">
+    <header class="masthead">
+      <span class="eyebrow">GIWRI / isolated rendering study</span>
+      <h1>Plate-bearing<br/>conjured matter</h1>
+      <p class="lede">Structural machinery remains line-true. Only filled, explicitly conjured presentation surfaces carry separable spot-colour plates.</p>
+      <span class="law">No plate, no misregistration.</span>
+    </header>
+
+    <div class="rule-note"><b>DERANGED RULE</b><br/>The apparatus does not deform. The conjured print plates periodically leave registration and return to canonical alignment.</div>
+
+    <div class="structural-field" aria-hidden="true">
+      <svg viewBox="0 0 1200 760" preserveAspectRatio="none">
+        <path class="datum" d="M54 184H1112M82 614H1088M116 84V690M1002 72V682"/>
+        <path class="ghost" d="M110 380H1062M600 94V686"/>
+        <path class="structure" d="M86 312H244L264 292H870L892 312H1100"/>
+        <path class="structure2" d="M86 326H250L270 306H862L884 326H1060"/>
+        <path class="structure" d="M86 524V420L102 404H1090V548"/>
+        <path class="structure2" d="M100 524V430L114 418H1076V534"/>
+        <rect class="locus" x="251" y="299" width="10" height="10" transform="rotate(45 256 304)"/>
+        <rect class="locus" x="875" y="299" width="10" height="10" transform="rotate(45 880 304)"/>
+        <circle class="locus" cx="600" cy="404" r="5"/>
+        <text class="struct-label" x="86" y="302">STRUCTURAL RAIL / ALIGNED</text>
+        <text class="never" x="836" y="536">DURABLE CHASSIS NEVER DRIFTS</text>
+      </svg>
+    </div>
+
+    <section class="specimen" aria-label="Misregistration specimen">
+      <div class="plate-stack hero">
+        <i class="plate gold"></i><i class="plate cyan"></i><i class="plate violet"></i><i class="plate ink"></i>
+        <div class="content">
+          <span class="eyebrow">Conjured inspector / presentation only</span>
+          <strong>Static definition</strong>
+          <small>blocked underprint · stable interaction geometry</small>
+          <p>The dark interaction surface stays registered. Spot-colour underplates are free to separate only in Deranged presentation.</p>
+          <i class="diamond"></i><span class="index">01</span>
+        </div>
+      </div>
+
+      <div class="mode-note"><b id="modeReadout">DERANGED</b> · common alignment envelope · hard-edged spot plates</div>
+
+      <div class="plate-stack mini-a">
+        <i class="plate gold"></i><i class="plate cyan"></i><i class="plate violet"></i><i class="plate ink"></i>
+        <div class="content">
+          <span class="eyebrow">Projection locus</span>
+          <strong>Schema</strong>
+          <small>faceted title slab</small>
+          <span class="index">02</span>
+        </div>
+      </div>
+
+      <div class="plate-stack mini-b">
+        <i class="plate gold"></i><i class="plate cyan"></i><i class="plate violet"></i><i class="plate ink"></i>
+        <div class="content">
+          <span class="eyebrow">Summoned lens</span>
+          <strong>Rank field</strong>
+          <small>conjured fill carrier</small>
+          <span class="index">03</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="controls">
+    <span class="eyebrow">Presentation experiment</span>
+    <div class="control-title">Registration drift</div>
+    <p class="control-copy">Compare tightly registered Ritual plates with Deranged plates that periodically separate and return to alignment. No workflow state is represented.</p>
+
+    <div class="mode-buttons">
+      <button id="ritualMode" type="button">Ritual</button>
+      <button id="derangedMode" type="button" class="active">Deranged</button>
+    </div>
+
+    <div class="group">
+      <div class="row"><label for="amplitude">Max separation</label><output id="amplitudeOut">9 px</output></div>
+      <input id="amplitude" type="range" min="0" max="18" value="9" step="1"/>
+      <div class="row"><label for="speed">Alignment cycle</label><output id="speedOut">6.0 s</output></div>
+      <input id="speed" type="range" min="2" max="12" value="6" step=".5"/>
+      <div class="row"><label for="opacity">Plate density</label><output id="opacityOut">46%</output></div>
+      <input id="opacity" type="range" min="18" max="72" value="46" step="1"/>
+    </div>
+
+    <div class="actions">
+      <button id="pause" type="button">Pause</button>
+      <button id="snap" type="button">Snap align</button>
+      <button id="vectors" type="button">Plate loci</button>
+      <button id="reset" type="button">Reset</button>
+    </div>
+
+    <div class="legend">
+      <div class="legend-row"><span class="swatch structure"></span><span>Structural geometry: crisp, canonical, never offset by presentation intensity.</span></div>
+      <div class="legend-row"><span class="swatch conjured"></span><span>Conjured blocked fill: same silhouette rendered as independent spot-colour plates.</span></div>
+    </div>
+
+    <div class="principle"><b>DERANGED ≠ BROKEN CHASSIS.</b><br/>The machine remains aligned. Only the representation carried by conjured matter can become haunted.</div>
+  </aside>
+</div>
+
+<script>
+const root=document.documentElement;
+const body=document.body;
+const stage=document.getElementById("stage");
+const stacks=[...document.querySelectorAll(".plate-stack")];
+const amplitude=document.getElementById("amplitude");
+const speed=document.getElementById("speed");
+const opacity=document.getElementById("opacity");
+const amplitudeOut=document.getElementById("amplitudeOut");
+const speedOut=document.getElementById("speedOut");
+const opacityOut=document.getElementById("opacityOut");
+const ritualMode=document.getElementById("ritualMode");
+const derangedMode=document.getElementById("derangedMode");
+const modeReadout=document.getElementById("modeReadout");
+const pauseButton=document.getElementById("pause");
+let mode="deranged";
+let paused=false;
+let snapUntil=0;
+let pausedAt=0;
+let timeOffset=0;
+let debug=false;
+
+function syncControls(){
+  amplitudeOut.textContent=`${amplitude.value} px`;
+  speedOut.textContent=`${Number(speed.value).toFixed(1)} s`;
+  opacityOut.textContent=`${opacity.value}%`;
+  root.style.setProperty("--plate-opacity",String(Number(opacity.value)/100));
+}
+[amplitude,speed,opacity].forEach(el=>el.addEventListener("input",syncControls));
+syncControls();
+
+function setMode(next){
+  mode=next;
+  body.dataset.mode=next;
+  ritualMode.classList.toggle("active",next==="ritual");
+  derangedMode.classList.toggle("active",next==="deranged");
+  modeReadout.textContent=next.toUpperCase();
+  if(next==="ritual") applyOffsets(0,0);
+}
+ritualMode.onclick=()=>setMode("ritual");
+derangedMode.onclick=()=>setMode("deranged");
+
+function applyOffsets(envelope,t){
+  const amp=Number(amplitude.value)*envelope;
+  const profiles=[
+    {x: .92,y:-.56,phase:.0},
+    {x:-.74,y:.68,phase:1.7},
+    {x:.42,y:.88,phase:3.2}
+  ];
+  stacks.forEach((stack,index)=>{
+    const local=1+(index-.8)*.12;
+    const wobble=.86+.14*Math.sin(t*.8+index*1.6);
+    const a=amp*local*wobble;
+    stack.style.setProperty("--cx",`${(profiles[0].x*a).toFixed(2)}px`);
+    stack.style.setProperty("--cy",`${(profiles[0].y*a).toFixed(2)}px`);
+    stack.style.setProperty("--vx",`${(profiles[1].x*a).toFixed(2)}px`);
+    stack.style.setProperty("--vy",`${(profiles[1].y*a).toFixed(2)}px`);
+    stack.style.setProperty("--gx",`${(profiles[2].x*a).toFixed(2)}px`);
+    stack.style.setProperty("--gy",`${(profiles[2].y*a).toFixed(2)}px`);
+  });
+}
+
+pauseButton.onclick=()=>{
+  paused=!paused;
+  if(paused){pausedAt=performance.now();pauseButton.textContent="Resume";}
+  else{timeOffset+=performance.now()-pausedAt;pauseButton.textContent="Pause";}
+};
+document.getElementById("snap").onclick=()=>{
+  snapUntil=performance.now()+1200;
+  applyOffsets(0,0);
+};
+document.getElementById("vectors").onclick=()=>{
+  debug=!debug;stage.classList.toggle("vector-debug",debug);
+};
+document.getElementById("reset").onclick=()=>{
+  amplitude.value="9";speed.value="6";opacity.value="46";syncControls();setMode("deranged");
+};
+
+function frame(now){
+  requestAnimationFrame(frame);
+  if(mode!=="deranged"){applyOffsets(0,0);return;}
+  if(now<snapUntil){applyOffsets(0,0);return;}
+  const t=(paused?pausedAt:now)-timeOffset;
+  const cycle=Number(speed.value)*1000;
+  const phase=((t%cycle)/cycle)*Math.PI*2;
+  const envelope=Math.pow((1-Math.cos(phase))/2,1.55);
+  applyOffsets(envelope,t*.001);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
