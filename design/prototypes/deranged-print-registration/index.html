@@ -86,15 +86,22 @@
     position:absolute;inset:0;width:100%;height:100%;z-index:3;
     pointer-events:none;display:block
   }
-  .print-object.gpu-active > .print-plate{visibility:hidden}
+  .print-object.gpu-active > .print-plate{
+    visibility:visible;
+    opacity:calc(var(--plate-opacity) * var(--vector-reveal,1));
+  }
   .print-plate{
     position:absolute;inset:0;width:100%;height:100%;overflow:visible;
     opacity:var(--plate-opacity);will-change:transform;pointer-events:none;
     mix-blend-mode:screen
   }
-  .print-plate.gold{color:var(--gold);transform:translate(var(--gx,0px),var(--gy,0px))}
-  .print-plate.cyan{color:var(--cyan);transform:translate(var(--cx,0px),var(--cy,0px))}
-  .print-plate.violet{color:var(--violet);transform:translate(var(--vx,0px),var(--vy,0px))}
+  .print-plate{
+    shape-rendering:geometricPrecision;
+    backface-visibility:hidden;
+  }
+  .print-plate.gold{color:var(--gold);transform:translate3d(var(--gx,0px),var(--gy,0px),0)}
+  .print-plate.cyan{color:var(--cyan);transform:translate3d(var(--cx,0px),var(--cy,0px),0)}
+  .print-plate.violet{color:var(--violet);transform:translate3d(var(--vx,0px),var(--vy,0px),0)}
   .print-plate .solid{fill:currentColor}
   .print-plate .fine{fill:none;stroke:currentColor;stroke-width:1.6;vector-effect:non-scaling-stroke}
   .print-plate .dash{
@@ -560,23 +567,43 @@ const FRAGMENT_SOURCE=[
   "uniform float u_ink;",
   "uniform float u_reveal;",
   "uniform float u_deranged;",
+  "uniform float u_gpuFill;",
   "",
   "float hash21(vec2 p){",
   "  p=fract(p*vec2(123.34,456.21));",
   "  p+=dot(p,p+45.32);",
   "  return fract(p.x*p.y);",
   "}",
-  "float noise21(vec2 p){",
-  "  vec2 i=floor(p), f=fract(p);",
-  "  f=f*f*(3.0-2.0*f);",
-  "  return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),",
-  "             mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);",
+  "vec2 grad2(vec2 p){",
+  "  float a=6.2831853*hash21(p);",
+  "  return vec2(cos(a),sin(a));",
+  "}",
+  "float gradientNoise(vec2 p){",
+  "  vec2 i=floor(p);",
+  "  vec2 f=fract(p);",
+  "  vec2 u=f*f*f*(f*(f*6.0-15.0)+10.0);",
+  "  float a=dot(grad2(i+vec2(0,0)),f-vec2(0,0));",
+  "  float b=dot(grad2(i+vec2(1,0)),f-vec2(1,0));",
+  "  float c=dot(grad2(i+vec2(0,1)),f-vec2(0,1));",
+  "  float d=dot(grad2(i+vec2(1,1)),f-vec2(1,1));",
+  "  return 0.5+0.5*mix(mix(a,b,u.x),mix(c,d,u.x),u.y);",
+  "}",
+  "float fbm(vec2 p){",
+  "  float sum=0.0;",
+  "  float amp=0.53;",
+  "  mat2 rot=mat2(0.80,-0.60,0.60,0.80);",
+  "  for(int i=0;i<5;i++){",
+  "    sum+=amp*gradientNoise(p);",
+  "    p=rot*p*2.03+vec2(11.7,-7.3);",
+  "    amp*=0.49;",
+  "  }",
+  "  return sum;",
   "}",
   "vec2 plateUv(vec2 uv,vec2 regPx,float depth){",
   "  vec2 p=uv-0.5;",
-  "  float breathe=sin(u_time*0.72+depth*4.0)*0.00042*u_field*u_deranged;",
-  "  float scale=1.0+depth*u_parallax*0.0013*u_deranged+breathe;",
-  "  p/=scale;",
+  "  // Depth is expressed as parallax only. Continuous scale breathing caused",
+  "  // texture LOD churn on thin geometry and is intentionally excluded here.",
+  "  p/=1.0;" ,
   "  vec2 par=u_pointer*depth*u_parallax*u_deranged;",
   "  p+=0.5;",
   "  p-=(regPx+par)/u_resolution;",
@@ -623,9 +650,17 @@ const FRAGMENT_SOURCE=[
   "  vec3 c=maskInfo(u_cyan,uc);",
   "  vec3 v=maskInfo(u_violet,uv);",
   "",
-  "  float n=noise21(v_uv*vec2(31.0,17.0)+vec2(u_time*0.08,-u_time*0.05));",
-  "  float threshold=1.0-u_reveal;",
-  "  float materialize=smoothstep(threshold-0.22,threshold+0.18,n*0.72+0.28);",
+  "  // Re-conjuration uses a continuous multi-octave field instead of coarse",
+  "  // value-noise cells. fwidth widens the threshold by its actual screen-space",
+  "  // rate of change so the advancing density front cannot form hard steps.",
+  "  vec2 mp=v_uv*vec2(10.5,6.2);",
+  "  float warpA=fbm(mp*0.62+vec2(u_time*0.055,-u_time*0.041));",
+  "  float warpB=fbm(mp*0.91+vec2(-u_time*0.031,u_time*0.047)+vec2(17.0,4.0));",
+  "  float materialField=fbm(mp+vec2(warpA,-warpB)*2.35);",
+  "  materialField=0.62*materialField+0.38*fbm(mp*2.17+vec2(5.3,-8.1));",
+  "  float threshold=mix(1.06,-0.08,u_reveal);",
+  "  float revealAA=max(fwidth(materialField)*2.6,0.055);",
+  "  float materialize=smoothstep(threshold-revealAA,threshold+revealAA,materialField);",
   "  if(u_reveal>0.995)materialize=1.0;",
   "  g*=materialize;c*=materialize;v*=materialize;",
   "",
@@ -635,17 +670,16 @@ const FRAGMENT_SOURCE=[
   "  vec3 green=vec3(0.706,0.941,0.290);",
   "",
   "  vec3 screenMix=vec3(1.0);",
-  "  screenMix*=1.0-gold*g.x*u_ink;",
-  "  screenMix*=1.0-cyan*c.x*u_ink;",
-  "  screenMix*=1.0-violet*v.x*u_ink;",
+  "  screenMix*=1.0-gold*g.x*u_ink*u_gpuFill;",
+  "  screenMix*=1.0-cyan*c.x*u_ink*u_gpuFill;",
+  "  screenMix*=1.0-violet*v.x*u_ink*u_gpuFill;",
   "  vec3 col=1.0-screenMix;",
   "  float coverage=clamp(g.x+c.x+v.x,0.0,1.0);",
   "",
   "  float edgeEnergy=g.y+c.y+v.y;",
   "  float halo=g.z+c.z+v.z;",
-  "  float pulse=0.72+0.28*sin(u_time*2.1+v_uv.x*11.0-v_uv.y*7.0);",
   "  vec3 edgeCol=(gold*g.y+cyan*c.y+violet*v.y);",
-  "  col+=edgeCol*u_field*(0.54+0.46*pulse);",
+  "  col+=edgeCol*u_field*0.72;",
   "",
   "  float pair=min(g.x,c.x)+min(c.x,v.x)+min(v.x,g.x);",
   "  float stripes=0.5+0.5*sin(gl_FragCoord.x*0.42+gl_FragCoord.y*0.31+u_time*3.2+n*9.0);",
@@ -663,7 +697,7 @@ const FRAGMENT_SOURCE=[
   "  col+=mix(cyan,gold,hash21(moteCell+7.3))*motes*1.35;",
   "",
   "  float apparition=warpBand*u_warp*(0.16+0.12*sin(u_time+v_uv.y*14.0));",
-  "  float alpha=clamp(coverage*u_ink*0.82+edgeEnergy*u_field*0.34+halo*u_warp*0.24+motes*0.55+apparition,0.0,0.94);",
+  "  float alpha=clamp(coverage*u_ink*0.82*u_gpuFill+edgeEnergy*u_field*0.30+halo*u_warp*0.22+motes*0.55+apparition,0.0,0.90);",
   "  outColor=vec4(col,alpha);",
   "}"
 ].join("\n");
@@ -739,7 +773,7 @@ class PlateFieldRenderer{
 
     this.uniform={};
     ["u_resolution","u_pointer","u_regGold","u_regCyan","u_regViolet","u_time",
-     "u_parallax","u_field","u_interference","u_warp","u_ink","u_reveal","u_deranged"]
+     "u_parallax","u_field","u_interference","u_warp","u_ink","u_reveal","u_deranged","u_gpuFill"]
       .forEach((name)=>{this.uniform[name]=gl.getUniformLocation(this.program,name);});
 
     gl.enable(gl.BLEND);
@@ -779,8 +813,11 @@ class PlateFieldRenderer{
     gl.uniform1f(u.u_interference,Number(interference.value)/100*(ritual?0.08:1));
     gl.uniform1f(u.u_warp,Number(warp.value)/100*(ritual?0.12:1));
     gl.uniform1f(u.u_ink,Number(opacity.value)/100);
+    const handoff=Math.max(0,Math.min(1,(reveal-0.72)/0.23));
+    const smoothHandoff=handoff*handoff*(3-2*handoff);
     gl.uniform1f(u.u_reveal,reveal);
     gl.uniform1f(u.u_deranged,ritual?0:1);
+    gl.uniform1f(u.u_gpuFill,1-smoothHandoff);
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
 }
@@ -814,11 +851,9 @@ function applyOffsets(envelope,t){
     const local=1+(index-.75)*.11;
     const wander=.9+.1*Math.sin(t*.72+index*1.4);
     const a=amp*local*wander;
-    const q=0.25;
-    const quantize=(value)=>Math.round(value/q)*q;
-    const gold=[quantize(vectors[2].x*a),quantize(vectors[2].y*a)];
-    const cyan=[quantize(vectors[0].x*a),quantize(vectors[0].y*a)];
-    const violet=[quantize(vectors[1].x*a),quantize(vectors[1].y*a)];
+    const gold=[vectors[2].x*a,vectors[2].y*a];
+    const cyan=[vectors[0].x*a,vectors[0].y*a];
+    const violet=[vectors[1].x*a,vectors[1].y*a];
 
     object.style.setProperty("--gx",gold[0].toFixed(2)+"px");
     object.style.setProperty("--gy",gold[1].toFixed(2)+"px");
@@ -853,6 +888,13 @@ function frame(now){
     envelope=Math.pow(raw,1.9);
   }
   applyOffsets(envelope,clock*0.001);
+
+  const vectorT=Math.max(0,Math.min(1,(reveal-0.72)/0.23));
+  const vectorReveal=vectorT*vectorT*(3-2*vectorT);
+  objects.forEach(function(object){
+    object.style.setProperty("--vector-reveal",String(vectorReveal));
+  });
+
   renderers.forEach(function(renderer){renderer.render(clock);});
 }
 requestAnimationFrame(frame);
