@@ -574,11 +574,12 @@
 
       <div class="choice-row">
         <div
-          class="choice project project-readout"
+          class="choice project project-readout motif-rail-host"
           class:chosen={projectResolved}
           class:locked={!projectResolved}
           aria-label="Canonical host project resolution"
         >
+          <FrameMotif kind="rail" />
           <span class="choice-icon">▱</span>
           <span class="choice-copy">
             <small>
@@ -614,13 +615,14 @@
         </div>
 
         <div
-          class="choice ritual ritual-readout"
+          class="choice ritual ritual-readout motif-rail-host motif-right"
           class:chosen={ritualReady}
           class:locked={!projectResolved || !ritualCatalog?.available}
           aria-label={groundedVocabulary
             ? "Selected tracked workflow"
             : "Selected tracked Ritual"}
         >
+          <FrameMotif kind="rail" />
           <span class="choice-icon">◇</span>
           <span class="choice-copy">
             <small>
@@ -757,13 +759,15 @@
         </p>
       </section>
 
-      <details class="host-link instrument">
+      <details class="host-link instrument motif-rail-host motif-right">
+        <FrameMotif kind="rail" />
         <summary>HOST LINKAGE</summary>
         <SubstrateProbe />
       </details>
     </aside>
 
-    <aside class="selection-footnote instrument">
+    <aside class="selection-footnote instrument motif-rail-host">
+      <FrameMotif kind="rail" />
       <span class="eyebrow">RESOLUTION LAW</span>
       <p><strong>Implicit:</strong> nearest initialized ancestor wins.</p>
       <p><strong>Explicit:</strong> verify the named directory itself.</p>
@@ -803,11 +807,12 @@
     </header>
 
     <section
-      class="mode-anchor instrument frame-temple"
+      class="mode-anchor instrument frame-temple motif-rail-host motif-right"
       aria-label={groundedVocabulary
         ? "Workflow view mode"
         : "Ritual view mode"}
     >
+      <FrameMotif kind="rail" />
       <span class="eyebrow">PROJECTION</span>
       <div class="mode-switch">
         <button
@@ -1231,13 +1236,14 @@
 
         {#if selected && selectedViewportPosition && inspectorVisible}
           <div
-            class="local-inspector instrument"
+            class="local-inspector instrument motif-rail-host"
             class:expanded={inspectorExpanded}
             class:pinned={inspectorPinned}
             data-pinned={inspectorPinned ? "true" : "false"}
             data-expanded={inspectorExpanded ? "true" : "false"}
             style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
           >
+            <FrameMotif kind="rail" />
             <div class="instrument-heading">
               <span class="eyebrow"
                 >STATIC DEFINITION / RANK {selected.rank}</span
@@ -1365,11 +1371,12 @@
     </div>
 
     <aside
-      class="camera-instrument instrument frame-rail"
+      class="camera-instrument instrument frame-rail motif-rail-host motif-right"
       aria-label={groundedVocabulary
         ? "Workflow graph camera"
         : "Ritual graph camera"}
     >
+      <FrameMotif kind="rail" />
       <span class="eyebrow">FIELD CAMERA</span>
       <div>
         <button
