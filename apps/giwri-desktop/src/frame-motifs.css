@@ -9,7 +9,8 @@
  */
 
 .motif-host,
-.motif-rule-host {
+.motif-rule-host,
+.motif-rail-host {
   position: relative;
 }
 
@@ -105,9 +106,61 @@
 }
 
 .motif-host > :not(.frame-motif),
-.motif-rule-host > :not(.frame-motif) {
+.motif-rule-host > :not(.frame-motif),
+.motif-rail-host > :not(.frame-motif) {
   position: relative;
   z-index: 5;
+}
+
+/* Open instrument perimeters use a shared authored rail rather than arbitrary
+ * combinations of border-top / border-left / border-right. The host keeps its
+ * fill and layout; the SVG owns the partial perimeter. */
+.motif-rail-host > .frame-motif--rail {
+  inset: -1px 0 0;
+  height: calc(100% + 1px);
+  opacity: 0.8;
+}
+
+.motif-rail-host.motif-right > .frame-motif--rail {
+  transform: scaleX(-1);
+  transform-origin: center;
+}
+
+.intensity-shell .profile-datum.motif-rail-host,
+.intensity-shell .advisory.motif-rail-host,
+.selection-surface .choice.motif-rail-host,
+.selection-surface .host-link.motif-rail-host,
+.selection-surface .selection-footnote.motif-rail-host,
+.profile-host .mode-anchor.motif-rail-host,
+.profile-host .camera-instrument.motif-rail-host {
+  border: 0;
+  clip-path: none;
+}
+
+.profile-host .mode-anchor.motif-rail-host,
+.profile-host .camera-instrument.motif-rail-host,
+.profile-host
+  .ritual-field
+  .local-inspector.motif-rail-host:not(.expanded):not([data-pinned="true"]) {
+  box-shadow: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.motif-rail-host:not(.expanded):not([data-pinned="true"]) {
+  border: 0;
+  clip-path: none;
+}
+
+.profile-host
+    .ritual-field
+    .local-inspector.motif-rail-host.expanded
+    > .frame-motif--rail,
+.profile-host
+    .ritual-field
+    .local-inspector.motif-rail-host[data-pinned="true"]
+    > .frame-motif--rail {
+  display: none;
 }
 
 /* Row rules replace dead-ended top borders with bracket/terminal construction. */
@@ -171,71 +224,18 @@
   stroke: var(--giwri-color-selected);
 }
 
-/* Peripheral one/two-sided rails stay simpler than identity motifs, but their
- * open ends still resolve visibly. These are terminal caps, not extra boxes. */
-.intensity-shell .profile-datum::before,
-.intensity-shell .profile-datum::after {
-  content: "";
-  position: absolute;
-  left: -1px;
-  width: 15px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
-  pointer-events: none;
-}
-
-.intensity-shell .profile-datum::before {
-  top: 0;
-}
-
-.intensity-shell .profile-datum::after {
-  bottom: 0;
-}
-
-.intensity-shell .advisory::before,
-.selection-surface .host-link::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -1px;
-  height: 12px;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 38%, transparent);
-  pointer-events: none;
-}
-
-.intensity-shell .advisory::after,
-.selection-surface .host-link::after {
-  content: "";
-  position: absolute;
-  right: -1px;
-  bottom: 0;
-  width: 14px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent);
-  pointer-events: none;
-}
-
-.selection-surface .selection-footnote::before {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: -1px;
-  height: 12px;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
-  pointer-events: none;
-}
-
-.selection-surface .selection-footnote::after {
-  content: "";
-  position: absolute;
-  left: -1px;
-  bottom: 0;
-  width: 14px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
-  pointer-events: none;
+/* Legacy cap-only treatment is retained only as a fallback for surfaces that
+ * have not opted into the authored rail component. Converted instrument-level
+ * surfaces suppress these pseudo-elements so they do not double the motif. */
+.intensity-shell .profile-datum.motif-rail-host::before,
+.intensity-shell .profile-datum.motif-rail-host::after,
+.intensity-shell .advisory.motif-rail-host::before,
+.intensity-shell .advisory.motif-rail-host::after,
+.selection-surface .host-link.motif-rail-host::before,
+.selection-surface .host-link.motif-rail-host::after,
+.selection-surface .selection-footnote.motif-rail-host::before,
+.selection-surface .selection-footnote.motif-rail-host::after {
+  display: none;
 }
 
 /* Subdued uses the sparsest expression of the canonical faceted grammar. */
