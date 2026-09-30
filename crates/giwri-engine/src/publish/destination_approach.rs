@@ -45,10 +45,10 @@ use std::path::{Component, Path, PathBuf};
 /// anchored walk — is one this operation refuses.
 fn refuse_unpublishable_spelling(destination: &Path) -> Result<(), PublishFailure> {
     let refuse = |message: &str| {
-        Err(PublishFailure::Destination(Refusal {
-            path: destination.to_path_buf(),
-            message: message.to_owned(),
-        }))
+        Err(PublishFailure::Destination(Refusal::at(
+            destination.to_path_buf(),
+            message.to_owned(),
+        )))
     };
     for segment in destination
         .as_os_str()
@@ -310,11 +310,11 @@ pub(super) fn preflight(
             NodeState::Directory if step.node.needed() == NodeState::Directory => {
                 presence[index] = Presence::Directory;
             }
-            occupied => collisions.push(Collision {
-                path: step.recorded.clone(),
-                found: occupied,
-                needed: step.node.needed(),
-            }),
+            occupied => collisions.push(Collision::new(
+                step.recorded.clone(),
+                occupied,
+                step.node.needed(),
+            )),
         }
     }
     Ok((

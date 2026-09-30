@@ -62,8 +62,8 @@ fn a_replaced_ancestor_is_left_standing_and_reported() {
     let refused = ancestry.unwind(&HostMutations);
 
     assert_eq!(refused.len(), 1, "the one ancestor was refused");
-    assert_eq!(refused[0].path, PathBuf::from("made"));
-    let message = &refused[0].message;
+    assert_eq!(refused[0].path(), PathBuf::from("made"));
+    let message = refused[0].message();
     assert!(
         message.contains("a concurrent writer replaced it"),
         "and the refusal says why: {message}"
@@ -84,7 +84,7 @@ fn an_ancestor_already_gone_is_reported() {
     let refused = ancestry.unwind(&HostMutations);
 
     assert_eq!(refused.len(), 1);
-    let message = &refused[0].message;
+    let message = refused[0].message();
     assert!(
         message.contains("already removed it"),
         "the refusal says the name holds nothing: {message}"

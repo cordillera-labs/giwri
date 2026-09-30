@@ -5,8 +5,8 @@ use crate::capture_walk::preserve_root;
 use crate::execution_view::aliases_beneath;
 use crate::publish_mutation::{PUBLISHER, Publisher, REFUSED_GROUP};
 use giwri_domain::{
-    ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates, TreeEntry,
-    TreeRecord,
+    ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates, RecordId,
+    RecordKind, TreeEntry, TreeRecord,
 };
 use giwri_grammar::ProjectConfig;
 use giwri_store::AssumedDurable;
@@ -1730,31 +1730,25 @@ fn every_safe_publish_outcome_maps_to_exactly_one_disposition() {
         ),
         (
             PublishAttemptOutcome::RefusedCollision {
-                collisions: vec![Collision {
-                    path: PathBuf::from("out"),
-                    found: NodeState::File,
-                    needed: NodeState::Directory,
-                }],
+                collisions: vec![Collision::new(
+                    PathBuf::from("out"),
+                    NodeState::File,
+                    NodeState::Directory,
+                )],
             },
             Disposition::ExecutionFailed,
         ),
         (
             PublishAttemptOutcome::Partial {
                 created: vec![PathBuf::from("out")],
-                refusal: Refusal {
-                    path: PathBuf::from("out/one"),
-                    message: "refused".to_owned(),
-                },
+                refusal: Refusal::at(PathBuf::from("out/one"), "refused".to_owned()),
             },
             Disposition::PublishAmbiguous,
         ),
         (
             PublishAttemptOutcome::Partial {
                 created: Vec::new(),
-                refusal: Refusal {
-                    path: PathBuf::from("out"),
-                    message: "refused".to_owned(),
-                },
+                refusal: Refusal::at(PathBuf::from("out"), "refused".to_owned()),
             },
             Disposition::PublishAmbiguous,
         ),
@@ -3741,17 +3735,14 @@ fn every_recorded_path_member_gets_its_bytes_back() {
         bytes.extend_from_slice(suffix);
         PathBuf::from(std::ffi::OsString::from_vec(bytes))
     };
-    let refusal = || Refusal {
-        path: raw(b"refused"),
-        message: "refused".to_owned(),
-    };
+    let refusal = || Refusal::at(raw(b"refused"), "refused".to_owned());
     for outcome in [
         PublishAttemptOutcome::RefusedCollision {
-            collisions: vec![Collision {
-                path: raw(b"collided"),
-                found: NodeState::File,
-                needed: NodeState::Directory,
-            }],
+            collisions: vec![Collision::new(
+                raw(b"collided"),
+                NodeState::File,
+                NodeState::Directory,
+            )],
         },
         PublishAttemptOutcome::Partial {
             created: vec![raw(b"created")],
@@ -3778,19 +3769,14 @@ fn every_recorded_path_member_gets_its_bytes_back() {
         },
     ] {
         let shape = outcome.keyword();
-        let record = PublishAttempt {
-            attempt: PublishAttemptId::generate(),
-            source: ContentDigest::compute(DigestDomain::Tree, b"source"),
-            destination: DestinationEvidence {
-                root: raw(b""),
-                pre_state: NodeState::Directory,
-            },
-            mode: PublicationMode::Force,
+        let record = PublishAttempt::new(
+            PublishAttemptId::generate(),
+            ContentDigest::compute(DigestDomain::Tree, b"source"),
+            DestinationEvidence::new(raw(b""), NodeState::Directory),
+            PublicationMode::Force,
             outcome,
-            authority: authority(),
-            preserved_pre_state: None,
-            merged_result: None,
-        };
+            authority(),
+        );
         let bytes = record.to_canonical_bytes().expect("encodes");
         assert_eq!(
             PublishAttempt::decode(&bytes).expect("decodes"),
@@ -3806,10 +3792,7 @@ fn every_recorded_path_member_gets_its_bytes_back() {
 /// rather than inherit a meaning written for something else.
 #[test]
 fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
-    let refusal = || Refusal {
-        path: PathBuf::from("out/one"),
-        message: "refused".to_owned(),
-    };
+    let refusal = || Refusal::at(PathBuf::from("out/one"), "refused".to_owned());
     let rows = [
         (
             PublishAttemptOutcome::Applied {
@@ -3876,19 +3859,18 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
         let shape = outcome.keyword();
         assert_eq!(safe_publish_disposition(&outcome), expected, "for {shape}");
         assert_eq!(outcome.mutated(), mutated, "for {shape}");
-        let record = PublishAttempt {
-            attempt: PublishAttemptId::generate(),
-            source: ContentDigest::compute(DigestDomain::Tree, b"source"),
-            destination: DestinationEvidence {
-                root: PathBuf::from("out"),
-                pre_state: NodeState::Directory,
-            },
-            mode: PublicationMode::Force,
+        let record = PublishAttempt::new(
+            PublishAttemptId::generate(),
+            ContentDigest::compute(DigestDomain::Tree, b"source"),
+            DestinationEvidence::new(PathBuf::from("out"), NodeState::Directory),
+            PublicationMode::Force,
             outcome,
-            authority: authority(),
-            preserved_pre_state: Some(ContentDigest::compute(DigestDomain::Tree, b"before")),
-            merged_result: Some(ContentDigest::compute(DigestDomain::Tree, b"merged")),
-        };
+            authority(),
+        )
+        .with_displacing_state(
+            Some(ContentDigest::compute(DigestDomain::Tree, b"before")),
+            Some(ContentDigest::compute(DigestDomain::Tree, b"merged")),
+        );
         let bytes = record.to_canonical_bytes().expect("encodes");
         assert_eq!(
             PublishAttempt::decode(&bytes).expect("decodes"),
@@ -3911,24 +3893,20 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
 /// rather than read generously — the two optional digests included.
 #[test]
 fn a_displacing_body_naming_something_unadmitted_is_refused() {
-    let refusal = || Refusal {
-        path: PathBuf::from("out/one"),
-        message: "refused".to_owned(),
-    };
+    let refusal = || Refusal::at(PathBuf::from("out/one"), "refused".to_owned());
 
-    let record = PublishAttempt {
-        attempt: PublishAttemptId::generate(),
-        source: ContentDigest::compute(DigestDomain::Tree, b"source"),
-        destination: DestinationEvidence {
-            root: PathBuf::from("out"),
-            pre_state: NodeState::Directory,
-        },
-        mode: PublicationMode::Merge,
-        outcome: PublishAttemptOutcome::Reverted { refusal: refusal() },
-        authority: authority(),
-        preserved_pre_state: Some(ContentDigest::compute(DigestDomain::Tree, b"before")),
-        merged_result: None,
-    };
+    let record = PublishAttempt::new(
+        PublishAttemptId::generate(),
+        ContentDigest::compute(DigestDomain::Tree, b"source"),
+        DestinationEvidence::new(PathBuf::from("out"), NodeState::Directory),
+        PublicationMode::Merge,
+        PublishAttemptOutcome::Reverted { refusal: refusal() },
+        authority(),
+    )
+    .with_displacing_state(
+        Some(ContentDigest::compute(DigestDomain::Tree, b"before")),
+        None,
+    );
     let text = String::from_utf8(record.to_canonical_bytes().expect("encodes")).expect("UTF-8");
     for (from, to) in [
         (r#""kind":"reverted""#, r#""kind":"undone""#),
@@ -4928,21 +4906,18 @@ fn a_staged_node_the_host_refuses_to_create_stops_the_apply() {
 /// somebody else's paths.
 #[test]
 fn every_outcome_answers_every_question_and_invents_nothing() {
-    let refusal = || Refusal {
-        path: PathBuf::from("out/one"),
-        message: "refused".to_owned(),
-    };
+    let refusal = || Refusal::at(PathBuf::from("out/one"), "refused".to_owned());
     let one = |name: &str| vec![PathBuf::from(name)];
     let shapes = [
         PublishAttemptOutcome::Created {
             created: one("out/a"),
         },
         PublishAttemptOutcome::RefusedCollision {
-            collisions: vec![Collision {
-                path: PathBuf::from("out/a"),
-                found: NodeState::File,
-                needed: NodeState::Directory,
-            }],
+            collisions: vec![Collision::new(
+                PathBuf::from("out/a"),
+                NodeState::File,
+                NodeState::Directory,
+            )],
         },
         PublishAttemptOutcome::Partial {
             created: one("out/a"),
