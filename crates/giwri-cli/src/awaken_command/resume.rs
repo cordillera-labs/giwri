@@ -163,13 +163,6 @@ pub(super) fn resume_capture_config(
     }
     validate_content_ref(content, admission_capture.tree())
         .map_err(|error| graph_instance_admission_error(project_root, error))?;
-    if admission_capture.authority().project() != current_config.project.id {
-        return Err(graph_instance_admission_error(
-            project_root,
-            "the current project id does not match the GraphInstance's admission Capture"
-                .to_owned(),
-        ));
-    }
     let config = capture_config_with_pinned_grant(
         current_config,
         admission_capture.source().include(),
