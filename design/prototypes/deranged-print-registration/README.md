@@ -161,6 +161,13 @@ The second stability pass makes the rendering boundary explicit:
 - **WebGL owns the field around that ink.**
 - During re-conjuration, the GPU temporarily owns the materializing fill and
   cross-fades back to the vector plate near the end of the reveal.
+- Each colour has **one canonical presentation transform**. Registration drift
+  and depth/parallax are composed once in CSS-pixel space, then consumed by
+  both the SVG plate and its WebGL field mask. The shader must not add an
+  independent per-colour motion.
+- WebGL converts that shared transform to framebuffer pixels using the current
+  device-pixel ratio before mask sampling, so high-DPI canvases cannot cause the
+  field to lag behind its vector ink.
 
 This avoids treating a raster mask as the final hard edge of the graphic while
 still preserving the central experiment: the same authored plate geometry
