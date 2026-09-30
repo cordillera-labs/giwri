@@ -328,6 +328,88 @@ active field                 -> light / motion / particles
 
 > **Ornament may show its material history without pretending the whole interface is made of material.**
 
+### 5.1 Blocked spot-colour plates and haunted registration
+
+A stronger registration effect requires more than offset line art. One-pixel
+rails have too little visual mass; small offsets tend to look like bloom or
+chromatic aberration rather than independent print plates.
+
+A useful Deranged-specific experiment is therefore to give selected **conjured**
+surfaces hard-edged blocked underprints rendered as multiple spot-colour layers.
+The same faceted silhouette can be rendered separately in authority gold,
+inspection cyan, historical violet, or another constrained palette derived from
+the normal GIWRI colour system.
+
+The compositing model is approximately:
+
+```text
+canonical conjured silhouette
+        |
+  +-----+-----+
+  |     |     |
+ gold  cyan  violet     <- hard-edged presentation plates
+  |     |     |
+  +-----+-----+
+        |
+registration envelope   <- Deranged presentation only
+        |
+stable dark/ink layer   <- text, controls, hit targets stay registered
+```
+
+The important split is between **plate geometry** and **machine geometry**.
+
+Machine geometry remains canonical:
+
+- graph topology and route geometry;
+- durable node housings;
+- primary frame rails;
+- permanent instrument registration;
+- interaction bounds and controls.
+
+Plate geometry may separate only when the surface is explicitly conjured:
+
+- inspector underprints;
+- summoned lens fields;
+- title slabs and cartouches;
+- active projection plates;
+- rank or selection underlays;
+- other blocked apparition surfaces.
+
+> **No plate, no misregistration.**
+
+The strongest motion is not random jitter. All plates should periodically return
+to exact registration so the operator sees both the intended construction and
+its Deranged separation. A shared low-frequency alignment envelope can drive the
+magnitude of the effect while each colour plate has its own fixed or slowly
+varying direction vector.
+
+This suggests:
+
+```text
+offset_plate_i(t) = alignment_envelope(t)
+                    * amplitude
+                    * direction_i(t)
+```
+
+where the alignment envelope reaches zero at repeatable moments. The plate
+vectors may wander slightly between those moments, but the canonical silhouette
+never changes.
+
+The effect should remain sparse. If every surface carries three moving fills,
+the interface becomes muddy and the registration stops reading as special.
+Blocked plate-bearing matter should therefore be concentrated on surfaces that
+already behave like apparitions or summoned analytical objects.
+
+This is currently a **presentation experiment**, not an empirical-state mapping.
+Deranged preference may justify the ambient motion because the presentation
+profile is its source. The effect must not imply instability, uncertainty,
+failure, or stale data unless a future explicit mapping says so. If an
+operational mapping is later introduced, it must remain inspectable and distinct
+from the presentation-only baseline.
+
+The isolated experiment lives at
+[`design/prototypes/deranged-print-registration/index.html`](../design/prototypes/deranged-print-registration/index.html).
+
 ---
 
 ## 6. Candidate reactive-seal mapping profile
