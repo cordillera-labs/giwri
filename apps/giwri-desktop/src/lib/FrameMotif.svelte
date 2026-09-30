@@ -2,7 +2,7 @@
   let {
     kind = "corner",
   }: {
-    kind?: "corner" | "rule";
+    kind?: "corner" | "rule" | "rail";
   } = $props();
 </script>
 
@@ -49,7 +49,7 @@
       <path d="M31 88V38L43 25H252L264 32H300"></path>
     </g>
   </svg>
-{:else}
+{:else if kind === "rule"}
   <svg
     class="frame-motif frame-motif--rule"
     viewBox="0 0 320 40"
@@ -100,6 +100,46 @@
     <g class="motif-spectral">
       <path d="M24 5H264L276 17H313"></path>
       <path d="M40 20H248L258 30H300"></path>
+    </g>
+  </svg>
+{:else}
+  <svg
+    class="frame-motif frame-motif--rail"
+    viewBox="0 0 320 72"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+  >
+    <g class="motif-machined">
+      <path class="motif-primary" d="M10 68V20L22 8H304"></path>
+      <path class="motif-secondary" d="M18 68V25L28 15H292"></path>
+      <path class="motif-terminal" d="M304 2V14M298 8H310"></path>
+      <rect
+        class="motif-locus"
+        x="6"
+        y="4"
+        width="8"
+        height="8"
+        transform="rotate(45 10 8)"
+      ></rect>
+    </g>
+
+    <g class="motif-ritual">
+      <path class="motif-primary" d="M10 68V20L22 8H250L260 16H304"></path>
+      <path class="motif-secondary" d="M18 68V25L28 15H246L256 23H292"></path>
+      <path class="motif-terminal" d="M304 2V18M298 10H310"></path>
+      <rect
+        class="motif-locus"
+        x="6"
+        y="4"
+        width="8"
+        height="8"
+        transform="rotate(45 10 8)"
+      ></rect>
+    </g>
+
+    <g class="motif-spectral">
+      <path d="M5 68V17L19 3H252L262 11H312"></path>
+      <path d="M23 68V29L32 20H242L252 28H296"></path>
     </g>
   </svg>
 {/if}
