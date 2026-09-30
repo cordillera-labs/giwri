@@ -358,6 +358,8 @@ stable dark/ink layer   <- text, controls, hit targets stay registered
 
 The important split is between **plate geometry** and **machine geometry**.
 
+A plate should carry its **interior paint as well as its outer silhouette**. Offsetting only a surface perimeter produces a coloured halo rather than convincing registration error. Interior underprints, bars, title slabs, block fills, and other paint marks assigned to a given separation should therefore share one transform with that plate. Text, hit targets, and the stable dark/ink interaction layer may remain fixed above the shifting colour separations for legibility.
+
 Machine geometry remains canonical:
 
 - graph topology and route geometry;
