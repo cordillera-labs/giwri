@@ -57,6 +57,56 @@ Controls expose:
 
 Reduced-motion implementations should render the plates aligned rather than depending on animation.
 
+## GPU field pass
+
+The current prototype now includes a dependency-free **WebGL2 mask-field renderer**.
+
+The authored SVG separations remain the canonical prototype geometry and are
+retained in the document as a fallback. At startup, each separation is
+rasterized to a mask texture. The GPU renderer samples those exact masks rather
+than maintaining a second hand-authored approximation of the plate shapes.
+
+The same mask drives several presentation channels:
+
+- **plate fill** — the hard-edged spot-colour body;
+- **edge emission** — energy is derived from mask discontinuities rather than a
+  generic box glow;
+- **depth/parallax** — gold, cyan, and violet occupy slightly different
+  presentation-depth planes in Deranged mode;
+- **overlap interference** — coincident plate regions can develop transient
+  interference structure as separations drift;
+- **field warp** — a thin apparition field forms near plate and cutout edges;
+- **edge motes** — sparse particles are emitted only near geometry actually
+  present in the plate mask;
+- **materialization threshold** — the same masks are revealed through a spatial
+  noise threshold when the surface is re-conjured.
+
+This is deliberately a WebGL2 baseline rather than a second frontend
+architecture. A future WebGPU backend can consume the same conceptual inputs:
+
+```text
+authored plate geometry
+        |
+   raster / SDF mask
+        |
+  +-----+-------------------+
+  |     |      |      |     |
+ fill  edge  overlap depth  field
+        |
+ presentation backend
+```
+
+The experiment therefore tests a stronger rendering law:
+
+> **The visible construction and the field holding it together come from the
+> same geometry.**
+
+Ritual keeps registration exact and strongly damps depth, interference, warp,
+and edge-field energy. Deranged exposes those rendering channels without moving
+the canonical interaction geometry or durable apparatus.
+
+The renderer falls back to the authored SVG plates if WebGL2 is unavailable.
+
 ## Semantic boundary
 
 The prototype does **not** encode failure, uncertainty, stale state, execution progress, or instability. Deranged presentation preference is the only source of the ambient registration motion shown here.
