@@ -38,7 +38,8 @@ pub struct Cli {
     /// given (V1 static analysis of a Ritual document does not otherwise
     /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
     /// the recorded-history `why` questions: the initialized project root the
-    /// engine substrate is rooted under. Given, it must itself be initialized
+    /// engine substrate is rooted under for `resume`, `status`, `awaken`, and
+    /// the other project-state commands. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
     /// working directory is used — this flag names a different kind of thing
     /// for those. For `init`: the directory to establish, the working
@@ -141,6 +142,24 @@ pub enum Command {
         /// association cannot decide.
         #[arg(long, conflicts_with = "history_revision")]
         unlinked: bool,
+    },
+    /// Continue the selected leaf of a recorded execution branch.
+    ///
+    /// The `GraphInstance`'s pinned definition, entry selection, and sandbox
+    /// profile are restored from durable records; only secret references are
+    /// selected again because secret values are never persisted.
+    Resume {
+        /// The typed `ExecutionContinuation` record id to continue.
+        continuation: String,
+        /// Stream one `EventEnvelope` NDJSON line per newly recorded
+        /// execution fact, ending with the terminal result envelope.
+        #[arg(long)]
+        events: bool,
+        /// Resolve one declared payload-secret requirement from the named
+        /// variable of the invocation environment: `<reference>=<VARIABLE>`.
+        /// Repeatable, one per declared requirement.
+        #[arg(long = "secret", value_name = "REF=VAR")]
+        secret: Vec<String>,
     },
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
@@ -472,6 +491,7 @@ mod tests {
                 }
             ),
             Command::Awaken { .. } => "awaken".to_owned(),
+            Command::Resume { .. } => "resume".to_owned(),
             Command::Capture => "capture".to_owned(),
             Command::Publish { .. } => "publish".to_owned(),
             Command::Reclaim {
@@ -900,6 +920,29 @@ mod tests {
                 unlinked: false,
             }
         );
+    }
+
+    #[test]
+    fn resume_parses_a_continuation_and_repeated_secret_selections() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "resume",
+            "execution_continuation:01920000-0000-7000-8000-000000000001",
+            "--events",
+            "--secret",
+            "agent-api=OPENAI_API_KEY",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.command,
+            Command::Resume {
+                continuation: "execution_continuation:01920000-0000-7000-8000-000000000001"
+                    .to_owned(),
+                events: true,
+                secret: vec!["agent-api=OPENAI_API_KEY".to_owned()],
+            }
+        );
+        assert_eq!(shape(&cli.command), "resume");
     }
 
     #[test]

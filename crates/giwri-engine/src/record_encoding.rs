@@ -36,7 +36,8 @@
 
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader};
 use giwri_domain::{
-    ClockQuality, ContentDigest, DigestDomain, ObservationTimestamp, RecordId, RecordKind,
+    ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId, ObservationTimestamp,
+    RecordId, RecordKind,
 };
 use std::cell::RefCell;
 use std::fmt;
@@ -333,6 +334,23 @@ impl<'body> BodyReader<'body> {
                 .ok_or_else(|| Self::shape(member, "a string"))
                 .map(Some),
         }
+    }
+
+    /// Reads the optional continuation owner shared by execution-segment
+    /// records, preserving the member-specific refusal for malformed IDs.
+    pub(crate) fn optional_continuation(
+        &self,
+    ) -> Result<Option<ExecutionContinuationId>, RecordDecodeError> {
+        self.optional_text("continuation")?
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| RecordDecodeError::UnreadableValue {
+                        member: "continuation".to_owned(),
+                        value: value.to_owned(),
+                    })
+            })
+            .transpose()
     }
 
     /// The whole number this member is.

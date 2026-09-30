@@ -47,7 +47,7 @@
 //! (a `WakingResult`, or the conflict fact here), never to the disposition.
 
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ActivationId, DigestDomain, RecordId, RecordKind};
+use giwri_domain::{ActivationId, DigestDomain, ExecutionContinuationId, RecordId, RecordKind};
 use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction,
@@ -200,6 +200,7 @@ impl fmt::Display for OverlapWitness {
 pub struct InputConflictFact {
     id: RecordId,
     activation: ActivationId,
+    continuation: Option<ExecutionContinuationId>,
     witness: OverlapWitness,
 }
 
@@ -212,8 +213,16 @@ impl InputConflictFact {
         Self {
             id,
             activation,
+            continuation: None,
             witness,
         }
+    }
+
+    /// Assigns this conflict observation to its owning continuation.
+    #[must_use]
+    pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
+        self.continuation = Some(continuation);
+        self
     }
 
     #[must_use]
@@ -227,6 +236,12 @@ impl InputConflictFact {
         self.activation
     }
 
+    /// The continuation that owns this conflict observation, when recorded.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
+    }
+
     /// The deterministic overlap witness.
     #[must_use]
     pub const fn witness(&self) -> &OverlapWitness {
@@ -236,25 +251,39 @@ impl InputConflictFact {
     /// The terminal disposition this contradiction determines.
     #[must_use]
     pub fn disposition(&self) -> TerminalDisposition {
-        TerminalDisposition::new(
+        let disposition = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             self.activation,
             Disposition::InputConflicted,
-        )
+        );
+        match self.continuation {
+            Some(continuation) => disposition.in_continuation(continuation),
+            None => disposition,
+        }
     }
 
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
-    // clone-accepted: the activation/id members open this record body as they open ResolvedInputSet's; each canonical body lists all of its members in one place so a frozen encoding is read whole, and a shared prefix helper would split it across two files
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
+        let members = vec![
             member(
                 "activation",
                 CanonicalJson::string(self.activation.to_string()),
             ),
             member("id", CanonicalJson::string(self.id.to_string())),
             member("witness", self.witness.to_canonical_value()),
-        ])
+        ];
+        body(
+            members
+                .into_iter()
+                .chain(self.continuation.map(|continuation| {
+                    member(
+                        "continuation",
+                        CanonicalJson::string(continuation.to_string()),
+                    )
+                }))
+                .collect(),
+        )
     }
 
     /// The whole conflict fact one recorded body states, witness included.
@@ -278,6 +307,7 @@ impl InputConflictFact {
             Ok(Self {
                 id: record_identity(reader, RecordKind::InputConflict)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
+                continuation: reader.optional_continuation()?,
                 witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
             })
         })
@@ -303,6 +333,7 @@ impl InputConflictFact {
 pub struct InputConflictFacts {
     id: RecordId,
     activation: ActivationId,
+    continuation: Option<ExecutionContinuationId>,
 }
 
 impl InputConflictFacts {
@@ -318,6 +349,7 @@ impl InputConflictFacts {
             Ok(Self {
                 id: record_identity(reader, RecordKind::InputConflict)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
+                continuation: reader.optional_continuation()?,
             })
         })
     }
@@ -333,6 +365,12 @@ impl InputConflictFacts {
     pub const fn activation(&self) -> ActivationId {
         self.activation
     }
+
+    /// The continuation that owns this conflict observation, when recorded.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
+    }
 }
 
 /// The semantic fate of one Activation.
@@ -345,6 +383,7 @@ pub struct TerminalDisposition {
     id: RecordId,
     activation: ActivationId,
     disposition: Disposition,
+    continuation: Option<ExecutionContinuationId>,
 }
 
 impl TerminalDisposition {
@@ -357,7 +396,15 @@ impl TerminalDisposition {
             id,
             activation,
             disposition,
+            continuation: None,
         }
+    }
+
+    /// Assigns this terminal disposition to its owning continuation.
+    #[must_use]
+    pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
+        self.continuation = Some(continuation);
+        self
     }
 
     #[must_use]
@@ -373,6 +420,12 @@ impl TerminalDisposition {
     #[must_use]
     pub const fn disposition(&self) -> Disposition {
         self.disposition
+    }
+
+    /// The continuation that owns this terminal disposition, when recorded.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
     }
 
     /// Whether a Waking stands behind this disposition, and therefore whether
@@ -400,14 +453,25 @@ impl TerminalDisposition {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
+        let members = vec![
             member(
                 "activation",
                 CanonicalJson::string(self.activation.to_string()),
             ),
             member("disposition", CanonicalJson::string(self.disposition.key())),
             member("id", CanonicalJson::string(self.id.to_string())),
-        ])
+        ];
+        body(
+            members
+                .into_iter()
+                .chain(self.continuation.map(|continuation| {
+                    member(
+                        "continuation",
+                        CanonicalJson::string(continuation.to_string()),
+                    )
+                }))
+                .collect(),
+        )
     }
 
     /// The terminal disposition one recorded body states.
@@ -427,6 +491,7 @@ impl TerminalDisposition {
                 id: record_identity(reader, RecordKind::TerminalDisposition)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
+                continuation: reader.optional_continuation()?,
             })
         })
     }
@@ -445,6 +510,13 @@ pub enum ConflictGroupError {
     /// The disposition is not `input_conflicted`. A conflict fact determines
     /// that disposition and no other.
     WrongDisposition(Disposition),
+    /// The conflict and disposition are not assigned to the same continuation.
+    MismatchedContinuation {
+        /// The continuation assigned to the conflict fact.
+        conflict: Option<ExecutionContinuationId>,
+        /// The continuation assigned to the disposition.
+        disposition: Option<ExecutionContinuationId>,
+    },
 }
 
 impl fmt::Display for ConflictGroupError {
@@ -461,6 +533,13 @@ impl fmt::Display for ConflictGroupError {
                 f,
                 "an input conflict determines 'input_conflicted', not '{}'",
                 disposition.key()
+            ),
+            Self::MismatchedContinuation {
+                conflict,
+                disposition,
+            } => write!(
+                f,
+                "the conflict belongs to continuation {conflict:?} but the disposition belongs to {disposition:?}"
             ),
         }
     }
@@ -503,6 +582,14 @@ where
             ConflictGroupError::DivergentActivation {
                 conflict: conflict.activation(),
                 disposition: disposition.activation(),
+            },
+        ));
+    }
+    if disposition.continuation() != conflict.continuation() {
+        return Err(ConflictGroupOutcome::Group(
+            ConflictGroupError::MismatchedContinuation {
+                conflict: conflict.continuation(),
+                disposition: disposition.continuation(),
             },
         ));
     }
@@ -628,10 +715,37 @@ mod tests {
         let read = InputConflictFact::decode(&fact.to_canonical_bytes())
             .expect("what the encoder beside it wrote");
         assert_eq!(read, fact);
+        assert_eq!(read.continuation(), None, "legacy facts remain readable");
         assert_eq!(read.witness().overlaps().len(), 1);
         assert_eq!(
             read.witness().to_canonical_bytes(),
             fact.witness().to_canonical_bytes()
+        );
+
+        let continuation = ExecutionContinuationId::generate();
+        let owned = fact.clone().in_continuation(continuation);
+        let owned_bytes = owned.to_canonical_bytes();
+        let owned_read = InputConflictFact::decode(&owned_bytes).expect("ownership reads back");
+        assert_eq!(owned_read, owned);
+        assert_eq!(owned_read.continuation(), Some(continuation));
+        assert_eq!(
+            InputConflictFacts::decode(&owned_bytes)
+                .expect("the narrow ownership projection reads back")
+                .continuation(),
+            Some(continuation)
+        );
+
+        let foreign_owner = RecordId::generate(RecordKind::Activation).to_string();
+        let malformed_owner = String::from_utf8(owned_bytes)
+            .expect("canonical JSON is UTF-8")
+            .replace(&continuation.to_string(), &foreign_owner);
+        assert_eq!(
+            InputConflictFact::decode(malformed_owner.as_bytes())
+                .expect_err("a malformed typed owner is refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "continuation".to_owned(),
+                value: foreign_owner,
+            }
         );
     }
 
@@ -882,6 +996,39 @@ mod tests {
         );
         assert!(refused.to_string().contains("terminalizes"));
 
+        let continuation = ExecutionContinuationId::generate();
+        let owned_fact = fact.clone().in_continuation(continuation);
+        for mismatched in [
+            TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                fact.activation(),
+                Disposition::InputConflicted,
+            ),
+            TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                fact.activation(),
+                Disposition::InputConflicted,
+            )
+            .in_continuation(ExecutionContinuationId::generate()),
+        ] {
+            let refused = record_input_conflict(&store, &registry, &owned_fact, &mismatched)
+                .expect_err("ownership must agree across the atomic group");
+            assert!(matches!(
+                refused,
+                ConflictGroupOutcome::Group(ConflictGroupError::MismatchedContinuation { .. })
+            ));
+            assert!(
+                refused
+                    .to_string()
+                    .contains("the conflict belongs to continuation"),
+                "the refusal locates the mismatched continuation owners"
+            );
+        }
+        assert!(
+            registry.is_empty(),
+            "mismatched ownership is rejected pre-write"
+        );
+
         assert!(registry.is_empty(), "nothing was admitted");
         assert!(
             !store
@@ -1065,6 +1212,34 @@ mod tests {
             "which is the one disposition that had no Waking behind it"
         );
         assert!(!decoded.is_waking_backed());
+
+        let continuation = ExecutionContinuationId::generate();
+        let owned_fact = fact.clone().in_continuation(continuation);
+        let owned_disposition = owned_fact.disposition();
+        assert_eq!(owned_disposition.continuation(), Some(continuation));
+        let owned_facts = InputConflictFacts::decode(&owned_fact.to_canonical_bytes())
+            .expect("the owner survives the frontier projection");
+        assert_eq!(owned_facts.continuation(), Some(continuation));
+        let owned_decoded = TerminalDisposition::decode(&owned_disposition.to_canonical_bytes())
+            .expect("the paired disposition reads back");
+        assert_eq!(owned_decoded, owned_disposition);
+        assert_eq!(owned_decoded.continuation(), Some(continuation));
+
+        let registry = MemoryRecordRegistry::new();
+        record_input_conflict(&store, &registry, &owned_fact, &owned_disposition)
+            .expect("the matching continuation ownership records atomically");
+        assert!(
+            registry
+                .lookup(owned_fact.id())
+                .expect("the fact reads")
+                .is_some()
+        );
+        assert!(
+            registry
+                .lookup(owned_disposition.id())
+                .expect("the disposition reads")
+                .is_some()
+        );
     }
 
     /// Every terminal disposition is this one record with another member of the
@@ -1082,6 +1257,17 @@ mod tests {
                 Ok(recorded),
             );
         }
+        let continuation = ExecutionContinuationId::generate();
+        let owned = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            ActivationId::generate(),
+            Disposition::Skipped,
+        )
+        .in_continuation(continuation);
+        let owned_read = TerminalDisposition::decode(&owned.to_canonical_bytes())
+            .expect("an owned disposition reads back");
+        assert_eq!(owned_read, owned);
+        assert_eq!(owned_read.continuation(), Some(continuation));
         let unknown = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             ActivationId::generate(),

@@ -50,13 +50,13 @@ use giwri_engine::{
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
     RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, ReuseDecision,
     RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
-    WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
+    WakingResultEvidence, relation_keyword,
 };
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
 use giwri_ritual::ProducerKind;
 use giwri_store::{
-    ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
-    RecordRegistry,
+    ContentStore, DurableRecordRegistry, LocalObjectStore, Promised, RecordRegistry,
+    RegisteredRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -568,12 +568,52 @@ pub struct WhyGraphInstance {
     pub source: WhyGraphInstanceSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ritual_revision: Option<String>,
+    /// The complete verified continuation tree for this `GraphInstance`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuations: Vec<WhyGraphInstanceContinuation>,
+    /// One independently projected result for each selected leaf. Sibling
+    /// Activations are never combined into one synthetic branch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<WhyGraphInstanceBranch>,
+    /// Compatibility projection for root-only histories. When the run has
+    /// descendants, use `branches` because the Activation state is branch-local.
     pub activations: Vec<WhyGraphInstanceActivation>,
 }
 
-/// One recorded visit owned by a `GraphInstance`'s continuation.
+/// One node in a `GraphInstance`'s recorded continuation tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceContinuation {
+    pub continuation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The exact direct-segment cut this continuation froze from its parent.
+    /// The root has no cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontier: Option<Vec<String>>,
+}
+
+/// The composed state of one explicitly selected leaf continuation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceBranch {
+    pub leaf: String,
+    pub lineage: Vec<String>,
+    pub segments: Vec<WhyContinuationSegment>,
+    pub activations: Vec<WhyGraphInstanceActivation>,
+}
+
+/// The direct execution facts attributed to one continuation in a branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyContinuationSegment {
+    pub continuation: String,
+    pub records: Vec<String>,
+    pub activations: Vec<String>,
+    pub wakings: Vec<String>,
+}
+
+/// One recorded visit in a branch-specific `GraphInstance` projection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyGraphInstanceActivation {
+    pub continuation: String,
     pub activation: String,
     pub summon: String,
     pub state: String,
@@ -761,6 +801,7 @@ pub struct Recorded {
     graph_instances: Vec<GraphInstanceRecord>,
     continuations: Vec<ExecutionContinuationRecord>,
     activations: Vec<ActivationRecord>,
+    snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
 }
@@ -770,14 +811,15 @@ pub struct Recorded {
 /// It exists so each family below is one short, ordinary read rather than a
 /// five-argument call: the store, the registry, and where a rejection is
 /// located are the same three things for every one of them.
-struct Reads<'engine, P: PhysicalObjectStore, R: RecordRegistry> {
-    content: &'engine ContentStore<P>,
-    registry: &'engine R,
+struct Reads<'engine> {
+    content: &'engine ContentStore<LocalObjectStore>,
+    snapshot: &'engine [RegisteredRecord],
     location: &'engine str,
 }
 
-impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
-    /// One recorded family, through the ordinary trusted read.
+impl Reads<'_> {
+    /// One recorded family, through the ordinary trusted read of the one
+    /// snapshot this explanation is using.
     ///
     /// The rejection is mapped in a `match` rather than through a closure
     /// because this is generic: one closure per instantiated family would be
@@ -789,10 +831,31 @@ impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
         kind: RecordKind,
         decode: fn(&[u8]) -> Result<T, giwri_engine::RecordDecodeError>,
     ) -> Result<Vec<T>, GiwriError> {
-        match recorded_family(self.content, self.registry, kind, decode) {
-            Ok(records) => Ok(records),
-            Err(error) => Err(unreadable(self.location, &error)),
+        let mut records = Vec::new();
+        for admission in self
+            .snapshot
+            .iter()
+            .copied()
+            .filter(|admission| admission.kind() == kind)
+        {
+            let bytes = self.content.load(&admission.digest()).map_err(|error| {
+                unreadable(
+                    self.location,
+                    &giwri_engine::RecoveryFailure::Storage(error),
+                )
+            })?;
+            let record = decode(&bytes).map_err(|cause| {
+                unreadable(
+                    self.location,
+                    &giwri_engine::RecoveryFailure::Undecodable {
+                        record: admission.id(),
+                        cause,
+                    },
+                )
+            })?;
+            records.push(record);
         }
+        Ok(records)
     }
 }
 
@@ -825,6 +888,18 @@ fn unreadable(location: &str, error: &giwri_engine::RecoveryFailure) -> GiwriErr
     ))
 }
 
+fn map_record_storage<T>(
+    result: giwri_store::StoreResult<T>,
+    location: &str,
+) -> Result<T, GiwriError> {
+    result.map_err(|error| {
+        GiwriError::from(ExecError::new(
+            location.to_owned(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    })
+}
+
 impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
@@ -835,20 +910,17 @@ impl Recorded {
         // because a refusal naming a file descriptor explains nothing.
         let located = anchored.path().display().to_string();
         let held = anchored.descriptor_path();
-        let storage = |error: &dyn std::fmt::Display| {
-            GiwriError::from(ExecError::new(
-                located.clone(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        };
-        let objects = LocalObjectStore::create(&held).map_err(|error| storage(&error))?;
+        let objects = map_record_storage(LocalObjectStore::create(&held), &located)?;
         let content = Arc::new(ContentStore::new(objects));
-        let registry = DurableRecordRegistry::create(&held, content.clone())
-            .map_err(|error| storage(&error))?;
+        let registry = map_record_storage(
+            DurableRecordRegistry::create(&held, content.clone()),
+            &located,
+        )?;
+        let snapshot = map_record_storage(registry.enumerate(None), &located)?;
 
         let reads = Reads {
             content: content.as_ref(),
-            registry: &registry,
+            snapshot: &snapshot,
             location,
         };
         let wakings = reads.family(RecordKind::Waking, Waking::decode)?;
@@ -863,7 +935,11 @@ impl Recorded {
             RecordKind::RuntimeResolutionResult,
             RuntimeResolutionResult::decode,
         )?;
-        let frontier = match reconstruct(reads.content, &registry, &Promised::nothing()) {
+        let frontier = match giwri_engine::reconstruct_from_snapshot(
+            reads.content,
+            reads.snapshot,
+            &Promised::nothing(),
+        ) {
             Ok(frontier) => frontier,
             Err(error) => return Err(unreadable(location, &error)),
         };
@@ -906,6 +982,7 @@ impl Recorded {
             graph_instances,
             continuations,
             activations,
+            snapshot,
             frontier,
             definition_history,
         })
@@ -1650,10 +1727,11 @@ fn activation_provenance(
         .iter()
         .find(|continuation| continuation.id() == activation.continuation())
         .ok_or_else(|| corrupt_provenance("why.activation", "Activation names no continuation"))?;
+    let instance_id = continuation.graph_instance();
     let graph_instance = recorded
         .graph_instances
         .iter()
-        .find(|instance| instance.id() == continuation.graph_instance())
+        .find(|instance| instance.id() == instance_id)
         .ok_or_else(|| {
             corrupt_provenance("why.activation", "continuation names no GraphInstance")
         })?;
@@ -1697,7 +1775,10 @@ fn activation_provenance(
             if let Some(source) = edge.source_activation()
                 && !recorded.activations.iter().any(|candidate| {
                     candidate.activation_id() == source
-                        && candidate.continuation() == continuation.id()
+                        && recorded.continuations.iter().any(|candidate_continuation| {
+                            candidate_continuation.id() == candidate.continuation()
+                                && candidate_continuation.graph_instance() == instance_id
+                        })
                 })
             {
                 return Err(corrupt_provenance(
@@ -1729,7 +1810,52 @@ pub fn explain_graph_instance(
     validate_revision_association(recorded, instance, location)?;
     let (continuation, capture) = graph_instance_links(recorded, id, instance, location)?;
     let (definition_text, configuration_text) = pinned_instance_text(recorded, instance, location)?;
-    let activations = graph_instance_activations(recorded, continuation.id())?;
+    let branch_recoveries = giwri_engine::reconstruct_branches_from_snapshot(
+        recorded.content.as_ref(),
+        &recorded.snapshot,
+        id,
+        &Promised::nothing(),
+    )
+    .map_err(|error| unreadable(location, &error))?;
+    let branches = branch_recoveries
+        .iter()
+        .map(|branch| graph_instance_branch(recorded, branch))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut depth_by_continuation = BTreeMap::new();
+    for branch in &branches {
+        for (depth, continuation) in branch.lineage.iter().enumerate() {
+            depth_by_continuation
+                .entry(continuation.clone())
+                .or_insert(depth);
+        }
+    }
+    let mut continuations: Vec<_> = recorded
+        .continuations
+        .iter()
+        .filter(|record| record.graph_instance() == id)
+        .map(|record| WhyGraphInstanceContinuation {
+            continuation: record.id().to_string(),
+            parent: record.parent().map(|parent| parent.to_string()),
+            frontier: record
+                .frontier()
+                .map(|records| records.iter().map(ToString::to_string).collect()),
+        })
+        .collect();
+    continuations.sort_by(|left, right| {
+        depth_by_continuation
+            .get(&left.continuation)
+            .cmp(&depth_by_continuation.get(&right.continuation))
+            .then_with(|| left.continuation.cmp(&right.continuation))
+    });
+    // Preserve the existing compact field for an unbranched, root-only run.
+    // Once a child exists, an Activation's lifecycle is a property of a
+    // selected branch, so the branch-scoped projections are the only truthful
+    // place to render it.
+    let activations = if branches.len() == 1 && branches[0].lineage.len() == 1 {
+        branches[0].activations.clone()
+    } else {
+        Vec::new()
+    };
     let started_at = instance.started_at();
     Ok(WhyGraphInstance {
         graph_instance: id.to_string(),
@@ -1757,6 +1883,8 @@ pub fn explain_graph_instance(
         ritual_revision: instance
             .ritual_revision()
             .map(|revision| revision.to_string()),
+        continuations,
+        branches,
         activations,
     })
 }
@@ -1895,22 +2023,19 @@ fn pinned_instance_text(
     Ok((definition_text, configuration_text))
 }
 
-fn graph_instance_activations(
+fn graph_instance_branch(
     recorded: &Recorded,
-    continuation: RecordId,
-) -> Result<Vec<WhyGraphInstanceActivation>, GiwriError> {
+    branch: &giwri_engine::BranchRecovery,
+) -> Result<WhyGraphInstanceBranch, GiwriError> {
     let mut activations = Vec::new();
-    for activation in recorded
-        .activations
-        .iter()
-        .filter(|activation| activation.continuation() == continuation)
-    {
+    for activation in branch.activation_records() {
         let provenance = activation_provenance(recorded, activation)?;
         activations.push(WhyGraphInstanceActivation {
+            continuation: activation.continuation().to_string(),
             activation: activation.activation_id().to_string(),
             summon: activation.summon().as_str().to_owned(),
-            state: recorded
-                .frontier
+            state: branch
+                .frontier()
                 .of(activation.activation_id())
                 .keyword()
                 .to_owned(),
@@ -1918,7 +2043,52 @@ fn graph_instance_activations(
         });
     }
     activations.sort_by(|left, right| left.activation.cmp(&right.activation));
-    Ok(activations)
+
+    let segments = branch
+        .segments()
+        .iter()
+        .map(|segment| {
+            let records = segment.record_ids();
+            let owner = continuation_record_id(segment.continuation());
+            let direct_activations = branch
+                .activation_records()
+                .iter()
+                .filter(|activation| {
+                    activation.continuation() == owner && records.contains(&activation.id())
+                })
+                .map(|activation| activation.id().to_string())
+                .collect();
+            // Recovery admits a Waking to this direct segment only after
+            // validating its continuation owner against the segment.
+            let wakings = records
+                .iter()
+                .filter(|id| id.kind() == RecordKind::Waking)
+                .map(ToString::to_string)
+                .collect();
+            WhyContinuationSegment {
+                continuation: continuation_record_id(segment.continuation()).to_string(),
+                records: records.iter().map(ToString::to_string).collect(),
+                activations: direct_activations,
+                wakings,
+            }
+        })
+        .collect();
+    let lineage = branch
+        .segments()
+        .iter()
+        .map(|segment| continuation_record_id(segment.continuation()).to_string())
+        .collect();
+    Ok(WhyGraphInstanceBranch {
+        leaf: continuation_record_id(branch.continuation()).to_string(),
+        lineage,
+        segments,
+        activations,
+    })
+}
+
+fn continuation_record_id(continuation: giwri_domain::ExecutionContinuationId) -> RecordId {
+    RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
+        .expect("an ExecutionContinuationId is a valid typed record identity")
 }
 
 fn why_graph_instance_source(source: &GraphInstanceSource) -> WhyGraphInstanceSource {
@@ -2665,47 +2835,107 @@ pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
     if let Some(revision) = &answer.ritual_revision {
         lines.push(format!("  semantic history association: {revision}"));
     }
-    if answer.activations.is_empty() {
+    if !answer.continuations.is_empty() {
+        lines.push("  continuation tree:".to_owned());
+        for continuation in &answer.continuations {
+            match &continuation.parent {
+                Some(parent) => lines.push(format!(
+                    "    {} is a child of {}",
+                    continuation.continuation, parent
+                )),
+                None => lines.push(format!("    {} is the root", continuation.continuation)),
+            }
+            if let Some(frontier) = &continuation.frontier {
+                lines.push(format!(
+                    "      parent cut: {} direct record(s) [{}]",
+                    frontier.len(),
+                    frontier.join(", ")
+                ));
+            }
+        }
+    }
+    if !answer.branches.is_empty() {
+        for branch in &answer.branches {
+            lines.push(format!(
+                "  branch leaf {} through [{}]:",
+                branch.leaf,
+                branch.lineage.join(" -> ")
+            ));
+            for segment in &branch.segments {
+                lines.push(format!(
+                    "    continuation {}: {} direct record(s), {} Activation(s), {} Waking(s)",
+                    segment.continuation,
+                    segment.records.len(),
+                    segment.activations.len(),
+                    segment.wakings.len()
+                ));
+                if !segment.activations.is_empty() {
+                    lines.push(format!(
+                        "      Activations: {}",
+                        segment.activations.join(", ")
+                    ));
+                }
+                if !segment.wakings.is_empty() {
+                    lines.push(format!("      Wakings: {}", segment.wakings.join(", ")));
+                }
+            }
+            if branch.activations.is_empty() {
+                lines.push("    no Activation visits were recorded on this branch".to_owned());
+            } else {
+                for activation in &branch.activations {
+                    render_graph_instance_activation(&mut lines, activation, "    ");
+                }
+            }
+        }
+    } else if answer.activations.is_empty() {
         lines.push("  no Activation visits were recorded".to_owned());
     } else {
         lines.push("  Activations:".to_owned());
         for activation in &answer.activations {
-            lines.push(format!(
-                "    {} '{}' is '{}'",
-                activation.activation, activation.summon, activation.state
-            ));
-            match activation.provenance.origin.as_str() {
-                "entry" => lines.push(format!(
-                    "      entry root: {} ({})",
-                    if activation.provenance.selected == Some(true) {
-                        "selected"
-                    } else {
-                        "not selected"
-                    },
-                    activation
-                        .provenance
-                        .selection
-                        .as_deref()
-                        .unwrap_or("unknown selection rule")
-                )),
-                _ => {
-                    for edge in &activation.provenance.incoming_edges {
-                        lines.push(format!(
-                            "      <- {} ({}) {}",
-                            edge.producer,
-                            edge.producer_kind,
-                            if edge.activated {
-                                "satisfied the AND-join"
-                            } else {
-                                "did not satisfy the AND-join"
-                            }
-                        ));
-                    }
-                }
-            }
+            render_graph_instance_activation(&mut lines, activation, "    ");
         }
     }
     lines.join("\n")
+}
+
+fn render_graph_instance_activation(
+    lines: &mut Vec<String>,
+    activation: &WhyGraphInstanceActivation,
+    indent: &str,
+) {
+    lines.push(format!(
+        "{indent}{} '{}' is '{}' (created by {})",
+        activation.activation, activation.summon, activation.state, activation.continuation
+    ));
+    match activation.provenance.origin.as_str() {
+        "entry" => lines.push(format!(
+            "{indent}  entry root: {} ({})",
+            if activation.provenance.selected == Some(true) {
+                "selected"
+            } else {
+                "not selected"
+            },
+            activation
+                .provenance
+                .selection
+                .as_deref()
+                .unwrap_or("unknown selection rule")
+        )),
+        _ => {
+            for edge in &activation.provenance.incoming_edges {
+                lines.push(format!(
+                    "{indent}  <- {} ({}) {}",
+                    edge.producer,
+                    edge.producer_kind,
+                    if edge.activated {
+                        "satisfied the AND-join"
+                    } else {
+                        "did not satisfy the AND-join"
+                    }
+                ));
+            }
+        }
+    }
 }
 
 /// Renders the human-readable answer to `why input-conflict`.
@@ -2839,6 +3069,27 @@ fn answered<T: serde::Serialize>(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn recorded_storage_failures_keep_the_project_location() {
+        let error = map_record_storage::<()>(
+            Err(giwri_store::StoreError::new(
+                "registry",
+                giwri_store::StoreErrorKind::UnreadableRecordRegistry(
+                    "injected read refusal".to_owned(),
+                ),
+            )),
+            "/fixture/project",
+        )
+        .expect_err("a storage refusal is mapped to the project boundary");
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+        assert!(error.to_string().contains("/fixture/project"));
+        assert!(error.to_string().contains("injected read refusal"));
+    }
 
     /// The fixture project root, opened and held, for the tests that call the
     /// anchored reads directly.
@@ -6104,6 +6355,11 @@ mod tests {
         assert_eq!(value["payload"]["source"]["kind"], "project_relative");
         assert_eq!(value["payload"]["source"]["matches_loaded_text"], true);
         assert_eq!(value["payload"]["definition_text"]["content"], LINEAR);
+        assert_eq!(
+            value["payload"]["continuations"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(value["payload"]["branches"].as_array().unwrap().len(), 1);
         let configuration: serde_json::Value = serde_json::from_str(
             value["payload"]["effective_configuration"]["content"]
                 .as_str()
@@ -6131,6 +6387,184 @@ mod tests {
             consumer["provenance"]["incoming_edges"][0]["activated"],
             true
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the graph-instance branch fixture verifies sibling provenance is never flattened into one continuation"
+    )]
+    fn graph_instance_query_keeps_sibling_continuations_as_separate_branches() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let root_records = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        assert_eq!(
+            root_records.len(),
+            1,
+            "the fresh run has one root continuation"
+        );
+        let parent = root_records
+            .first()
+            .expect("the fresh run admitted its root continuation");
+        let parent_id = parent.id();
+        let graph_instance = parent.graph_instance();
+        let recovery = giwri_engine::reconstruct_branch(
+            content.as_ref(),
+            &registry,
+            ExecutionContinuationId::from_uuid(parent_id.as_uuid()).unwrap(),
+            &Promised::nothing(),
+        )
+        .unwrap();
+        let inherited_cut = recovery.segments()[0].record_ids().to_vec();
+        drop(recovery);
+
+        for _ in 0..2 {
+            let child = ExecutionContinuationRecord::child(
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                graph_instance,
+                parent_id,
+                inherited_cut.clone(),
+            )
+            .unwrap();
+            let body = child.to_canonical_bytes();
+            let preserved = content
+                .preserve(ExecutionContinuationRecord::DOMAIN, &body)
+                .unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction.admit(child.id(), preserved).unwrap();
+            transaction.finalize().unwrap();
+        }
+        drop(registry);
+        drop(content);
+
+        let graph_instance = graph_instance.to_string();
+        let rendered = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        let continuations = value["payload"]["continuations"].as_array().unwrap();
+        assert_eq!(continuations.len(), 3);
+        assert_eq!(
+            continuations
+                .iter()
+                .filter(|continuation| continuation["parent"] == parent_id.to_string())
+                .count(),
+            2
+        );
+        let branches = value["payload"]["branches"].as_array().unwrap();
+        assert_eq!(branches.len(), 2);
+        assert!(branches.iter().all(|branch| {
+            branch["lineage"].as_array().unwrap().len() == 2
+                && branch["segments"].as_array().unwrap()[1]["records"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+        }));
+        for branch in branches {
+            let root = &branch["segments"].as_array().unwrap()[0];
+            let records = root["records"].as_array().unwrap();
+            let activations = root["activations"].as_array().unwrap();
+            let wakings = root["wakings"].as_array().unwrap();
+            assert!(
+                !activations.is_empty(),
+                "root-owned Activations are visible: {root}"
+            );
+            assert!(!wakings.is_empty(), "root-owned Wakings are visible");
+            for owned in activations.iter().chain(wakings) {
+                assert_eq!(
+                    records.iter().filter(|record| *record == owned).count(),
+                    1,
+                    "each segment lists its direct Activation/Waking exactly once"
+                );
+            }
+            let child = &branch["segments"].as_array().unwrap()[1];
+            assert!(child["activations"].as_array().unwrap().is_empty());
+            assert!(child["wakings"].as_array().unwrap().is_empty());
+        }
+        assert!(
+            value["payload"]["activations"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "forked branch state is reported only under explicit leaves"
+        );
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_persisted_child_with_a_missing_frontier_member() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let roots = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        assert_eq!(
+            roots.len(),
+            1,
+            "the completed run has one root continuation"
+        );
+        let parent = &roots[0];
+        let absent = RecordId::generate(RecordKind::Waking);
+        let child = ExecutionContinuationRecord::child(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            parent.graph_instance(),
+            parent.id(),
+            vec![absent],
+        )
+        .unwrap();
+        let preserved = content
+            .preserve(
+                ExecutionContinuationRecord::DOMAIN,
+                &child.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(child.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+        let before = registry.enumerate(None).unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &parent.graph_instance().to_string(),
+        )
+        .expect_err("the missing cut member must prevent a branch explanation");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains(&absent.to_string()), "{error}");
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::create(root.path(), content).unwrap();
+        assert_eq!(registry.enumerate(None).unwrap(), before);
     }
 
     /// The historical query reads exact retained source bytes and the typed
@@ -6642,6 +7076,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "this renderer contract pins both empty and skipped execution states, including their machine-readable and human-readable forms, in one end-to-end fixture"
+    )]
     fn graph_instance_renderer_explains_empty_and_skipped_execution_states() {
         fn answer(activations: Vec<WhyGraphInstanceActivation>) -> WhyGraphInstance {
             WhyGraphInstance {
@@ -6674,6 +7112,8 @@ mod tests {
                     matches_loaded_text: None,
                 },
                 ritual_revision: None,
+                continuations: Vec::new(),
+                branches: Vec::new(),
                 activations,
             }
         }
@@ -6683,6 +7123,7 @@ mod tests {
         assert!(empty.contains("external_local_path path '/outside/ritual.toml'"));
 
         let skipped_entry = WhyGraphInstanceActivation {
+            continuation: "continuation".to_owned(),
             activation: "entry-activation".to_owned(),
             summon: "unused".to_owned(),
             state: "no_attempt_authorized".to_owned(),
@@ -6697,6 +7138,7 @@ mod tests {
             },
         };
         let skipped_join = WhyGraphInstanceActivation {
+            continuation: "continuation".to_owned(),
             activation: "join-activation".to_owned(),
             summon: "report".to_owned(),
             state: "no_attempt_authorized".to_owned(),
@@ -6718,6 +7160,73 @@ mod tests {
         let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));
         assert!(rendered.contains("entry root: not selected (unknown selection rule)"));
         assert!(rendered.contains("did not satisfy the AND-join"));
+
+        let mut siblings = answer(Vec::new());
+        siblings.continuations = vec![
+            WhyGraphInstanceContinuation {
+                continuation: "root".to_owned(),
+                parent: None,
+                frontier: None,
+            },
+            WhyGraphInstanceContinuation {
+                continuation: "left".to_owned(),
+                parent: Some("root".to_owned()),
+                frontier: Some(vec!["activation:root".to_owned()]),
+            },
+            WhyGraphInstanceContinuation {
+                continuation: "right".to_owned(),
+                parent: Some("root".to_owned()),
+                frontier: Some(vec!["activation:root".to_owned()]),
+            },
+        ];
+        siblings.branches = vec![
+            WhyGraphInstanceBranch {
+                leaf: "left".to_owned(),
+                lineage: vec!["root".to_owned(), "left".to_owned()],
+                segments: vec![
+                    WhyContinuationSegment {
+                        continuation: "root".to_owned(),
+                        records: vec!["activation:root".to_owned()],
+                        activations: vec!["activation:root".to_owned()],
+                        wakings: Vec::new(),
+                    },
+                    WhyContinuationSegment {
+                        continuation: "left".to_owned(),
+                        records: vec!["waking:left".to_owned()],
+                        activations: Vec::new(),
+                        wakings: vec!["waking:left".to_owned()],
+                    },
+                ],
+                activations: Vec::new(),
+            },
+            WhyGraphInstanceBranch {
+                leaf: "right".to_owned(),
+                lineage: vec!["root".to_owned(), "right".to_owned()],
+                segments: vec![
+                    WhyContinuationSegment {
+                        continuation: "root".to_owned(),
+                        records: vec!["activation:root".to_owned()],
+                        activations: vec!["activation:root".to_owned()],
+                        wakings: Vec::new(),
+                    },
+                    WhyContinuationSegment {
+                        continuation: "right".to_owned(),
+                        records: vec!["waking:right".to_owned()],
+                        activations: Vec::new(),
+                        wakings: vec!["waking:right".to_owned()],
+                    },
+                ],
+                activations: Vec::new(),
+            },
+        ];
+        let rendered = render_graph_instance(&siblings);
+        assert!(rendered.contains("left is a child of root"));
+        assert!(rendered.contains("right is a child of root"));
+        assert!(rendered.contains("branch leaf left through [root -> left]"));
+        assert!(rendered.contains("branch leaf right through [root -> right]"));
+        assert!(rendered.contains("Wakings: waking:left"));
+        assert!(rendered.contains("Wakings: waking:right"));
+        assert!(!rendered.contains("root -> left -> right"));
     }
 
     #[test]

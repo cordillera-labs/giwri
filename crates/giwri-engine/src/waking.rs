@@ -599,6 +599,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 key,
                 answer,
             )
+            .in_continuation(plan.continuation())
         });
         if let Some(found) = substitution {
             let decision = decision.expect("a substitution is only found through a decision");
@@ -788,7 +789,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             plan.activation(),
             found.source(),
             slots,
-        );
+        )
+        .in_continuation(plan.continuation());
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
         Ok(ActivationOutcome::Substituted {
@@ -1362,17 +1364,23 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             return None;
         }
         Some(match classification.disposition() {
-            Disposition::Resolved => ActivationFate::Resolved(ActivationResolution::of_candidates(
-                plan.mint_record(RecordKind::ActivationResolution),
-                plan.activation(),
-                waking.waking(),
-                result.candidates(),
-            )),
-            disposition => ActivationFate::Terminal(TerminalDisposition::new(
-                plan.mint_record(RecordKind::TerminalDisposition),
-                plan.activation(),
-                disposition,
-            )),
+            Disposition::Resolved => ActivationFate::Resolved(
+                ActivationResolution::of_candidates(
+                    plan.mint_record(RecordKind::ActivationResolution),
+                    plan.activation(),
+                    waking.waking(),
+                    result.candidates(),
+                )
+                .in_continuation(plan.continuation()),
+            ),
+            disposition => ActivationFate::Terminal(
+                TerminalDisposition::new(
+                    plan.mint_record(RecordKind::TerminalDisposition),
+                    plan.activation(),
+                    disposition,
+                )
+                .in_continuation(plan.continuation()),
+            ),
         })
     }
 }

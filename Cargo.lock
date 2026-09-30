@@ -812,6 +812,7 @@ dependencies = [
  "giwri-ritual",
  "giwri-sandbox",
  "giwri-store",
+ "redb",
  "serde",
  "serde_json",
  "tempfile",

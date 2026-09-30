@@ -42,7 +42,7 @@ use crate::record_encoding::{
 };
 use crate::reuse_key::ReuseKey;
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ActivationId, DigestDomain, RecordId, RecordKind};
+use giwri_domain::{ActivationId, DigestDomain, ExecutionContinuationId, RecordId, RecordKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction as _,
     StoreError,
@@ -190,6 +190,7 @@ impl fmt::Display for ReuseAnswer {
 pub struct ReuseDecision {
     id: RecordId,
     activation: ActivationId,
+    continuation: Option<ExecutionContinuationId>,
     key: Option<ReuseKey>,
     answer: ReuseAnswer,
 }
@@ -213,9 +214,17 @@ impl ReuseDecision {
         Self {
             id,
             activation,
+            continuation: None,
             key,
             answer,
         }
+    }
+
+    /// Assigns this reuse decision to its owning continuation.
+    #[must_use]
+    pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
+        self.continuation = Some(continuation);
+        self
     }
 
     /// This record's own identity, which is never the Activation's.
@@ -228,6 +237,12 @@ impl ReuseDecision {
     #[must_use]
     pub const fn activation(&self) -> ActivationId {
         self.activation
+    }
+
+    /// The continuation that owns this reuse decision, when recorded.
+    #[must_use]
+    pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
+        self.continuation
     }
 
     /// The execution contract the decision was reached against.
@@ -256,6 +271,12 @@ impl ReuseDecision {
                 CanonicalJson::string(self.answer.outcome().keyword()),
             ),
         ];
+        if let Some(continuation) = self.continuation {
+            members.push(member(
+                "continuation",
+                CanonicalJson::string(continuation.to_string()),
+            ));
+        }
         // Every optional member is absent rather than null, for the reason
         // every other family's is: a null would claim the fact exists and went
         // unstated, and each absence here means something exact — no
@@ -312,6 +333,7 @@ impl ReuseDecision {
             Ok(Self {
                 id: record_identity(reader, RecordKind::ReuseDecision)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
+                continuation: reader.optional_continuation()?,
                 key: reader
                     .optional_text("key")?
                     .map(|value| {
@@ -352,6 +374,13 @@ pub enum SubstitutionGroupError {
         decision: RecordId,
         /// The source the resolution's basis names.
         resolution: RecordId,
+    },
+    /// The decision and resolution are not assigned to the same continuation.
+    MismatchedContinuation {
+        /// The continuation assigned to the decision.
+        decision: Option<ExecutionContinuationId>,
+        /// The continuation assigned to the resolution.
+        resolution: Option<ExecutionContinuationId>,
     },
     /// The source this group substitutes from is not admitted in this
     /// registry. History that names a fact the store cannot produce is
@@ -394,6 +423,13 @@ impl fmt::Display for SubstitutionGroupError {
                 f,
                 "the decision substituted from {decision} and the resolution is based on \
                  {resolution}"
+            ),
+            Self::MismatchedContinuation {
+                decision,
+                resolution,
+            } => write!(
+                f,
+                "the reuse decision belongs to continuation {decision:?} but the resolution belongs to {resolution:?}"
             ),
             Self::SourceNotAdmitted { source } => write!(
                 f,
@@ -505,6 +541,12 @@ fn agree(
     decision: &ReuseDecision,
     resolution: &ActivationResolution,
 ) -> Result<RecordId, SubstitutionGroupError> {
+    if decision.continuation() != resolution.continuation() {
+        return Err(SubstitutionGroupError::MismatchedContinuation {
+            decision: decision.continuation(),
+            resolution: resolution.continuation(),
+        });
+    }
     if decision.activation() != resolution.activation() {
         return Err(SubstitutionGroupError::DivergentActivation {
             decision: decision.activation(),
@@ -619,6 +661,30 @@ mod tests {
             ReuseDecision::decode(&decided.to_canonical_bytes()).expect("a decision reads back"),
             decided
         );
+        assert_eq!(
+            decided.continuation(),
+            None,
+            "legacy decisions remain readable"
+        );
+
+        let continuation = ExecutionContinuationId::generate();
+        let owned = decided.clone().in_continuation(continuation);
+        let owned_bytes = owned.to_canonical_bytes();
+        let owned_read = ReuseDecision::decode(&owned_bytes).expect("ownership reads back");
+        assert_eq!(owned_read, owned);
+        assert_eq!(owned_read.continuation(), Some(continuation));
+        let foreign_owner = RecordId::generate(RecordKind::Activation).to_string();
+        let malformed_owner = String::from_utf8(owned_bytes)
+            .expect("canonical JSON is UTF-8")
+            .replace(&continuation.to_string(), &foreign_owner);
+        assert_eq!(
+            ReuseDecision::decode(malformed_owner.as_bytes())
+                .expect_err("a malformed typed owner is refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "continuation".to_owned(),
+                value: foreign_owner,
+            }
+        );
         assert_eq!(decided.activation(), activation);
         assert_eq!(decided.key(), Some(key()));
         assert_eq!(decided.answer().source(), Some(source));
@@ -652,6 +718,7 @@ mod tests {
             ReuseDecision::decode(&missed.to_canonical_bytes()).expect("a miss reads back"),
             missed
         );
+        assert_eq!(missed.continuation(), None);
         assert_eq!(missed.answer().source(), None);
         assert_eq!(
             missed.answer().reason(),
@@ -733,8 +800,9 @@ mod tests {
 
         let activation = ActivationId::generate();
         let prior = source();
-        let decided = hit(activation, prior);
-        let resolved = resolution(activation, prior);
+        let continuation = ExecutionContinuationId::generate();
+        let decided = hit(activation, prior).in_continuation(continuation);
+        let resolved = resolution(activation, prior).in_continuation(continuation);
 
         // The source must be admitted history: a resolution copying values
         // from a record this store never accepted has no provenance.
@@ -794,6 +862,10 @@ mod tests {
     /// Every way the two records could fail to be one truthful fact, refused
     /// before anything is preserved.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the substitution mismatch matrix proves each divergent pair is refused without a partial admission"
+    )]
     fn a_substitution_group_that_does_not_agree_is_refused() {
         let root = TempDir::new().expect("a temporary root");
         let store =
@@ -863,6 +935,46 @@ mod tests {
             SubstitutionError::Group(SubstitutionGroupError::SourceMismatch { .. })
         ));
         assert!(refused.to_string().contains(&other.to_string()));
+
+        let continuation = ExecutionContinuationId::generate();
+        let other_continuation = ExecutionContinuationId::generate();
+        let refused = record_substitution(
+            &store,
+            &registry,
+            &hit(activation, prior).in_continuation(continuation),
+            &resolution(activation, prior).in_continuation(other_continuation),
+        )
+        .expect_err("the two records must have one continuation owner");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::MismatchedContinuation {
+                decision: Some(found_decision),
+                resolution: Some(found_resolution),
+            }) if found_decision == continuation && found_resolution == other_continuation
+        ));
+        assert!(refused.to_string().contains(&continuation.to_string()));
+        assert!(
+            refused
+                .to_string()
+                .contains(&other_continuation.to_string())
+        );
+
+        let refused = record_substitution(
+            &store,
+            &registry,
+            &hit(activation, prior).in_continuation(continuation),
+            &resolution(activation, prior),
+        )
+        .expect_err("partial ownership is not one truthful atomic group");
+        assert!(matches!(
+            refused,
+            SubstitutionError::Group(SubstitutionGroupError::MismatchedContinuation {
+                decision: Some(found_decision),
+                resolution: None,
+            }) if found_decision == continuation
+        ));
+        assert!(refused.to_string().contains(&continuation.to_string()));
+        assert!(refused.to_string().contains("None"));
         assert!(registry.is_empty(), "nothing was recorded");
     }
 

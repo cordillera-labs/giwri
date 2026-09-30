@@ -146,6 +146,9 @@ impl RecordRegistry for MemoryRecordRegistry {
     }
 
     fn enumerate(&self, kind: Option<RecordKind>) -> StoreResult<Vec<RegisteredRecord>> {
+        // Keep the same guard through materialization that finalizers take to
+        // publish a group, so every admitted batch is wholly before or after
+        // this returned snapshot.
         let admissions = self.admissions();
         let Some(kind) = kind else {
             return Ok(admissions.registered.values().copied().collect());

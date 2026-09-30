@@ -379,8 +379,10 @@ pub use input_resolution::{
     ResolvedStdin, RoutedInput, record_resolved_inputs, resolve_inputs,
 };
 pub use instance_recovery::{
-    ActivationFrontier, ExecutionFrontier, FrontierState, RecoveryFailure, ResumedContinuation,
-    TolerantFamily, reconstruct, recorded_family, tolerantly_recorded_family, unreported_wakings,
+    ActivationFrontier, BranchRecovery, ContinuationSegment, ExecutionFrontier, FrontierState,
+    RecoveryFailure, ResumedContinuation, TolerantFamily, reconstruct, reconstruct_branch,
+    reconstruct_branches_from_snapshot, reconstruct_from_snapshot, recorded_family,
+    tolerantly_recorded_family, unreported_wakings,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{
@@ -396,8 +398,8 @@ pub use publish_mutation::MergeConflict;
 
 pub use provenance::{
     ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, admit_execution_root, record_activation,
-    source_path_spelling,
+    GraphInstanceRecord, GraphInstanceSource, admit_execution_continuation, admit_execution_root,
+    record_activation, source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;
@@ -444,8 +446,8 @@ pub use projection::{
 };
 pub use scheduler::{
     ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
-    EntrySelectionError, EntrySelectionSource, Traversal, TraversalError, Visit, reachable_from,
-    resolve_entry_selection, traverse,
+    EntrySelectionError, EntrySelectionSource, ResumedActivation, Traversal, TraversalError, Visit,
+    reachable_from, resolve_entry_selection, traverse, traverse_resuming,
 };
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,

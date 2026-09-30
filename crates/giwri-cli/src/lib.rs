@@ -33,7 +33,13 @@
 //!   [`why_command::WhySkippedIf`] respectively.
 //! - `giwri why graph-instance <graph-instance-id>` — the exact definition,
 //!   effective selection/configuration, admission Capture, optional semantic
-//!   `RitualRevision` association, and Activation origins pinned by one run root.
+//!   `RitualRevision` association, continuation tree, branch-scoped Activation
+//!   states, and per-continuation Activation/Waking provenance pinned by one run.
+//! - `giwri resume <execution_continuation:UUID>` — continue one explicitly
+//!   selected leaf of a pinned `GraphInstance`, restoring definition/configuration
+//!   from CAS and re-selecting any required secrets with repeatable `--secret`.
+//!   A settled branch reports no-work without admitting a child; mapped
+//!   Expansion/Gather and unresolved Publish reconciliation are not supported.
 //! - `giwri why waking <waking-id>` / `giwri why activation <activation-id>` /
 //!   `giwri why input-conflict <activation-id>` — a causal explanation over
 //!   the project's *recorded execution facts*: one attempt, one Activation's
@@ -58,8 +64,8 @@
 //! validated (V1 static analysis of a Ritual does not otherwise depend on it)
 //! and a global `--json`. The commands that touch the project's own durable
 //! state or report project state — `status`, `awaken`, `capture`, `publish`,
-//! `reclaim`, and the recorded-history `why` questions — read `--project` as
-//! the project *root directory* instead. `status` is read-only and does not
+//! `reclaim`, `resume`, and the recorded-history `why` questions — read
+//! `--project` as the project *root directory* instead. `status` is read-only and does not
 //! touch the project's durable state.
 //!
 //! A `--project` configuration whose Capture boundary is valid but has no

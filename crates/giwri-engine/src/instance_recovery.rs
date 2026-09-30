@@ -106,19 +106,29 @@
 //! > continuations.**
 
 use crate::ambiguous::{AmbiguousWaking, ReplayDecision};
+use crate::boundary_failure::BoundaryFailure;
 use crate::capture::CaptureRecord;
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
+use crate::input_resolution::ResolvedInputSet;
+use crate::provenance::{
+    ActivationRecord, ExecutionContinuationRecord, GraphInstanceRecord, is_execution_segment_family,
+};
+use crate::publish::PublishAttempt;
 use crate::record_encoding::RecordDecodeError;
+use crate::reuse_decision::ReuseDecision;
+use crate::runtime_resolution::{RuntimeResolution, RuntimeResolutionResult};
+use crate::stdio_fragment::StdioFragment;
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
 use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, EnumeratesContent, IntegrityFailureKind, PhysicalObjectStore, Promised,
-    RecordRegistry, RecoveryState, RegisteredRecord, StoreError, StoreResult, verify,
+    RecordRegistry, RecordTransaction, RecoveryState, RegisteredRecord, RegistryCapabilities,
+    StoreError, StoreErrorKind, StoreResult, verify,
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 /// Why a reopened project's frontier could not be reconstructed.
@@ -147,6 +157,13 @@ pub enum RecoveryFailure {
     /// Storage could not answer, so the recovered state is unknown rather than
     /// valid.
     Storage(StoreError),
+    /// The selected continuation does not name a complete, valid, unambiguous
+    /// branch that this build can safely reconstruct.
+    InvalidBranch {
+        /// The concrete lineage or ownership defect, including the record when
+        /// one made the defect observable.
+        detail: String,
+    },
 }
 
 impl fmt::Display for RecoveryFailure {
@@ -162,6 +179,9 @@ impl fmt::Display for RecoveryFailure {
                  code could have executed before its Waking was durable"
             ),
             Self::Storage(error) => error.fmt(f),
+            Self::InvalidBranch { detail } => {
+                write!(f, "selected execution branch is invalid: {detail}")
+            }
         }
     }
 }
@@ -171,7 +191,9 @@ impl std::error::Error for RecoveryFailure {
         match self {
             Self::Undecodable { cause, .. } => Some(cause),
             Self::Storage(error) => Some(error),
-            Self::Integrity(_) | Self::UnauthorizedExecution { .. } => None,
+            Self::Integrity(_)
+            | Self::UnauthorizedExecution { .. }
+            | Self::InvalidBranch { .. } => None,
         }
     }
 }
@@ -458,6 +480,122 @@ impl ResumedContinuation {
     }
 }
 
+/// One continuation's exact direct execution segment within a selected branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuationSegment {
+    continuation: ExecutionContinuationId,
+    records: Vec<RecordId>,
+}
+
+impl ContinuationSegment {
+    /// The continuation that owns these records.
+    #[must_use]
+    pub const fn continuation(&self) -> ExecutionContinuationId {
+        self.continuation
+    }
+
+    /// This segment's exact admitted record identities, in canonical order.
+    #[must_use]
+    pub fn record_ids(&self) -> &[RecordId] {
+        &self.records
+    }
+}
+
+/// A verified, branch-scoped view of one selected continuation lineage.
+///
+/// `selected_records` is the immutable union of owner-validated segment
+/// members. A consumer that needs a typed record may load its digest from this
+/// slice without enumerating the mutable project registry again. The final
+/// segment is the selected leaf's current direct-owner view at reconstruction's
+/// single registry snapshot; every ancestor segment comes from its immediate
+/// child's immutable cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchRecovery {
+    graph_instance: RecordId,
+    graph_instance_record: GraphInstanceRecord,
+    root_continuation_record: ExecutionContinuationRecord,
+    admission_capture_record: CaptureRecord,
+    continuation: ExecutionContinuationId,
+    segments: Vec<ContinuationSegment>,
+    selected_records: Vec<RegisteredRecord>,
+    activation_records: Vec<ActivationRecord>,
+    frontier: ExecutionFrontier,
+}
+
+struct BranchPins {
+    graph_instance: RecordId,
+    graph: GraphInstanceRecord,
+    root: ExecutionContinuationRecord,
+    admission_capture: CaptureRecord,
+}
+
+impl BranchRecovery {
+    /// The exact `GraphInstance` selected for recovery.
+    #[must_use]
+    pub const fn graph_instance(&self) -> RecordId {
+        self.graph_instance
+    }
+
+    /// The verified `GraphInstance` pins needed to reopen the original execution.
+    #[must_use]
+    pub const fn graph_instance_record(&self) -> &GraphInstanceRecord {
+        &self.graph_instance_record
+    }
+
+    /// The unique verified root continuation for this `GraphInstance`.
+    #[must_use]
+    pub const fn root_continuation_record(&self) -> &ExecutionContinuationRecord {
+        &self.root_continuation_record
+    }
+
+    /// The verified instance-admission Capture, including its recorded
+    /// include/exclude/reserved grant evidence.
+    #[must_use]
+    pub const fn admission_capture_record(&self) -> &CaptureRecord {
+        &self.admission_capture_record
+    }
+
+    /// The selected leaf continuation.
+    #[must_use]
+    pub const fn continuation(&self) -> ExecutionContinuationId {
+        self.continuation
+    }
+
+    /// The selected root-to-leaf lineage, with each immutable direct segment.
+    #[must_use]
+    pub fn segments(&self) -> &[ContinuationSegment] {
+        &self.segments
+    }
+
+    /// The exact selected-lineage admissions, in canonical record-identity
+    /// order, including every Activation origin and typed execution family.
+    #[must_use]
+    pub fn selected_records(&self) -> &[RegisteredRecord] {
+        &self.selected_records
+    }
+
+    /// Whether a record belongs to this selected lineage's composed history.
+    #[must_use]
+    pub fn contains(&self, record: RecordId) -> bool {
+        self.selected_records
+            .iter()
+            .any(|registered| registered.id() == record)
+    }
+
+    /// Activation origins in this selected branch, including Activations
+    /// admitted before their first Waking.
+    #[must_use]
+    pub fn activation_records(&self) -> &[ActivationRecord] {
+        &self.activation_records
+    }
+
+    /// The selected branch's composed Activation lifecycle projection.
+    #[must_use]
+    pub const fn frontier(&self) -> &ExecutionFrontier {
+        &self.frontier
+    }
+}
+
 /// The trusted reads frontier reconstruction composes, with the backends
 /// erased.
 ///
@@ -489,6 +627,90 @@ impl<P: PhysicalObjectStore, R: RecordRegistry> RecordedHistory for Durable<'_, 
     }
 }
 
+/// A selected lineage's immutable admission subset, decoded by the same
+/// frontier implementation as project-wide recovery.
+struct SelectedHistory<'history, 'engine, P: PhysicalObjectStore> {
+    content: &'engine ContentStore<P>,
+    admissions: &'history [RegisteredRecord],
+}
+
+impl<P: PhysicalObjectStore> RecordedHistory for SelectedHistory<'_, '_, P> {
+    fn admissions(&self, kind: RecordKind) -> StoreResult<Vec<RegisteredRecord>> {
+        Ok(self
+            .admissions
+            .iter()
+            .copied()
+            .filter(|registered| registered.kind() == kind)
+            .collect())
+    }
+
+    fn body(&self, digest: &ContentDigest) -> StoreResult<Vec<u8>> {
+        self.content.load(digest)
+    }
+}
+
+/// Read-only authority adapter over one already enumerated registry vector.
+///
+/// Exhaustive verification and promised-state classification are intentionally
+/// run against this adapter for branch recovery: they keep their ordinary
+/// trusted behavior, while every registry read observes the exact same
+/// `enumerate(None)` result that supplied the continuation cuts.
+struct RegistrySnapshot {
+    admissions: Vec<RegisteredRecord>,
+}
+
+impl RecordRegistry for RegistrySnapshot {
+    type Transaction<'registry>
+        = SnapshotTransaction
+    where
+        Self: 'registry;
+
+    fn lookup(&self, id: RecordId) -> StoreResult<Option<RegisteredRecord>> {
+        Ok(self
+            .admissions
+            .iter()
+            .copied()
+            .find(|registered| registered.id() == id))
+    }
+
+    fn enumerate(&self, kind: Option<RecordKind>) -> StoreResult<Vec<RegisteredRecord>> {
+        Ok(self
+            .admissions
+            .iter()
+            .copied()
+            .filter(|registered| kind.is_none_or(|kind| registered.kind() == kind))
+            .collect())
+    }
+
+    fn begin(&self) -> StoreResult<Self::Transaction<'_>> {
+        Err(snapshot_is_read_only())
+    }
+
+    fn capabilities(&self) -> RegistryCapabilities {
+        RegistryCapabilities::none()
+    }
+}
+
+/// A transaction type that can never be opened from [`RegistrySnapshot`].
+struct SnapshotTransaction;
+
+impl RecordTransaction for SnapshotTransaction {
+    fn admit(&mut self, _id: RecordId, _body: giwri_store::Preserved) -> StoreResult<()> {
+        Err(snapshot_is_read_only())
+    }
+
+    fn finalize(self) -> StoreResult<giwri_store::Finalized> {
+        Err(snapshot_is_read_only())
+    }
+}
+
+fn snapshot_is_read_only() -> StoreError {
+    StoreError::new(
+        "branch-recovery-snapshot",
+        StoreErrorKind::UnwritableRecordRegistry("the branch snapshot is read-only".to_owned()),
+    )
+}
+
 /// Reconstructs the execution frontier of a reopened project.
 ///
 /// `promised` is what an interrupted operation had acknowledged before it was
@@ -512,6 +734,1204 @@ where
     let report = verify(content, registry);
     let state = RecoveryState::of(&report, content, registry, promised)?;
     frontier(state, &Durable { content, registry })
+}
+
+/// Reconstructs the ordinary project-wide frontier from a caller-held
+/// immutable registry snapshot. This keeps related inspection projections on
+/// one admission view instead of allowing sibling facts admitted midway
+/// through a read to appear inconsistently.
+///
+/// # Errors
+///
+/// Returns [`RecoveryFailure`] when the snapshot is malformed or contains an
+/// undecodable fact required by the ordinary project-wide frontier.
+pub fn reconstruct_from_snapshot<P>(
+    content: &ContentStore<P>,
+    admissions: &[RegisteredRecord],
+    promised: &Promised,
+) -> Result<ExecutionFrontier, RecoveryFailure>
+where
+    P: PhysicalObjectStore + EnumeratesContent,
+{
+    validate_snapshot_order(admissions)?;
+    let snapshot = RegistrySnapshot {
+        admissions: admissions.to_vec(),
+    };
+    let report = verify(content, &snapshot);
+    let state = RecoveryState::of(&report, content, &snapshot, promised)?;
+    frontier(
+        state,
+        &Durable {
+            content,
+            registry: &snapshot,
+        },
+    )
+}
+
+/// Reconstructs one explicitly selected leaf continuation, using one immutable
+/// project-registry snapshot for verification, branch validation, and recovery.
+///
+/// Ancestor segments come only from their immediate child's recorded frontier.
+/// The selected leaf's current direct-owner records come from the same snapshot
+/// used to validate those cuts. Records admitted after an ancestor's cut and
+/// facts owned by a sibling are therefore not added to the selected branch.
+/// An empty direct segment is preserved as empty; whether the composed branch
+/// has work is determined from the returned frontier, not from segment size.
+///
+/// # Errors
+///
+/// Returns [`RecoveryFailure`] when the ordinary store verification fails, the
+/// selected GraphInstance/continuation is absent or malformed, the lineage is
+/// ambiguous or non-leaf, a cut member is missing or owned by another
+/// continuation, or any required owner cannot be established without guessing.
+pub fn reconstruct_branch<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    continuation: ExecutionContinuationId,
+    promised: &Promised,
+) -> Result<BranchRecovery, RecoveryFailure>
+where
+    P: PhysicalObjectStore + EnumeratesContent,
+    R: RecordRegistry,
+{
+    let snapshot_records = registry.enumerate(None)?;
+    reconstruct_branch_from_snapshot(content, &snapshot_records, continuation, promised)
+}
+
+/// Reconstructs every leaf branch of one `GraphInstance` from one immutable
+/// registry snapshot. This is the inspection counterpart to
+/// [`reconstruct_branch`]: it validates the whole continuation tree, then
+/// returns each leaf's own projection without merging sibling outcomes.
+///
+/// # Errors
+///
+/// Returns [`RecoveryFailure`] when the snapshot is malformed, the `GraphInstance`
+/// has no unique rooted continuation tree, any descendant is disconnected,
+/// cyclic, or cross-instance, or any leaf branch cannot be reconstructed.
+pub fn reconstruct_branches_from_snapshot<P>(
+    content: &ContentStore<P>,
+    snapshot_records: &[RegisteredRecord],
+    graph_instance: RecordId,
+    promised: &Promised,
+) -> Result<Vec<BranchRecovery>, RecoveryFailure>
+where
+    P: PhysicalObjectStore + EnumeratesContent,
+{
+    let leaves = leaf_continuations_from_snapshot(content, snapshot_records, graph_instance)?;
+    leaves
+        .into_iter()
+        .map(|leaf| {
+            reconstruct_branch_from_snapshot(
+                content,
+                snapshot_records,
+                execution_continuation_id(leaf),
+                promised,
+            )
+        })
+        .collect()
+}
+
+fn leaf_continuations_from_snapshot<P>(
+    content: &ContentStore<P>,
+    snapshot_records: &[RegisteredRecord],
+    graph_instance: RecordId,
+) -> Result<Vec<RecordId>, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    if graph_instance.kind() != RecordKind::GraphInstance {
+        return Err(invalid_branch(format!(
+            "expected a GraphInstance identity, found {graph_instance}"
+        )));
+    }
+    let continuations = continuations_from_snapshot(content, snapshot_records)?;
+    let members: HashMap<RecordId, &ExecutionContinuationRecord> = continuations
+        .iter()
+        .filter(|(_, continuation)| continuation.graph_instance() == graph_instance)
+        .map(|(id, continuation)| (*id, continuation))
+        .collect();
+    if members.is_empty() {
+        return Err(invalid_branch(format!(
+            "GraphInstance {graph_instance} has no admitted continuation tree"
+        )));
+    }
+    let roots: Vec<RecordId> = members
+        .iter()
+        .filter(|(_, continuation)| continuation.parent().is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    let [root] = roots.as_slice() else {
+        return Err(invalid_branch(format!(
+            "GraphInstance {graph_instance} must have exactly one root continuation, found {}",
+            roots.len()
+        )));
+    };
+    let children = continuation_children(graph_instance, &continuations, &members)?;
+    validate_rooted_tree(*root, members.len(), &children)?;
+
+    let mut leaves: Vec<RecordId> = members
+        .keys()
+        .filter(|id| children.get(id).is_none_or(Vec::is_empty))
+        .copied()
+        .collect();
+    leaves.sort_by_key(ToString::to_string);
+    Ok(leaves)
+}
+
+fn continuation_children(
+    graph_instance: RecordId,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    members: &HashMap<RecordId, &ExecutionContinuationRecord>,
+) -> Result<HashMap<RecordId, Vec<RecordId>>, RecoveryFailure> {
+    let mut children: HashMap<RecordId, Vec<RecordId>> = HashMap::new();
+    for continuation in continuations.values() {
+        if let Some(parent) = continuation.parent()
+            && members.contains_key(&parent)
+            && continuation.graph_instance() != graph_instance
+        {
+            return Err(invalid_branch(format!(
+                "continuation {} names a parent in GraphInstance {graph_instance} but belongs to foreign GraphInstance {}",
+                continuation.id(),
+                continuation.graph_instance()
+            )));
+        }
+    }
+    for (id, continuation) in members {
+        if let Some(parent) = continuation.parent() {
+            // `members` is filtered by this GraphInstance; membership proves
+            // the parent belongs to this same graph. A missing parent remains
+            // a reachable malformed-history refusal.
+            if !members.contains_key(&parent) {
+                return Err(invalid_branch(format!(
+                    "continuation {id} names missing or foreign parent {parent}"
+                )));
+            }
+            children.entry(parent).or_default().push(*id);
+        }
+    }
+    Ok(children)
+}
+
+fn validate_rooted_tree(
+    root: RecordId,
+    member_count: usize,
+    children: &HashMap<RecordId, Vec<RecordId>>,
+) -> Result<(), RecoveryFailure> {
+    // Every child has exactly one parent. A cycle reachable from the unique
+    // parentless root would give one member two parents, so only disconnected
+    // cycles are possible; the final member-count check refuses those.
+    let mut visited = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let _ = visited.insert(id);
+        if let Some(descendants) = children.get(&id) {
+            stack.extend(descendants.iter().copied());
+        }
+    }
+    if visited.len() != member_count {
+        // A disconnected member cannot be another root (the caller already
+        // established a unique root); every other member is a child key.
+        let disconnected = children
+            .keys()
+            .find(|id| !visited.contains(id))
+            .expect("a disconnected non-root continuation has a parent entry");
+        return Err(invalid_branch(format!(
+            "continuation {disconnected} is disconnected from root {root}"
+        )));
+    }
+    Ok(())
+}
+
+fn continuations_from_snapshot<P>(
+    content: &ContentStore<P>,
+    snapshot_records: &[RegisteredRecord],
+) -> Result<HashMap<RecordId, ExecutionContinuationRecord>, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    validate_snapshot_order(snapshot_records)?;
+    let mut continuations = HashMap::new();
+    for registered in snapshot_records
+        .iter()
+        .copied()
+        .filter(|registered| registered.kind() == RecordKind::ExecutionContinuation)
+    {
+        let decoded = decode_admitted(content, registered, ExecutionContinuationRecord::decode)?;
+        require_body_identity(registered.id(), decoded.id())?;
+        // Snapshot ordering already proves unique admission IDs, and the body
+        // identity check makes the decoded map key that same unique ID.
+        continuations.insert(decoded.id(), decoded);
+    }
+    Ok(continuations)
+}
+
+fn reconstruct_branch_from_snapshot<P>(
+    content: &ContentStore<P>,
+    snapshot_records: &[RegisteredRecord],
+    continuation: ExecutionContinuationId,
+    promised: &Promised,
+) -> Result<BranchRecovery, RecoveryFailure>
+where
+    P: PhysicalObjectStore + EnumeratesContent,
+{
+    let selected_continuation = continuation_record_id(continuation);
+    let continuations = continuations_from_snapshot(content, snapshot_records)?;
+    let snapshot = RegistrySnapshot {
+        admissions: snapshot_records.to_vec(),
+    };
+    let report = verify(content, &snapshot);
+    let state = RecoveryState::of(&report, content, &snapshot, promised)?;
+
+    let admission_by_id: HashMap<RecordId, RegisteredRecord> = snapshot_records
+        .iter()
+        .copied()
+        .map(|registered| (registered.id(), registered))
+        .collect();
+    let pins = read_branch_pins(
+        content,
+        selected_continuation,
+        &continuations,
+        &admission_by_id,
+    )?;
+    let lineage = continuation_ancestry(
+        pins.graph_instance,
+        pins.root.id(),
+        selected_continuation,
+        &continuations,
+    )?;
+    // `continuations_from_snapshot` already enforced unique, ordered
+    // admission IDs; ownership may insert each admitted ID only once.
+    let ownership = BranchOwnership::read(content, snapshot_records)?;
+    let segments = compose_segments(
+        &lineage,
+        &continuations,
+        snapshot_records,
+        &admission_by_id,
+        &ownership,
+    )?;
+
+    let member_ids: HashSet<RecordId> = segments
+        .iter()
+        .flat_map(|segment| segment.records.iter().copied())
+        .collect();
+    let selected_records: Vec<RegisteredRecord> = snapshot_records
+        .iter()
+        .copied()
+        .filter(|registered| member_ids.contains(&registered.id()))
+        .collect();
+    let activation_records: Vec<ActivationRecord> = selected_records
+        .iter()
+        .copied()
+        .filter(|registered| registered.kind() == RecordKind::Activation)
+        .map(|registered| decode_admitted(content, registered, ActivationRecord::decode))
+        .collect::<Result<_, _>>()?;
+
+    let branch_history = SelectedHistory {
+        content,
+        admissions: &selected_records,
+    };
+    let branch_frontier = frontier(state, &branch_history)?;
+
+    Ok(BranchRecovery {
+        graph_instance: pins.graph_instance,
+        graph_instance_record: pins.graph,
+        root_continuation_record: pins.root,
+        admission_capture_record: pins.admission_capture,
+        continuation,
+        segments,
+        selected_records,
+        activation_records,
+        frontier: branch_frontier,
+    })
+}
+
+fn read_branch_pins<P>(
+    content: &ContentStore<P>,
+    selected_continuation: RecordId,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    admission_by_id: &HashMap<RecordId, RegisteredRecord>,
+) -> Result<BranchPins, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    let selected = continuations.get(&selected_continuation).ok_or_else(|| {
+        invalid_branch(format!(
+            "continuation {selected_continuation} is not admitted"
+        ))
+    })?;
+    // The continuation decoder requires its graph_instance reference to have
+    // the GraphInstance record kind.
+    let graph_instance = selected.graph_instance();
+    let graph_admission = admission_by_id
+        .get(&graph_instance)
+        .copied()
+        .ok_or_else(|| invalid_branch(format!("GraphInstance {graph_instance} is not admitted")))?;
+    let graph = decode_admitted(content, graph_admission, GraphInstanceRecord::decode)?;
+    require_body_identity(graph_instance, graph.id())?;
+    let capture_admission = admission_by_id
+        .get(&graph.admission_capture())
+        .copied()
+        .ok_or_else(|| {
+            invalid_branch(format!(
+                "GraphInstance {graph_instance} admission Capture {} is not admitted",
+                graph.admission_capture()
+            ))
+        })?;
+    let admission_capture = decode_admitted(content, capture_admission, CaptureRecord::decode)?;
+    if admission_capture.id() != graph.admission_capture()
+        || admission_capture.tree() != graph.admission_tree()
+    {
+        return Err(invalid_branch(format!(
+            "GraphInstance {graph_instance} disagrees with its admission Capture identity or tree"
+        )));
+    }
+
+    let roots: Vec<ExecutionContinuationRecord> = continuations
+        .values()
+        .filter(|record| record.graph_instance() == graph_instance && record.parent().is_none())
+        .cloned()
+        .collect();
+    let [root] = roots.as_slice() else {
+        return Err(invalid_branch(format!(
+            "GraphInstance {graph_instance} must have exactly one root continuation, found {}",
+            roots.len()
+        )));
+    };
+    ensure_leaf(continuations, graph_instance, selected_continuation)?;
+    Ok(BranchPins {
+        graph_instance,
+        graph,
+        root: root.clone(),
+        admission_capture,
+    })
+}
+
+fn ensure_leaf(
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    graph_instance: RecordId,
+    selected_continuation: RecordId,
+) -> Result<(), RecoveryFailure> {
+    let children: Vec<&ExecutionContinuationRecord> = continuations
+        .values()
+        .filter(|record| record.parent() == Some(selected_continuation))
+        .collect();
+    if let Some(child) = children
+        .iter()
+        .find(|child| child.graph_instance() != graph_instance)
+    {
+        return Err(invalid_branch(format!(
+            "continuation {} names selected continuation {selected_continuation} as parent but belongs to foreign GraphInstance {}",
+            child.id(),
+            child.graph_instance()
+        )));
+    }
+    if !children.is_empty() {
+        return Err(invalid_branch(format!(
+            "continuation {selected_continuation} is not a leaf; select one of its {} child continuation(s)",
+            children.len()
+        )));
+    }
+    Ok(())
+}
+
+fn invalid_branch(detail: impl Into<String>) -> RecoveryFailure {
+    RecoveryFailure::InvalidBranch {
+        detail: detail.into(),
+    }
+}
+
+fn continuation_record_id(continuation: ExecutionContinuationId) -> RecordId {
+    RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
+        .expect("ExecutionContinuationId is a valid typed record identity")
+}
+
+fn validate_snapshot_order(records: &[RegisteredRecord]) -> Result<(), RecoveryFailure> {
+    let mut previous: Option<String> = None;
+    let mut seen = HashSet::with_capacity(records.len());
+    for record in records {
+        let key = record.key();
+        if !seen.insert(record.id()) {
+            return Err(invalid_branch(format!(
+                "registry snapshot repeats admission {}",
+                record.id()
+            )));
+        }
+        if previous.as_ref().is_some_and(|previous| previous >= &key) {
+            return Err(invalid_branch(format!(
+                "registry snapshot is not in strict record-identity order at {}",
+                record.id()
+            )));
+        }
+        previous = Some(key);
+    }
+    Ok(())
+}
+
+fn continuation_ancestry(
+    graph_instance: RecordId,
+    root: RecordId,
+    selected: RecordId,
+    records: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<Vec<RecordId>, RecoveryFailure> {
+    let mut reverse = Vec::new();
+    let mut seen = HashSet::new();
+    let mut current = selected;
+    loop {
+        if !seen.insert(current) {
+            return Err(invalid_branch(format!(
+                "continuation ancestry contains a cycle at {current}"
+            )));
+        }
+        // The selected ID was looked up by `read_branch_pins`; every later
+        // current ID came from the parent-membership check below.
+        let record = records
+            .get(&current)
+            .expect("selected continuation and validated parents are admitted");
+        if record.graph_instance() != graph_instance {
+            return Err(invalid_branch(format!(
+                "continuation {current} crosses into GraphInstance {}",
+                record.graph_instance()
+            )));
+        }
+        reverse.push(current);
+        if current == root {
+            // `read_branch_pins` chooses the root from records with no parent.
+            break;
+        }
+        // There is exactly one same-graph root. Reaching a parentless record
+        // before it would contradict the root-count validation.
+        let parent = record
+            .parent()
+            .expect("only the unique root continuation is parentless");
+        if !records.contains_key(&parent) {
+            return Err(invalid_branch(format!(
+                "continuation {current} names missing parent {parent}"
+            )));
+        }
+        current = parent;
+    }
+    reverse.reverse();
+    Ok(reverse)
+}
+
+fn decode_admitted<P, T>(
+    content: &ContentStore<P>,
+    registered: RegisteredRecord,
+    decode: impl FnOnce(&[u8]) -> Result<T, RecordDecodeError>,
+) -> Result<T, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    let bytes = content
+        .load(&registered.digest())
+        .map_err(RecoveryFailure::Storage)?;
+    decode(&bytes).map_err(|cause| RecoveryFailure::Undecodable {
+        record: registered.id(),
+        cause,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OwnerFact {
+    owner: Option<RecordId>,
+    activation: Option<ActivationId>,
+    /// These four root-era families predate the direct owner member. Their
+    /// owner can be inferred only when the immutable segment is the root
+    /// segment and the Activation origin itself names that root.
+    legacy_root_owner: bool,
+    joined_record: Option<RecordId>,
+    other_joined_record: Option<RecordId>,
+}
+
+#[derive(Debug, Default)]
+struct BranchOwnership {
+    records: HashMap<RecordId, OwnerFact>,
+    activation_owner: HashMap<ActivationId, RecordId>,
+    activation_records: HashMap<ActivationId, ActivationRecord>,
+    waking_record: HashMap<WakingId, (RecordId, RecordId, ActivationId)>,
+    runtime_owner: HashMap<RecordId, RecordId>,
+}
+
+impl BranchOwnership {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "ownership recovery first builds the Activation, Waking, and runtime join maps, then classifies every dependent family; keeping that ordered closed-family audit here makes missing or contradictory joins visible"
+    )]
+    fn read<P: PhysicalObjectStore>(
+        content: &ContentStore<P>,
+        admissions: &[RegisteredRecord],
+    ) -> Result<Self, RecoveryFailure> {
+        let mut ownership = Self::default();
+        let by_id: HashMap<RecordId, RegisteredRecord> = admissions
+            .iter()
+            .copied()
+            .map(|registered| (registered.id(), registered))
+            .collect();
+
+        for registered in admissions
+            .iter()
+            .copied()
+            .filter(|registered| registered.kind() == RecordKind::Activation)
+        {
+            let activation = decode_admitted(content, registered, ActivationRecord::decode)?;
+            require_body_identity(registered.id(), activation.id())?;
+            let owner = activation.continuation();
+            // An ActivationId is the UUID of its Activation RecordId. The
+            // registry snapshot has already rejected duplicate admission IDs,
+            // so a second origin record for this typed identity is impossible.
+            let _ = ownership
+                .activation_owner
+                .insert(activation.activation_id(), owner);
+            ownership
+                .activation_records
+                .insert(activation.activation_id(), activation.clone());
+            let _ = ownership.records.insert(
+                registered.id(),
+                OwnerFact {
+                    owner: Some(owner),
+                    activation: Some(activation.activation_id()),
+                    legacy_root_owner: false,
+                    joined_record: None,
+                    other_joined_record: None,
+                },
+            );
+        }
+
+        for registered in admissions
+            .iter()
+            .copied()
+            .filter(|registered| registered.kind() == RecordKind::Waking)
+        {
+            let waking = decode_admitted(content, registered, Waking::decode)?;
+            require_body_identity(registered.id(), waking.id())?;
+            let owner = continuation_record_id(waking.continuation());
+            if ownership
+                .waking_record
+                .insert(
+                    waking.waking(),
+                    (registered.id(), owner, waking.activation()),
+                )
+                .is_some()
+            {
+                return Err(invalid_branch(format!(
+                    "Waking identity {} has more than one admission",
+                    waking.waking()
+                )));
+            }
+            let _ = ownership.records.insert(
+                registered.id(),
+                OwnerFact {
+                    owner: Some(owner),
+                    activation: Some(waking.activation()),
+                    legacy_root_owner: false,
+                    joined_record: Some(waking.resolved_input_set()),
+                    other_joined_record: Some(waking.runtime_resolution_result()),
+                },
+            );
+        }
+
+        for registered in admissions
+            .iter()
+            .copied()
+            .filter(|registered| registered.kind() == RecordKind::RuntimeResolution)
+        {
+            let resolution = decode_admitted(content, registered, RuntimeResolution::decode)?;
+            require_body_identity(registered.id(), resolution.id())?;
+            let owner = continuation_record_id(resolution.continuation());
+            ownership.runtime_owner.insert(registered.id(), owner);
+            let _ = ownership.records.insert(
+                registered.id(),
+                OwnerFact {
+                    owner: Some(owner),
+                    activation: None,
+                    legacy_root_owner: false,
+                    joined_record: None,
+                    other_joined_record: None,
+                },
+            );
+        }
+
+        for registered in admissions.iter().copied() {
+            if ownership.records.contains_key(&registered.id()) {
+                continue;
+            }
+            let fact = match registered.kind() {
+                RecordKind::ResolvedInputSet => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        ResolvedInputSet::decode,
+                        super::input_resolution::ResolvedInputSet::id,
+                    )?;
+                    OwnerFact {
+                        owner: value.continuation().map(continuation_record_id),
+                        activation: Some(value.activation()),
+                        legacy_root_owner: true,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::InputConflict => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        InputConflictFacts::decode,
+                        super::input_conflict::InputConflictFacts::id,
+                    )?;
+                    OwnerFact {
+                        owner: value.continuation().map(continuation_record_id),
+                        activation: Some(value.activation()),
+                        legacy_root_owner: true,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::ReuseDecision => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        ReuseDecision::decode,
+                        super::reuse_decision::ReuseDecision::id,
+                    )?;
+                    OwnerFact {
+                        owner: value.continuation().map(continuation_record_id),
+                        activation: Some(value.activation()),
+                        legacy_root_owner: true,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::ActivationResolution => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        ActivationResolutionFacts::decode,
+                        super::exec_records::ActivationResolutionFacts::id,
+                    )?;
+                    let joined_record = if let Some(waking) = value.basis().waking() {
+                        Some(
+                            ownership
+                                .waking_record
+                                .get(&waking)
+                                .map(|(id, _, _)| *id)
+                                .ok_or_else(|| {
+                                    invalid_branch(format!(
+                                        "ActivationResolution {} names missing basis Waking {waking}",
+                                        registered.id()
+                                    ))
+                                })?,
+                        )
+                    } else {
+                        None
+                    };
+                    OwnerFact {
+                        owner: value.continuation().map(continuation_record_id),
+                        activation: Some(value.activation()),
+                        legacy_root_owner: true,
+                        joined_record,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::TerminalDisposition => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        TerminalDisposition::decode,
+                        super::input_conflict::TerminalDisposition::id,
+                    )?;
+                    OwnerFact {
+                        owner: value.continuation().map(continuation_record_id),
+                        activation: Some(value.activation()),
+                        legacy_root_owner: true,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::WakingResult => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        WakingResultFacts::validated,
+                        super::exec_records::WakingResultFacts::id,
+                    )?;
+                    let joined = ownership.waking_record.get(&value.waking()).copied();
+                    if let Some((_, _, activation)) = joined
+                        && activation != value.activation()
+                    {
+                        return Err(invalid_branch(format!(
+                            "WakingResult {} names Activation {}, but Waking {} names {}",
+                            registered.id(),
+                            value.activation(),
+                            value.waking(),
+                            activation
+                        )));
+                    }
+                    OwnerFact {
+                        owner: joined.map(|(_, owner, _)| owner),
+                        activation: Some(value.activation()),
+                        legacy_root_owner: false,
+                        joined_record: joined.map(|(id, _, _)| id),
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::RuntimeResolutionResult => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        RuntimeResolutionResult::decode,
+                        super::runtime_resolution::RuntimeResolutionResult::id,
+                    )?;
+                    OwnerFact {
+                        owner: ownership.runtime_owner.get(&value.resolution()).copied(),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: Some(value.resolution()),
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::Capture => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        CaptureRecord::decode,
+                        super::capture::CaptureRecord::id,
+                    )?;
+                    boundary_owner_fact(value.authority())
+                }
+                RecordKind::PublishAttempt => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        PublishAttempt::decode,
+                        super::publish::PublishAttempt::id,
+                    )?;
+                    boundary_owner_fact(value.authority())
+                }
+                RecordKind::BoundaryFailure => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        BoundaryFailure::decode,
+                        super::boundary_failure::BoundaryFailure::id,
+                    )?;
+                    let (owner, _) = boundary_authority(value.authority());
+                    OwnerFact {
+                        owner,
+                        activation: Some(value.activation()),
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::StdioFragment => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        StdioFragment::decode,
+                        super::stdio_fragment::StdioFragment::id,
+                    )?;
+                    let joined = ownership.waking_record.get(&value.waking()).copied();
+                    OwnerFact {
+                        owner: joined.map(|(_, owner, _)| owner),
+                        activation: joined.map(|(_, _, activation)| activation),
+                        legacy_root_owner: false,
+                        joined_record: joined.map(|(id, _, _)| id),
+                        other_joined_record: None,
+                    }
+                }
+                // The first ownership passes inserted these three families.
+                // Other families have no execution-segment owner fact.
+                RecordKind::Activation
+                | RecordKind::Waking
+                | RecordKind::RuntimeResolution
+                | RecordKind::Grimoire
+                | RecordKind::RitualRevision
+                | RecordKind::TetherResolution
+                | RecordKind::Bloodline
+                | RecordKind::BloodlineAdvance
+                | RecordKind::GrimoireDerivation
+                | RecordKind::GraphInstance
+                | RecordKind::ExecutionContinuation
+                | RecordKind::ExpansionInstance
+                | RecordKind::MappedOccurrence
+                | RecordKind::Promotion
+                | RecordKind::Interment
+                | RecordKind::Resurrection => continue,
+            };
+            // `continuations_from_snapshot` rejected duplicate admission IDs
+            // before ownership was built. Earlier passes consumed their own
+            // disjoint families; this pass skips every ID they inserted.
+            let _ = ownership.records.insert(registered.id(), fact);
+        }
+
+        // Every join, including both Waking links, is checked against the
+        // unique snapshot before any branch cut is projected.
+        for (id, fact) in &ownership.records {
+            for joined in [fact.joined_record, fact.other_joined_record]
+                .into_iter()
+                .flatten()
+            {
+                if !by_id.contains_key(&joined) {
+                    return Err(invalid_branch(format!(
+                        "execution record {id} joins missing record {joined}"
+                    )));
+                }
+            }
+        }
+
+        Ok(ownership)
+    }
+}
+
+fn require_body_identity(expected: RecordId, stated: RecordId) -> Result<(), RecoveryFailure> {
+    if expected == stated {
+        Ok(())
+    } else {
+        Err(invalid_branch(format!(
+            "admission {expected} contains a body stating identity {stated}"
+        )))
+    }
+}
+
+fn decode_admitted_identity<P, T>(
+    content: &ContentStore<P>,
+    registered: RegisteredRecord,
+    decode: impl FnOnce(&[u8]) -> Result<T, RecordDecodeError>,
+    identity: impl FnOnce(&T) -> RecordId,
+) -> Result<T, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    let value = decode_admitted(content, registered, decode)?;
+    require_body_identity(registered.id(), identity(&value))?;
+    Ok(value)
+}
+
+fn boundary_authority(
+    authority: &giwri_domain::AuthorityContext,
+) -> (Option<RecordId>, Option<ActivationId>) {
+    match authority.invocation() {
+        giwri_domain::InvocationCause::Boundary {
+            continuation,
+            activation,
+        } => (
+            Some(continuation_record_id(*continuation)),
+            Some(*activation),
+        ),
+        giwri_domain::InvocationCause::Direct { .. }
+        | giwri_domain::InvocationCause::InstanceAdmission { .. }
+        | giwri_domain::InvocationCause::Workflow { .. } => (None, None),
+    }
+}
+
+fn boundary_owner_fact(authority: &giwri_domain::AuthorityContext) -> OwnerFact {
+    let (owner, activation) = boundary_authority(authority);
+    OwnerFact {
+        owner,
+        activation,
+        legacy_root_owner: false,
+        joined_record: None,
+        other_joined_record: None,
+    }
+}
+
+struct SegmentContext<'a> {
+    root: RecordId,
+    leaf: RecordId,
+    lineage_members: HashSet<RecordId>,
+    admission_by_id: &'a HashMap<RecordId, RegisteredRecord>,
+    ownership: &'a BranchOwnership,
+}
+
+fn compose_segments(
+    lineage: &[RecordId],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    snapshot: &[RegisteredRecord],
+    admission_by_id: &HashMap<RecordId, RegisteredRecord>,
+    ownership: &BranchOwnership,
+) -> Result<Vec<ContinuationSegment>, RecoveryFailure> {
+    // `continuation_ancestry` always returns root-to-selected, inclusive; the
+    // selected ID and unique root were both validated before it was called.
+    let root = *lineage
+        .first()
+        .expect("a selected continuation ancestry contains its root");
+    let leaf = *lineage
+        .last()
+        .expect("a selected continuation ancestry contains its selected leaf");
+    let context = SegmentContext {
+        root,
+        leaf,
+        lineage_members: lineage.iter().copied().collect(),
+        admission_by_id,
+        ownership,
+    };
+    let (mut segments, inherited) = ancestor_segments(lineage, continuations, &context)?;
+    let leaf_records = leaf_direct_segment(snapshot, lineage.len(), &inherited, &context)?;
+    segments.push(ContinuationSegment {
+        continuation: execution_continuation_id(context.leaf),
+        records: leaf_records,
+    });
+    let selected = validate_selected_members(&segments, &context)?;
+    validate_selected_activation_origins(&selected, ownership)?;
+    Ok(segments)
+}
+
+fn ancestor_segments(
+    lineage: &[RecordId],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    context: &SegmentContext<'_>,
+) -> Result<(Vec<ContinuationSegment>, HashSet<RecordId>), RecoveryFailure> {
+    let mut segments = Vec::with_capacity(lineage.len());
+    let mut inherited = HashSet::new();
+    for pair in lineage.windows(2) {
+        let parent = pair[0];
+        let child = pair[1];
+        // Every lineage ID was read from this map by `continuation_ancestry`.
+        let child_record = continuations
+            .get(&child)
+            .expect("each selected lineage member is an admitted continuation");
+        // Decoding enforces that parent and frontier are either both present
+        // (child) or both absent (root); this window's child is non-root.
+        let cut = child_record
+            .frontier()
+            .expect("a decoded child continuation has a frontier cut");
+        validate_direct_segment(
+            parent,
+            context.root,
+            cut,
+            &context.lineage_members,
+            context.admission_by_id,
+            context.ownership,
+        )?;
+        inherited.extend(cut.iter().copied());
+        segments.push(ContinuationSegment {
+            continuation: execution_continuation_id(parent),
+            records: cut.to_vec(),
+        });
+    }
+    Ok((segments, inherited))
+}
+
+fn leaf_direct_segment(
+    snapshot: &[RegisteredRecord],
+    lineage_len: usize,
+    inherited: &HashSet<RecordId>,
+    context: &SegmentContext<'_>,
+) -> Result<Vec<RecordId>, RecoveryFailure> {
+    let mut records = Vec::new();
+    for registered in snapshot
+        .iter()
+        .filter(|registered| is_execution_segment_family(registered.kind()))
+    {
+        if inherited.contains(&registered.id()) {
+            continue;
+        }
+        // `BranchOwnership::read` classifies every admitted record in this
+        // same closed execution-segment family before this projection begins.
+        let fact = context
+            .ownership
+            .records
+            .get(&registered.id())
+            .copied()
+            .expect("every admitted execution-segment record has an owner fact");
+        if fact.owner == Some(context.leaf) {
+            validate_activation_reference(
+                registered.id(),
+                fact,
+                &context.lineage_members,
+                context.ownership,
+            )?;
+            records.push(registered.id());
+            continue;
+        }
+        validate_legacy_root_member(registered.id(), fact, lineage_len, context, &mut records)?;
+    }
+    records.sort_by_key(ToString::to_string);
+    records.dedup();
+    // These IDs came from the verified snapshot. Direct owners and Activation
+    // joins were checked above; legacy root members were checked when added.
+    Ok(records)
+}
+
+fn validate_legacy_root_member(
+    record: RecordId,
+    fact: OwnerFact,
+    lineage_len: usize,
+    context: &SegmentContext<'_>,
+    records: &mut Vec<RecordId>,
+) -> Result<(), RecoveryFailure> {
+    if fact.owner.is_some() {
+        return Ok(());
+    }
+    let activation_owner = fact
+        .activation
+        .and_then(|activation| context.ownership.activation_owner.get(&activation).copied());
+    if fact.legacy_root_owner
+        && context.leaf == context.root
+        && lineage_len == 1
+        && activation_owner == Some(context.root)
+    {
+        validate_activation_reference(record, fact, &context.lineage_members, context.ownership)?;
+        records.push(record);
+    } else if activation_owner.is_some_and(|owner| context.lineage_members.contains(&owner)) {
+        return Err(invalid_branch(format!(
+            "admission {record} relates to a selected Activation but has no direct continuation owner and is absent from the frozen ancestor cuts"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_selected_members(
+    segments: &[ContinuationSegment],
+    context: &SegmentContext<'_>,
+) -> Result<HashSet<RecordId>, RecoveryFailure> {
+    // Typed joins are checked over the fully composed branch, not against the
+    // mutable project union. A sibling's Waking/result pair cannot satisfy a
+    // missing branch-local fact.
+    let selected: HashSet<RecordId> = segments
+        .iter()
+        .flat_map(|segment| segment.records.iter().copied())
+        .collect();
+    for id in &selected {
+        // Segment construction admits only decoded cut members or facts whose
+        // ownership was established from the complete snapshot.
+        let fact = context
+            .ownership
+            .records
+            .get(id)
+            .expect("every selected segment member has an owner fact");
+        validate_activation_reference(*id, *fact, &context.lineage_members, context.ownership)?;
+        for joined in [fact.joined_record, fact.other_joined_record]
+            .into_iter()
+            .flatten()
+        {
+            if !selected.contains(&joined) {
+                return Err(invalid_branch(format!(
+                    "selected segment member {id} requires joined record {joined}, which is outside the selected lineage cuts"
+                )));
+            }
+        }
+    }
+    Ok(selected)
+}
+
+fn validate_selected_activation_origins(
+    selected: &HashSet<RecordId>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    let activations: HashSet<ActivationId> = selected
+        .iter()
+        .filter_map(|id| {
+            (id.kind() == RecordKind::Activation)
+                .then(|| ownership.records.get(id).and_then(|fact| fact.activation))
+                .flatten()
+        })
+        .collect();
+    for activation in &activations {
+        // An Activation owner fact is inserted together with its decoded
+        // origin in `BranchOwnership::read` under this exact typed ID.
+        let origin = ownership
+            .activation_records
+            .get(activation)
+            .expect("every selected Activation has a decoded origin record");
+        let crate::ActivationOrigin::IncomingEdges(edges) = origin.origin() else {
+            continue;
+        };
+        for source in edges
+            .iter()
+            .filter_map(crate::ActivationEdgeOrigin::source_activation)
+        {
+            if !activations.contains(&source) {
+                return Err(invalid_branch(format!(
+                    "Activation {} has predecessor Activation {source} outside the selected segments",
+                    origin.id()
+                )));
+            }
+        }
+        if edges
+            .iter()
+            .any(|edge| edge.producer_kind() == giwri_ritual::ProducerKind::Gather)
+        {
+            return Err(invalid_branch(format!(
+                "Activation {} depends on unsupported Gather state",
+                origin.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_direct_segment(
+    expected_owner: RecordId,
+    root: RecordId,
+    ids: &[RecordId],
+    lineage: &HashSet<RecordId>,
+    admission_by_id: &HashMap<RecordId, RegisteredRecord>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    for id in ids {
+        // Frontier decoding and leaf-segment enumeration both use the closed
+        // execution-segment family predicate before calling this validator.
+        if !admission_by_id.contains_key(id) {
+            return Err(invalid_branch(format!(
+                "frontier cut for {expected_owner} names missing admission {id}"
+            )));
+        }
+        let fact = ownership
+            .records
+            .get(id)
+            .expect("every admitted execution-segment family has an owner fact");
+        let effective_owner = match fact.owner {
+            Some(owner) => owner,
+            None if expected_owner == root
+                && fact.legacy_root_owner
+                && fact.activation.is_some_and(|activation| {
+                    ownership.activation_owner.get(&activation) == Some(&root)
+                }) =>
+            {
+                root
+            }
+            None => {
+                return Err(invalid_branch(format!(
+                    "frontier member {id} has no direct continuation owner; safe root-only inference does not apply"
+                )));
+            }
+        };
+        if effective_owner != expected_owner {
+            return Err(invalid_branch(format!(
+                "frontier member {id} is owned by {effective_owner}, not expected continuation {expected_owner}"
+            )));
+        }
+        validate_activation_reference(*id, *fact, lineage, ownership)?;
+    }
+    // Both IDs originate in decoded typed continuation/GraphInstance records.
+    Ok(())
+}
+
+fn validate_activation_reference(
+    record: RecordId,
+    fact: OwnerFact,
+    lineage: &HashSet<RecordId>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    if let Some(activation) = fact.activation {
+        let Some(owner) = ownership.activation_owner.get(&activation) else {
+            return Err(invalid_branch(format!(
+                "execution record {record} refers to Activation {activation}, but no Activation origin is admitted"
+            )));
+        };
+        if !lineage.contains(owner) {
+            return Err(invalid_branch(format!(
+                "execution record {record} refers to Activation {activation} created by foreign continuation {owner}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn execution_continuation_id(record: RecordId) -> ExecutionContinuationId {
+    ExecutionContinuationId::from_uuid(record.as_uuid())
+        .expect("validated ExecutionContinuation record identity contains UUIDv7")
 }
 
 /// Every admitted record of one family, decoded by the decoder that sits
@@ -546,6 +1966,7 @@ where
 
 /// Everything the frontier is decided from, read once.
 struct Recorded {
+    activations: Vec<ActivationRecord>,
     wakings: Vec<Waking>,
     results: Vec<WakingResultFacts>,
     resolutions: Vec<ActivationResolutionFacts>,
@@ -708,6 +2129,12 @@ fn frontier(
     }
 
     let recorded = Recorded {
+        activations: identified(
+            history,
+            RecordKind::Activation,
+            ActivationRecord::decode,
+            super::provenance::ActivationRecord::id,
+        )?,
         wakings: identified(history, RecordKind::Waking, Waking::decode, Waking::id)?,
         // Validated rather than projected. Every other family here decodes
         // whole because its decoder is the whole of it; `WakingResultFacts` is
@@ -752,6 +2179,12 @@ fn frontier(
     // is identity order, and the UUIDv7 law forbids reading any causal or
     // temporal ordering out of an identity.
     let mut activations: BTreeSet<ActivationId> = BTreeSet::new();
+    activations.extend(
+        recorded
+            .activations
+            .iter()
+            .map(ActivationRecord::activation_id),
+    );
     activations.extend(recorded.wakings.iter().map(Waking::activation));
     activations.extend(recorded.results.iter().map(WakingResultFacts::activation));
     activations.extend(
@@ -966,1445 +2399,5 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
 /// Linux-gated for the same reason [`crate::waking`] is: the module under test
 /// is portable, but the one place a GIWRI process comes into being is not.
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-    use crate::activation::{ActivationPlan, AttemptCoordinates};
-    use crate::attribution_fixture::fixture_project;
-    use crate::dataflow_fixture as fixture;
-    use crate::exec_records::{
-        CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult, record_terminal,
-    };
-    use crate::execution_specimen::{Project, ambiguously, name, runtime_of, shell, summon};
-    use crate::input_conflict::record_input_conflict;
-
-    use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
-    use crate::view_assembly::{BoundScope, ViewSpec};
-    use crate::waking::ExecutionFailure;
-    use giwri_domain::{
-        ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
-        WakingId,
-    };
-    use giwri_grammar::{AmbiguousRetry, BindingKind, ViewPath};
-    use giwri_sandbox::TerminalOutcome;
-    use giwri_store::{DurabilityPoint, FailPoint, RegistryFailPoint, physical_identity};
-
-    /// A genuine, real-process observation failure through this module's
-    /// own `Executor<Unsandboxed>` instantiation: the payload really exits
-    /// `0` and really leaves an eligible harvest candidate unreadable, so
-    /// `finish` really returns the private `ObservationFailure` conversion
-    /// path that `Executor::execute`'s own closure boxes into
-    /// `ExecutionFailure::Unobserved` — not a registry interruption
-    /// synthesizing the same outcome, which is all `ambiguously` above ever
-    /// drives.
-    #[test]
-    fn a_real_unreadable_harvest_candidate_is_unobserved_not_invented() {
-        let project = Project::new();
-        let plan = shell(
-            "printf x > dist/report.txt && chmod 000 dist/report.txt",
-            "",
-        );
-
-        let failure = project
-            .run(&plan)
-            .expect_err("the harvest candidate could not be read back");
-
-        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
-        assert!(failure.may_have_executed());
-        let waking = failure
-            .ambiguous_waking()
-            .expect("the process really ran under an authoritative Waking");
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        assert!(
-            !state.is_terminal(),
-            "a permission-denied read invents no terminal outcome: {state}"
-        );
-        assert_eq!(
-            state
-                .ambiguity()
-                .map(|decision| decision.ambiguous().waking()),
-            Some(waking),
-            "recovery reaches the same ambiguity the executor itself reported"
-        );
-    }
-
-    /// A staging failure through this module's own `Executor<Unsandboxed>`
-    /// instantiation: `shell`'s fixtures only ever declare a `create` scope
-    /// that always assembles, so nothing else here ever reaches
-    /// `Executor::execute`'s staging-failure closure for this exact
-    /// instantiation.
-    #[test]
-    fn a_staging_failure_through_this_instantiation_produces_no_waking() {
-        let project = Project::new();
-        // A `read` scope with no resolved value cannot be assembled.
-        let plan = ActivationPlan::of_summon(
-            ActivationId::generate(),
-            ExecutionContinuationId::generate(),
-            name("build"),
-            &summon("command = [\"/bin/true\"]\n"),
-            &runtime_of("command = [\"/bin/true\"]\n"),
-            None,
-            RecordId::generate(RecordKind::ResolvedInputSet),
-            ViewSpec::new([BoundScope::fresh(
-                BindingKind::Read,
-                ViewPath::new("/input").expect("an absolute view path"),
-            )]),
-        );
-
-        let failure = project.run(&plan).expect_err("the view is unassemblable");
-
-        assert!(matches!(failure, ExecutionFailure::Staging(_)));
-        assert!(!failure.may_have_executed());
-        let frontier = project.frontier();
-        assert_eq!(
-            frontier.of(plan.activation()),
-            &FrontierState::NoAttemptAuthorized,
-            "a staging failure is not a half-created Waking"
-        );
-    }
-
-    // ------------------------------------------------------------------
-    // The inferred-state table, one test per row.
-    // ------------------------------------------------------------------
-
-    /// Row one. An Activation nothing recorded anything about has authorized no
-    /// attempt — asserted while the store does hold history, so the answer is a
-    /// classification rather than a vacuous absence.
-    #[test]
-    fn an_activation_with_no_waking_and_no_disposition_has_authorized_no_attempt() {
-        let project = Project::new();
-        let ran = shell("exit 0", "");
-        project.run(&ran).expect("the attempt completed");
-
-        let frontier = project.frontier();
-        assert_eq!(
-            frontier.activations().len(),
-            1,
-            "the executed Activation is on the frontier: {frontier}"
-        );
-
-        let never_attempted = ActivationId::generate();
-        let state = frontier.of(never_attempted);
-        assert_eq!(state, &FrontierState::NoAttemptAuthorized);
-        assert_eq!(state.keyword(), "no_attempt_authorized");
-        assert!(state.authorizes_attempt());
-        assert!(!state.is_terminal());
-        assert_eq!(state.ambiguity(), None);
-        assert!(
-            state
-                .to_string()
-                .contains("no physical attempt is authorized yet")
-        );
-    }
-
-    /// A boundary Capture Activation that completed is resolved, and resume
-    /// must not observe the mutable project a second time on its behalf.
-    ///
-    /// There is no `ActivationResolution` to read: the durably recorded
-    /// observation *is* the operation, so the observation is the resolution
-    /// fact. It is found through the record's own cause, which is where the
-    /// association lives — no second record family names it.
-    #[test]
-    fn a_completed_boundary_capture_is_resolved_by_its_own_observation() {
-        let project = Project::new();
-        let activation = ActivationId::generate();
-        let root = project.scratch().join("observed");
-        let observation = project.with(|open| {
-            std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
-            std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
-            let config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
-            )
-            .expect("the fixture configuration parses");
-            crate::capture::capture(
-                &root,
-                &config,
-                giwri_grammar::UnmappedPolicy::Warn,
-                giwri_domain::AuthorityContext::new(
-                    ObservationTimestamp::new(1, ClockQuality::Unknown),
-                    giwri_domain::PrincipalCandidates::none().select(),
-                    giwri_domain::InvocationCause::Boundary {
-                        continuation: ExecutionContinuationId::generate(),
-                        activation,
-                    },
-                    fixture_project(),
-                )
-                .with_executor(Some(ExecutorInstanceId::generate())),
-                open.content(),
-                open.registry(),
-            )
-            .expect("the observation is recorded")
-            .record()
-            .id()
-        });
-
-        let frontier = project.frontier();
-        let state = frontier.of(activation);
-        assert_eq!(
-            state,
-            &FrontierState::BoundaryResolved { observation },
-            "the recorded observation is the Activation's resolution fact"
-        );
-        assert_eq!(state.keyword(), "boundary_resolved");
-        assert!(state.is_terminal());
-        assert!(
-            !state.authorizes_attempt(),
-            "a boundary Activation has no physical attempt to authorize"
-        );
-        assert_eq!(state.ambiguity(), None);
-        assert!(state.to_string().contains("boundary observation"));
-        assert_eq!(
-            frontier.unresolved().count(),
-            0,
-            "and it is not work a resume would re-observe"
-        );
-
-        // An Activation with no observation of its own is not resolved by
-        // somebody else's, and is still work.
-        assert_eq!(
-            frontier.of(ActivationId::generate()),
-            &FrontierState::NoAttemptAuthorized
-        );
-    }
-
-    /// An ordinary Capture — standalone, or the instance-admission one — is an
-    /// observation of the same family that belongs to no Activation at all, so
-    /// it puts no row on the frontier.
-    #[test]
-    fn a_capture_with_no_boundary_cause_belongs_to_no_activation() {
-        let project = Project::new();
-        let root = project.scratch().join("observed");
-        project.with(|open| {
-            std::fs::create_dir_all(&root).expect("the fixture directory");
-            std::fs::write(root.join("note.txt"), b"note\n").expect("written");
-            let config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
-            )
-            .expect("the fixture configuration parses");
-            crate::capture::capture(
-                &root,
-                &config,
-                giwri_grammar::UnmappedPolicy::Warn,
-                giwri_domain::AuthorityContext::new(
-                    ObservationTimestamp::new(1, ClockQuality::Unknown),
-                    giwri_domain::PrincipalCandidates::none().select(),
-                    giwri_domain::InvocationCause::Direct {
-                        interface: giwri_domain::Interface::Cli,
-                    },
-                    fixture_project(),
-                ),
-                open.content(),
-                open.registry(),
-            )
-            .expect("the observation is recorded");
-        });
-
-        assert_eq!(
-            project.frontier().activations(),
-            &[],
-            "a direct Capture names no Activation, so it puts no row on the frontier"
-        );
-    }
-
-    /// A boundary Activation that did not resolve is terminal without a
-    /// semantic result value — the same row an ordinary Waking-free terminal
-    /// reaches, because that is exactly what it is. `publish_ambiguous`
-    /// included: the destination may have moved, and nothing may reopen the
-    /// Activation to try again.
-    #[test]
-    fn every_unresolved_boundary_terminal_round_trips_without_a_waking() {
-        for disposition in [Disposition::ExecutionFailed, Disposition::PublishAmbiguous] {
-            let project = Project::new();
-            let activation = ActivationId::generate();
-            project.with(|open| {
-                let terminal = TerminalDisposition::new(
-                    RecordId::generate(RecordKind::TerminalDisposition),
-                    activation,
-                    disposition,
-                );
-                crate::boundary_failure::record_boundary_terminal(
-                    open.content(),
-                    open.registry(),
-                    None,
-                    &terminal,
-                )
-                .expect("the disposition finalizes");
-            });
-
-            let frontier = project.frontier();
-            let state = frontier.of(activation);
-            assert_eq!(state, &FrontierState::TerminalWithoutValue { disposition });
-            assert!(state.is_terminal());
-            assert!(
-                !state.authorizes_attempt(),
-                "no Waking stood behind it, so there is no attempt to repeat"
-            );
-            assert!(state.to_string().contains(disposition.key()));
-            assert_eq!(frontier.unresolved().count(), 0);
-        }
-    }
-
-    /// Row two. A conflict fact and its `input_conflicted` disposition make the
-    /// Activation terminal with no Waking anywhere, and resume must not convert
-    /// it into an incomplete or retryable one.
-    #[test]
-    fn an_input_conflicted_activation_survives_resume_without_becoming_retryable() {
-        let project = Project::new();
-        let activation = project.with(|open| {
-            let conflict = fixture::simple_conflict(open.content());
-            let disposition = conflict.disposition();
-            record_input_conflict(open.content(), open.registry(), &conflict, &disposition)
-                .expect("the conflict group finalizes");
-            conflict.activation()
-        });
-
-        let frontier = project.frontier();
-        let state = frontier.of(activation);
-        assert!(
-            matches!(state, FrontierState::InputConflicted { .. }),
-            "the contradiction is terminal, not an incomplete attempt: {state}"
-        );
-        assert_eq!(state.keyword(), "input_conflicted");
-        assert!(state.is_terminal());
-        assert!(
-            !state.authorizes_attempt(),
-            "an Activation with no Waking has no physical attempt to repeat"
-        );
-        assert_eq!(state.ambiguity(), None);
-        assert!(state.to_string().contains("contradicted before execution"));
-        assert_eq!(
-            frontier.unresolved().count(),
-            0,
-            "and it is not work a resume would pick up"
-        );
-        assert_eq!(
-            frontier.resume().activations(),
-            &[],
-            "so no continuation resumes it"
-        );
-        assert_eq!(
-            project.frontier(),
-            frontier,
-            "reconstruction is a read: asking twice changes nothing"
-        );
-    }
-
-    /// Row three. A Waking whose terminal group never finalized is ambiguous,
-    /// and stays that way.
-    #[test]
-    fn a_waking_with_no_result_is_ambiguous_rather_than_failed() {
-        let project = Project::new();
-        let plan = shell("exit 0", "");
-        let waking = ambiguously(&project, &plan);
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        let decision = state.ambiguity().expect("the attempt never reported");
-        assert_eq!(decision.ambiguous().waking(), waking);
-        assert_eq!(state.keyword(), "ambiguous");
-        assert!(!state.is_terminal(), "unknown is not failed");
-        assert_eq!(
-            state.to_string(),
-            decision.to_string(),
-            "the row states the decision, which is what an operator has to act on"
-        );
-        assert!(state.to_string().contains("may have executed"));
-        assert_eq!(frontier.unresolved().count(), 1);
-        assert_eq!(
-            frontier.activations()[0].state(),
-            state,
-            "and the listed frontier carries the same row"
-        );
-    }
-
-    /// Row four. A terminal result that does not settle its Activation records
-    /// alone, and the Activation is left open to another attempt on purpose.
-    #[test]
-    fn a_result_that_leaves_the_activation_unresolved_is_a_terminal_attempt_observed() {
-        let project = Project::new();
-        let plan = shell("exit 7", "").authorizing(AttemptAuthority::AnotherPermitted);
-        let attempt = project.run(&plan).expect("the attempt completed");
-        assert!(
-            attempt.left_activation_unresolved(),
-            "the precondition: this attempt recorded its result alone"
-        );
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        assert_eq!(
-            state,
-            &FrontierState::AttemptObserved {
-                waking: attempt.waking().waking(),
-                disposition: Disposition::ExecutionFailed,
-            }
-        );
-        assert_eq!(state.keyword(), "attempt_observed");
-        assert!(!state.is_terminal());
-        assert!(
-            state.authorizes_attempt(),
-            "a known outcome is ordinary retry policy's to decide, and nothing blocks it here"
-        );
-        assert!(state.to_string().contains("execution_failed"));
-        assert_eq!(frontier.unresolved().count(), 1);
-    }
-
-    /// Row five. A satisfied attempt resolves its Activation for downstream
-    /// dataflow.
-    #[test]
-    fn an_activation_resolution_is_resolved_for_downstream_dataflow() {
-        let project = Project::new();
-        let plan = shell("exit 0", "");
-        let attempt = project.run(&plan).expect("the attempt completed");
-        assert_eq!(attempt.disposition(), Disposition::Resolved);
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        assert_eq!(
-            state,
-            &FrontierState::Resolved {
-                basis: attempt.waking().waking()
-            }
-        );
-        assert_eq!(state.keyword(), "resolved");
-        assert!(state.is_terminal());
-        assert!(!state.authorizes_attempt());
-        assert!(state.to_string().contains("resolved by"));
-        assert_eq!(frontier.unresolved().count(), 0);
-    }
-
-    /// Row five's sibling. An Activation resolved by exact substitution is
-    /// resolved for downstream dataflow with no attempt behind it at all — its
-    /// own row, because `Resolved`'s `basis` is a non-optional attempt
-    /// identity and a substituted Activation has none.
-    ///
-    /// `is_terminal` is a non-exhaustive `matches!`, so it would silently
-    /// answer `false` for this row and make every substituted Activation look
-    /// unresolved to the scheduler. It is asserted here rather than trusted.
-    #[test]
-    fn a_substituted_activation_is_resolved_without_any_attempt() {
-        let project = Project::new();
-        let plan = shell("exit 0", "");
-        let attempt = project.run(&plan).expect("the source attempt completed");
-        let source = attempt
-            .fate()
-            .and_then(crate::exec_records::ActivationFate::resolution)
-            .expect("the source resolved")
-            .clone();
-
-        // The substituted Activation is a second one: its values are the
-        // source's, and its identity is its own.
-        let substituted = ActivationPlan::of_summon(
-            ActivationId::generate(),
-            plan.continuation(),
-            plan.summon().clone(),
-            &crate::runtime_fixture::shared_graph().ritual().summons
-                [&crate::runtime_fixture::name("only")],
-            crate::runtime_fixture::shared_graph()
-                .runtime(&crate::runtime_fixture::name("only"))
-                .expect("one Runtime"),
-            None,
-            plan.resolved_inputs(),
-            crate::view_assembly::ViewSpec::new([]),
-        );
-        let resolution = crate::exec_records::ActivationResolution::of_substitution(
-            RecordId::generate(RecordKind::ActivationResolution),
-            substituted.activation(),
-            source.id(),
-            source.slots().to_vec(),
-        );
-        let decision = crate::reuse_decision::ReuseDecision::new(
-            RecordId::generate(RecordKind::ReuseDecision),
-            substituted.activation(),
-            None,
-            crate::reuse_decision::ReuseAnswer::Hit {
-                source: source.id(),
-                witnesses: 1,
-            },
-        );
-        project.with(|open| {
-            crate::reuse_decision::record_substitution(
-                open.content(),
-                open.registry(),
-                &decision,
-                &resolution,
-            )
-            .expect("the substitution group records");
-        });
-
-        let frontier = project.frontier();
-        let state = frontier.of(substituted.activation());
-        assert_eq!(
-            state,
-            &FrontierState::SubstitutionResolved {
-                source: source.id()
-            }
-        );
-        assert_eq!(state.keyword(), "substitution_resolved");
-        assert!(
-            state.is_terminal(),
-            "a substituted Activation has reached a semantic fate nothing may reopen"
-        );
-        assert!(
-            !state.authorizes_attempt(),
-            "and nothing may attempt it again"
-        );
-        assert!(state.to_string().contains("exact substitution from"));
-        assert_eq!(
-            frontier.unresolved().count(),
-            0,
-            "the scheduler must not see a substituted Activation as work"
-        );
-        assert!(format!("{state:?}").contains("SubstitutionResolved"));
-    }
-
-    /// Row six. A terminal disposition with no resolution beside it is terminal
-    /// without a semantic result value.
-    #[test]
-    fn a_terminal_disposition_without_a_resolution_has_no_semantic_value() {
-        let project = Project::new();
-        let plan = shell("exit 3", "");
-        let attempt = project.run(&plan).expect("the attempt completed");
-        assert!(
-            !attempt.left_activation_unresolved(),
-            "the precondition: this attempt settled the Activation"
-        );
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        assert_eq!(
-            state,
-            &FrontierState::TerminalWithoutValue {
-                disposition: Disposition::ExecutionFailed
-            }
-        );
-        assert_eq!(state.keyword(), "terminal_without_value");
-        assert!(state.is_terminal());
-        assert!(!state.authorizes_attempt());
-        assert!(
-            state
-                .to_string()
-                .contains("without a semantic result value")
-        );
-
-        assert!(!frontier.to_string().is_empty());
-        assert_eq!(frontier.activations()[0].activation(), plan.activation());
-        assert!(!frontier.activations()[0].to_string().is_empty());
-        assert!(format!("{frontier:?}").contains("ExecutionFrontier"));
-        assert_eq!(frontier.clone(), frontier);
-    }
-
-    // ------------------------------------------------------------------
-    // Effect-ambiguity conformance, end to end against real Waking records.
-    // ------------------------------------------------------------------
-
-    /// The decision the recorded frontier reaches for an interrupted attempt of
-    /// `extra`'s Summon.
-    fn ambiguity_of(extra: &str) -> (AmbiguousRetry, bool) {
-        let project = Project::new();
-        let plan = shell("exit 0", extra);
-        let waking = ambiguously(&project, &plan);
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        let decision = state
-            .ambiguity()
-            .expect("a Waking with no result is the ambiguous state");
-        assert_eq!(
-            decision.ambiguous().waking(),
-            waking,
-            "the decision names the attempt that actually became ambiguous"
-        );
-        assert_eq!(decision.ambiguous().activation(), plan.activation());
-        assert_eq!(
-            state.authorizes_attempt(),
-            decision.replays(),
-            "whether another attempt is authorized is the policy's answer, not the state's"
-        );
-        (decision.policy(), decision.replays())
-    }
-
-    /// AR-01. No declared external-effect authority defaults the effective
-    /// policy to `safe`, and the fenced attempt may be followed by another.
-    #[test]
-    fn ar_01_a_private_ambiguous_attempt_defaults_to_safe_and_may_be_replayed() {
-        assert_eq!(ambiguity_of(""), (AmbiguousRetry::Safe, true));
-    }
-
-    /// AR-02. Declared external-effect authority and no explicit declaration
-    /// defaults to `unsafe`: automatic replay is blocked and the Activation
-    /// stays unresolved.
-    #[test]
-    fn ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay() {
-        assert_eq!(
-            ambiguity_of("runtime = \"net\"\n"),
-            (AmbiguousRetry::Unsafe, false)
-        );
-    }
-
-    /// AR-03. An explicit `safe` on an effectful Summon authorizes replay, and
-    /// the recorded chain retains which policy permitted it.
-    #[test]
-    fn ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded() {
-        let project = Project::new();
-        let plan = shell("exit 0", "runtime = \"net\"\nambiguous_retry = \"safe\"\n");
-        let waking = ambiguously(&project, &plan);
-
-        let state = project.frontier().of(plan.activation()).clone();
-        let decision = state.ambiguity().expect("ambiguous").clone();
-        assert_eq!(decision.policy(), AmbiguousRetry::Safe);
-        assert!(decision.replays());
-        assert_eq!(
-            decision.fencing(),
-            Some(AttemptCoordinates::after(1, waking)),
-            "the successor names the fenced attempt, which is what records the fencing"
-        );
-
-        // And the successor really does carry it: recording one leaves a
-        // durable chain naming the attempt that became ambiguous.
-        let replay = shell("exit 0", "runtime = \"net\"\nambiguous_retry = \"safe\"\n")
-            .at(decision.fencing().expect("replay is authorized"));
-        project.run(&replay).expect("the successor completed");
-        let followed = project.with(|open| {
-            open.registry()
-                .enumerate(Some(RecordKind::Waking))
-                .expect("the authority answers")
-                .into_iter()
-                .filter_map(|record| {
-                    let bytes = open
-                        .content()
-                        .load(&record.digest())
-                        .expect("the body loads");
-                    Waking::decode(&bytes)
-                        .expect("a Waking reads back")
-                        .coordinates()
-                        .previous()
-                })
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(
-            followed,
-            vec![waking],
-            "exactly one recorded Waking names the fenced attempt as the one it follows"
-        );
-    }
-
-    /// AR-04. An explicit `unsafe` wins over the mechanical default even where
-    /// the sandbox would make replay safe: GIWRI does not reinterpret the
-    /// author's stronger policy.
-    #[test]
-    fn ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects() {
-        assert_eq!(
-            ambiguity_of("ambiguous_retry = \"unsafe\"\n"),
-            (AmbiguousRetry::Unsafe, false)
-        );
-    }
-
-    /// AR-05. A known terminal outcome is ordinary retry policy's to decide.
-    /// `ambiguous_retry` is not consulted, even at its most conservative.
-    #[test]
-    fn ar_05_a_known_result_bypasses_the_ambiguous_policy_entirely() {
-        let project = Project::new();
-        let plan = shell(
-            "exit 7",
-            "runtime = \"net\"\nambiguous_retry = \"unsafe\"\n",
-        )
-        .authorizing(AttemptAuthority::AnotherPermitted);
-        let attempt = project.run(&plan).expect("the attempt completed");
-        assert_eq!(
-            attempt.waking().ambiguous_retry(),
-            AmbiguousRetry::Unsafe,
-            "the precondition: the strictest policy is recorded on this attempt"
-        );
-
-        let frontier = project.frontier();
-        let state = frontier.of(plan.activation());
-        assert_eq!(
-            state.ambiguity(),
-            None,
-            "a recorded outcome is known, so nothing here is ambiguous"
-        );
-        assert!(
-            state.authorizes_attempt(),
-            "and the unsafe policy does not block what ordinary retry policy governs"
-        );
-        assert_eq!(frontier.blocked().count(), 0);
-    }
-
-    /// AR-06. A missing result is never converted into a known failure. Nothing
-    /// is synthesized, nothing is written, and the ambiguity is still there
-    /// after recovery has looked at it.
-    #[test]
-    fn ar_06_a_missing_result_is_never_converted_into_a_known_failure() {
-        let project = Project::new();
-        let plan = shell("exit 0", "runtime = \"net\"\n");
-        ambiguously(&project, &plan);
-
-        let before = project.frontier();
-        assert!(before.of(plan.activation()).ambiguity().is_some());
-
-        let admitted = |kind| {
-            project.with(|open| {
-                open.registry()
-                    .enumerate(Some(kind))
-                    .expect("the authority answers")
-                    .len()
-            })
-        };
-        assert_eq!(admitted(RecordKind::Waking), 1);
-        for invented in [
-            RecordKind::WakingResult,
-            RecordKind::TerminalDisposition,
-            RecordKind::ActivationResolution,
-        ] {
-            assert_eq!(
-                admitted(invented),
-                0,
-                "recovery synthesized a {invented} to make retry policy applicable"
-            );
-        }
-        assert_eq!(
-            project.frontier(),
-            before,
-            "and looking again finds the same ambiguity: reconstruction writes nothing"
-        );
-        assert_eq!(
-            project.frontier().blocked().count(),
-            1,
-            "the Activation stays unresolved and blocked, awaiting explicit reconciliation"
-        );
-    }
-
-    /// The policy is the one the Waking recorded. Editing the definition
-    /// afterwards changes what a *new* attempt would be authorized under and
-    /// changes nothing about an attempt already authorized — otherwise an edit
-    /// alone could authorize replaying an `unsafe` attempt.
-    #[test]
-    fn the_effective_policy_is_the_recorded_one_and_not_a_recomputed_one() {
-        let project = Project::new();
-        let effectful = "runtime = \"net\"\n";
-        let plan = shell("exit 0", effectful);
-        ambiguously(&project, &plan);
-
-        // The definition is edited: the same Summon now declares the opposite
-        // policy, and the one place effective policy is derived agrees.
-        let edited_body = format!(
-            "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n{effectful}ambiguous_retry = \"safe\"\n"
-        );
-        let edited = summon(&edited_body);
-        assert_eq!(
-            edited.effective_ambiguous_retry(&runtime_of(&edited_body)),
-            AmbiguousRetry::Safe,
-            "the precondition: the edited definition would authorize replay"
-        );
-
-        let state = project.frontier().of(plan.activation()).clone();
-        let decision = state.ambiguity().expect("still ambiguous");
-        assert_eq!(
-            decision.policy(),
-            AmbiguousRetry::Unsafe,
-            "history is read from the record, never recomputed from the definition"
-        );
-        assert!(!decision.replays());
-        assert!(!state.authorizes_attempt());
-    }
-
-    // ------------------------------------------------------------------
-    // Fail closed: one case per invalid recovered state.
-    // ------------------------------------------------------------------
-
-    /// A project with one recorded attempt, and the admission that names its
-    /// `WakingResult` body.
-    fn recorded_attempt() -> (Project, RegisteredRecord) {
-        let project = Project::new();
-        project.run(&shell("exit 0", "")).expect("the attempt ran");
-        let admission = project.with(|open| {
-            open.registry()
-                .enumerate(Some(RecordKind::WakingResult))
-                .expect("the authority answers")
-                .into_iter()
-                .next()
-                .expect("the attempt recorded its terminal fact")
-        });
-        assert!(
-            project.recovered(&Promised::nothing()).is_ok(),
-            "the precondition: this project recovers cleanly before it is damaged"
-        );
-        (project, admission)
-    }
-
-    /// §9: the registry admits an identity and the CAS cannot provide the body
-    /// it names.
-    #[test]
-    fn a_record_body_the_store_cannot_provide_fails_closed() {
-        let (project, admission) = recorded_attempt();
-        project.with(|open| {
-            assert_eq!(
-                open.content()
-                    .physical_objects()
-                    .remove(&physical_identity(&admission.digest())),
-                Ok(true),
-                "the body was there to lose"
-            );
-        });
-        assert_eq!(
-            project.recovered(&Promised::nothing()),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::AdmissionBodyMissing
-            ))
-        );
-    }
-
-    /// §9: an acknowledged CAS value verifies incorrectly.
-    #[test]
-    fn a_record_body_that_no_longer_verifies_fails_closed() {
-        let (project, admission) = recorded_attempt();
-        project.with(|open| {
-            let identity = physical_identity(&admission.digest());
-            let objects = open.content().physical_objects();
-            assert_eq!(objects.remove(&identity), Ok(true));
-            objects
-                .put_if_absent(&identity, b"different bytes at an honest identity")
-                .expect("plants bytes no digest names");
-        });
-        assert_eq!(
-            project.recovered(&Promised::nothing()),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::AdmissionBodyMismatched
-            ))
-        );
-    }
-
-    /// §9: the same `RecordId` naming a different record body than the one its
-    /// finalization acknowledged.
-    #[test]
-    fn one_record_identity_with_two_body_digests_fails_closed() {
-        let (project, admission) = recorded_attempt();
-        let elsewhere = project.with(|open| {
-            open.content()
-                .preserve(DigestDomain::FileContent, b"another body entirely")
-                .expect("preserves")
-                .digest()
-        });
-        assert_eq!(
-            project.recovered(
-                &Promised::nothing()
-                    .acknowledged_record(RegisteredRecord::new(admission.id(), elsewhere))
-            ),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::DivergentAdmission
-            ))
-        );
-    }
-
-    /// §9: only part of a semantically atomic record group is visible.
-    #[test]
-    fn a_partially_visible_atomic_group_fails_closed() {
-        let (project, admission) = recorded_attempt();
-        let never_admitted = RecordId::generate(RecordKind::ActivationResolution);
-        assert_eq!(
-            project.recovered(&Promised::nothing().atomic_group(&[admission.id(), never_admitted])),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::PartiallyVisibleGroup
-            ))
-        );
-    }
-
-    /// The same invalid state, found without anybody remembering a promise: the
-    /// conflict evidence and its disposition are always one transaction, so one
-    /// of them alone is a group that came apart.
-    #[test]
-    fn a_conflict_disposition_without_its_evidence_fails_closed() {
-        let project = Project::new();
-        let (conflict, disposition) = project.with(|open| {
-            let conflict = fixture::simple_conflict(open.content());
-            let disposition = conflict.disposition();
-            (conflict, disposition)
-        });
-
-        // The disposition alone, which `record_input_conflict` could not have
-        // produced and only a group that came apart can leave.
-        project.with(|open| {
-            let body = open
-                .content()
-                .preserve(
-                    DigestDomain::TerminalDisposition,
-                    &disposition.to_canonical_bytes(),
-                )
-                .expect("preserves");
-            open.record(&[(disposition.id(), body)]).expect("finalizes");
-        });
-        assert_eq!(
-            project.recovered(&Promised::nothing()),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::PartiallyVisibleGroup
-            ))
-        );
-
-        // And the evidence alone, which is the same group missing its other
-        // half from the other side.
-        let other = Project::new();
-        other.with(|open| {
-            let body = open
-                .content()
-                .preserve(DigestDomain::InputConflict, &conflict.to_canonical_bytes())
-                .expect("preserves");
-            open.record(&[(conflict.id(), body)]).expect("finalizes");
-        });
-        assert_eq!(
-            other.recovered(&Promised::nothing()),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::PartiallyVisibleGroup
-            ))
-        );
-    }
-
-    /// §9: an acknowledged Preserve whose value is gone after recovery.
-    #[test]
-    fn an_acknowledged_value_that_disappeared_fails_closed() {
-        let project = Project::new();
-        let digest = project.with(|open| {
-            let digest = open
-                .content()
-                .preserve(DigestDomain::FileContent, b"an acknowledged value")
-                .expect("preserves")
-                .digest();
-            assert_eq!(
-                open.content()
-                    .physical_objects()
-                    .remove(&physical_identity(&digest)),
-                Ok(true)
-            );
-            digest
-        });
-        assert_eq!(
-            project.recovered(&Promised::nothing().acknowledged_content(digest)),
-            Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::AcknowledgedContentLost
-            ))
-        );
-    }
-
-    /// A valid `Waking` body admitted under a foreign record identity is an
-    /// integrity fault, not authorization: `record_waking` admits a body under
-    /// the identity the body itself states, so recovery refuses the admission
-    /// rather than letting it authorize the attempt its body names.
-    #[test]
-    fn a_waking_admitted_under_a_foreign_identity_fails_closed() {
-        let project = Project::new();
-        project.run(&shell("exit 0", "")).expect("the attempt ran");
-
-        let (admitted, stated) = project.with(|open| {
-            let admission = open
-                .registry()
-                .enumerate(Some(RecordKind::Waking))
-                .expect("the authority answers")
-                .into_iter()
-                .next()
-                .expect("the attempt recorded its Waking");
-            let body = open
-                .content()
-                .load(&admission.digest())
-                .expect("the body loads");
-            let preserved = open
-                .content()
-                .preserve(Waking::DOMAIN, &body)
-                .expect("preserves");
-            let foreign = RecordId::generate(RecordKind::Waking);
-            open.record(&[(foreign, preserved)]).expect("finalizes");
-            (foreign, admission.id())
-        });
-
-        let failure = project
-            .recovered(&Promised::nothing())
-            .expect_err("a misadmitted Waking is refused");
-        assert!(matches!(
-            &failure,
-            RecoveryFailure::Storage(error)
-                if matches!(error.kind(), giwri_store::StoreErrorKind::RecordIdentityConflict)
-        ));
-        assert!(failure.to_string().contains(&admitted.to_string()));
-        assert!(failure.to_string().contains(&stated.to_string()));
-    }
-
-    /// §9: evidence that user code executed before its required Waking became
-    /// durably authoritative. A `WakingResult` is the terminal fact of a
-    /// physical attempt, so one whose Waking is not admitted is exactly that.
-    #[test]
-    fn a_terminal_fact_without_its_waking_fails_closed() {
-        let project = Project::new();
-        let activation = ActivationId::generate();
-        let unauthorized = WakingId::generate();
-        let result = WakingResult::new(
-            RecordId::generate(RecordKind::WakingResult),
-            unauthorized,
-            activation,
-            TerminalClassification::resolved(),
-            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
-            Vec::new(),
-            crate::StdioFacts::undrained(),
-            EvidenceRetention::Always,
-            Vec::new(),
-            CleanupOutcome::Removed,
-            crate::secret_resolution::SecretDeliveryProvenance::default(),
-            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
-            ObservationDuration::from_millis(1),
-        );
-        // Two guards, one invariant. First, `record_terminal` refuses to make
-        // the terminal authoritative at all when no admitted Waking authorizes
-        // the attempt: the hole where a forged terminal became durable and was
-        // only caught on the next recovery is closed at the write.
-        project.with(|open| {
-            let refused = record_terminal(
-                open.content(),
-                open.registry(),
-                &WakingAdmissions::new(),
-                &result,
-                None,
-            )
-            .expect_err("an unauthorized terminal is refused before it is recorded");
-            assert!(
-                refused
-                    .to_string()
-                    .contains("no admitted Waking authorizes"),
-                "{refused}"
-            );
-            assert!(
-                open.registry().lookup(result.id()).unwrap().is_none(),
-                "the refused terminal recorded nothing"
-            );
-        });
-
-        // Second, recovery still fails closed for the decentralized case the
-        // write guard cannot cover: an unauthorized result that reaches this
-        // registry another way — evidence merge from a sibling executor,
-        // modelled here by a direct admission — is refused rather than trusted.
-        project.with(|open| {
-            let body = open
-                .content()
-                .preserve(WakingResult::DOMAIN, &result.to_canonical_bytes())
-                .expect("preserves");
-            open.record(&[(result.id(), body)]).expect("finalizes");
-        });
-
-        assert_eq!(
-            project.recovered(&Promised::nothing()),
-            Err(RecoveryFailure::UnauthorizedExecution {
-                waking: unauthorized,
-                result: result.id(),
-            })
-        );
-        let failure = project
-            .recovered(&Promised::nothing())
-            .expect_err("refused");
-        assert!(failure.to_string().contains("is not authoritative"));
-        assert!(std::error::Error::source(&failure).is_none());
-    }
-
-    /// A record body that will not decode is refused rather than skipped: a
-    /// frontier built from whichever records happened to parse would be a
-    /// different history.
-    ///
-    /// Every family the frontier reads is exercised, because a decoder that is
-    /// never reached is a family recovery has silently stopped checking.
-    #[test]
-    fn a_record_body_that_will_not_decode_fails_closed() {
-        for kind in [
-            RecordKind::Waking,
-            RecordKind::WakingResult,
-            RecordKind::ActivationResolution,
-            RecordKind::TerminalDisposition,
-            RecordKind::InputConflict,
-            // A Capture observation is read back like every other family, and
-            // one whose body will not decode is refused the same way: a
-            // boundary Activation's resolution fact lives in that body, so a
-            // recovery that read past it would be resuming from a history it
-            // could not read.
-            RecordKind::Capture,
-        ] {
-            let project = Project::new();
-            let id = RecordId::generate(kind);
-            project.with(|open| {
-                let body = open
-                    .preserve(b"not a canonical record body")
-                    .expect("preserves");
-                open.record(&[(id, body)]).expect("finalizes");
-            });
-
-            let failure = project
-                .recovered(&Promised::nothing())
-                .expect_err("the body does not decode");
-            assert!(
-                matches!(&failure, RecoveryFailure::Undecodable { record, .. } if *record == id),
-                "a {kind} body that will not decode was not refused: {failure}"
-            );
-            assert!(failure.to_string().contains("could not be read"));
-            assert!(std::error::Error::source(&failure).is_some());
-            assert_eq!(failure.clone(), failure);
-            assert!(format!("{failure:?}").contains("Undecodable"));
-        }
-    }
-
-    /// A `WakingResult` body that *projects* is not thereby a body this build
-    /// can read.
-    ///
-    /// The frontier reads results through a projection — four members out of a
-    /// family that writes many more — and a projection is by construction
-    /// indifferent to what it does not look at. Storage verification says the
-    /// bytes are the bytes the admission named and nothing whatever about
-    /// whether they are a record this build understands. So a body carrying a
-    /// member this family never wrote decodes perfectly through the projection
-    /// and would go on to decide whether resumed work may execute.
-    ///
-    /// The fixture is exactly that body: a real, complete `WakingResult` with
-    /// one foreign member inserted ahead of every member it does write, so the
-    /// canonical ordering is untouched and the only thing wrong with it is the
-    /// thing recovery has to notice.
-    #[test]
-    fn a_waking_result_that_only_projects_is_refused_rather_than_recovered() {
-        let project = Project::new();
-        let waking = WakingId::generate();
-        let activation = ActivationId::generate();
-        let result = WakingResult::new(
-            RecordId::generate(RecordKind::WakingResult),
-            waking,
-            activation,
-            TerminalClassification::resolved(),
-            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
-            Vec::new(),
-            crate::StdioFacts::undrained(),
-            EvidenceRetention::Always,
-            Vec::new(),
-            CleanupOutcome::Removed,
-            crate::secret_resolution::SecretDeliveryProvenance::default(),
-            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
-            ObservationDuration::from_millis(1),
-        );
-        let canonical = result.to_canonical_bytes();
-        let text = String::from_utf8(canonical).expect("a canonical body is text");
-        let foreign = text.replacen('{', "{\"aaa_foreign\":1,", 1);
-
-        // Not vacuous: the projection this recovery used to run on reads the
-        // body without complaint, so what the refusal below proves is the
-        // validation and not an accidentally malformed fixture.
-        assert!(
-            WakingResultFacts::decode(foreign.as_bytes()).is_ok(),
-            "the fixture must be a body the projection accepts, or it proves nothing"
-        );
-
-        project.with(|open| {
-            let body = open
-                .content()
-                .preserve(WakingResult::DOMAIN, foreign.as_bytes())
-                .expect("preserves");
-            open.record(&[(result.id(), body)]).expect("finalizes");
-        });
-
-        let failure = project
-            .recovered(&Promised::nothing())
-            .expect_err("a body this build cannot read whole is refused");
-        assert!(
-            matches!(&failure, RecoveryFailure::Undecodable { record, .. } if *record == result.id()),
-            "a partly-read terminal fact was recovered rather than refused: {failure}"
-        );
-    }
-
-    /// The storage failure arm is a failure to read, not a history: the error
-    /// carries the store's own diagnosis rather than a recovered state.
-    #[test]
-    fn a_storage_failure_is_reported_rather_than_classified() {
-        let failure = RecoveryFailure::from(StoreError::new(
-            "objects/aa",
-            giwri_store::StoreErrorKind::MissingContent,
-        ));
-        assert!(matches!(failure, RecoveryFailure::Storage(_)));
-        assert!(!failure.to_string().is_empty());
-        assert!(std::error::Error::source(&failure).is_some());
-        assert!(
-            !RecoveryFailure::Integrity(IntegrityFailureKind::IncompleteEnumeration)
-                .to_string()
-                .is_empty()
-        );
-    }
-
-    // ------------------------------------------------------------------
-    // The crash matrix, against real execution records.
-    // ------------------------------------------------------------------
-
-    /// Every durability boundary one attempt crosses, stopped at, reopened, and
-    /// classified — and what the executor said must agree with what the
-    /// recovered frontier says, for every one of them.
-    ///
-    /// This is the assertion the whole slice exists for: no interruption
-    /// produces an authoritative success that did not happen, and none produces
-    /// a definite failure that was never observed.
-    ///
-    /// The interesting asymmetry is §1's. An interruption *after* the Waking's
-    /// finalization barrier and before its acknowledgement returns
-    /// [`ExecutionFailure::Authorization`] to the caller, and the Waking is
-    /// nonetheless durable. Recovery re-asks the durable identity rather than
-    /// inferring non-completion from the interrupted call, so that case
-    /// recovers as ambiguous — the conservative answer — rather than as an
-    /// attempt that was never authorized.
-    #[test]
-    fn every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor() {
-        let points = FailPoint::ALL
-            .into_iter()
-            .map(DurabilityPoint::Content)
-            .chain(
-                RegistryFailPoint::ALL
-                    .into_iter()
-                    .map(DurabilityPoint::Registry),
-            );
-        let mut ambiguous = 0;
-        let mut unauthorized = 0;
-        let mut unacknowledged = 0;
-        let mut completed = 0;
-
-        for point in points {
-            // R3 inserts two authoritative admissions (the bootstrap
-            // `RuntimeResolution` and its `RuntimeResolutionResult`) before
-            // every unsandboxed attempt's Waking, so completion is no longer
-            // reached within the first three crossings of a boundary the
-            // Waking or terminal group also cross; the range is widened so
-            // every one of the four recoverable shapes below is still
-            // actually exercised.
-            for occurrence in 1..=8 {
-                let project = Project::new();
-                let plan = shell("exit 0", "");
-                let case = format!("{point} occurrence {occurrence}");
-                let outcome = project.interrupted(&plan, point, occurrence);
-                let frontier = project.frontier();
-                let state = frontier.of(plan.activation());
-
-                match outcome {
-                    Ok(attempt) => {
-                        completed += 1;
-                        assert!(
-                            state.is_terminal(),
-                            "{case}: the attempt finished and the frontier disagrees: {state}"
-                        );
-                        assert_eq!(
-                            state,
-                            &FrontierState::Resolved {
-                                basis: attempt.waking().waking()
-                            },
-                            "{case}"
-                        );
-                    }
-                    // The attempt was authorized and its outcome was never
-                    // observed by the caller. Either the terminal group never
-                    // finalized — the ambiguous state — or it crossed its
-                    // barrier and only the acknowledgement was lost, in which
-                    // case the recorded fate is authoritative and names the
-                    // same attempt. What may never happen is a fate naming an
-                    // attempt nothing authorized.
-                    Err(failure) if failure.may_have_executed() => {
-                        let waking = failure
-                            .ambiguous_waking()
-                            .expect("an attempt that may have executed was authorized");
-                        if let Some(decision) = state.ambiguity() {
-                            ambiguous += 1;
-                            assert_eq!(decision.ambiguous().waking(), waking, "{case}");
-                        } else {
-                            unacknowledged += 1;
-                            assert_eq!(
-                                state,
-                                &FrontierState::Resolved { basis: waking },
-                                "{case}: an unobserved attempt may recover only as ambiguous or \
-                                 as the fate its own terminal group durably recorded"
-                            );
-                        }
-                    }
-                    // Nothing was authorized, so nothing can have run — unless
-                    // the Waking's own barrier was crossed before its
-                    // acknowledgement was lost, which §1 says is not evidence
-                    // of non-completion. Recovery re-asks the durable identity
-                    // and reaches the conservative answer.
-                    Err(_) => {
-                        assert!(
-                            !state.is_terminal(),
-                            "{case}: no attempt reported, so nothing may be terminal: {state}"
-                        );
-                        if state.ambiguity().is_some() {
-                            unacknowledged += 1;
-                        } else {
-                            unauthorized += 1;
-                            assert_eq!(
-                                state,
-                                &FrontierState::NoAttemptAuthorized,
-                                "{case}: nothing became authoritative, so nothing can have run"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        assert!(
-            ambiguous > 0 && unauthorized > 0 && unacknowledged > 0 && completed > 0,
-            "the matrix must reach all four shapes: {ambiguous} ambiguous, \
-             {unauthorized} unauthorized, {unacknowledged} unacknowledged, {completed} completed"
-        );
-    }
-
-    // ------------------------------------------------------------------
-    // Decentralized resume.
-    // ------------------------------------------------------------------
-
-    /// Two resumes of one recorded frontier are siblings. Nothing claims the
-    /// frontier, nothing locks it, and the second caller is not refused.
-    #[test]
-    fn concurrent_resumes_of_one_frontier_create_sibling_continuations() {
-        let project = Project::new();
-        let unresolved = shell("exit 7", "").authorizing(AttemptAuthority::AnotherPermitted);
-        let settled = shell("exit 0", "");
-        project.run(&unresolved).expect("the attempt completed");
-        project.run(&settled).expect("the attempt completed");
-
-        let frontier = project.frontier();
-        let first = frontier.resume();
-        let second = frontier.resume();
-
-        assert_ne!(
-            first.continuation(),
-            second.continuation(),
-            "independent resumes are independent continuations"
-        );
-        assert_eq!(first.activations(), [unresolved.activation()]);
-        assert_eq!(
-            first.activations(),
-            second.activations(),
-            "and both resume the same recorded frontier, which neither took from the other"
-        );
-        assert_eq!(
-            project.frontier(),
-            frontier,
-            "resuming records nothing, so the frontier is unchanged for a third caller"
-        );
-        assert_eq!(first.clone(), first);
-        assert!(format!("{first:?}").contains("ResumedContinuation"));
-    }
-
-    /// Truthful partial completion is preserved rather than rolled back: an
-    /// attempt that recorded its result and no fate stays exactly that, and the
-    /// store's own classifier agrees it is a valid recovered state.
-    #[test]
-    fn truthful_partial_completion_is_preserved_rather_than_rolled_back() {
-        let project = Project::new();
-        let plan = shell("exit 7", "").authorizing(AttemptAuthority::AnotherPermitted);
-        let attempt = project.run(&plan).expect("the attempt completed");
-
-        let promised = Promised::nothing()
-            .attempted(attempt.waking().id())
-            .attempted(attempt.result().id());
-        let frontier = project
-            .recovered(&promised)
-            .expect("a truthful partial is a valid recovered state");
-        assert_eq!(
-            frontier.of(plan.activation()),
-            &FrontierState::AttemptObserved {
-                waking: attempt.waking().waking(),
-                disposition: Disposition::ExecutionFailed,
-            }
-        );
-        assert_eq!(frontier.resume().activations(), [plan.activation()]);
-    }
-
-    /// §9.1's linkage survives a restart: a recovered Waking still names the
-    /// `RuntimeResolutionResult` whose realization it ran under, and that
-    /// result is itself still durable and still successful — so a later
-    /// exact-reuse decision can be made from history rather than from a live
-    /// executor's memory.
-    #[test]
-    fn a_recovered_waking_still_names_the_realization_it_ran_under() {
-        let project = Project::new();
-        let plan = shell("exit 0", "");
-        project.run(&plan).expect("the attempt completed");
-
-        let (wakings, results) = project.with(|open| {
-            let wakings: Vec<Waking> = open
-                .registry()
-                .enumerate(Some(RecordKind::Waking))
-                .expect("the authority answers")
-                .into_iter()
-                .map(|record| {
-                    Waking::decode(&open.content().load(&record.digest()).expect("a body"))
-                        .expect("a Waking reads back")
-                })
-                .collect();
-            let results: Vec<RecordId> = open
-                .registry()
-                .enumerate(Some(RecordKind::RuntimeResolutionResult))
-                .expect("the authority answers")
-                .into_iter()
-                .map(|record| record.id())
-                .collect();
-            (wakings, results)
-        });
-
-        assert_eq!(wakings.len(), 1);
-        assert_eq!(results.len(), 1);
-        assert_eq!(
-            wakings[0].runtime_resolution_result(),
-            results[0],
-            "the linkage is in the body, so it survives whatever the executor forgot"
-        );
-
-        // And the provider's own operations are recovered as their own family,
-        // distinct from Waking recovery: a resolved provider operation is not a
-        // Waking, and its state is not a Waking's ambiguity.
-        let operations = project.with(|open| {
-            crate::runtime_resolution::provider_operations(open.content(), open.registry())
-                .expect("the provider history is readable")
-        });
-        assert_eq!(operations.len(), 1);
-        assert!(operations[0].state().authorizes_waking());
-        assert!(
-            !operations[0].state().proves_payload_ran(),
-            "a realized Runtime says nothing about whether a payload ran, which is \
-             what keeps provider ambiguity distinct from Waking ambiguity"
-        );
-        assert!(project.frontier().unresolved().next().is_none());
-    }
-
-    /// The two ambiguities stay distinct after a restart. An interrupted
-    /// provider operation leaves a `RuntimeResolution` with no result — the
-    /// provider may have acted — and no Waking at all, so nothing about it
-    /// enters the Waking frontier or its `ambiguous_retry` recovery.
-    #[test]
-    fn provider_ambiguity_is_recovered_separately_from_waking_ambiguity() {
-        let project = Project::new();
-        let plan = shell(
-            "exit 0",
-            "runtime = \"net\"\nambiguous_retry = \"unsafe\"\n",
-        );
-        let failure = project
-            .interrupted(
-                &plan,
-                DurabilityPoint::Registry(RegistryFailPoint::BeforeFinalizationBarrier),
-                2,
-            )
-            .expect_err("the provider's result could not be made durable");
-
-        assert!(
-            !failure.may_have_executed(),
-            "no Waking exists, so no payload can have run"
-        );
-        let frontier = project.frontier();
-        assert!(
-            frontier.of(plan.activation()).ambiguity().is_none(),
-            "an incomplete provider operation is not an ambiguous Waking"
-        );
-
-        let operations = project.with(|open| {
-            crate::runtime_resolution::provider_operations(open.content(), open.registry())
-                .expect("the provider history is readable")
-        });
-        assert_eq!(operations.len(), 1);
-        assert!(
-            !operations[0].state().authorizes_waking(),
-            "an operation with no successful result authorizes nothing"
-        );
-    }
-}
+#[path = "instance_recovery/tests.rs"]
+mod tests;

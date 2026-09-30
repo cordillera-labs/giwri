@@ -1,9 +1,9 @@
 {
-  "production_percentage": 0.47,
-  "production_lines": 375,
-  "production_denominator": 79690,
-  "test_lines": 2839,
-  "total_percentage": 1.79,
-  "clones": 260,
-  "recorded": "2026-09-08"
+  "production_percentage": 0.39,
+  "production_lines": 348,
+  "production_denominator": 88993,
+  "test_lines": 3063,
+  "total_percentage": 1.72,
+  "clones": 277,
+  "recorded": "2026-09-29"
 }
