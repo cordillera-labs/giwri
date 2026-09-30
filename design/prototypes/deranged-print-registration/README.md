@@ -69,14 +69,18 @@ Reduced-motion implementations should render the plates aligned rather than depe
 
 The current prototype now includes a dependency-free **WebGL2 mask-field renderer**.
 
-The authored SVG separations remain the canonical prototype geometry and are
-retained in the document as a fallback. At startup, each separation is
-rasterized to a mask texture. The GPU renderer samples those exact masks rather
-than maintaining a second hand-authored approximation of the plate shapes.
+The authored SVG separations remain the canonical prototype geometry. They now
+also remain the **normal visible hard-ink layer** rather than asking the raster
+shader to reproduce every crisp print edge. At startup, the same SVG
+separations are rasterized to mask textures for the GPU field pass. This keeps
+the visible print temporally stable while the field effects remain derived from
+exactly the same authored geometry.
 
 The same mask drives several presentation channels:
 
-- **plate fill** — the hard-edged spot-colour body;
+- **plate fill during materialization** — WebGL temporarily carries the
+  appearing spot-colour body during re-conjuration, then hands the stable image
+  back to the vector plate;
 - **edge emission** — energy is derived from mask discontinuities rather than a
   generic box glow;
 - **depth/parallax** — gold, cyan, and violet occupy slightly different
@@ -133,16 +137,40 @@ contract:
   stabilize the mask's 0.5 coverage contour under motion and scale;
 - the wider apparition halo uses an eight-direction neighborhood rather than an
   axial four-tap maximum;
-- tiny presentation-scale breathing is reduced so it does not continuously
-  phase-shift thin geometry;
-- animated registration offsets are quantized to **quarter-pixel** increments,
-  retaining visible drift without perpetual micro-crawl.
+- presentation-scale breathing is removed from the plate sampling path so it
+  cannot churn texture LOD on thin geometry;
+- normal hard print edges are rendered by the authored SVG vector plates while
+  the GPU concentrates on field emission, halo, interference, and transient
+  materialization;
+- registration motion remains continuous rather than quarter-pixel quantized,
+  because quantization itself produced visible stepping once the vector layer
+  became the stable ink surface.
 
 These are rendering constraints, not new visual semantics. The goal is for fine
 conjured marks to look delicate without being numerically fragile.
 
 > **If a feature is important enough to glow, drift, or interfere, it must have
 > enough sampling footprint to survive those effects.**
+
+
+## Vector-ink / GPU-field split
+
+The second stability pass makes the rendering boundary explicit:
+
+- **SVG vector plates own the settled visible ink.**
+- **WebGL owns the field around that ink.**
+- During re-conjuration, the GPU temporarily owns the materializing fill and
+  cross-fades back to the vector plate near the end of the reveal.
+
+This avoids treating a raster mask as the final hard edge of the graphic while
+still preserving the central experiment: the same authored plate geometry
+drives both the visible image and the field holding it together.
+
+Re-conjuration also no longer uses coarse value-noise threshold cells. The
+materialization front is generated from domain-warped, multi-octave gradient
+noise and its threshold width is expanded with screen-space derivatives. The
+goal is a continuous apparition density field rather than visible rectangular
+or cellular discontinuities.
 
 ## Semantic boundary
 
