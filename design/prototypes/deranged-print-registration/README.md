@@ -115,6 +115,35 @@ the canonical interaction geometry or durable apparatus.
 
 The renderer falls back to the authored SVG plates if WebGL2 is unavailable.
 
+## Sampling-stability pass
+
+Thin authored marks exposed two temporal artifacts in the first GPU pass:
+short dash segments flickered as they crossed subpixel boundaries, and the
+derived edge field shimmered because small alpha changes were being amplified
+by raw neighbor-difference sampling.
+
+The prototype now treats temporal stability as part of the conjured material
+contract:
+
+- plate masks are rasterized at **4×** the authored SVG coordinate resolution;
+- fine plate ink has a larger minimum stroke footprint, with dashed marks
+  slightly heavier than continuous fine lines;
+- supersampled mask textures use **trilinear mipmapped minification**;
+- plate fill and edge extraction use screen-space derivatives (`fwidth`) to
+  stabilize the mask's 0.5 coverage contour under motion and scale;
+- the wider apparition halo uses an eight-direction neighborhood rather than an
+  axial four-tap maximum;
+- tiny presentation-scale breathing is reduced so it does not continuously
+  phase-shift thin geometry;
+- animated registration offsets are quantized to **quarter-pixel** increments,
+  retaining visible drift without perpetual micro-crawl.
+
+These are rendering constraints, not new visual semantics. The goal is for fine
+conjured marks to look delicate without being numerically fragile.
+
+> **If a feature is important enough to glow, drift, or interfere, it must have
+> enough sampling footprint to survive those effects.**
+
 ## Semantic boundary
 
 The prototype does **not** encode failure, uncertainty, stale state, execution progress, or instability. Deranged presentation preference is the only source of the ambient registration motion shown here.
