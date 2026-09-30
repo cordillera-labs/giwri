@@ -3085,6 +3085,56 @@ fn resume_refuses_a_missing_tree_leaf_before_admitting_a_child() {
 }
 
 #[test]
+fn resume_content_validation_rejects_an_unsupported_digest_domain() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let unsupported = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::DefinitionText,
+        b"not an immutable execution value",
+    );
+
+    let error = super::resume::validate_content_ref(&content, unsupported)
+        .expect_err("resume only materializes file, collection, and tree values");
+
+    assert!(error.contains("unsupported digest domain"), "{error}");
+    assert!(error.contains("definition-text"), "{error}");
+}
+
+#[test]
+fn resume_content_validation_enforces_the_nested_tree_depth_limit() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let mut child = content
+        .preserve_tree(&giwri_domain::TreeRecord::new([]).unwrap(), &[])
+        .expect("the leaf tree is preserved");
+
+    for _ in 0..=giwri_domain::TreeRecord::RESOLVE_DEPTH_LIMIT {
+        let parent = giwri_domain::TreeRecord::new([giwri_domain::TreeEntry::new(
+            "nested",
+            giwri_domain::TreeEntryKind::Directory,
+            child.digest(),
+        )
+        .expect("the nested directory entry is well formed")])
+        .expect("the single-entry tree is canonical");
+        child = content
+            .preserve_tree(&parent, std::slice::from_ref(&child))
+            .expect("the nested tree is preserved");
+    }
+
+    let error = super::resume::validate_content_ref(&content, child.digest())
+        .expect_err("a tree deeper than the supported limit is refused");
+
+    assert!(
+        error.contains("exceeds the supported verification depth"),
+        "{error}"
+    );
+}
+
+#[test]
 fn resume_validates_a_shared_file_digest_once_across_distinct_tree_paths() {
     let ritual = LINEAR
         .replace(
@@ -3403,6 +3453,477 @@ fn copied_history_with_record_damage(
         .finalize()
         .expect("the copied history is admitted");
     copied
+}
+
+/// Re-admit an authentic history and add a second valid record body under a
+/// fresh identity while keeping its semantic references unchanged.
+fn copied_history_with_duplicate_record(source: &Path, target: RecordId) -> Project {
+    copied_history_with_duplicate_record_mode(source, target, |_| {}, false)
+}
+
+fn copied_history_with_later_attempt_result(source: &Path, target: RecordId) -> Project {
+    copied_history_with_duplicate_record_mode(source, target, |_| {}, true)
+}
+
+fn copied_history_with_duplicate_record_edit(
+    source: &Path,
+    target: RecordId,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Project {
+    copied_history_with_duplicate_record_mode(source, target, edit, false)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "this fixture copies the full registry and optionally adds a linked retry attempt"
+)]
+fn copied_history_with_duplicate_record_mode(
+    source: &Path,
+    target: RecordId,
+    edit: impl FnOnce(&mut serde_json::Value),
+    later_attempt: bool,
+) -> Project {
+    let copied = project();
+    fs::copy(source.join("r.toml"), copied.path().join("r.toml"))
+        .expect("the pinned ritual source is copied");
+    let private_root = giwri_domain::EnginePrivateRoot::giwri_state();
+    let private = private_root.location().as_str();
+    copy_fixture_objects(
+        &source.join(private).join("store/objects"),
+        &copied.path().join(private).join("store/objects"),
+    );
+
+    let original = resume_registry_snapshot(source);
+    let (source_content, _) = open_content_substrate(source, &DurabilityObservation::unobserved())
+        .expect("the source substrate opens");
+    let (content, index) =
+        open_content_substrate(copied.path(), &DurabilityObservation::unobserved())
+            .expect("the copied substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let mut transaction = registry.begin().expect("the copied registry begins");
+    let target_admission = original
+        .iter()
+        .find(|admission| admission.id() == target)
+        .expect("the duplicated record belongs to the source history");
+    let target_digest = target_admission.digest();
+    let mut duplicate_body = source_content
+        .load(&target_digest)
+        .expect("the duplicated body reads");
+    let mut duplicate: serde_json::Value =
+        serde_json::from_slice(&duplicate_body).expect("the duplicated record is JSON");
+    let duplicate_id = RecordId::generate(target.kind());
+    duplicate["id"] = serde_json::Value::String(duplicate_id.to_string());
+    let additional_waking = if later_attempt {
+        assert_eq!(target.kind(), RecordKind::WakingResult);
+        let prior_waking = duplicate["waking"]
+            .as_str()
+            .expect("the WakingResult names its attempt")
+            .to_owned();
+        let prior_waking_admission = original
+            .iter()
+            .find(|admission| {
+                admission.kind() == RecordKind::Waking
+                    && source_content
+                        .load(&admission.digest())
+                        .ok()
+                        .and_then(|bytes| giwri_engine::Waking::decode(&bytes).ok())
+                        .is_some_and(|waking| waking.waking().to_string() == prior_waking)
+            })
+            .expect("the duplicated result's Waking belongs to the history");
+        let mut waking_value: serde_json::Value = serde_json::from_slice(
+            &source_content
+                .load(&prior_waking_admission.digest())
+                .expect("the prior Waking body reads"),
+        )
+        .expect("the prior Waking is JSON");
+        let next_waking = giwri_domain::WakingId::generate();
+        let next_waking_id = RecordId::generate(RecordKind::Waking);
+        waking_value["id"] = serde_json::Value::String(next_waking_id.to_string());
+        waking_value["waking"] = serde_json::Value::String(next_waking.to_string());
+        waking_value["attempt_ordinal"] = serde_json::json!(1);
+        waking_value["previous_waking"] = serde_json::Value::String(prior_waking);
+        duplicate["waking"] = serde_json::Value::String(next_waking.to_string());
+        Some((
+            next_waking_id,
+            serde_json::to_vec(&waking_value).expect("the later Waking remains JSON"),
+        ))
+    } else {
+        None
+    };
+    edit(&mut duplicate);
+    duplicate_body = serde_json::to_vec(&duplicate).expect("the duplicate remains JSON");
+
+    for admission in original {
+        let body = source_content
+            .load(&admission.digest())
+            .expect("the authentic admitted body reads");
+        let preserved = content
+            .preserve(admission.digest().domain(), &body)
+            .expect("the copied body is preserved");
+        transaction
+            .admit(admission.id(), preserved)
+            .expect("the copied admission is staged");
+    }
+    let duplicate_preserved = content
+        .preserve(target_digest.domain(), &duplicate_body)
+        .expect("the duplicate body is preserved");
+    transaction
+        .admit(duplicate_id, duplicate_preserved)
+        .expect("the duplicate admission is staged");
+    if let Some((waking_id, waking_body)) = additional_waking {
+        let preserved = content
+            .preserve(giwri_engine::Waking::DOMAIN, &waking_body)
+            .expect("the later Waking body is preserved");
+        transaction
+            .admit(waking_id, preserved)
+            .expect("the later Waking admission is staged");
+    }
+    transaction
+        .finalize()
+        .expect("the copied history and duplicate are admitted");
+    copied
+}
+
+fn admit_test_child_continuation(
+    project: &Project,
+    parent: ExecutionContinuationId,
+    child: RecordId,
+) -> ExecutionContinuationId {
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the copied substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        parent,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the copied parent branch reconstructs");
+    let frontier = branch
+        .segments()
+        .last()
+        .map_or_else(Vec::new, |segment| segment.record_ids().to_vec());
+    let parent_record = RecordId::new(RecordKind::ExecutionContinuation, parent.as_uuid())
+        .expect("the parent identity is a continuation record");
+    let child_record = ExecutionContinuationRecord::child(
+        child,
+        branch.graph_instance_record().id(),
+        parent_record,
+        frontier,
+    )
+    .expect("the child cut names the parent's direct segment");
+    giwri_engine::admit_execution_continuation(&content, &registry, &child_record)
+        .expect("the test child continuation is admitted");
+    ExecutionContinuationId::from_uuid(child.as_uuid())
+        .expect("the child identity is a typed continuation")
+}
+
+#[test]
+fn resume_refuses_duplicate_selected_waking_results_at_one_attempt() {
+    let (source, root, _, _, _) = interrupted_linear_before_report_waking();
+    let build = recorded(
+        source.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "build")
+    .expect("the settled producer Activation is recorded")
+    .activation_id();
+    let result = recorded(
+        source.path(),
+        RecordKind::WakingResult,
+        giwri_engine::WakingResultFacts::decode,
+    )
+    .into_iter()
+    .find(|result| result.activation() == build)
+    .expect("the settled producer has a WakingResult");
+    let copied = copied_history_with_duplicate_record(source.path(), result.id());
+    let before = resume_registry_snapshot(copied.path());
+
+    let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+        .expect_err("resume refuses ambiguous same-attempt terminal facts");
+    assert!(
+        error
+            .to_string()
+            .contains("multiple selected WakingResults at attempt"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+#[test]
+fn resume_orders_multiple_selected_waking_results_by_attempt_ordinal() {
+    let (source, root, _, _, _) = interrupted_linear_before_report_waking();
+    let build = recorded(
+        source.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "build")
+    .expect("the settled producer Activation is recorded")
+    .activation_id();
+    let result = recorded(
+        source.path(),
+        RecordKind::WakingResult,
+        giwri_engine::WakingResultFacts::decode,
+    )
+    .into_iter()
+    .find(|result| result.activation() == build)
+    .expect("the settled producer has a WakingResult");
+    let copied = copied_history_with_later_attempt_result(source.path(), result.id());
+
+    let (resumed, sound) =
+        run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+            .expect("resume retains the highest ordinal among known attempts");
+    assert!(sound, "the pending consumer completes: {resumed:?}");
+    assert!(
+        resumed
+            .resume
+            .as_ref()
+            .is_some_and(|report| !report.no_work)
+    );
+}
+
+#[test]
+fn resume_refuses_a_waking_linked_to_another_activations_input_set() {
+    let (source, root, report_activation, _, _) = interrupted_linear_before_report_waking();
+    let build_waking = recorded(
+        source.path(),
+        RecordKind::Waking,
+        giwri_engine::Waking::decode,
+    )
+    .into_iter()
+    .find(|waking| waking.summon().as_str() == "build")
+    .expect("the settled producer has a Waking");
+    let copied =
+        copied_history_with_duplicate_record_edit(source.path(), build_waking.id(), |record| {
+            record["waking"] =
+                serde_json::Value::String(giwri_domain::WakingId::generate().to_string());
+            record["activation"] = serde_json::Value::String(report_activation.to_string());
+            record["summon"] = serde_json::Value::String("report".to_owned());
+        });
+    let before = resume_registry_snapshot(copied.path());
+
+    let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+        .expect_err("resume refuses an attempt whose immutable input set belongs elsewhere");
+    assert!(
+        error
+            .to_string()
+            .contains("disagrees with its resolved-input set"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+#[test]
+fn resume_refuses_duplicate_selected_activations_for_one_summon() {
+    let (source, root, _, _, _) = interrupted_linear_before_report_waking();
+    let activation = recorded(
+        source.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "build")
+    .expect("the producer Activation is recorded");
+    let copied = copied_history_with_duplicate_record(source.path(), activation.id());
+    let before = resume_registry_snapshot(copied.path());
+
+    let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+        .expect_err("resume refuses two Activations for one Summon");
+    assert!(
+        error
+            .to_string()
+            .contains("multiple Activations for Summon 'build'"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+#[test]
+fn resume_refuses_duplicate_selected_resolutions_for_one_activation() {
+    let (source, root, list_activation, _, _) = interrupted_collection_with_pending_report();
+    let resolution = recorded(
+        source.path(),
+        RecordKind::ActivationResolution,
+        giwri_engine::ActivationResolutionFacts::decode,
+    )
+    .into_iter()
+    .find(|resolution| resolution.activation() == list_activation)
+    .expect("the settled collection Activation has a resolution");
+    let copied = copied_history_with_duplicate_record(source.path(), resolution.id());
+    let before = resume_registry_snapshot(copied.path());
+
+    let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
+        .expect_err("resume refuses duplicate selected resolution facts");
+    assert!(
+        error
+            .to_string()
+            .contains("has multiple selected resolutions"),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+#[test]
+fn resume_refuses_contradictory_pre_waking_input_sets_for_one_activation() {
+    let (source, root, report_activation, input_set, _) = interrupted_linear_before_report_waking();
+    let child_record = RecordId::generate(RecordKind::ExecutionContinuation);
+    let child_id = ExecutionContinuationId::from_uuid(child_record.as_uuid())
+        .expect("the child identity is a typed continuation");
+    let copied = copied_history_with_duplicate_record_edit(source.path(), input_set, |record| {
+        record["inputs"] = serde_json::json!([]);
+        record["continuation"] = serde_json::Value::String(child_id.to_string());
+    });
+    let child_id = admit_test_child_continuation(&copied, root, child_record);
+    let before = resume_registry_snapshot(copied.path());
+
+    let error = run_resume_anchored(&held(copied.path()), child_id, &[], None, &mut Vec::new())
+        .expect_err("resume refuses contradictory input snapshots before retry");
+    assert!(
+        error.to_string().contains(&format!(
+            "Activation {report_activation} has contradictory pre-Waking"
+        )),
+        "{error}"
+    );
+    assert_eq!(resume_registry_snapshot(copied.path()), before);
+}
+
+#[test]
+fn resumed_execution_maps_workspace_failure_before_child_admission() {
+    let (project, root, _, _, _) = interrupted_linear_before_report_waking();
+    let before = resume_pinned_record_counts(project.path());
+    let anchored = held(project.path());
+    let config = crate::project_resolution::read_anchored_project(&anchored)
+        .expect("the current project configuration reads");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) =
+        open_content_substrate(project.path(), &observation).expect("the substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the interrupted branch reconstructs");
+    let mut warnings = Vec::new();
+    let prepared =
+        super::resume::prepare_resume(&content, branch, &config, project.path(), &mut warnings)
+            .expect("pending work prepares");
+    let secrets = super::secret_source(&[]).expect("there are no requested secrets");
+    let environment = super::resume::ResumeEnvironment {
+        anchored: &anchored,
+        project_root: project.path(),
+        content: &content,
+        registry: &registry,
+        parent: super::resume::continuation_record_id(root),
+        secrets: &secrets,
+    };
+    let error = super::resume::execute_resumed_branch_with(
+        environment,
+        prepared,
+        None,
+        &mut warnings,
+        |_, project_root| {
+            super::resume::map_resume_workspace(
+                Err(std::io::Error::other(
+                    "injected temporary-directory refusal",
+                )),
+                project_root,
+            )
+        },
+        super::select_sandbox,
+    )
+    .expect_err("a workspace refusal stops before creating a child continuation");
+    assert!(
+        error.to_string().contains("cannot create workspace"),
+        "{error}"
+    );
+    drop(registry);
+    drop(content);
+    drop(index);
+    drop(anchored);
+    assert_eq!(resume_pinned_record_counts(project.path()), before);
+}
+
+#[test]
+fn resumed_execution_maps_sandbox_failure_before_child_admission() {
+    let (project, root, _, _, _) = interrupted_linear_before_report_waking();
+    let before = resume_pinned_record_counts(project.path());
+    let anchored = held(project.path());
+    let config = crate::project_resolution::read_anchored_project(&anchored)
+        .expect("the current project configuration reads");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) =
+        open_content_substrate(project.path(), &observation).expect("the substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the interrupted branch reconstructs");
+    let mut warnings = Vec::new();
+    let mut prepared =
+        super::resume::prepare_resume(&content, branch, &config, project.path(), &mut warnings)
+            .expect("pending work prepares");
+    prepared.sandbox_kind = giwri_sandbox::SandboxKind::LinuxNamespaces;
+    let secrets = super::secret_source(&[]).expect("there are no requested secrets");
+    let environment = super::resume::ResumeEnvironment {
+        anchored: &anchored,
+        project_root: project.path(),
+        content: &content,
+        registry: &registry,
+        parent: super::resume::continuation_record_id(root),
+        secrets: &secrets,
+    };
+    let error = super::resume::execute_resumed_branch_with(
+        environment,
+        prepared,
+        None,
+        &mut warnings,
+        |_, project_root| super::resume::map_resume_workspace(TempDir::new(), project_root),
+        |unsandboxed, _, _| {
+            assert!(!unsandboxed, "resume requires the pinned Linux sandbox");
+            Err(super::graph_instance_admission_error(
+                project.path(),
+                "injected sandbox selection refusal".to_owned(),
+            ))
+        },
+    )
+    .expect_err("a sandbox refusal stops before creating a child continuation");
+    assert!(
+        error
+            .to_string()
+            .contains("injected sandbox selection refusal"),
+        "{error}"
+    );
+    drop(registry);
+    drop(content);
+    drop(index);
+    drop(anchored);
+    assert_eq!(resume_pinned_record_counts(project.path()), before);
 }
 
 #[test]
@@ -3729,6 +4250,637 @@ fn resume_refuses_a_persisted_graph_instance_linked_to_a_direct_capture() {
         "{error}"
     );
     assert_eq!(resume_registry_snapshot(project.path()), before);
+}
+
+#[test]
+fn resume_refuses_definition_text_that_does_not_match_the_pinned_graph_identity() {
+    let project = project();
+    let path = write_ritual(project.path(), LINEAR);
+    assert!(
+        run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .unwrap()
+            .1
+    );
+    let original = recorded(
+        project.path(),
+        RecordKind::GraphInstance,
+        GraphInstanceRecord::decode,
+    )
+    .pop()
+    .expect("the completed run has a GraphInstance");
+    let admission = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        .into_iter()
+        .find(|capture| capture.id() == original.admission_capture())
+        .expect("the original admission Capture is recorded");
+    let alternate_text = LINEAR.replace("echo hi", "echo changed");
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the content substrate opens");
+    let alternate_definition = content
+        .preserve(
+            giwri_domain::DigestDomain::DefinitionText,
+            alternate_text.as_bytes(),
+        )
+        .expect("the alternate definition is preserved");
+    drop(content);
+    drop(index);
+    let root = admit_corrupt_graph_root(
+        project.path(),
+        &original,
+        &admission,
+        original.effective_configuration(),
+        alternate_definition.digest(),
+        original.executor_profile(),
+    );
+
+    let error = run_resume_anchored(&held(project.path()), root, &[], None, &mut Vec::new())
+        .expect_err("the pinned text cannot be substituted for a different graph identity");
+
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error
+            .to_string()
+            .contains("does not reproduce the GraphInstance's recorded identity"),
+        "{error}"
+    );
+}
+
+#[test]
+fn pinned_automatic_entry_selection_refuses_ambiguous_or_inconsistent_history() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let digest = |domain| giwri_domain::ContentDigest::compute(domain, b"selection fixture");
+    let graph_with_two_entries = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"selection\"\n",
+            "entries = [\"first\", \"second\"]\n\n",
+            "[ritual.summon.first]\ncommand = [\"true\"]\n\n",
+            "[ritual.summon.second]\ncommand = [\"true\"]\n",
+        )
+        .to_owned(),
+    )
+    .expect("the multi-entry Ritual is valid");
+    let single_entry_graph = crate::document_loading::load_text(LINEAR.to_owned())
+        .expect("the single-entry Ritual is valid");
+
+    for (entries, graph, expected) in [
+        (
+            Vec::new(),
+            &graph_with_two_entries.graph,
+            "pinned automatic selection requires one entry",
+        ),
+        (
+            vec![Name::new("not_the_automatic_entry").unwrap()],
+            &single_entry_graph.graph,
+            "does not reproduce the selected entries",
+        ),
+    ] {
+        let configuration = EffectiveConfigurationSnapshot::new(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+        );
+        content
+            .preserve(
+                giwri_domain::DigestDomain::EffectiveConfiguration,
+                configuration.canonical_bytes(),
+            )
+            .expect("the pinned configuration is preserved");
+        let instance = GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            digest(giwri_domain::DigestDomain::DefinitionText),
+            digest(giwri_domain::DigestDomain::NormalizedDefinition),
+            None,
+            None,
+            digest(giwri_domain::DigestDomain::ElaboratedGraph),
+            configuration.digest(),
+            RecordId::generate(RecordKind::Capture),
+            digest(giwri_domain::DigestDomain::Tree),
+            GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
+                "/fixture/ritual.toml",
+            )),
+            giwri_domain::ObservationTimestamp::new(1, giwri_domain::ClockQuality::Unknown),
+            "fixture-executor",
+            "0.1.0",
+            None,
+        )
+        .expect("the synthetic root pins typed identities");
+
+        let error =
+            super::resume::load_pinned_selection(&content, &instance, graph, project.path())
+                .expect_err("the stored automatic selection cannot be replayed against this graph");
+
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn resume_resolution_restore_validates_slot_names_domains_and_legacy_ownership() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let graph = crate::document_loading::load_text(LINEAR.to_owned())
+        .expect("the single-entry Ritual is valid")
+        .graph;
+    let build = Name::new("build").expect("the Summon name is valid");
+    let artifacts = Name::new("artifacts").expect("the slot name is valid");
+
+    let unknown_resolution = ActivationResolution::new(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::generate(),
+        giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+        Vec::new(),
+    );
+    let unknown_bytes = unknown_resolution.to_canonical_bytes();
+    let unknown_facts = giwri_engine::ActivationResolutionFacts::decode(&unknown_bytes)
+        .expect("the empty resolution fact is canonical");
+    let unknown = Name::new("missing").expect("the unknown Summon name is valid");
+    let unknown_error = super::resume::restore_activation_resolution(
+        &content,
+        &graph,
+        &unknown,
+        unknown_facts,
+        &unknown_bytes,
+    )
+    .expect_err("a resolution cannot be projected onto an unknown Summon");
+    assert!(
+        unknown_error.contains("unknown resolved Summon"),
+        "{unknown_error}"
+    );
+    let file_value = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::FileContent,
+        b"wrong value family",
+    );
+
+    let cases = [
+        (
+            vec![giwri_engine::SlotCandidate::new(
+                Name::new("undeclared").unwrap(),
+                SlotKind::File,
+                file_value,
+            )],
+            "names undeclared slot",
+        ),
+        (
+            vec![giwri_engine::SlotCandidate::new(
+                artifacts.clone(),
+                SlotKind::File,
+                file_value,
+            )],
+            "expected tree",
+        ),
+        (Vec::new(), "has 0 values"),
+    ];
+    for (slots, expected) in cases {
+        let record = ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            ActivationId::generate(),
+            giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+            slots,
+        );
+        let bytes = record.to_canonical_bytes();
+        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
+            .expect("the mismatched resolution remains canonically encoded");
+
+        let error =
+            super::resume::restore_activation_resolution(&content, &graph, &build, facts, &bytes)
+                .expect_err("a resolution inconsistent with the pinned slot contract is refused");
+
+        assert!(error.contains(expected), "{error}");
+    }
+
+    let tree = content
+        .preserve_tree(&giwri_domain::TreeRecord::new([]).unwrap(), &[])
+        .expect("the legacy result tree is preserved");
+    let legacy = ActivationResolution::new(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::generate(),
+        giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+        vec![giwri_engine::SlotCandidate::new(
+            artifacts.clone(),
+            SlotKind::Tree,
+            tree.digest(),
+        )],
+    );
+    let bytes = legacy.to_canonical_bytes();
+    let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
+        .expect("the legacy resolution facts decode");
+    let restored =
+        super::resume::restore_activation_resolution(&content, &graph, &build, facts, &bytes)
+            .expect("legacy resolution ownership is preserved as absent");
+
+    assert_eq!(restored.continuation(), None);
+    assert_eq!(restored.value(&artifacts), Some(tree.digest()));
+}
+
+#[test]
+fn resume_projection_rehydrates_a_pending_linear_branch_from_its_records() {
+    let (project, root, report_activation, input_set, _) =
+        interrupted_linear_before_report_waking();
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) =
+        open_content_substrate(project.path(), &observation).expect("the content substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the interrupted branch reconstructs");
+    let graph = crate::document_loading::load_text(LINEAR.to_owned())
+        .expect("the pinned Ritual is valid")
+        .graph;
+    let (_, selected) = super::resume::load_pinned_selection(
+        &content,
+        branch.graph_instance_record(),
+        &graph,
+        project.path(),
+    )
+    .expect("the pinned automatic entry selection rehydrates");
+
+    let (projection, has_work) = super::resume::project_resumable_branch(
+        &branch,
+        &content,
+        &graph,
+        &selected,
+        project.path(),
+    )
+    .expect("the selected branch's scheduler and execution facts rehydrate");
+
+    assert!(has_work, "the report consumer is still pending");
+    assert!(
+        projection
+            .resolutions
+            .contains_key(&Name::new("build").unwrap())
+    );
+    assert_eq!(
+        projection.prior_inputs[&report_activation].id(),
+        input_set,
+        "the consumer's pre-Waking input set is restored from its selected lineage"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fail-closed projection cases share one costly recovered-branch fixture"
+)]
+fn resume_projection_helpers_refuse_facts_outside_the_selected_branch() {
+    let project = project();
+    let path = write_ritual(project.path(), LINEAR);
+    assert!(
+        run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .unwrap()
+            .1
+    );
+    let root = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the completed run has a root continuation");
+    let root_id = ExecutionContinuationId::from_uuid(root.id().as_uuid())
+        .expect("the root identity is typed");
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the content substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root_id,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the completed GraphInstance branch reconstructs");
+    let graph = crate::document_loading::load_text(LINEAR.to_owned())
+        .expect("the pinned Ritual is valid")
+        .graph;
+    let facts = super::resume::BranchResumeFacts {
+        wakings: std::collections::BTreeMap::new(),
+        resolutions: std::collections::BTreeMap::new(),
+        input_sets: std::collections::BTreeMap::new(),
+    };
+    let projection_context = super::resume::ResumeProjectionContext {
+        content: &content,
+        branch: &branch,
+        graph: &graph,
+        facts: &facts,
+    };
+    let summon = Name::new("build").expect("the Summon name is valid");
+    let activation = ActivationId::generate();
+    let missing_record = RecordId::generate(RecordKind::Activation);
+
+    let mut no_input_projection = super::resume::ResumeProjection::default();
+    super::resume::restore_frontier_state(
+        &projection_context,
+        activation,
+        &summon,
+        &graph.ritual().summons[&summon],
+        &giwri_engine::FrontierState::NoAttemptAuthorized,
+        &mut no_input_projection,
+    )
+    .expect("an Activation without prior input evidence needs no restoration");
+    assert!(no_input_projection.prior_inputs.is_empty());
+
+    let body_error = super::resume::branch_record_body(&content, &branch, missing_record)
+        .expect_err("a requested identity must belong to the selected branch");
+    assert!(
+        body_error.contains("missing required record"),
+        "{body_error}"
+    );
+
+    let retry_error = super::resume::restore_retry_state(
+        &projection_context,
+        activation,
+        &summon,
+        giwri_domain::WakingId::generate(),
+        None,
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("an unresolved Activation cannot borrow a missing Waking");
+    assert!(retry_error.contains("is missing Waking"), "{retry_error}");
+
+    let summon_definition = &graph.ritual().summons[&summon];
+    let resolution_error = super::resume::restore_resolution_state(
+        &projection_context,
+        activation,
+        &summon,
+        summon_definition,
+        giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("a resolved state must carry its selected resolution");
+    assert!(
+        resolution_error.contains("has no selected resolution"),
+        "{resolution_error}"
+    );
+
+    let capture_error = super::resume::restore_boundary_capture(
+        &projection_context,
+        activation,
+        &summon,
+        summon_definition,
+        RecordId::generate(RecordKind::Capture),
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("an ordinary Summon cannot claim a boundary Capture frontier");
+    assert!(
+        capture_error.contains("non-Capture Activation"),
+        "{capture_error}"
+    );
+
+    let input_set = branch
+        .selected_records()
+        .iter()
+        .find(|record| record.kind() == RecordKind::ResolvedInputSet)
+        .expect("the completed Waking names a recorded input set");
+    let input_bytes = super::resume::branch_record_body(&content, &branch, input_set.id())
+        .expect("the selected input-set body is available");
+    let decoded_inputs = giwri_engine::ResolvedInputSet::decode(&input_bytes)
+        .expect("the selected input set decodes");
+    let foreign = decoded_inputs
+        .clone()
+        .in_continuation(ExecutionContinuationId::generate());
+    let input_error = super::resume::restore_pre_waking_inputs(
+        &content,
+        &branch,
+        decoded_inputs.activation(),
+        &[foreign],
+        &mut std::collections::BTreeMap::new(),
+    )
+    .expect_err("input evidence owned outside this branch cannot be restored");
+    assert!(
+        input_error.contains("outside the selected continuation lineage"),
+        "{input_error}"
+    );
+
+    let repeated_latest = super::resume::restore_pre_waking_inputs(
+        &content,
+        &branch,
+        decoded_inputs.activation(),
+        &[decoded_inputs.clone(), decoded_inputs.clone()],
+        &mut std::collections::BTreeMap::new(),
+    )
+    .expect_err("two input sets at one latest continuation cannot be selected arbitrarily");
+    assert!(
+        repeated_latest.contains("multiple selected ResolvedInputSets"),
+        "{repeated_latest}"
+    );
+
+    let mut projected_inputs = std::collections::BTreeMap::new();
+    super::resume::restore_pre_waking_inputs(
+        &content,
+        &branch,
+        decoded_inputs.activation(),
+        std::slice::from_ref(&decoded_inputs),
+        &mut projected_inputs,
+    )
+    .expect("the selected input set projects once");
+    let repeated_projection = super::resume::restore_pre_waking_inputs(
+        &content,
+        &branch,
+        decoded_inputs.activation(),
+        std::slice::from_ref(&decoded_inputs),
+        &mut projected_inputs,
+    )
+    .expect_err("one Activation cannot be restored twice into the scheduler inputs");
+    assert!(
+        repeated_projection.contains("more than one restored input set"),
+        "{repeated_projection}"
+    );
+
+    let waking_record = branch
+        .selected_records()
+        .iter()
+        .find(|record| record.kind() == RecordKind::Waking)
+        .expect("the completed branch has a Waking");
+    let waking_bytes = super::resume::branch_record_body(&content, &branch, waking_record.id())
+        .expect("the selected Waking body is available");
+    let waking = giwri_engine::Waking::decode(&waking_bytes).expect("the selected Waking decodes");
+    let retry_facts = super::resume::BranchResumeFacts {
+        wakings: std::collections::BTreeMap::from([(waking.waking(), waking.clone())]),
+        resolutions: std::collections::BTreeMap::new(),
+        input_sets: std::collections::BTreeMap::new(),
+    };
+    let retry_context = super::resume::ResumeProjectionContext {
+        content: &content,
+        branch: &branch,
+        graph: &graph,
+        facts: &retry_facts,
+    };
+    let mismatched_retry = super::resume::restore_retry_state(
+        &retry_context,
+        ActivationId::generate(),
+        &summon,
+        waking.waking(),
+        None,
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("a Waking cannot be restored for a different Activation");
+    assert!(
+        mismatched_retry.contains("does not match Activation"),
+        "{mismatched_retry}"
+    );
+
+    let resolution_record = branch
+        .selected_records()
+        .iter()
+        .find(|record| record.kind() == RecordKind::ActivationResolution)
+        .expect("the completed branch has a selected resolution");
+    let resolution_bytes =
+        super::resume::branch_record_body(&content, &branch, resolution_record.id())
+            .expect("the selected resolution body is available");
+    let resolution_facts = giwri_engine::ActivationResolutionFacts::decode(&resolution_bytes)
+        .expect("the selected resolution facts decode");
+    let basis_facts = super::resume::BranchResumeFacts {
+        wakings: std::collections::BTreeMap::new(),
+        resolutions: std::collections::BTreeMap::from([(
+            resolution_facts.activation(),
+            (resolution_facts, resolution_bytes),
+        )]),
+        input_sets: std::collections::BTreeMap::new(),
+    };
+    let basis_context = super::resume::ResumeProjectionContext {
+        content: &content,
+        branch: &branch,
+        graph: &graph,
+        facts: &basis_facts,
+    };
+    let build = Name::new("build").expect("the producer name is valid");
+    let basis_error = super::resume::restore_resolution_state(
+        &basis_context,
+        basis_facts
+            .resolutions
+            .keys()
+            .next()
+            .copied()
+            .expect("the fixture has a selected resolution"),
+        &build,
+        &graph.ritual().summons[&build],
+        giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("the frontier and selected resolution must have the same basis");
+    assert!(
+        basis_error.contains("does not match the frontier basis"),
+        "{basis_error}"
+    );
+
+    let mut attempt_inputs = std::collections::BTreeMap::new();
+    super::resume::restore_attempt_inputs(&content, &branch, &waking, &mut attempt_inputs)
+        .expect("the Waking's immutable inputs restore");
+    let repeated_attempt_inputs =
+        super::resume::restore_attempt_inputs(&content, &branch, &waking, &mut attempt_inputs)
+            .expect_err("one unresolved Activation cannot restore two input sets");
+    assert!(
+        repeated_attempt_inputs.contains("multiple selected input sets"),
+        "{repeated_attempt_inputs}"
+    );
+}
+
+#[test]
+fn resume_boundary_projection_checks_the_capture_activation_link() {
+    let project = project();
+    incoming(&project, b"boundary source\n");
+    let path = write_ritual(project.path(), CAPTURES);
+    assert!(
+        run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .unwrap()
+            .1
+    );
+    let capture = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        .into_iter()
+        .find(|capture| {
+            matches!(
+                capture.authority().invocation(),
+                InvocationCause::Boundary { .. }
+            )
+        })
+        .expect("the Capture Summon made one boundary observation");
+    let root = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the run admitted a root continuation");
+    let root_id = ExecutionContinuationId::from_uuid(root.id().as_uuid())
+        .expect("the root identity is typed");
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the content substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root_id,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the boundary branch reconstructs");
+    let graph = crate::document_loading::load_text(CAPTURES.to_owned())
+        .expect("the Capture Ritual is valid")
+        .graph;
+    let facts = super::resume::BranchResumeFacts {
+        wakings: std::collections::BTreeMap::new(),
+        resolutions: std::collections::BTreeMap::new(),
+        input_sets: std::collections::BTreeMap::new(),
+    };
+    let boundary_context = super::resume::ResumeProjectionContext {
+        content: &content,
+        branch: &branch,
+        graph: &graph,
+        facts: &facts,
+    };
+    let observe = Name::new("observe").expect("the Capture Summon name is valid");
+    let wrong_activation = ActivationId::generate();
+
+    let capture_error = super::resume::restore_boundary_capture(
+        &boundary_context,
+        wrong_activation,
+        &observe,
+        &graph.ritual().summons[&observe],
+        capture.id(),
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("a boundary observation cannot resolve a different Activation");
+    assert!(
+        capture_error.contains("does not belong to boundary Activation"),
+        "{capture_error}"
+    );
+
+    let resolution_error = super::resume::restore_resolution_state(
+        &boundary_context,
+        wrong_activation,
+        &observe,
+        &graph.ritual().summons[&observe],
+        giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+        &mut super::resume::ResumeProjection::default(),
+    )
+    .expect_err("a boundary Capture cannot be restored as an ordinary resolution");
+    assert!(
+        resolution_error.contains("has an ordinary Waking or substitution resolution"),
+        "{resolution_error}"
+    );
 }
 
 #[test]

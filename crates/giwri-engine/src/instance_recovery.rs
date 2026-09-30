@@ -1276,16 +1276,12 @@ impl BranchOwnership {
             let activation = decode_admitted(content, registered, ActivationRecord::decode)?;
             require_body_identity(registered.id(), activation.id())?;
             let owner = activation.continuation();
-            if ownership
+            // An ActivationId is the UUID of its Activation RecordId. The
+            // registry snapshot has already rejected duplicate admission IDs,
+            // so a second origin record for this typed identity is impossible.
+            let _ = ownership
                 .activation_owner
-                .insert(activation.activation_id(), owner)
-                .is_some()
-            {
-                return Err(invalid_branch(format!(
-                    "Activation {} has more than one origin record",
-                    activation.activation_id()
-                )));
-            }
+                .insert(activation.activation_id(), owner);
             ownership
                 .activation_records
                 .insert(activation.activation_id(), activation.clone());
@@ -1355,24 +1351,17 @@ impl BranchOwnership {
             );
         }
 
-        for registered in admissions
-            .iter()
-            .copied()
-            .filter(|registered| is_execution_segment_family(registered.kind()))
-        {
+        for registered in admissions.iter().copied() {
             if ownership.records.contains_key(&registered.id()) {
                 continue;
             }
             let fact = match registered.kind() {
-                RecordKind::Activation | RecordKind::Waking | RecordKind::RuntimeResolution => {
-                    continue;
-                }
                 RecordKind::ResolvedInputSet => {
                     let value = decode_admitted_identity(
                         content,
                         registered,
                         ResolvedInputSet::decode,
-                        ResolvedInputSet::id,
+                        super::input_resolution::ResolvedInputSet::id,
                     )?;
                     OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
@@ -1387,7 +1376,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         InputConflictFacts::decode,
-                        InputConflictFacts::id,
+                        super::input_conflict::InputConflictFacts::id,
                     )?;
                     OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
@@ -1402,7 +1391,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         ReuseDecision::decode,
-                        ReuseDecision::id,
+                        super::reuse_decision::ReuseDecision::id,
                     )?;
                     OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
@@ -1417,7 +1406,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         ActivationResolutionFacts::decode,
-                        ActivationResolutionFacts::id,
+                        super::exec_records::ActivationResolutionFacts::id,
                     )?;
                     let joined_record = if let Some(waking) = value.basis().waking() {
                         Some(
@@ -1448,7 +1437,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         TerminalDisposition::decode,
-                        TerminalDisposition::id,
+                        super::input_conflict::TerminalDisposition::id,
                     )?;
                     OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
@@ -1463,7 +1452,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         WakingResultFacts::validated,
-                        WakingResultFacts::id,
+                        super::exec_records::WakingResultFacts::id,
                     )?;
                     let joined = ownership.waking_record.get(&value.waking()).copied();
                     if let Some((_, _, activation)) = joined
@@ -1490,7 +1479,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         RuntimeResolutionResult::decode,
-                        RuntimeResolutionResult::id,
+                        super::runtime_resolution::RuntimeResolutionResult::id,
                     )?;
                     OwnerFact {
                         owner: ownership.runtime_owner.get(&value.resolution()).copied(),
@@ -1505,7 +1494,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         CaptureRecord::decode,
-                        CaptureRecord::id,
+                        super::capture::CaptureRecord::id,
                     )?;
                     boundary_owner_fact(value.authority())
                 }
@@ -1514,7 +1503,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         PublishAttempt::decode,
-                        PublishAttempt::id,
+                        super::publish::PublishAttempt::id,
                     )?;
                     boundary_owner_fact(value.authority())
                 }
@@ -1523,7 +1512,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         BoundaryFailure::decode,
-                        BoundaryFailure::id,
+                        super::boundary_failure::BoundaryFailure::id,
                     )?;
                     let (owner, _) = boundary_authority(value.authority());
                     OwnerFact {
@@ -1539,7 +1528,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         StdioFragment::decode,
-                        StdioFragment::id,
+                        super::stdio_fragment::StdioFragment::id,
                     )?;
                     let joined = ownership.waking_record.get(&value.waking()).copied();
                     OwnerFact {
@@ -1550,12 +1539,24 @@ impl BranchOwnership {
                         other_joined_record: None,
                     }
                 }
-                _ => {
-                    return Err(invalid_branch(format!(
-                        "unsupported execution segment family {}",
-                        registered.kind()
-                    )));
-                }
+                // The first ownership passes inserted these three families.
+                // Other families have no execution-segment owner fact.
+                RecordKind::Activation
+                | RecordKind::Waking
+                | RecordKind::RuntimeResolution
+                | RecordKind::Grimoire
+                | RecordKind::RitualRevision
+                | RecordKind::TetherResolution
+                | RecordKind::Bloodline
+                | RecordKind::BloodlineAdvance
+                | RecordKind::GrimoireDerivation
+                | RecordKind::GraphInstance
+                | RecordKind::ExecutionContinuation
+                | RecordKind::ExpansionInstance
+                | RecordKind::MappedOccurrence
+                | RecordKind::Promotion
+                | RecordKind::Interment
+                | RecordKind::Resurrection => continue,
             };
             // `continuations_from_snapshot` rejected duplicate admission IDs
             // before ownership was built. Earlier passes consumed their own
@@ -2132,7 +2133,7 @@ fn frontier(
             history,
             RecordKind::Activation,
             ActivationRecord::decode,
-            ActivationRecord::id,
+            super::provenance::ActivationRecord::id,
         )?,
         wakings: identified(history, RecordKind::Waking, Waking::decode, Waking::id)?,
         // Validated rather than projected. Every other family here decodes

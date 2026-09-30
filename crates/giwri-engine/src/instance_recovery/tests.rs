@@ -1641,6 +1641,66 @@ impl BranchFixture {
     }
 }
 
+#[test]
+fn branch_recovery_refuses_undecodable_execution_segment_families() {
+    let cases = [
+        (RecordKind::InputConflict, DigestDomain::InputConflict),
+        (RecordKind::ReuseDecision, DigestDomain::ReuseDecision),
+        (
+            RecordKind::ActivationResolution,
+            DigestDomain::ActivationResolution,
+        ),
+        (
+            RecordKind::TerminalDisposition,
+            DigestDomain::TerminalDisposition,
+        ),
+        (RecordKind::WakingResult, DigestDomain::WakingResult),
+        (
+            RecordKind::RuntimeResolutionResult,
+            DigestDomain::RuntimeResolutionResult,
+        ),
+        (RecordKind::Capture, DigestDomain::Capture),
+        (RecordKind::PublishAttempt, DigestDomain::PublishAttempt),
+        (RecordKind::BoundaryFailure, DigestDomain::BoundaryFailure),
+        (RecordKind::StdioFragment, DigestDomain::StdioFragment),
+    ];
+
+    for (kind, domain) in cases {
+        let fixture = BranchFixture::new();
+        let (_, root) = fixture.graph_and_root();
+        let malformed = RecordId::generate(kind);
+        fixture.admit(malformed, domain, b"{}");
+
+        let error = fixture
+            .recover(root)
+            .expect_err("an admitted execution-family body must decode whole");
+        assert!(
+            matches!(error, RecoveryFailure::Undecodable { record, .. } if record == malformed),
+            "{kind:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn project_frontier_refuses_an_undecodable_activation_identity() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let malformed = RecordId::generate(RecordKind::Activation);
+    fixture.admit(malformed, DigestDomain::Activation, b"{}");
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the immutable snapshot enumerates");
+
+    let error = reconstruct_from_snapshot(&fixture.content, &admissions, &Promised::nothing())
+        .expect_err("the project frontier cannot infer from an unreadable Activation");
+    assert!(
+        matches!(error, RecoveryFailure::Undecodable { record, .. } if record == malformed),
+        "{error}"
+    );
+    let _ = root;
+}
+
 fn input_set_body(
     id: RecordId,
     activation: ActivationId,
@@ -1729,6 +1789,26 @@ fn registry_snapshot_reads_only_its_admissions_and_refuses_all_writes() {
             .expect_err("finalize is impossible"),
         snapshot_is_read_only(),
         "direct finalization is also refused"
+    );
+}
+
+#[test]
+fn project_frontier_reconstructs_a_snapshot_with_an_activation() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    fixture.activation(root);
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the fixture registry enumerates");
+
+    let frontier = reconstruct_from_snapshot(&fixture.content, &admissions, &Promised::nothing())
+        .expect("the immutable project snapshot has a valid frontier");
+
+    assert_eq!(frontier.activations().len(), 1);
+    assert_eq!(
+        frontier.activations()[0].state(),
+        &FrontierState::NoAttemptAuthorized
     );
 }
 

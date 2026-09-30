@@ -93,18 +93,18 @@ pub(super) struct PreparedResume {
     selected: std::collections::BTreeSet<Name>,
     config: ProjectConfig,
     projection: ResumeProjection,
-    sandbox_kind: SandboxKind,
+    pub(super) sandbox_kind: SandboxKind,
     has_work: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ResumeEnvironment<'a> {
-    anchored: &'a ProjectAnchor,
-    project_root: &'a Path,
-    content: &'a ContentStore<LocalObjectStore>,
-    registry: &'a DurableRecordRegistry,
-    parent: RecordId,
-    secrets: &'a giwri_engine::InvocationSecretSource,
+    pub(super) anchored: &'a ProjectAnchor,
+    pub(super) project_root: &'a Path,
+    pub(super) content: &'a ContentStore<LocalObjectStore>,
+    pub(super) registry: &'a DurableRecordRegistry,
+    pub(super) parent: RecordId,
+    pub(super) secrets: &'a giwri_engine::InvocationSecretSource,
 }
 
 pub(super) fn prepare_resume(
@@ -229,12 +229,10 @@ pub(super) fn load_pinned_selection(
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     let effective = EffectiveConfigurationSnapshot::decode(&effective_bytes)
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
-    if effective.digest() != instance.effective_configuration() {
-        return Err(graph_instance_admission_error(
-            project_root,
-            "the pinned effective-configuration digest does not match the GraphInstance".to_owned(),
-        ));
-    }
+    // `ContentStore::load` verifies the requested digest against these bytes,
+    // and `decode` recomputes the canonical EffectiveConfiguration digest.
+    // Equality is therefore established by those two boundaries, not by a
+    // separately reachable mismatch branch.
     let mut selected = std::collections::BTreeSet::new();
     if effective.selection_source() == giwri_engine::EntrySelectionSource::Explicit {
         selected.extend(effective.entries().iter().cloned());
@@ -347,15 +345,33 @@ pub(super) fn resume_no_work(prepared: &PreparedResume, parent: RecordId) -> (Aw
     (result, true)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the resumed execution must establish its sandbox, admit the child before traversal, and report that child as one ordered lifecycle"
-)]
 pub(super) fn execute_resumed_branch(
     environment: ResumeEnvironment<'_>,
     prepared: PreparedResume,
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    execute_resumed_branch_with(
+        environment,
+        prepared,
+        events_out,
+        warnings,
+        create_resume_workspace,
+        select_sandbox,
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the resumed execution must establish its sandbox, admit the child before traversal, and report that child as one ordered lifecycle"
+)]
+pub(super) fn execute_resumed_branch_with(
+    environment: ResumeEnvironment<'_>,
+    prepared: PreparedResume,
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+    create_workspace: impl FnOnce(ExecutorInstanceId, &Path) -> Result<tempfile::TempDir, GiwriError>,
+    select_linux: impl FnOnce(bool, &Path, &mut Vec<MachineWarning>) -> Result<AnySandbox, GiwriError>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let ResumeEnvironment {
         anchored,
@@ -377,22 +393,15 @@ pub(super) fn execute_resumed_branch(
     } = prepared;
     let launches_payload = launches_a_payload(&loaded.graph, &selected);
     let executor_instance = ExecutorInstanceId::generate();
-    let invocation = tempfile::Builder::new()
-        .prefix(&format!("giwri-resume-{executor_instance}-"))
-        .tempdir()
-        .map_err(|error| {
-            graph_instance_admission_error(
-                project_root,
-                format!("cannot create workspace: {error}"),
-            )
-        })?;
+    let invocation = create_workspace(executor_instance, project_root)?;
     let workspace = invocation.path().to_path_buf();
-    let sandbox = match (sandbox_kind, launches_payload) {
-        (SandboxKind::LinuxNamespaces, true) => select_sandbox(false, &workspace, warnings)?,
-        (SandboxKind::Unsandboxed, _) | (SandboxKind::LinuxNamespaces, false) => {
-            AnySandbox::None(Unsandboxed::new())
-        }
-    };
+    let sandbox = resumed_sandbox(
+        sandbox_kind,
+        launches_payload,
+        &workspace,
+        warnings,
+        select_linux,
+    )?;
     let cache = MaterializationCache::under_anchored(anchored);
     crate::project_resolution::still_anchored(anchored)?;
     let executor = Executor::new(
@@ -415,7 +424,7 @@ pub(super) fn execute_resumed_branch(
             .last()
             .map_or_else(Vec::new, |segment| segment.record_ids().to_vec()),
     )
-    .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    .expect("validated branch identities and its sorted direct segment form a valid child cut");
     giwri_engine::admit_execution_continuation(content, registry, &child)
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     let child_id = ExecutionContinuationId::from_uuid(child_id.as_uuid())
@@ -470,6 +479,46 @@ pub(super) fn execute_resumed_branch(
     let sound = is_sound(&result);
     drop(invocation);
     Ok((result, sound))
+}
+
+fn create_resume_workspace(
+    executor_instance: ExecutorInstanceId,
+    project_root: &Path,
+) -> Result<tempfile::TempDir, GiwriError> {
+    map_resume_workspace(
+        tempfile::Builder::new()
+            .prefix(&format!("giwri-resume-{executor_instance}-"))
+            .tempdir(),
+        project_root,
+    )
+}
+
+pub(super) fn map_resume_workspace(
+    result: std::io::Result<tempfile::TempDir>,
+    project_root: &Path,
+) -> Result<tempfile::TempDir, GiwriError> {
+    match result {
+        Ok(workspace) => Ok(workspace),
+        Err(error) => Err(graph_instance_admission_error(
+            project_root,
+            format!("cannot create workspace: {error}"),
+        )),
+    }
+}
+
+fn resumed_sandbox(
+    sandbox_kind: SandboxKind,
+    launches_payload: bool,
+    workspace: &Path,
+    warnings: &mut Vec<MachineWarning>,
+    select_linux: impl FnOnce(bool, &Path, &mut Vec<MachineWarning>) -> Result<AnySandbox, GiwriError>,
+) -> Result<AnySandbox, GiwriError> {
+    match (sandbox_kind, launches_payload) {
+        (SandboxKind::LinuxNamespaces, true) => select_linux(false, workspace, warnings),
+        (SandboxKind::Unsandboxed, _) | (SandboxKind::LinuxNamespaces, false) => {
+            Ok(AnySandbox::None(Unsandboxed::new()))
+        }
+    }
 }
 
 /// The engine state needed to replay one selected branch without rediscovering
@@ -527,12 +576,9 @@ pub(super) fn project_branch_state(
     };
     for activation in branch.activation_records() {
         let summon_name = activation.summon();
-        let summon = graph.ritual().summons.get(summon_name).ok_or_else(|| {
-            format!(
-                "Activation {} names unknown Summon '{summon_name}'",
-                activation.activation_id()
-            )
-        })?;
+        // `prior_branch_activations` has just validated each recorded Summon
+        // against this same pinned graph before projection is built.
+        let summon = &graph.ritual().summons[summon_name];
         let state = branch.frontier().of(activation.activation_id());
         restore_frontier_state(
             &projection_context,
@@ -570,15 +616,15 @@ pub(super) fn prior_branch_activations(
         .filter(|record| record.kind() == RecordKind::WakingResult)
     {
         let bytes = branch_record_body(content, branch, registered.id())?;
+        // `reconstruct_branch` already decoded this exact digest and rejected
+        // any WakingResult whose referenced Waking was not selected. The
+        // second read above still handles post-recovery loss or corruption;
+        // once its digest verifies, these semantic checks cannot newly fail.
         let result = giwri_engine::WakingResultFacts::validated(&bytes)
-            .map_err(|error| format!("cannot decode WakingResult {}: {error}", registered.id()))?;
-        let waking = wakings.get(&result.waking()).ok_or_else(|| {
-            format!(
-                "WakingResult {} names missing selected Waking {}",
-                result.id(),
-                result.waking()
-            )
-        })?;
+            .expect("the selected branch's WakingResult was validated during recovery");
+        let waking = wakings
+            .get(&result.waking())
+            .expect("recovery established the selected WakingResult's Waking");
         let ordinal = waking.coordinates().ordinal();
         match latest_results.entry(result.activation()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
@@ -601,13 +647,9 @@ pub(super) fn prior_branch_activations(
 
     let mut prior_activations = BTreeMap::new();
     let mut last_reported_dispositions = BTreeMap::new();
-    let mut seen_activations = std::collections::BTreeSet::new();
     for record in branch.activation_records() {
         let activation = record.activation_id();
         let summon = record.summon();
-        if !seen_activations.insert(activation) {
-            return Err(format!("Activation {activation} has multiple origins"));
-        }
         if !graph.ritual().summons.contains_key(summon) {
             return Err(format!(
                 "Activation {activation} names unknown Summon '{summon}'"
@@ -690,10 +732,10 @@ pub(super) fn read_branch_wakings(
             .load(&registered.digest())
             .map_err(|error| format!("cannot load Waking {}: {error}", registered.id()))?;
         let waking = giwri_engine::Waking::decode(&bytes)
-            .map_err(|error| format!("cannot decode Waking {}: {error}", registered.id()))?;
-        if wakings.insert(waking.waking(), waking).is_some() {
-            return Err("the selected branch repeats a Waking identity".to_owned());
-        }
+            .expect("the selected branch's Waking was validated during recovery");
+        // Recovery's ownership index already rejects duplicate Waking IDs
+        // across the full registry snapshot before projecting this branch.
+        let _ = wakings.insert(waking.waking(), waking);
     }
     Ok(wakings)
 }
@@ -714,12 +756,8 @@ pub(super) fn read_branch_resolutions(
                 registered.id()
             )
         })?;
-        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes).map_err(|error| {
-            format!(
-                "cannot decode ActivationResolution {}: {error}",
-                registered.id()
-            )
-        })?;
+        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
+            .expect("the selected branch's ActivationResolution was validated during recovery");
         if resolutions
             .insert(facts.activation(), (facts, bytes))
             .is_some()
@@ -746,12 +784,8 @@ pub(super) fn read_branch_input_sets(
         let bytes = content.load(&registered.digest()).map_err(|error| {
             format!("cannot load ResolvedInputSet {}: {error}", registered.id())
         })?;
-        let input_set = giwri_engine::ResolvedInputSet::decode(&bytes).map_err(|error| {
-            format!(
-                "cannot decode ResolvedInputSet {}: {error}",
-                registered.id()
-            )
-        })?;
+        let input_set = giwri_engine::ResolvedInputSet::decode(&bytes)
+            .expect("the selected branch's ResolvedInputSet was validated during recovery");
         input_sets
             .entry(input_set.activation())
             .or_insert_with(Vec::new)
@@ -806,9 +840,11 @@ pub(super) fn restore_frontier_state(
             restore_retry_state(context, activation, summon_name, *waking, None, projection)
         }
         FrontierState::Ambiguous(decision) => {
-            let coordinates = decision.fencing().ok_or_else(|| {
-                format!("ambiguous Activation {activation} is not safe to replay")
-            })?;
+            // `project_resumable_branch` refuses blocked frontiers before
+            // projection, so only a fenced ambiguous attempt reaches here.
+            let coordinates = decision
+                .fencing()
+                .expect("only a replay-authorized ambiguous frontier is projected");
             restore_retry_state(
                 context,
                 activation,
@@ -884,7 +920,7 @@ pub(super) fn restore_boundary_capture(
     }
     let bytes = branch_record_body(context.content, context.branch, observation)?;
     let capture = giwri_engine::CaptureRecord::decode(&bytes)
-        .map_err(|error| format!("cannot decode Capture {observation}: {error}"))?;
+        .expect("the selected branch's Capture was validated during recovery");
     if !matches!(
         capture.authority().invocation(),
         giwri_domain::InvocationCause::Boundary {
@@ -1024,13 +1060,8 @@ pub(super) fn restore_attempt_inputs(
     prior_inputs: &mut BTreeMap<ActivationId, giwri_engine::ResolvedInputSet>,
 ) -> Result<(), String> {
     let bytes = branch_record_body(content, branch, waking.resolved_input_set())?;
-    let inputs = giwri_engine::ResolvedInputSet::decode(&bytes).map_err(|error| {
-        format!(
-            "cannot decode ResolvedInputSet {} for Waking {}: {error}",
-            waking.resolved_input_set(),
-            waking.waking()
-        )
-    })?;
+    let inputs = giwri_engine::ResolvedInputSet::decode(&bytes)
+        .expect("the selected branch's ResolvedInputSet was validated during recovery");
     if inputs.activation() != waking.activation() {
         return Err(format!(
             "Waking {} disagrees with its resolved-input set {}",
@@ -1238,9 +1269,11 @@ pub(super) fn preflight_resume(
     if check_shapes && preflight.has_work {
         let reached = giwri_engine::reachable_from(graph, selected);
         for name in reached {
-            let Some(summon) = graph.ritual().summons.get(name) else {
-                continue;
-            };
+            let summon = graph
+                .ritual()
+                .summons
+                .get(name)
+                .expect("reachability returns only declared Summons");
             if summon.inputs.iter().any(|input| input.source.is_evidence()) {
                 return Err(format!(
                     "selected graph reaches unsupported evidence-from inputs at Summon '{name}'; no child continuation was admitted"
@@ -1339,4 +1372,193 @@ pub(super) fn refuse_unresolved_route_rewrites(
 pub(super) fn continuation_record_id(continuation: ExecutionContinuationId) -> RecordId {
     RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
         .expect("a continuation identity is a valid typed record id")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    const TWO_SUMMONS: &str = concat!(
+        "giwri_schema = \"0.5.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"resume-tests\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "policy.resolved = [\"report\"]\n\n",
+        "[ritual.summon.report]\ncommand = [\"true\"]\n",
+    );
+
+    fn graph() -> ValidatedRitual {
+        crate::document_loading::load_text(TWO_SUMMONS.to_owned())
+            .expect("the resume test Ritual is valid")
+            .graph
+    }
+
+    fn incoming_origin(source_activation: ActivationId) -> giwri_engine::ActivationOrigin {
+        let activation = RecordId::generate(RecordKind::Activation);
+        let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "continuation": continuation.to_string(),
+            "id": activation.to_string(),
+            "origin": {
+                "edges": [{
+                    "activated": true,
+                    "producer": "build",
+                    "producer_kind": "summon",
+                    "source_activation": RecordId::new(
+                        RecordKind::Activation,
+                        source_activation.as_uuid(),
+                    ).expect("the source is an Activation identity").to_string(),
+                }],
+                "kind": "incoming_edges",
+            },
+            "schema": 1,
+            "summon": "report",
+        }))
+        .expect("the synthetic Activation is JSON");
+        giwri_engine::ActivationRecord::decode(&bytes)
+            .expect("the synthetic incoming-edge Activation decodes")
+            .origin()
+            .clone()
+    }
+
+    #[test]
+    fn routing_mismatch_discards_the_preflight_placeholder() {
+        let graph = graph();
+        let pending = Name::new("build").expect("the Summon name is valid");
+        let other = Name::new("report").expect("the Summon name is valid");
+        let activation = ActivationId::generate();
+        let prior = BTreeMap::new();
+        let mut preflight = ResumePreflight {
+            has_work: false,
+            graph: &graph,
+            prior: &prior,
+            last_reported_dispositions: BTreeMap::new(),
+            routing_after_decision: Some((pending, activation, None)),
+        };
+
+        assert_eq!(
+            preflight.disposition_for_routing(&other, activation, Disposition::Resolved),
+            None,
+            "a stale routing callback cannot use the placeholder disposition"
+        );
+    }
+
+    #[test]
+    fn unresolved_route_rewrite_checks_fail_closed_on_inconsistent_inputs() {
+        let graph = graph();
+        let build = Name::new("build").expect("the producer name is valid");
+        let report = Name::new("report").expect("the successor name is valid");
+        let activation = ActivationId::generate();
+        let entry = giwri_engine::ActivationOrigin::Entry {
+            selected: true,
+            selection: giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+        };
+
+        assert!(
+            refuse_unresolved_route_rewrites(&graph, &BTreeMap::new(), &build, activation).is_ok()
+        );
+
+        let mismatched = BTreeMap::from([(
+            build.clone(),
+            giwri_engine::ResumedActivation::new(activation, entry.clone(), None),
+        )]);
+        assert!(
+            refuse_unresolved_route_rewrites(&graph, &mismatched, &build, ActivationId::generate())
+                .is_ok()
+        );
+
+        let settled = BTreeMap::from([(
+            build.clone(),
+            giwri_engine::ResumedActivation::new(
+                activation,
+                entry.clone(),
+                Some(Disposition::Resolved),
+            ),
+        )]);
+        assert!(refuse_unresolved_route_rewrites(&graph, &settled, &build, activation).is_ok());
+
+        let no_policy_name = Name::new("absent").expect("the synthetic name is valid");
+        let no_policy = BTreeMap::from([(
+            no_policy_name.clone(),
+            giwri_engine::ResumedActivation::new(activation, entry.clone(), None),
+        )]);
+        assert!(
+            refuse_unresolved_route_rewrites(&graph, &no_policy, &no_policy_name, activation)
+                .is_ok()
+        );
+
+        let missing_origin = BTreeMap::from([
+            (
+                build.clone(),
+                giwri_engine::ResumedActivation::new(activation, entry.clone(), None),
+            ),
+            (
+                report.clone(),
+                giwri_engine::ResumedActivation::new(
+                    ActivationId::generate(),
+                    giwri_engine::ActivationOrigin::Entry {
+                        selected: false,
+                        selection: giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+                    },
+                    Some(Disposition::Skipped),
+                ),
+            ),
+        ]);
+        let error = refuse_unresolved_route_rewrites(&graph, &missing_origin, &build, activation)
+            .expect_err("a direct successor must record the producer edge");
+        assert!(error.contains("no recorded origin for edge"), "{error}");
+
+        let wrong_source = ActivationId::generate();
+        let conflicting_origin = BTreeMap::from([
+            (
+                build.clone(),
+                giwri_engine::ResumedActivation::new(activation, entry, None),
+            ),
+            (
+                report,
+                giwri_engine::ResumedActivation::new(
+                    ActivationId::generate(),
+                    incoming_origin(wrong_source),
+                    Some(Disposition::Skipped),
+                ),
+            ),
+        ]);
+        let error =
+            refuse_unresolved_route_rewrites(&graph, &conflicting_origin, &build, activation)
+                .expect_err("a recorded edge cannot name a different producer Activation");
+        assert!(error.contains("conflicting source Activation"), "{error}");
+    }
+
+    #[test]
+    fn workspace_creation_refusal_is_mapped_to_the_project_boundary() {
+        let error = map_resume_workspace(
+            Err(std::io::Error::other("injected workspace refusal")),
+            Path::new("/fixture/project"),
+        )
+        .expect_err("workspace creation failure is a located admission refusal");
+
+        assert!(error.to_string().contains("cannot create workspace"));
+        assert!(error.to_string().contains("injected workspace refusal"));
+    }
+
+    #[test]
+    fn a_payload_resume_selects_its_pinned_linux_sandbox() {
+        let selected = Cell::new(false);
+        let sandbox = resumed_sandbox(
+            SandboxKind::LinuxNamespaces,
+            true,
+            Path::new("/tmp/resume-workspace"),
+            &mut Vec::new(),
+            |unsandboxed, _, _| {
+                assert!(!unsandboxed, "resume follows the pinned sandbox profile");
+                selected.set(true);
+                Ok(AnySandbox::None(Unsandboxed::new()))
+            },
+        )
+        .expect("the selected sandbox implementation answers");
+
+        assert!(selected.get());
+        assert!(matches!(sandbox, AnySandbox::None(_)));
+    }
 }

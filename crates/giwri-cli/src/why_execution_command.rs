@@ -888,6 +888,18 @@ fn unreadable(location: &str, error: &giwri_engine::RecoveryFailure) -> GiwriErr
     ))
 }
 
+fn map_record_storage<T>(
+    result: giwri_store::StoreResult<T>,
+    location: &str,
+) -> Result<T, GiwriError> {
+    result.map_err(|error| {
+        GiwriError::from(ExecError::new(
+            location.to_owned(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    })
+}
+
 impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
@@ -898,17 +910,13 @@ impl Recorded {
         // because a refusal naming a file descriptor explains nothing.
         let located = anchored.path().display().to_string();
         let held = anchored.descriptor_path();
-        let storage = |error: &dyn std::fmt::Display| {
-            GiwriError::from(ExecError::new(
-                located.clone(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        };
-        let objects = LocalObjectStore::create(&held).map_err(|error| storage(&error))?;
+        let objects = map_record_storage(LocalObjectStore::create(&held), &located)?;
         let content = Arc::new(ContentStore::new(objects));
-        let registry = DurableRecordRegistry::create(&held, content.clone())
-            .map_err(|error| storage(&error))?;
-        let snapshot = registry.enumerate(None).map_err(|error| storage(&error))?;
+        let registry = map_record_storage(
+            DurableRecordRegistry::create(&held, content.clone()),
+            &located,
+        )?;
+        let snapshot = map_record_storage(registry.enumerate(None), &located)?;
 
         let reads = Reads {
             content: content.as_ref(),
@@ -3061,6 +3069,27 @@ fn answered<T: serde::Serialize>(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn recorded_storage_failures_keep_the_project_location() {
+        let error = map_record_storage::<()>(
+            Err(giwri_store::StoreError::new(
+                "registry",
+                giwri_store::StoreErrorKind::UnreadableRecordRegistry(
+                    "injected read refusal".to_owned(),
+                ),
+            )),
+            "/fixture/project",
+        )
+        .expect_err("a storage refusal is mapped to the project boundary");
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+        assert!(error.to_string().contains("/fixture/project"));
+        assert!(error.to_string().contains("injected read refusal"));
+    }
 
     /// The fixture project root, opened and held, for the tests that call the
     /// anchored reads directly.
