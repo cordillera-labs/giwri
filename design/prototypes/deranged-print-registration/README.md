@@ -24,7 +24,9 @@ This preserves the current doctrine that Deranged is the same coherent machine a
 
 Misregistration of one-pixel rails tends to read as glow, antialiasing error, or generic chromatic aberration. A hard-edged filled region produces a much clearer print-registration effect because the viewer can see one colour plate physically extending beyond another.
 
-The plate must also carry **interior paint**, not merely the outer silhouette. If only the outside edge moves, the effect reads as a coloured halo around a stable panel. In the prototype, each spot-colour separation therefore owns both its outer blocked silhouette and a set of internal title bands, bars, slabs, and registration marks. One transform moves all paint belonging to that separation coherently.
+The plate must also carry **interior paint**, not merely the outer silhouette. If only the outside edge moves, the effect reads as a coloured halo around a stable panel. More importantly, a fixed filled inner panel creates a second visual chassis: the eye treats that inset edge as the "real" surface and demotes the moving colour to decoration.
+
+The current prototype therefore removes the fixed interior panel entirely. The void/substrate is stable. Each spot-colour separation owns a fragmented set of blocked regions, internal bars, seams, stencil marks, and other paint. One transform moves all paint belonging to that separation coherently. Stable text and hit geometry may float above the substrate, but they do not receive a filled backing or fixed perimeter.
 
 Blocked regions should not become ordinary SaaS cards. Candidate forms are:
 
