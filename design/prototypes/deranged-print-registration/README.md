@@ -179,6 +179,22 @@ noise and its threshold width is expanded with screen-space derivatives. The
 goal is a continuous apparition density field rather than visible rectangular
 or cellular discontinuities.
 
+
+The shared-transform pass also separates **hard ink** from **field visibility**:
+
+- the SVG owns the settled hard edge;
+- the GPU edge field deliberately extends beyond that edge using the wider mask
+  halo, so the field remains visible without reproducing a second hard
+  silhouette;
+- interference is computed from overlap of those per-colour conjuration fields,
+  with solid-ink overlap as a secondary contribution;
+- interference contributes to **alpha as well as colour**. A transparent field
+  layer must not rely on RGB contribution alone or it can disappear even when
+  its colour math is correct.
+
+This preserves the invariant that vector ink and GPU field share one transform
+per colour while allowing the field to remain visually energetic.
+
 ## Semantic boundary
 
 The prototype does **not** encode failure, uncertainty, stale state, execution progress, or instability. Deranged presentation preference is the only source of the ambient registration motion shown here.
