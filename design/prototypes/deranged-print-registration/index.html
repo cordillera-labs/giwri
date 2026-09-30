@@ -63,8 +63,33 @@
   .plate-stack .plate.violet{background:var(--violet);transform:translate(var(--vx,0px),var(--vy,0px))}
   .plate-stack .plate.ink{
     opacity:1;mix-blend-mode:normal;background:rgba(4,7,8,.86);
-    transform:none;inset:9px 10px 10px 9px;
+    transform:none;inset:9px 10px 10px 9px;z-index:2;
     clip-path:polygon(0 0,calc(100% - 20px) 0,100% 20px,100% calc(100% - 13px),calc(100% - 13px) 100%,24px 100%,0 calc(100% - 24px));
+  }
+
+  /* Each print-layer is the interior ink carried by one physical colour plate.
+   * It receives exactly the same transform as that plate's outer silhouette.
+   * The stable dark interaction layer stays underneath readable content, but
+   * the colour separations remain visible inside the conjured surface. */
+  .plate-stack .print-layer{
+    position:absolute;inset:10px 11px 11px 10px;z-index:3;
+    pointer-events:none;opacity:calc(var(--plate-opacity) * .82);
+    mix-blend-mode:screen;will-change:transform;
+    clip-path:polygon(0 0,calc(100% - 19px) 0,100% 19px,100% calc(100% - 12px),calc(100% - 12px) 100%,23px 100%,0 calc(100% - 23px));
+    background:
+      linear-gradient(currentColor 0 0) 12px 34px / 54% 18px no-repeat,
+      linear-gradient(currentColor 0 0) calc(100% - 92px) 39px / 68px 44px no-repeat,
+      linear-gradient(currentColor 0 0) 14px calc(100% - 38px) / 36% 10px no-repeat,
+      linear-gradient(currentColor 0 0) 72% calc(100% - 27px) / 18% 5px no-repeat;
+  }
+  .plate-stack .print-layer.gold{
+    color:var(--gold);transform:translate(var(--gx,0px),var(--gy,0px))
+  }
+  .plate-stack .print-layer.cyan{
+    color:var(--cyan);transform:translate(var(--cx,0px),var(--cy,0px))
+  }
+  .plate-stack .print-layer.violet{
+    color:var(--violet);transform:translate(var(--vx,0px),var(--vy,0px))
   }
   .plate-stack .content{position:absolute;inset:0;z-index:4;padding:18px 20px;pointer-events:none}
   .plate-stack .content:before{content:"";position:absolute;left:18px;right:32%;top:12px;border-top:1px solid rgba(237,232,216,.68)}
@@ -78,6 +103,15 @@
   .hero{left:15%;top:12%;width:55%;height:34%}
   .hero .plate{clip-path:polygon(0 0,78% 0,82% 15px,100% 15px,100% 100%,28px 100%,0 calc(100% - 28px))}
   .hero .plate.ink{clip-path:polygon(0 0,77% 0,81% 10px,100% 10px,100% 100%,20px 100%,0 calc(100% - 20px))}
+  .hero .print-layer{
+    clip-path:polygon(0 0,76% 0,80% 10px,100% 10px,100% 100%,19px 100%,0 calc(100% - 19px));
+    background:
+      linear-gradient(currentColor 0 0) 14px 36px / 56% 20px no-repeat,
+      linear-gradient(currentColor 0 0) 14px 67px / 31% 8px no-repeat,
+      linear-gradient(currentColor 0 0) calc(100% - 112px) 40px / 86px 58px no-repeat,
+      linear-gradient(currentColor 0 0) 16px calc(100% - 43px) / 42% 12px no-repeat,
+      linear-gradient(currentColor 0 0) 68% calc(100% - 29px) / 22% 6px no-repeat;
+  }
   .mini-a{left:4%;bottom:8%;width:34%;height:21%}
   .mini-b{right:3%;bottom:15%;width:29%;height:18%}
   .mini-a strong,.mini-b strong{font-size:14px}
@@ -154,6 +188,7 @@
     <section class="specimen" aria-label="Misregistration specimen">
       <div class="plate-stack hero">
         <i class="plate gold"></i><i class="plate cyan"></i><i class="plate violet"></i><i class="plate ink"></i>
+        <i class="print-layer gold"></i><i class="print-layer cyan"></i><i class="print-layer violet"></i>
         <div class="content">
           <span class="eyebrow">Conjured inspector / presentation only</span>
           <strong>Static definition</strong>
@@ -167,6 +202,7 @@
 
       <div class="plate-stack mini-a">
         <i class="plate gold"></i><i class="plate cyan"></i><i class="plate violet"></i><i class="plate ink"></i>
+        <i class="print-layer gold"></i><i class="print-layer cyan"></i><i class="print-layer violet"></i>
         <div class="content">
           <span class="eyebrow">Projection locus</span>
           <strong>Schema</strong>
@@ -177,6 +213,7 @@
 
       <div class="plate-stack mini-b">
         <i class="plate gold"></i><i class="plate cyan"></i><i class="plate violet"></i><i class="plate ink"></i>
+        <i class="print-layer gold"></i><i class="print-layer cyan"></i><i class="print-layer violet"></i>
         <div class="content">
           <span class="eyebrow">Summoned lens</span>
           <strong>Rank field</strong>
@@ -215,7 +252,7 @@
 
     <div class="legend">
       <div class="legend-row"><span class="swatch structure"></span><span>Structural geometry: crisp, canonical, never offset by presentation intensity.</span></div>
-      <div class="legend-row"><span class="swatch conjured"></span><span>Conjured blocked fill: same silhouette rendered as independent spot-colour plates.</span></div>
+      <div class="legend-row"><span class="swatch conjured"></span><span>Conjured blocked fill: outer silhouette and interior paint marks move together as one spot-colour plate.</span></div>
     </div>
 
     <div class="principle"><b>DERANGED ≠ BROKEN CHASSIS.</b><br/>The machine remains aligned. Only the representation carried by conjured matter can become haunted.</div>
