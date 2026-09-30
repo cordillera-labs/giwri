@@ -243,10 +243,13 @@ The effect is presentation-scoped:
 > **The apparatus stays aligned. Only conjured representation may drift.**
 
 Misregistration should not move controls, text hit targets, graph topology, or
-durable framing. A stable dark/ink interaction layer may remain fixed while
-coloured underprint plates move behind it. This preserves readability and makes
-the effect look like unstable rendering rather than a mechanically broken
-interface.
+durable framing. Stable interaction geometry and readable text may remain fixed,
+but they should not require a second filled inner panel or fixed perimeter.
+Where the substrate is intentionally exposed, text may float directly over that
+stable void while coloured print separations move around and behind it. Any
+visible blocked surface matter should belong to a separation. This preserves
+readability without making the drifting plates look like a halo around an
+ordinary card.
 
 Deranged registration should normally vary **in and out of alignment**, not sit
 at one permanent offset. A shared alignment envelope can periodically bring all
