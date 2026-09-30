@@ -1,7 +1,7 @@
 # Plan: Decompose the `why graph-instance` query
 
 **Date:** 2026-09-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Give the operator-facing GraphInstance explanation a purpose-named module containing its answer model, explanation and rendering logic, and focused tests, while keeping shared history admission/loading and other query families in the existing facade.
 **Consumes:** The implemented GraphInstance and continuation semantics in `docs/execution-identity-and-environment.md` and the module-layout guidance in `docs/engineering-rules.md`.
 **Does not implement:** Changes to query output, history validation, persistence, schemas, CLI syntax, or the semantics of GraphInstance/continuation provenance.
@@ -19,4 +19,4 @@
    - [x] Run focused GraphInstance tests (14 passed) and the complete `giwri-cli` tests.
    - [x] Run repository pre-commit checks, formatting, workspace Clippy, full workspace tests, and `CARGO_INCREMENTAL=0 ./scripts/coverage.sh` without weakening the gate; coverage passed at 99.16% regions, 100% functions, and zero uncovered LCOV lines.
    - [x] Review the diff for move-only behavior; the moved DTOs and query/render functions match the original, apart from the visibility needed for the test module, and all 14 existing focused test names remain present.
-   - [ ] Open a PR stacked on the existing resume-fix baseline; then tick this plan complete.
+   - [x] Open PR #131 stacked on the existing resume-fix baseline.
