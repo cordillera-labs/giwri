@@ -82,6 +82,11 @@
    * The only fixed background is the void beneath the print.
    */
   .print-object{position:absolute;isolation:isolate}
+  .gpu-canvas{
+    position:absolute;inset:0;width:100%;height:100%;z-index:3;
+    pointer-events:none;display:block
+  }
+  .print-object.gpu-active > .print-plate{visibility:hidden}
   .print-plate{
     position:absolute;inset:0;width:100%;height:100%;overflow:visible;
     opacity:var(--plate-opacity);will-change:transform;pointer-events:none;
@@ -199,6 +204,10 @@
     content:"";position:absolute;z-index:12;left:50%;top:50%;width:1px;height:1px;
     box-shadow:10px -6px 0 2px var(--cyan),-8px 7px 0 2px var(--violet),4px 9px 0 2px var(--gold)
   }
+  .backend{
+    margin-top:8px;color:var(--green);font:7px var(--mono);
+    letter-spacing:.13em;text-transform:uppercase
+  }
 
   @media(max-width:900px){
     .app{grid-template-columns:1fr}
@@ -241,6 +250,7 @@
 
     <section class="specimen" aria-label="Misregistration specimen">
       <article class="print-object hero">
+        <canvas class="gpu-canvas" aria-hidden="true"></canvas>
         <!-- GOLD separation: top/left authority slabs + lower stencil -->
         <svg class="print-plate gold" viewBox="0 0 600 260" preserveAspectRatio="none" aria-hidden="true">
           <path class="solid" d="M18 28H356L378 49V86H232L214 104H18Z"/>
@@ -287,6 +297,7 @@
       <div class="mode-note"><b id="modeReadout">DERANGED</b> · independent separations · common return-to-register envelope</div>
 
       <article class="print-object mini-a">
+        <canvas class="gpu-canvas" aria-hidden="true"></canvas>
         <svg class="print-plate gold" viewBox="0 0 360 150" preserveAspectRatio="none" aria-hidden="true">
           <path class="solid" d="M12 18H210L228 36V60H96L82 74H12Z"/>
           <path class="solid" d="M12 88H58V136H24L12 124Z"/>
@@ -307,6 +318,7 @@
       </article>
 
       <article class="print-object mini-b">
+        <canvas class="gpu-canvas" aria-hidden="true"></canvas>
         <svg class="print-plate gold" viewBox="0 0 340 140" preserveAspectRatio="none" aria-hidden="true">
           <path class="solid" d="M14 20H184L202 38V62H92L78 76H14Z"/>
           <path class="solid" d="M16 90H108V124H28L16 112Z"/>
@@ -330,7 +342,8 @@
   <aside class="controls">
     <span class="eyebrow">Presentation experiment</span>
     <div class="control-title">Haunted registration</div>
-    <p class="control-copy">Ritual locks all spot-colour separations to the same coordinates. Deranged lets the complete ink carried by each separation drift and periodically return to canonical alignment.</p>
+    <p class="control-copy">Ritual locks the spot-colour separations into one quiet conjured image. Deranged exposes the field holding them together: depth parallax, edge emission, overlap interference, field warp, and registration drift are all driven from the same plate masks.</p>
+    <div class="backend" id="backendReadout">GPU BACKEND / INITIALIZING</div>
 
     <div class="mode-buttons">
       <button id="ritualMode" type="button">Ritual</button>
@@ -344,12 +357,21 @@
       <input id="speed" type="range" min="2" max="14" value="6.5" step=".5"/>
       <div class="row"><label for="opacity">Ink density</label><output id="opacityOut">74%</output></div>
       <input id="opacity" type="range" min="28" max="100" value="74" step="1"/>
+      <div class="row"><label for="fieldEnergy">Field energy</label><output id="fieldEnergyOut">68%</output></div>
+      <input id="fieldEnergy" type="range" min="0" max="100" value="68" step="1"/>
+      <div class="row"><label for="parallax">Depth / parallax</label><output id="parallaxOut">7 px</output></div>
+      <input id="parallax" type="range" min="0" max="18" value="7" step="1"/>
+      <div class="row"><label for="interference">Overlap interference</label><output id="interferenceOut">55%</output></div>
+      <input id="interference" type="range" min="0" max="100" value="55" step="1"/>
+      <div class="row"><label for="warp">Field warp</label><output id="warpOut">48%</output></div>
+      <input id="warp" type="range" min="0" max="100" value="48" step="1"/>
     </div>
 
     <div class="actions">
       <button id="pause" type="button">Pause</button>
       <button id="snap" type="button">Snap align</button>
       <button id="vectors" type="button">Plate loci</button>
+      <button id="conjure" type="button">Re-conjure</button>
       <button id="reset" type="button">Reset</button>
     </div>
 
@@ -358,7 +380,7 @@
       <div class="legend-row"><span class="swatch conjured"></span><span>Conjured matter: fragmented blocked ink owned by independent colour separations.</span></div>
     </div>
 
-    <div class="principle"><b>THE VOID IS NOT A PANEL.</b><br/>When the print moves, every outer edge, internal seam, bar, and stencil mark belonging to that colour moves with it.</div>
+    <div class="principle"><b>RITUAL CONJURES AN IMAGE. DERANGED EXPOSES THE FIELD HOLDING IT TOGETHER.</b><br/>The masks that define visible print also drive edge energy, interference, depth response, field warp, and materialization.</div>
   </aside>
 </div>
 
@@ -366,12 +388,24 @@
 const root=document.documentElement;
 const stage=document.getElementById("stage");
 const objects=[...document.querySelectorAll(".print-object")];
+
 const amplitude=document.getElementById("amplitude");
 const speed=document.getElementById("speed");
 const opacity=document.getElementById("opacity");
+const fieldEnergy=document.getElementById("fieldEnergy");
+const parallax=document.getElementById("parallax");
+const interference=document.getElementById("interference");
+const warp=document.getElementById("warp");
+
 const amplitudeOut=document.getElementById("amplitudeOut");
 const speedOut=document.getElementById("speedOut");
 const opacityOut=document.getElementById("opacityOut");
+const fieldEnergyOut=document.getElementById("fieldEnergyOut");
+const parallaxOut=document.getElementById("parallaxOut");
+const interferenceOut=document.getElementById("interferenceOut");
+const warpOut=document.getElementById("warpOut");
+const backendReadout=document.getElementById("backendReadout");
+
 const ritualMode=document.getElementById("ritualMode");
 const derangedMode=document.getElementById("derangedMode");
 const modeReadout=document.getElementById("modeReadout");
@@ -383,48 +417,44 @@ let snapUntil=0;
 let pausedAt=0;
 let timeOffset=0;
 let debug=false;
+let pointer=[0,0];
+let reveal=1;
+let revealStarted=0;
 
 function syncControls(){
-  amplitudeOut.textContent=`${amplitude.value} px`;
-  speedOut.textContent=`${Number(speed.value).toFixed(1)} s`;
-  opacityOut.textContent=`${opacity.value}%`;
+  amplitudeOut.textContent=amplitude.value+" px";
+  speedOut.textContent=Number(speed.value).toFixed(1)+" s";
+  opacityOut.textContent=opacity.value+"%";
+  fieldEnergyOut.textContent=fieldEnergy.value+"%";
+  parallaxOut.textContent=parallax.value+" px";
+  interferenceOut.textContent=interference.value+"%";
+  warpOut.textContent=warp.value+"%";
   root.style.setProperty("--plate-opacity",String(Number(opacity.value)/100));
 }
-[amplitude,speed,opacity].forEach(el=>el.addEventListener("input",syncControls));
+[amplitude,speed,opacity,fieldEnergy,parallax,interference,warp]
+  .forEach(function(el){el.addEventListener("input",syncControls);});
 syncControls();
+
+stage.addEventListener("pointermove",function(e){
+  const rect=stage.getBoundingClientRect();
+  pointer=[
+    ((e.clientX-rect.left)/rect.width)*2-1,
+    -(((e.clientY-rect.top)/rect.height)*2-1)
+  ];
+});
+stage.addEventListener("pointerleave",function(){pointer=[0,0];});
 
 function setMode(next){
   mode=next;
   ritualMode.classList.toggle("active",next==="ritual");
   derangedMode.classList.toggle("active",next==="deranged");
   modeReadout.textContent=next.toUpperCase();
-  if(next==="ritual") applyOffsets(0,0);
+  if(next==="ritual")applyOffsets(0,0);
 }
-ritualMode.onclick=()=>setMode("ritual");
-derangedMode.onclick=()=>setMode("deranged");
+ritualMode.onclick=function(){setMode("ritual");};
+derangedMode.onclick=function(){setMode("deranged");};
 
-function applyOffsets(envelope,t){
-  const amp=Number(amplitude.value)*envelope;
-  const vectors=[
-    {x:.92,y:-.48},
-    {x:-.76,y:.66},
-    {x:.38,y:.94}
-  ];
-  objects.forEach((object,index)=>{
-    const local=1+(index-.75)*.11;
-    const wander=.9+.1*Math.sin(t*.72+index*1.4);
-    const a=amp*local*wander;
-
-    object.style.setProperty("--cx",`${(vectors[0].x*a).toFixed(2)}px`);
-    object.style.setProperty("--cy",`${(vectors[0].y*a).toFixed(2)}px`);
-    object.style.setProperty("--vx",`${(vectors[1].x*a).toFixed(2)}px`);
-    object.style.setProperty("--vy",`${(vectors[1].y*a).toFixed(2)}px`);
-    object.style.setProperty("--gx",`${(vectors[2].x*a).toFixed(2)}px`);
-    object.style.setProperty("--gy",`${(vectors[2].y*a).toFixed(2)}px`);
-  });
-}
-
-pauseButton.onclick=()=>{
+pauseButton.onclick=function(){
   paused=!paused;
   if(paused){
     pausedAt=performance.now();
@@ -434,49 +464,371 @@ pauseButton.onclick=()=>{
     pauseButton.textContent="Pause";
   }
 };
-
-document.getElementById("snap").onclick=()=>{
+document.getElementById("snap").onclick=function(){
   snapUntil=performance.now()+1300;
   applyOffsets(0,0);
 };
-
-document.getElementById("vectors").onclick=()=>{
+document.getElementById("vectors").onclick=function(){
   debug=!debug;
   stage.classList.toggle("vector-debug",debug);
 };
-
-document.getElementById("reset").onclick=()=>{
+document.getElementById("conjure").onclick=function(){
+  reveal=0;
+  revealStarted=performance.now();
+};
+document.getElementById("reset").onclick=function(){
   amplitude.value="8";
   speed.value="6.5";
   opacity.value="74";
+  fieldEnergy.value="68";
+  parallax.value="7";
+  interference.value="55";
+  warp.value="48";
+  reveal=1;
+  revealStarted=0;
   syncControls();
   setMode("deranged");
 };
 
+function rasterizeSvgMask(svg){
+  const vb=svg.viewBox.baseVal;
+  const scale=2;
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.max(2,Math.round(vb.width*scale));
+  canvas.height=Math.max(2,Math.round(vb.height*scale));
+  const ctx=canvas.getContext("2d");
+  ctx.setTransform(scale,0,0,scale,-vb.x*scale,-vb.y*scale);
+  ctx.fillStyle="#fff";
+  ctx.strokeStyle="#fff";
+  ctx.lineWidth=1;
+  ctx.lineCap="butt";
+  ctx.lineJoin="miter";
+
+  svg.querySelectorAll("path").forEach(function(el){
+    const path=new Path2D(el.getAttribute("d")||"");
+    if(el.classList.contains("solid")){
+      ctx.fill(path);
+      return;
+    }
+    ctx.save();
+    if(el.classList.contains("dash"))ctx.setLineDash([16,6,2,8]);
+    else ctx.setLineDash([]);
+    ctx.stroke(path);
+    ctx.restore();
+  });
+  return canvas;
+}
+
+const VERTEX_SOURCE=[
+  "#version 300 es",
+  "in vec2 a_position;",
+  "out vec2 v_uv;",
+  "void main(){",
+  "  v_uv=a_position*0.5+0.5;",
+  "  gl_Position=vec4(a_position,0.0,1.0);",
+  "}"
+].join("\n");
+
+const FRAGMENT_SOURCE=[
+  "#version 300 es",
+  "precision highp float;",
+  "in vec2 v_uv;",
+  "out vec4 outColor;",
+  "uniform sampler2D u_gold;",
+  "uniform sampler2D u_cyan;",
+  "uniform sampler2D u_violet;",
+  "uniform vec2 u_resolution;",
+  "uniform vec2 u_pointer;",
+  "uniform vec2 u_regGold;",
+  "uniform vec2 u_regCyan;",
+  "uniform vec2 u_regViolet;",
+  "uniform float u_time;",
+  "uniform float u_parallax;",
+  "uniform float u_field;",
+  "uniform float u_interference;",
+  "uniform float u_warp;",
+  "uniform float u_ink;",
+  "uniform float u_reveal;",
+  "uniform float u_deranged;",
+  "",
+  "float hash21(vec2 p){",
+  "  p=fract(p*vec2(123.34,456.21));",
+  "  p+=dot(p,p+45.32);",
+  "  return fract(p.x*p.y);",
+  "}",
+  "float noise21(vec2 p){",
+  "  vec2 i=floor(p), f=fract(p);",
+  "  f=f*f*(3.0-2.0*f);",
+  "  return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),",
+  "             mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);",
+  "}",
+  "vec2 plateUv(vec2 uv,vec2 regPx,float depth){",
+  "  vec2 p=uv-0.5;",
+  "  float breathe=sin(u_time*0.72+depth*4.0)*0.0009*u_field*u_deranged;",
+  "  float scale=1.0+depth*u_parallax*0.0013*u_deranged+breathe;",
+  "  p/=scale;",
+  "  vec2 par=u_pointer*depth*u_parallax*u_deranged;",
+  "  p+=0.5;",
+  "  p-=(regPx+par)/u_resolution;",
+  "  return p;",
+  "}",
+  "float sampleMask(sampler2D tex,vec2 uv){",
+  "  if(any(lessThan(uv,vec2(0.0)))||any(greaterThan(uv,vec2(1.0))))return 0.0;",
+  "  return texture(tex,uv).r;",
+  "}",
+  "vec3 maskInfo(sampler2D tex,vec2 uv){",
+  "  vec2 px=1.35/u_resolution;",
+  "  float c=sampleMask(tex,uv);",
+  "  float l=sampleMask(tex,uv-vec2(px.x,0));",
+  "  float r=sampleMask(tex,uv+vec2(px.x,0));",
+  "  float d=sampleMask(tex,uv-vec2(0,px.y));",
+  "  float u=sampleMask(tex,uv+vec2(0,px.y));",
+  "  float mn=min(c,min(min(l,r),min(d,u)));",
+  "  float mx=max(c,max(max(l,r),max(d,u)));",
+  "  float edge=clamp(mx-mn,0.0,1.0);",
+  "  vec2 wp=4.5/u_resolution;",
+  "  float wide=max(max(sampleMask(tex,uv+vec2(wp.x,0)),sampleMask(tex,uv-vec2(wp.x,0))),",
+  "                 max(sampleMask(tex,uv+vec2(0,wp.y)),sampleMask(tex,uv-vec2(0,wp.y))));",
+  "  float halo=clamp(max(wide,c)-c,0.0,1.0);",
+  "  return vec3(c,edge,halo);",
+  "}",
+  "void main(){",
+  "  vec2 ug=plateUv(v_uv,u_regGold,-0.85);",
+  "  vec2 uc=plateUv(v_uv,u_regCyan,0.25);",
+  "  vec2 uv=plateUv(v_uv,u_regViolet,0.92);",
+  "  vec3 g=maskInfo(u_gold,ug);",
+  "  vec3 c=maskInfo(u_cyan,uc);",
+  "  vec3 v=maskInfo(u_violet,uv);",
+  "",
+  "  float n=noise21(v_uv*vec2(31.0,17.0)+vec2(u_time*0.08,-u_time*0.05));",
+  "  float threshold=1.0-u_reveal;",
+  "  float materialize=smoothstep(threshold-0.22,threshold+0.18,n*0.72+0.28);",
+  "  if(u_reveal>0.995)materialize=1.0;",
+  "  g*=materialize;c*=materialize;v*=materialize;",
+  "",
+  "  vec3 gold=vec3(0.843,0.741,0.392);",
+  "  vec3 cyan=vec3(0.345,0.851,0.875);",
+  "  vec3 violet=vec3(0.663,0.424,1.0);",
+  "  vec3 green=vec3(0.706,0.941,0.290);",
+  "",
+  "  vec3 screenMix=vec3(1.0);",
+  "  screenMix*=1.0-gold*g.x*u_ink;",
+  "  screenMix*=1.0-cyan*c.x*u_ink;",
+  "  screenMix*=1.0-violet*v.x*u_ink;",
+  "  vec3 col=1.0-screenMix;",
+  "  float coverage=clamp(g.x+c.x+v.x,0.0,1.0);",
+  "",
+  "  float edgeEnergy=g.y+c.y+v.y;",
+  "  float halo=g.z+c.z+v.z;",
+  "  float pulse=0.72+0.28*sin(u_time*2.1+v_uv.x*11.0-v_uv.y*7.0);",
+  "  vec3 edgeCol=(gold*g.y+cyan*c.y+violet*v.y);",
+  "  col+=edgeCol*u_field*(0.54+0.46*pulse);",
+  "",
+  "  float pair=min(g.x,c.x)+min(c.x,v.x)+min(v.x,g.x);",
+  "  float stripes=0.5+0.5*sin(gl_FragCoord.x*0.42+gl_FragCoord.y*0.31+u_time*3.2+n*9.0);",
+  "  float interferenceGlow=pair*stripes*u_interference*u_deranged;",
+  "  col+=mix(cyan,green,0.44)*interferenceGlow*0.42;",
+  "",
+  "  float warpBand=clamp(halo+edgeEnergy*0.18,0.0,1.0);",
+  "  float warpNoise=noise21(gl_FragCoord.xy*0.075+vec2(u_time*0.7,-u_time*0.43));",
+  "  vec3 warpCol=mix(violet,cyan,warpNoise);",
+  "  col+=warpCol*warpBand*u_warp*(0.18+0.22*u_deranged);",
+  "",
+  "  vec2 moteCell=floor((gl_FragCoord.xy+vec2(u_time*13.0,-u_time*19.0))/3.0);",
+  "  float moteHash=hash21(moteCell);",
+  "  float motes=step(0.982,moteHash)*clamp(halo+edgeEnergy*0.45,0.0,1.0)*u_field*u_deranged;",
+  "  col+=mix(cyan,gold,hash21(moteCell+7.3))*motes*1.35;",
+  "",
+  "  float apparition=warpBand*u_warp*(0.16+0.12*sin(u_time+v_uv.y*14.0));",
+  "  float alpha=clamp(coverage*u_ink*0.82+edgeEnergy*u_field*0.34+halo*u_warp*0.24+motes*0.55+apparition,0.0,0.94);",
+  "  outColor=vec4(col,alpha);",
+  "}"
+].join("\n");
+
+function compile(gl,type,source){
+  const shader=gl.createShader(type);
+  gl.shaderSource(shader,source);
+  gl.compileShader(shader);
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)){
+    throw new Error(gl.getShaderInfoLog(shader)||"shader compilation failed");
+  }
+  return shader;
+}
+function program(gl){
+  const p=gl.createProgram();
+  gl.attachShader(p,compile(gl,gl.VERTEX_SHADER,VERTEX_SOURCE));
+  gl.attachShader(p,compile(gl,gl.FRAGMENT_SHADER,FRAGMENT_SOURCE));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)){
+    throw new Error(gl.getProgramInfoLog(p)||"shader link failed");
+  }
+  return p;
+}
+function textureFromCanvas(gl,canvas){
+  const tex=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+  return tex;
+}
+
+class PlateFieldRenderer{
+  constructor(object,index){
+    this.object=object;
+    this.index=index;
+    this.canvas=object.querySelector(".gpu-canvas");
+    this.gl=this.canvas.getContext("webgl2",{alpha:true,antialias:true,premultipliedAlpha:false});
+    if(!this.gl)throw new Error("WebGL2 unavailable");
+    this.program=program(this.gl);
+    this.offsets={gold:[0,0],cyan:[0,0],violet:[0,0]};
+
+    const gl=this.gl;
+    const quad=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,quad);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    const pos=gl.getAttribLocation(this.program,"a_position");
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
+
+    const svgs={
+      gold:object.querySelector(".print-plate.gold"),
+      cyan:object.querySelector(".print-plate.cyan"),
+      violet:object.querySelector(".print-plate.violet")
+    };
+    this.textures={
+      gold:textureFromCanvas(gl,rasterizeSvgMask(svgs.gold)),
+      cyan:textureFromCanvas(gl,rasterizeSvgMask(svgs.cyan)),
+      violet:textureFromCanvas(gl,rasterizeSvgMask(svgs.violet))
+    };
+
+    gl.useProgram(this.program);
+    [["gold",0],["cyan",1],["violet",2]].forEach((entry)=>{
+      const name=entry[0],unit=entry[1];
+      gl.activeTexture(gl.TEXTURE0+unit);
+      gl.bindTexture(gl.TEXTURE_2D,this.textures[name]);
+      gl.uniform1i(gl.getUniformLocation(this.program,"u_"+name),unit);
+    });
+
+    this.uniform={};
+    ["u_resolution","u_pointer","u_regGold","u_regCyan","u_regViolet","u_time",
+     "u_parallax","u_field","u_interference","u_warp","u_ink","u_reveal","u_deranged"]
+      .forEach((name)=>{this.uniform[name]=gl.getUniformLocation(this.program,name);});
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    object.classList.add("gpu-active");
+  }
+
+  resize(){
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    const w=Math.max(2,Math.round(this.canvas.clientWidth*dpr));
+    const h=Math.max(2,Math.round(this.canvas.clientHeight*dpr));
+    if(this.canvas.width!==w||this.canvas.height!==h){
+      this.canvas.width=w;
+      this.canvas.height=h;
+    }
+    this.gl.viewport(0,0,w,h);
+  }
+
+  render(now){
+    this.resize();
+    const gl=this.gl;
+    const u=this.uniform;
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.program);
+
+    const ritual=mode==="ritual";
+    const fieldBase=Number(fieldEnergy.value)/100;
+    gl.uniform2f(u.u_resolution,this.canvas.width,this.canvas.height);
+    gl.uniform2f(u.u_pointer,pointer[0],pointer[1]);
+    gl.uniform2f(u.u_regGold,this.offsets.gold[0],this.offsets.gold[1]);
+    gl.uniform2f(u.u_regCyan,this.offsets.cyan[0],this.offsets.cyan[1]);
+    gl.uniform2f(u.u_regViolet,this.offsets.violet[0],this.offsets.violet[1]);
+    gl.uniform1f(u.u_time,now*0.001+this.index*0.37);
+    gl.uniform1f(u.u_parallax,Number(parallax.value)*(ritual?0.08:1));
+    gl.uniform1f(u.u_field,fieldBase*(ritual?0.22:1));
+    gl.uniform1f(u.u_interference,Number(interference.value)/100*(ritual?0.08:1));
+    gl.uniform1f(u.u_warp,Number(warp.value)/100*(ritual?0.12:1));
+    gl.uniform1f(u.u_ink,Number(opacity.value)/100);
+    gl.uniform1f(u.u_reveal,reveal);
+    gl.uniform1f(u.u_deranged,ritual?0:1);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+}
+
+const renderers=[];
+let gpuError=null;
+objects.forEach(function(object,index){
+  try{
+    renderers.push(new PlateFieldRenderer(object,index));
+  }catch(err){
+    gpuError=err;
+  }
+});
+if(renderers.length===objects.length){
+  backendReadout.textContent="GPU BACKEND / WEBGL2 MASK FIELD";
+}else{
+  backendReadout.textContent="GPU FALLBACK / SVG PLATES";
+  backendReadout.style.color="var(--gold)";
+  if(gpuError)console.warn(gpuError);
+}
+
+function applyOffsets(envelope,t){
+  const amp=Number(amplitude.value)*envelope;
+  const vectors=[
+    {x:.92,y:-.48},
+    {x:-.76,y:.66},
+    {x:.38,y:.94}
+  ];
+
+  objects.forEach(function(object,index){
+    const local=1+(index-.75)*.11;
+    const wander=.9+.1*Math.sin(t*.72+index*1.4);
+    const a=amp*local*wander;
+    const gold=[vectors[2].x*a,vectors[2].y*a];
+    const cyan=[vectors[0].x*a,vectors[0].y*a];
+    const violet=[vectors[1].x*a,vectors[1].y*a];
+
+    object.style.setProperty("--gx",gold[0].toFixed(2)+"px");
+    object.style.setProperty("--gy",gold[1].toFixed(2)+"px");
+    object.style.setProperty("--cx",cyan[0].toFixed(2)+"px");
+    object.style.setProperty("--cy",cyan[1].toFixed(2)+"px");
+    object.style.setProperty("--vx",violet[0].toFixed(2)+"px");
+    object.style.setProperty("--vy",violet[1].toFixed(2)+"px");
+
+    if(renderers[index]){
+      renderers[index].offsets.gold=gold;
+      renderers[index].offsets.cyan=cyan;
+      renderers[index].offsets.violet=violet;
+    }
+  });
+}
+
 function frame(now){
   requestAnimationFrame(frame);
 
-  if(mode!=="deranged"){
-    applyOffsets(0,0);
-    return;
+  const clock=(paused?pausedAt:now)-timeOffset;
+  if(revealStarted){
+    const p=Math.min(1,(now-revealStarted)/2200);
+    reveal=p*p*(3-2*p);
+    if(p>=1)revealStarted=0;
   }
 
-  if(now<snapUntil){
-    applyOffsets(0,0);
-    return;
+  let envelope=0;
+  if(mode==="deranged"&&now>=snapUntil){
+    const cycle=Number(speed.value)*1000;
+    const phase=((clock%cycle)/cycle)*Math.PI*2;
+    const raw=(1-Math.cos(phase))/2;
+    envelope=Math.pow(raw,1.9);
   }
-
-  const t=(paused?pausedAt:now)-timeOffset;
-  const cycle=Number(speed.value)*1000;
-  const phase=((t%cycle)/cycle)*Math.PI*2;
-
-  /* Long registered dwell, deliberate excursion, then clean return. */
-  const raw=(1-Math.cos(phase))/2;
-  const envelope=Math.pow(raw,1.9);
-
-  applyOffsets(envelope,t*.001);
+  applyOffsets(envelope,clock*0.001);
+  renderers.forEach(function(renderer){renderer.render(clock);});
 }
-
 requestAnimationFrame(frame);
 </script>
 </body>
