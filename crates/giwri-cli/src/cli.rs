@@ -36,8 +36,9 @@ pub struct Cli {
     /// For `validate`/`inspect` and the static `why` questions: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
-    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
-    /// the recorded-history `why` questions: the initialized project root the
+    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`,
+    /// `reclaim`, `store stats`, and the recorded-history `why` questions: the
+    /// initialized project root the
     /// engine substrate is rooted under for `resume`, `status`, `awaken`, and
     /// the other project-state commands. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
@@ -168,6 +169,11 @@ pub enum Command {
         #[command(subcommand)]
         target: ReclaimTarget,
     },
+    /// Inspect the current local content store without changing it.
+    Store {
+        #[command(subcommand)]
+        action: StoreCommand,
+    },
     /// Preserve the mutable project root's current state as one immutable,
     /// durably recorded observation.
     Capture,
@@ -238,6 +244,13 @@ pub enum ReclaimTarget {
         #[command(subcommand)]
         form: RuntimeCacheForm,
     },
+}
+
+/// A read-only report over the local content-addressed store.
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum StoreCommand {
+    /// Report currently retained object count and payload bytes.
+    Stats,
 }
 
 /// Whether a runtime-cache invocation reports or acts.
@@ -503,6 +516,9 @@ mod tests {
                     RuntimeCacheForm::Apply { .. } => "apply",
                 }
             ),
+            Command::Store {
+                action: StoreCommand::Stats,
+            } => "store.stats".to_owned(),
         }
     }
 
@@ -556,6 +572,13 @@ mod tests {
         // A bare `giwri reclaim` names no target and is a usage error, so the
         // wider reclamation M3 brings can claim that spelling later.
         assert!(Cli::try_parse_from(["giwri", "reclaim"]).is_err());
+    }
+
+    #[test]
+    fn store_stats_is_an_explicit_store_subcommand() {
+        let parsed = Cli::try_parse_from(["giwri", "store", "stats"]).unwrap();
+
+        assert_eq!(shape(&parsed.command), "store.stats");
     }
 
     #[test]
