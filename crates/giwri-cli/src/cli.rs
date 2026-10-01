@@ -78,15 +78,13 @@ pub enum Command {
         #[command(flatten)]
         file: FileArgs,
     },
-    /// Explain why a fact holds: a static fact about a Ritual root document,
-    /// or a recorded execution fact of the project's durable history.
+    /// Explain why a fact holds: a static Ritual fact, an immutable workflow-
+    /// history fact, or a recorded execution fact from the project.
     ///
-    /// `subcommand_precedence_over_arg` is what lets both halves share one
-    /// question family. The static questions name a Ritual document ahead of
-    /// the question; the execution questions name none at all, because they
-    /// read recorded history rather than a definition. Without it the
-    /// optional document positional would swallow `waking`/`activation`/
-    /// `input-conflict` as a filename.
+    /// `subcommand_precedence_over_arg` is what lets these three query domains
+    /// share one question family. Static questions name a Ritual document;
+    /// history questions name a typed identity and no document. Without it the
+    /// optional document positional would swallow a history noun as a filename.
     #[command(subcommand_precedence_over_arg = true)]
     Why {
         #[command(flatten)]
@@ -392,11 +390,10 @@ pub enum RitualCommand {
 
 /// One question the `why` family answers.
 ///
-/// The first three are settled by static analysis of one Ritual document, and
-/// name it. The last three are settled by the project's recorded execution
-/// history alone, and name no document: re-elaborating a definition to explain
-/// a fact that was already recorded would be answering from something other
-/// than what happened.
+/// The first three are settled by static analysis of one Ritual document and
+/// name it. Execution and workflow-history questions name no document: a
+/// recorded fact is explained from its admitted history rather than by
+/// re-elaborating today's definition.
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum WhyQuestion {
     /// Why a derived edge exists between two named producers.
@@ -424,10 +421,17 @@ pub enum WhyQuestion {
     /// history pinned by one execution root.
     #[command(name = "graph-instance")]
     GraphInstance { id: String },
+    /// What one Grimoire and the workflow history it contains record.
+    Grimoire { id: String },
+    /// What one immutable Ritual definition observation records.
+    #[command(name = "ritual-revision")]
+    RitualRevision { id: String },
+    /// What one named maintained continuation's selection history records.
+    Bloodline { id: String },
 }
 
-/// One question about a validated Ritual document, narrowed away from the
-/// recorded-history questions.
+/// One question about a validated Ritual document, narrowed away from
+/// immutable workflow and execution history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StaticQuestion<'a> {
     /// Why a derived edge exists between two named producers.
@@ -441,22 +445,34 @@ pub enum StaticQuestion<'a> {
     SkippedIf(&'a str),
 }
 
-/// Which half of the `why` family a parsed question belongs to.
+/// Which query domain a parsed `why` question belongs to.
 ///
-/// The two halves read different things — one a Ritual document, the other the
-/// project's recorded history — and they read the same `--project` flag as
-/// different kinds of path. Splitting them once, here, is what keeps either
+/// Static analysis reads one Ritual document; both history domains read
+/// `--project` as a project root. Splitting them once here keeps each command
 /// half from carrying an arm for a question it cannot answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhyTarget<'a> {
     /// Answered from recorded execution facts, about the named identity.
     Recorded(RecordedQuestion, &'a str),
+    /// Answered from the project's immutable Ritual workflow history.
+    Workflow(WorkflowQuestion, &'a str),
     /// Answered from one Ritual document's static analysis.
     Static(StaticQuestion<'a>),
 }
 
+/// A query over immutable Grimoire, `RitualRevision`, and Bloodline facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowQuestion {
+    /// The named Grimoire and its related workflow facts.
+    Grimoire,
+    /// One immutable definition observation and its provenance/placement.
+    RitualRevision,
+    /// One maintained continuation and its exact selection frontier.
+    Bloodline,
+}
+
 impl WhyQuestion {
-    /// Which half of the family this question belongs to, and what it names.
+    /// Which query domain this question belongs to, and what it names.
     #[must_use]
     pub fn target(&self) -> WhyTarget<'_> {
         match self {
@@ -473,6 +489,11 @@ impl WhyQuestion {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
             }
             Self::GraphInstance { id } => WhyTarget::Recorded(RecordedQuestion::GraphInstance, id),
+            Self::Grimoire { id } => WhyTarget::Workflow(WorkflowQuestion::Grimoire, id),
+            Self::RitualRevision { id } => {
+                WhyTarget::Workflow(WorkflowQuestion::RitualRevision, id)
+            }
+            Self::Bloodline { id } => WhyTarget::Workflow(WorkflowQuestion::Bloodline, id),
         }
     }
 }
@@ -505,6 +526,9 @@ mod tests {
                     WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
                     WhyQuestion::GraphInstance { .. } => "graph-instance",
+                    WhyQuestion::Grimoire { .. } => "grimoire",
+                    WhyQuestion::RitualRevision { .. } => "ritual-revision",
+                    WhyQuestion::Bloodline { .. } => "bloodline",
                 }
             ),
             Command::Ritual { action } => format!(
@@ -681,6 +705,7 @@ mod tests {
             WhyTarget::Recorded(recorded, id) => {
                 format!("recorded {} {id}", recorded.location())
             }
+            WhyTarget::Workflow(question, id) => format!("workflow {question:?} {id}"),
         }
     }
 
@@ -726,6 +751,18 @@ mod tests {
                 WhyQuestion::GraphInstance { id: named("i") },
                 "recorded why.graph-instance i",
             ),
+            (
+                WhyQuestion::Grimoire { id: named("i") },
+                "workflow Grimoire i",
+            ),
+            (
+                WhyQuestion::RitualRevision { id: named("i") },
+                "workflow RitualRevision i",
+            ),
+            (
+                WhyQuestion::Bloodline { id: named("i") },
+                "workflow Bloodline i",
+            ),
         ];
         for (question, expected) in cases {
             assert_eq!(narrowed(&question), expected);
@@ -763,6 +800,24 @@ mod tests {
         ] {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
             assert_eq!(shape(&cli.command), shape_name);
+        }
+
+        // Durable workflow-history questions use typed entity nouns and also
+        // leave the optional Ritual document positional unfilled.
+        for (entity, id) in [
+            ("grimoire", "grimoire:01920000-0000-7000-8000-000000000001"),
+            (
+                "ritual-revision",
+                "ritual_revision:01920000-0000-7000-8000-000000000002",
+            ),
+            (
+                "bloodline",
+                "bloodline:01920000-0000-7000-8000-000000000003",
+            ),
+        ] {
+            let cli = Cli::try_parse_from(["giwri", "--json", "why", entity, id])
+                .expect("workflow history questions parse without a Ritual path");
+            assert_eq!(shape(&cli.command), format!("why.{entity}"));
         }
 
         // And the document positional still parses ahead of a static question.

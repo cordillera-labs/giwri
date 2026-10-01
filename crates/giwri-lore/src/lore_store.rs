@@ -63,8 +63,8 @@ use giwri_history::{
 use giwri_ritual::DocumentIdentity;
 use giwri_store::{
     CONTENT_INDEX_LOCATION, ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex,
-    DurableRecordRegistry, LocalObjectStore, recover_local_content_index,
-    verify_local_content_index,
+    DurableRecordRegistry, LocalObjectStore, StoreError, StoreErrorKind,
+    recover_local_content_index, verify_local_content_index,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -388,6 +388,52 @@ impl LoreStore {
                 LoreErrorKind::StoreNotInitialized,
             ))
         }
+    }
+
+    /// Opens and validates the existing history without creating or repairing
+    /// any store or index state.
+    ///
+    /// This is the read path for explanation commands: an absent registry is a
+    /// truthful `StoreNotInitialized` result, and an admitted record whose CAS
+    /// body is absent remains an integrity failure rather than being repaired
+    /// or replaced by an empty history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::StoreNotInitialized`] when no registry exists,
+    /// and otherwise any object-store, registry, record-decoding, or history
+    /// closure rejection. No application-level write or index recovery occurs.
+    pub fn open_read_only(project_root: &Path) -> LoreResult<Self> {
+        let Some(index) = DurableContentIndex::open_existing(project_root)? else {
+            return Err(LoreError::new(
+                project_root.display().to_string(),
+                LoreErrorKind::StoreNotInitialized,
+            ));
+        };
+        let objects = LocalObjectStore::open_existing(project_root)?.ok_or_else(|| {
+            LoreError::from(StoreError::new(
+                "store/objects",
+                StoreErrorKind::UnreadableObjectStore(
+                    "the existing history registry has no local object store".to_owned(),
+                ),
+            ))
+        })?;
+
+        let index = Arc::new(index);
+        let content = Arc::new(
+            ContentStore::new(objects).with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
+        );
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            DurabilityObservation::unobserved(),
+            index.as_ref(),
+        );
+        let history = load_history(content.as_ref(), &registry)?;
+        Ok(Self {
+            content,
+            registry,
+            history,
+        })
     }
 
     /// Everything this project's history holds.

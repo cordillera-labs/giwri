@@ -35,6 +35,14 @@
 //!   effective selection/configuration, admission Capture, optional semantic
 //!   `RitualRevision` association, continuation tree, branch-scoped Activation
 //!   states, and per-continuation Activation/Waking provenance pinned by one run.
+//! - `giwri why grimoire <id>`, `giwri why ritual-revision <id>`, and
+//!   `giwri why bloodline <id>` — read-only projections of the local,
+//!   admitted Ritual workflow history: revisions, explicit provenance and
+//!   ancestry, source/authorship evidence, and Bloodline selection frontiers.
+//!   They do not read the current Ritual document, infer provenance from equal
+//!   content, or treat identity ordering and timestamps as chronology.
+//!   `--json` wraps [`WhyGrimoire`], [`WhyRitualRevision`], or [`WhyBloodline`]
+//!   in a [`giwri_protocol::MachineEnvelope`].
 //! - `giwri resume <execution_continuation:UUID>` — continue one explicitly
 //!   selected leaf of a pinned `GraphInstance`, restoring definition/configuration
 //!   from CAS and re-selecting any required secrets with repeatable `--secret`.
@@ -69,8 +77,9 @@
 //! and a global `--json`. The commands that touch the project's own durable
 //! state or report project state — `status`, `awaken`, `capture`, `publish`,
 //! `reclaim`, `resume`, and the recorded-history `why` questions — read
-//! `--project` as the project *root directory* instead. `status` is read-only and does not
-//! touch the project's durable state.
+//! `--project` as the project *root directory* instead. Both workflow-history
+//! and execution-history `why` queries are read-only; an absent history store
+//! is not created or repaired.
 //!
 //! A `--project` configuration whose Capture boundary is valid but has no
 //! effect is reported without failing: [`capture_warnings`] names each inert
@@ -123,9 +132,10 @@ mod store_stats_command;
 mod validate_command;
 mod why_command;
 mod why_execution_command;
+mod why_history_command;
 
 pub use capture_warning_report::{capture_warnings, warning_line};
-pub use cli::{Cli, Command, RitualCommand, WhyQuestion};
+pub use cli::{Cli, Command, RitualCommand, WhyQuestion, WorkflowQuestion};
 pub use cli_error::{CliError, CliErrorKind, GiwriError};
 pub use document_loading::{FileArgs, Loaded, load, load_project};
 pub use execute::{execute, run};
@@ -144,4 +154,9 @@ pub use why_command::{
     ExpansionActivation, PredecessorRouting, WhyBinding, WhyEdge, WhySkippedIf, WhySummon,
     explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if,
     render_summon,
+};
+pub use why_history_command::{
+    WhyBloodline, WhyGrimoire, WhyRitualRevision, WorkflowAdvance, WorkflowAuthorship,
+    WorkflowBloodline, WorkflowDerivation, WorkflowRevision, WorkflowSelection,
+    run_anchored as run_why_workflow_history,
 };

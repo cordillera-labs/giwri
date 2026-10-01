@@ -382,6 +382,51 @@ mod tests {
     }
 
     #[test]
+    fn derivation_links_for_a_revision_are_complete_and_identity_ordered() {
+        use crate::GrimoireDerivationId;
+
+        let first_grimoire = fixture::identity_at::<GrimoireId>(1);
+        let second_grimoire = fixture::identity_at::<GrimoireId>(2);
+        let third_grimoire = fixture::identity_at::<GrimoireId>(3);
+        let source = revision(10);
+        let second_root = revision(20);
+        let third_root = revision(30);
+        let closure = assembled(vec![
+            fixture::grimoire(1).into(),
+            fixture::root(10, first_grimoire).into(),
+            fixture::grimoire(2).into(),
+            fixture::root(20, second_grimoire).into(),
+            fixture::grimoire(3).into(),
+            fixture::root(30, third_grimoire).into(),
+            fixture::derivation(51, 10, 30).into(),
+            fixture::derivation(50, 10, 20).into(),
+        ]);
+
+        let links = closure.derivations_touching_revision(source);
+        assert_eq!(
+            links.iter().map(|link| link.id()).collect::<Vec<_>>(),
+            vec![
+                fixture::identity_at::<GrimoireDerivationId>(50),
+                fixture::identity_at::<GrimoireDerivationId>(51),
+            ]
+        );
+        assert_eq!(
+            closure
+                .derivations_touching_revision(second_root)
+                .iter()
+                .map(|link| link.destination_root())
+                .collect::<Vec<_>>(),
+            vec![second_root]
+        );
+        assert!(
+            closure
+                .derivations_touching_revision(revision(999))
+                .is_empty()
+        );
+        assert_eq!(third_root, fixture::identity_at::<RitualRevisionId>(30));
+    }
+
+    #[test]
     fn effective_parents_compose_every_tether_by_set_union() {
         let grimoire = grimoire();
         let mut records = whole_model();

@@ -151,7 +151,9 @@ that keeps those two questions separate on purpose. It will tell you
 precisely which Ritual revision a run used. It will tell you, honestly, when
 it doesn't yet know whether that revision is a rename, a replacement, or
 something genuinely new — and it will never quietly decide for you. See
-[`giwri ritual`](docs/definition-revision-store.md) for the CLI surface.
+[`giwri ritual`](docs/definition-revision-store.md) for the mutation surface;
+`giwri why grimoire`, `giwri why ritual-revision`, and `giwri why bloodline`
+inspect the recorded facts without reopening the current Ritual document.
 
 ## Documentation
 

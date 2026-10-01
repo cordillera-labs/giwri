@@ -268,6 +268,26 @@ impl HistoryClosure {
         self.derivations.get(&id)
     }
 
+    /// Every cross-Grimoire derivation naming `revision` as its source or
+    /// destination, in canonical identity order.
+    ///
+    /// The result is a derived inspection view over the admitted derivation
+    /// records. Its ordering is for determinism only and does not imply
+    /// chronology or direction beyond each record's typed endpoints.
+    #[must_use]
+    pub fn derivations_touching_revision(
+        &self,
+        revision: RitualRevisionId,
+    ) -> Vec<&GrimoireDerivation> {
+        self.derivations
+            .values()
+            .filter(|derivation| {
+                derivation.source_revision() == revision
+                    || derivation.destination_root() == revision
+            })
+            .collect()
+    }
+
     /// Every tether asserting ancestry for one revision, in identity order.
     #[must_use]
     pub fn tethers_of(&self, subject: RitualRevisionId) -> Vec<&TetherResolution> {
