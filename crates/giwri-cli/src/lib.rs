@@ -109,6 +109,7 @@ mod history_association;
 mod identity_payload;
 mod init_command;
 mod inspect_command;
+mod local_cas_reclamation_command;
 mod local_config;
 mod project_resolution;
 mod provenance;

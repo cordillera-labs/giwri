@@ -973,7 +973,9 @@ impl HarvestedValue {
     /// and `value` when that something had preserved content. A body that states
     /// either for a removal is one this encoder never wrote, and reading past it
     /// would be reading a change GIWRI did not record.
-    fn validate(value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+    fn content_reference(
+        value: &CanonicalJson,
+    ) -> Result<Option<ContentDigest>, RecordDecodeError> {
         BodyReader::item("harvested", value, |item| {
             let removed = item.named("change", |change| match change {
                 "added" | "modified" => Some(false),
@@ -986,10 +988,19 @@ impl HarvestedValue {
                 })?;
             }
             let kind = item.optional_text("kind")?;
-            let preserved = item.optional_text("value")?;
+            let preserved = item
+                .optional_text("value")?
+                .map(|text| {
+                    text.parse()
+                        .map_err(|_| RecordDecodeError::UnreadableValue {
+                            member: "value".to_owned(),
+                            value: text.to_owned(),
+                        })
+                })
+                .transpose()?;
             if removed {
                 return match (kind, preserved) {
-                    (None, None) => Ok(()),
+                    (None, None) => Ok(None),
                     _ => Err(RecordDecodeError::Malformed(
                         "a removed harvested entry states a kind or a value".to_owned(),
                     )),
@@ -1008,16 +1019,12 @@ impl HarvestedValue {
             }
             // A directory has no preserved content of its own, so an absent
             // value is an ordinary reading rather than an omission.
-            match preserved {
-                None => Ok(()),
-                Some(digest) => digest.parse::<ContentDigest>().map(|_| ()).map_err(|_| {
-                    RecordDecodeError::UnreadableValue {
-                        member: "value".to_owned(),
-                        value: digest.to_owned(),
-                    }
-                }),
-            }
+            Ok(preserved)
         })
+    }
+
+    fn validate(value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+        Self::content_reference(value).map(|_| ())
     }
 }
 
@@ -1750,6 +1757,43 @@ impl WakingResult {
         })
     }
 
+    /// Validates a whole recorded body and returns every stored CAS reference
+    /// it carries, including slot candidates, harvested payload values, and
+    /// retained stream fragments.
+    ///
+    /// Narrow projections such as [`WakingResultFacts`] intentionally do not
+    /// close the whole body. Reclamation is a trust boundary, so this first
+    /// runs the family's full validator and only then extracts references from
+    /// the validated body.
+    pub(crate) fn content_references_from_body(
+        bytes: &[u8],
+    ) -> Result<(RecordId, Vec<ContentDigest>), RecordDecodeError> {
+        Self::validate_body(bytes)?;
+        let parsed_body = parsed(bytes)?;
+        BodyReader::of_record_projection(&parsed_body, |reader| {
+            let id = record_identity(reader, RecordKind::WakingResult)?;
+            let mut references = Vec::new();
+            reader.object("candidate", |candidates| {
+                for (name, value) in candidates.entries() {
+                    if let RecordedSlot::Satisfied { value, .. } =
+                        RecordedSlot::decode(name, value)?
+                    {
+                        references.push(value);
+                    }
+                }
+                Ok(())
+            })?;
+            let stdio = reader.object("stdio", StdioFacts::decode)?;
+            references.extend(stdio.referenced_values());
+            for harvested in reader.array("harvested")? {
+                if let Some(digest) = HarvestedValue::content_reference(harvested)? {
+                    references.push(digest);
+                }
+            }
+            Ok((id, references))
+        })
+    }
+
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
@@ -2351,6 +2395,48 @@ impl ActivationResolution {
     #[must_use]
     pub fn referenced_values(&self) -> Vec<ContentDigest> {
         self.slots.iter().map(SlotCandidate::value).collect()
+    }
+
+    /// Reads the full recorded body, validates every stated member, and
+    /// returns all slot-value references without inventing slot kinds the body
+    /// does not record.
+    pub(crate) fn content_references_from_body(
+        bytes: &[u8],
+    ) -> Result<(RecordId, Vec<ContentDigest>), RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        BodyReader::of_record(&parsed_body, |reader| {
+            let id = record_identity(reader, RecordKind::ActivationResolution)?;
+            reader.named("activation", |text| text.parse::<ActivationId>().ok())?;
+            reader.named("basis", Basis::of_recorded)?;
+            reader.optional_continuation()?;
+            let references = reader.object("slot", |slots| {
+                slots
+                    .entries()
+                    .iter()
+                    .map(|(slot, value)| {
+                        giwri_grammar::Name::new(slot).map_err(|_| {
+                            RecordDecodeError::UnreadableValue {
+                                member: "slot".to_owned(),
+                                value: slot.to_owned(),
+                            }
+                        })?;
+                        let text =
+                            value
+                                .text()
+                                .ok_or_else(|| RecordDecodeError::UnexpectedShape {
+                                    member: "slot".to_owned(),
+                                    expected: "an object mapping slot names to content digests",
+                                })?;
+                        text.parse()
+                            .map_err(|_| RecordDecodeError::UnreadableValue {
+                                member: "slot".to_owned(),
+                                value: text.to_owned(),
+                            })
+                    })
+                    .collect::<Result<Vec<ContentDigest>, _>>()
+            })?;
+            Ok((id, references))
+        })
     }
 
     /// The canonical RFC 8785 bytes of this record body.

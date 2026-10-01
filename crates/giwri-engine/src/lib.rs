@@ -204,9 +204,11 @@ mod exec_records;
 mod execution_view;
 mod git_provenance;
 mod harvest;
+mod history_payload_refs;
 mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
+mod local_cas_reclamation;
 mod materialization_cache;
 mod name_acquisition;
 mod process_environment;
@@ -383,6 +385,10 @@ pub use instance_recovery::{
     RecoveryFailure, ResumedContinuation, TolerantFamily, reconstruct, reconstruct_branch,
     reconstruct_branches_from_snapshot, reconstruct_from_snapshot, recorded_family,
     tolerantly_recorded_family, unreported_wakings,
+};
+pub use local_cas_reclamation::{
+    LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,
+    LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{

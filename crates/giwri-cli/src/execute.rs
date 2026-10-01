@@ -36,7 +36,7 @@
 #![cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
 
 use crate::capture_warning_report::{capture_warnings, warning_line};
-use crate::cli::{Cli, Command, StaticQuestion, StoreCommand, WhyTarget};
+use crate::cli::{Cli, Command, LocalObjectsForm, StaticQuestion, StoreCommand, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
@@ -197,6 +197,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
         } => return dispatch_reclaim(&cli, form, out, err),
+        Command::Reclaim {
+            target: crate::cli::ReclaimTarget::Objects { form },
+        } => return dispatch_reclaim_objects(&cli, *form, out, err),
         Command::Store {
             action: StoreCommand::Stats,
         } => return dispatch_store_stats(&cli, out, err),
@@ -637,6 +640,28 @@ fn dispatch_reclaim(
     match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
         Ok(anchored) => report_rendered(
             crate::reclaim_command::run_anchored(cli.json, &anchored, asked, idle_days),
+            cli.json,
+            out,
+            err,
+        ),
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// Reclaims local CAS objects unreachable from any admitted history record.
+fn dispatch_reclaim_objects(
+    cli: &Cli,
+    form: LocalObjectsForm,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let form = match form {
+        LocalObjectsForm::Plan => crate::local_cas_reclamation_command::Form::Plan,
+        LocalObjectsForm::Apply => crate::local_cas_reclamation_command::Form::Apply,
+    };
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_rendered(
+            crate::local_cas_reclamation_command::run_anchored(cli.json, &anchored, form),
             cli.json,
             out,
             err,
@@ -1572,6 +1597,196 @@ mod tests {
             "stats",
         ]);
         assert!(refusal.contains("giwri init"), "{refusal}");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
+    fn local_cas_reclamation_plans_without_creation_and_applies_payload_only_counts() {
+        use giwri_domain::DigestDomain;
+        use giwri_store::{ContentStore, LocalObjectStore};
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (absent, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "reclaim",
+            "objects",
+            "plan",
+        ]);
+        let absent: serde_json::Value = serde_json::from_str(&absent).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(absent["payload"]["record_count"], 0);
+        assert_eq!(absent["payload"]["object_count"], 0);
+        assert_eq!(absent["payload"]["candidate_payload_bytes"], 0);
+        assert!(!project.path().join(".giwri").exists());
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        // A present but empty local object layout remains read-only on plan;
+        // in particular, no metadata DB is created to answer the question.
+        drop(LocalObjectStore::create(project.path()).unwrap());
+        let (empty_store, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "reclaim",
+            "objects",
+            "plan",
+        ]);
+        let empty_store: serde_json::Value = serde_json::from_str(&empty_store).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(empty_store["payload"]["object_count"], 0);
+        assert!(!project.path().join(".giwri/store/registry.giwri").exists());
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        let objects = LocalObjectStore::open_existing(project.path())
+            .unwrap()
+            .expect("the local layout remains present");
+        let content = ContentStore::new(objects);
+        content
+            .preserve(DigestDomain::FileContent, b"orphan")
+            .unwrap();
+        drop(content);
+
+        let (planned, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "reclaim",
+            "objects",
+            "plan",
+        ]);
+        let planned: serde_json::Value = serde_json::from_str(&planned).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(planned["payload"]["object_count"], 1);
+        assert_eq!(planned["payload"]["reachable_count"], 0);
+        assert_eq!(
+            planned["payload"]["candidates"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(planned["payload"]["candidate_payload_bytes"], 6);
+        assert!(planned["payload"].get("allocated_bytes").is_none());
+        assert!(planned["payload"].get("disk_reclaimed_bytes").is_none());
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        let (applied, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "reclaim",
+            "objects",
+            "apply",
+        ]);
+        let applied: serde_json::Value = serde_json::from_str(&applied).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(applied["payload"]["removed_count"], 1);
+        assert_eq!(applied["payload"]["removed_payload_bytes"], 6);
+        assert!(applied["payload"].get("disk_reclaimed_bytes").is_none());
+        let remaining = LocalObjectStore::open_existing(project.path())
+            .unwrap()
+            .unwrap()
+            .stored_identities()
+            .unwrap();
+        assert!(remaining.is_empty());
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+    }
+
+    #[test]
+    fn local_cas_reclamation_reports_metadata_lock_contention() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        drop(giwri_store::LocalObjectStore::create(project.path()).unwrap());
+        let _held = giwri_store::DurableContentIndex::create(project.path()).unwrap();
+
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "reclaim",
+            "objects",
+            "plan",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "reclaim_registry_busy");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
+    fn local_cas_reclamation_refuses_when_history_exists_but_objects_are_missing() {
+        use giwri_domain::{DigestDomain, RecordId, RecordKind};
+        use giwri_store::{
+            ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
+            LocalObjectStore, RecordRegistry as _, RecordTransaction as _,
+        };
+        use std::sync::Arc;
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let index = DurableContentIndex::create(project.path()).unwrap();
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(project.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            DurabilityObservation::unobserved(),
+            &index,
+        );
+        let body = content
+            .preserve(DigestDomain::FileContent, b"record body")
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(RecordId::generate(RecordKind::Capture), body)
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(index);
+        drop(content);
+
+        std::fs::remove_dir_all(project.path().join(".giwri/store/objects")).unwrap();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "reclaim",
+            "objects",
+            "plan",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "reclaim_objects_refused");
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("admitted record(s) remain")
+        );
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
+    fn local_cas_reclamation_reports_project_resolution_failure() {
+        let project = tempfile::tempdir().unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "reclaim",
+            "objects",
+            "plan",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "project_not_initialized");
+        assert!(stderr.is_empty());
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
 

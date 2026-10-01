@@ -270,6 +270,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::RegistryBusy(_) => "reclaim_registry_busy",
         ExecErrorKind::ReclaimHistoryUnreadable(_) => "reclaim_history_unreadable",
         ExecErrorKind::ReclaimUnsynchronized(_) => "reclaim_unsynchronized",
+        ExecErrorKind::ReclaimObjectsRefused(_) => "reclaim_objects_refused",
     }
 }
 

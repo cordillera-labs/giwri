@@ -72,3 +72,4 @@ pub use record_body::{
     HistoryIdentity, HistoryName, RitualRevisionId, SourceEvidence, TetherResolutionId,
 };
 pub use ritual_revision::{Ancestry, NormalizedDomains, ParentSet, RitualRevision};
+pub use tether::TetherResolution;

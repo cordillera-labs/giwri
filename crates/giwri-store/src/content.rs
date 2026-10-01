@@ -80,9 +80,13 @@ pub fn physical_identity(digest: &ContentDigest) -> StorageObjectId {
 /// re-joining what they accepted reproduces the placement byte for byte. An
 /// identity that is not such a placement is reported as an unexpected store
 /// entry rather than guessed at.
-pub(crate) fn digest_from_physical_identity(
-    object: &StorageObjectId,
-) -> StoreResult<ContentDigest> {
+///
+/// # Errors
+///
+/// Returns [`StoreErrorKind::UnexpectedStoreEntry`] when `object` does not
+/// have the canonical deterministic whole-object placement shape, or when its
+/// domain/digest spelling is not recognized.
+pub fn digest_from_physical_identity(object: &StorageObjectId) -> StoreResult<ContentDigest> {
     let mut parts = object.as_str().split('/');
     let domain_text = parts.next().unwrap_or_default();
     let shard = parts.next().unwrap_or_default();

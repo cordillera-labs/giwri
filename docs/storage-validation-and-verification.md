@@ -135,6 +135,37 @@ A malformed object returned by a complete directory walk is a reportable problem
 
 Therefore generic enumeration primitives must propagate entry-level enumeration failures rather than discard them.
 
+## Local CAS reclamation is exhaustive and typed
+
+`giwri reclaim objects plan|apply` is a local-only administrative operation.
+It begins with every admitted record, keeps each record body itself, decodes
+each body with its owning family validator, and follows only typed references
+to stored CAS values. Tree references continue through the canonical
+`ContentStore::load_tree` path. A rebuildable content-index entry is never a
+root or evidence of reachability.
+
+The local object namespace and the record registry must both enumerate
+completely, every object must verify against its content identity, and every
+admitted body and referenced object must decode and load before a plan names
+candidates. A malformed body, missing/corrupt object, malformed physical
+identity, incomplete enumeration, or record family without a complete typed
+visitor refuses the whole plan. This is intentionally conservative: adding a
+record family requires adding its typed visitor before the family can coexist
+with successful reclamation.
+
+Planning is read-only and does not create an absent engine store. Applying
+recomputes the walk while holding the project's exclusive durable registry
+handle; it never trusts an earlier printed plan. The handle excludes
+cooperating GIWRI operations that use that registry, not out-of-band filesystem
+mutation. Before deleting a candidate, apply discards its rebuildable index
+entry. An I/O failure during the removal loop can leave an accurately reported
+removed prefix; no record admission or record body is ever deleted.
+
+The report's byte total is the sum of candidate object payload lengths. It is
+not filesystem allocation, physical I/O, or a promise about disk blocks freed.
+This reachability primitive does not implement retention classes, Release,
+Interment, or a policy for which historical records should remain roots.
+
 ## Canonical encoding has one owner
 
 Canonical durable encodings should also have one implementation owner.

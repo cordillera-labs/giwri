@@ -190,15 +190,14 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - Ensure repeated import/merge of the same immutable observation can be idempotent by stable identity even before network synchronization exists.
 - **Implemented in PR #138 — per-Preserve storage telemetry:** an optional ephemeral observer reports submitted logical bytes, newly retained payload bytes, hashing time, adapter `put_if_absent` time, and total Preserve time per acknowledged operation. Newly retained payload bytes are a portable logical-growth measure, not physical I/O; observations are not persisted.
 - **Implemented in PR #139 — local store statistics:** `giwri store stats` reports the current local CAS object count and retained payload-byte total, read-only and on demand. It does not create an absent store, persist measurements, claim filesystem allocation or physical I/O, or promise an atomic snapshot during concurrent changes. Actual backend I/O measurements and remote/backend-wide inventory remain separate future work.
-- Implement `giwri reclaim plan`, simple local cache eviction, and unreachable-object collection through engine-only administrative APIs.
-- Ensure local reclamation logic is separate from Interment history and cannot erase authoritative historical identity.
+- **Implemented on this branch — unreachable local CAS collection:** `giwri reclaim objects plan|apply` uses per-run hash indexes and exhaustive typed roots from every admitted record. Apply recomputes under the exclusive local registry handle, discards rebuildable index entries before removing candidates, and reports stored payload bytes rather than physical I/O or allocated space. Unsupported record families refuse the whole operation; no record or admission is deleted.
+- **Boundary:** local CAS reclamation is residency maintenance, separate from Interment history, and cannot erase authoritative historical identity. Provider runtime-cache reclamation remains a separate explicit operation.
 - Ensure `stash` inspection cannot mutate historical retention.
 - **Differential clean/incremental CAS capture fixture:** confirm that clean and
   incremental captures of the same final filesystem state converge on the same
   canonical tree while the incremental store retains superseded immutable
   values. Implemented in `giwri-engine::capture_walk`.
-- Add reclamation-root safety fixtures; this remains open until CAS-wide
-  reclamation has an implemented root-discovery contract.
+- ~~Add reclamation-root safety fixtures.~~ **Done on this branch:** typed-family reference fixtures, nested/shared-tree reachability, unsupported/malformed/missing/corrupt/symlink refusal, non-creating planning, and actual-binary apply coverage.
 - ~~Add standalone merge and force Publish modes.~~ **Done:** `giwri publish` supports safe, merge, and force modes; merge requires an explicit common base, and displacing modes preserve the destination pre-state before mutation.
 - Add the built-in Publish node. The boundary-Summon authored surface intentionally remains safe/create-only until its effect-attempt, idempotency, and retry semantics are specified.
 

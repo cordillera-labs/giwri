@@ -510,6 +510,24 @@ Releasing an OCI materialization does free disk immediately, and leaves
 `blobs/` untouched, so the next Waking rebuilds the tree from bytes already
 verified locally rather than re-pulling them.
 
+### Reclaiming unreachable local CAS objects
+
+The separate object collector walks every admitted record and every typed CAS
+reference, then traverses referenced trees. It never deletes records or
+selects a current lineage; unknown record families, corrupt or missing values,
+and incomplete local layouts make the operation refuse rather than guess.
+
+```sh
+giwri reclaim objects plan --project /srv/project
+giwri reclaim objects apply --project /srv/project
+```
+
+`plan` is read-only and does not create absent project state. `apply` recomputes
+the reachability walk under the exclusive project registry handle and removes
+only its fresh candidate set. Its byte count is stored payload length, not
+filesystem allocation or physical I/O. This is local residency collection,
+not history deletion, retention policy, Interment, or Release.
+
 **Choosing `--idle-days` per host.** The threshold is the operator's judgement
 about how long an environment is likely to be wanted again, and the right answer
 differs by what the host is:
