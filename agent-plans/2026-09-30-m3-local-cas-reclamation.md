@@ -55,6 +55,6 @@
 - [x] Run focused tests, formatting, architecture/repository rules, Clippy, complete workspace tests, desktop checks, and the strict coverage gate (100% functions, at least 99% regions, zero uncovered LCOV lines); no thresholds were lowered.
 - [x] Build and smoke-test the actual CLI binary against isolated projects with live, orphaned, empty, and malformed/symlinked CAS layouts.
 - [x] Review for history deletion, persisted reference authority, JSON scanning, unsafe partial claims, and project-root/path escape.
-- [ ] Commit, push, and open the stacked PR after the branch passes the required gates.
+- [x] Commit, push, and open the stacked PR after the branch passes the required gates.
 
 **Validation:** `bash ./scripts/check.sh` passed on 2026-09-30, including all workspace tests, 100% function coverage, 99.93% region coverage, zero uncovered LCOV lines, and the separate desktop check. The CLI integration tests exercised the compiled `giwri` process. The only check-script notice was that this isolated worktree does not have `.githooks` configured; its pre-commit witnesses were run directly by the gate.
