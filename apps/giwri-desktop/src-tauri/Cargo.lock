@@ -1526,6 +1526,7 @@ version = "0.1.0"
 dependencies = [
  "giwri-domain",
  "giwri-grammar",
+ "giwri-history",
  "giwri-ritual",
  "giwri-sandbox",
  "giwri-store",
@@ -1612,6 +1613,7 @@ version = "0.1.0"
 dependencies = [
  "nix",
 ]
+
 [[package]]
 name = "glib"
 version = "0.18.5"
@@ -3445,7 +3447,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
 dependencies = [
  "aws-lc-rs",
- "log",
  "once_cell",
  "rustls-pki-types",
  "rustls-webpki",

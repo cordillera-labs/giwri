@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 giwri-domain = { path = "../giwri-domain" }
 giwri-grammar = { path = "../giwri-grammar" }
+giwri-history = { path = "../giwri-history" }
 giwri-ritual = { path = "../giwri-ritual" }
 giwri-store = { path = "../giwri-store" }
 

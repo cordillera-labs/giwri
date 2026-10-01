@@ -105,7 +105,7 @@ pub use assumed_durable::AssumedDurable;
 pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,
 };
-pub use content::{ContentStore, Preserved, physical_identity};
+pub use content::{ContentStore, Preserved, digest_from_physical_identity, physical_identity};
 pub use content_index::{
     CONTENT_DESCRIPTOR_VERSION, ContentDescriptor, ContentIndex, ContentKind,
     ContentRepresentation, MemoryContentIndex, render_hex as render_content_id,

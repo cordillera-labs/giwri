@@ -286,7 +286,8 @@ pub trait ContentIndex: Send + Sync + fmt::Debug {
     ///
     /// Repair machinery only: resolution calls this after the stored
     /// descriptor's content failed to load or verify, never to settle a live
-    /// identity conflict between values that both verify.
+    /// identity conflict between values that both verify. Discard is
+    /// idempotent: a missing key is already discarded.
     ///
     /// # Errors
     ///

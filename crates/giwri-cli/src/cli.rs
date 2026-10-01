@@ -244,6 +244,21 @@ pub enum ReclaimTarget {
         #[command(subcommand)]
         form: RuntimeCacheForm,
     },
+    /// Local content-addressed objects no admitted history record can reach.
+    #[command(name = "objects")]
+    Objects {
+        #[command(subcommand)]
+        form: LocalObjectsForm,
+    },
+}
+
+/// Whether a local-object reclamation invocation reports or removes.
+#[derive(Debug, Clone, Copy, PartialEq, Subcommand)]
+pub enum LocalObjectsForm {
+    /// Report unreachable local objects without changing the store.
+    Plan,
+    /// Recompute reachability and remove unreachable local objects.
+    Apply,
 }
 
 /// A read-only report over the local content-addressed store.
@@ -516,6 +531,15 @@ mod tests {
                     RuntimeCacheForm::Apply { .. } => "apply",
                 }
             ),
+            Command::Reclaim {
+                target: ReclaimTarget::Objects { form },
+            } => format!(
+                "reclaim.objects.{}",
+                match form {
+                    LocalObjectsForm::Plan => "plan",
+                    LocalObjectsForm::Apply => "apply",
+                }
+            ),
             Command::Store {
                 action: StoreCommand::Stats,
             } => "store.stats".to_owned(),
@@ -568,6 +592,11 @@ mod tests {
             None,
             "no other command asks this question"
         );
+
+        let objects_plan = Cli::try_parse_from(["giwri", "reclaim", "objects", "plan"]).unwrap();
+        assert_eq!(shape(&objects_plan.command), "reclaim.objects.plan");
+        let objects_apply = Cli::try_parse_from(["giwri", "reclaim", "objects", "apply"]).unwrap();
+        assert_eq!(shape(&objects_apply.command), "reclaim.objects.apply");
 
         // A bare `giwri reclaim` names no target and is a usage error, so the
         // wider reclamation M3 brings can claim that spelling later.

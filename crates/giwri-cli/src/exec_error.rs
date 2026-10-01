@@ -265,6 +265,9 @@ pub enum ExecErrorKind {
     /// question about the project's records, and a hold that will not be taken
     /// is a question about the lock entry in the cache directory.
     ReclaimUnsynchronized(String),
+    /// `reclaim objects`: a complete local-CAS inventory or history walk was
+    /// refused, so no unproven subset was removed.
+    ReclaimObjectsRefused(String),
 }
 
 // clone-accepted: owner-decision: the entry-selection messages (UndeclaredEntry, NoEntrySelected) are worded identically to giwri-engine's TraversalError; should the CLI's ExecErrorKind wrap or delegate to TraversalError's Display instead of restating it, or is the CLI wording meant to drift independently of the engine's?
@@ -397,7 +400,8 @@ impl fmt::Display for ExecErrorKind {
             // reason: this module adds nothing beyond `ExecError`'s location.
             | Self::IdleThresholdRefused(message)
             | Self::ReclaimHistoryUnreadable(message)
-            | Self::ReclaimUnsynchronized(message) => write!(f, "{message}"),
+            | Self::ReclaimUnsynchronized(message)
+            | Self::ReclaimObjectsRefused(message) => write!(f, "{message}"),
             Self::UnpublishableContentKind(message) => {
                 write!(
                     f,

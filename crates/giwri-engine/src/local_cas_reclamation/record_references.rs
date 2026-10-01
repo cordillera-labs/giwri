@@ -1,0 +1,289 @@
+//! Closed, typed extraction of payload references from admitted record bodies.
+
+use super::LocalCasReclamationError;
+use crate::history_payload_refs;
+use crate::record_encoding::RecordDecodeError;
+use crate::{
+    ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
+    GraphInstanceRecord, GraphInstanceSource, InputConflictFact, PublishAttempt, ResolvedInputSet,
+    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
+    WakingResult,
+};
+use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
+use giwri_history::HistoryRecord;
+use giwri_store::{ContentStore, LocalObjectStore, RegisteredRecord};
+
+#[cfg(test)]
+#[path = "record_reference_tests.rs"]
+mod tests;
+
+/// Loads, validates, and decodes one admitted record body using the codec that
+/// owns its record family, then returns only typed references to stored CAS
+/// payloads. Identity digests are intentionally absent.
+pub(super) fn decode_record_references(
+    content: &ContentStore<LocalObjectStore>,
+    record: RegisteredRecord,
+) -> Result<Vec<ContentDigest>, LocalCasReclamationError> {
+    let expected_domain = body_domain(record.kind())?;
+    if record.digest().domain() != expected_domain {
+        return Err(LocalCasReclamationError::BodyDomainMismatch {
+            record: record.id(),
+            expected: expected_domain,
+            actual: record.digest().domain(),
+        });
+    }
+    let bytes = content.load(&record.digest())?;
+    let (body_id, references) = decode_typed_body(record.id(), record.kind(), &bytes)?;
+    if body_id != record.id() {
+        return Err(LocalCasReclamationError::BodyIdentityMismatch {
+            admission: record.id(),
+            body: body_id,
+        });
+    }
+    Ok(references)
+}
+
+fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationError> {
+    Ok(match kind {
+        RecordKind::Grimoire => DigestDomain::HistoryGrimoire,
+        RecordKind::RitualRevision => DigestDomain::HistoryRitualRevision,
+        RecordKind::TetherResolution => DigestDomain::HistoryTetherResolution,
+        RecordKind::Bloodline => DigestDomain::HistoryBloodline,
+        RecordKind::BloodlineAdvance => DigestDomain::HistoryBloodlineAdvance,
+        RecordKind::GrimoireDerivation => DigestDomain::HistoryGrimoireDerivation,
+        RecordKind::GraphInstance => GraphInstanceRecord::DOMAIN,
+        RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
+        RecordKind::Activation => crate::ActivationRecord::DOMAIN,
+        RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
+        RecordKind::InputConflict => InputConflictFact::DOMAIN,
+        RecordKind::RuntimeResolution => RuntimeResolution::DOMAIN,
+        RecordKind::RuntimeResolutionResult => RuntimeResolutionResult::DOMAIN,
+        RecordKind::ExpansionInstance
+        | RecordKind::MappedOccurrence
+        | RecordKind::Promotion
+        | RecordKind::Interment
+        | RecordKind::Resurrection => {
+            return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind));
+        }
+        RecordKind::Waking => Waking::DOMAIN,
+        RecordKind::WakingResult => WakingResult::DOMAIN,
+        RecordKind::ActivationResolution => ActivationResolution::DOMAIN,
+        RecordKind::TerminalDisposition => TerminalDisposition::DOMAIN,
+        RecordKind::Capture => CaptureRecord::DOMAIN,
+        RecordKind::PublishAttempt => PublishAttempt::DOMAIN,
+        RecordKind::BoundaryFailure => BoundaryFailure::DOMAIN,
+        RecordKind::StdioFragment => StdioFragment::DOMAIN,
+        RecordKind::ReuseDecision => crate::ReuseDecision::DOMAIN,
+    })
+}
+
+fn decode_typed_body(
+    admitted_id: RecordId,
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    match kind {
+        RecordKind::Grimoire
+        | RecordKind::RitualRevision
+        | RecordKind::TetherResolution
+        | RecordKind::Bloodline
+        | RecordKind::BloodlineAdvance
+        | RecordKind::GrimoireDerivation => decode_history(admitted_id, kind, bytes),
+        RecordKind::GraphInstance | RecordKind::ExecutionContinuation | RecordKind::Activation => {
+            decode_provenance(kind, bytes)
+        }
+        RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
+        RecordKind::RuntimeResolution
+        | RecordKind::RuntimeResolutionResult
+        | RecordKind::Waking
+        | RecordKind::WakingResult
+        | RecordKind::ActivationResolution => decode_execution(kind, bytes),
+        RecordKind::TerminalDisposition
+        | RecordKind::Capture
+        | RecordKind::PublishAttempt
+        | RecordKind::BoundaryFailure
+        | RecordKind::StdioFragment
+        | RecordKind::ReuseDecision => decode_boundary(kind, bytes),
+        RecordKind::ExpansionInstance
+        | RecordKind::MappedOccurrence
+        | RecordKind::Promotion
+        | RecordKind::Interment
+        | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+}
+
+fn decode_history(
+    admitted_id: RecordId,
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let record = HistoryRecord::decode(admitted_id, bytes).map_err(|error| {
+        LocalCasReclamationError::MalformedRecordBody {
+            kind,
+            detail: error.to_string(),
+        }
+    })?;
+    let references = history_payload_refs::direct_content_references(&record);
+    Ok((record.id(), references))
+}
+
+fn decode_provenance(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    match kind {
+        RecordKind::GraphInstance => {
+            let body =
+                GraphInstanceRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            let mut references = vec![
+                body.definition_text(),
+                body.effective_configuration(),
+                body.admission_tree(),
+            ];
+            if let GraphInstanceSource::ProjectRelative {
+                captured_value: Some(value),
+                ..
+            } = body.source()
+            {
+                references.push(*value);
+            }
+            Ok((body.id(), references))
+        }
+        RecordKind::ExecutionContinuation => {
+            let body = ExecutionContinuationRecord::decode(bytes)
+                .map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        RecordKind::Activation => {
+            let body = crate::ActivationRecord::decode(bytes)
+                .map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+}
+
+fn decode_inputs(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    match kind {
+        RecordKind::ResolvedInputSet => {
+            let body =
+                ResolvedInputSet::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            let references = body
+                .inputs()
+                .iter()
+                .map(|input| input.value().content())
+                .chain(body.stdin().map(|stdin| stdin.value().content()))
+                .collect();
+            Ok((body.id(), references))
+        }
+        RecordKind::InputConflict => {
+            let body =
+                InputConflictFact::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            let references = body
+                .witness()
+                .overlaps()
+                .iter()
+                .flat_map(|overlap| {
+                    std::iter::once(overlap.first().value().content())
+                        .chain(std::iter::once(overlap.second().value().content()))
+                        .chain(overlap.overlap().held().map(|value| value.content()))
+                        .chain(std::iter::once(overlap.overlap().asserted().content()))
+                })
+                .collect();
+            Ok((body.id(), references))
+        }
+        _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+}
+
+fn decode_execution(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    match kind {
+        RecordKind::RuntimeResolution => {
+            let body =
+                RuntimeResolution::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        RecordKind::RuntimeResolutionResult => {
+            let body = RuntimeResolutionResult::decode(bytes)
+                .map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        RecordKind::Waking => {
+            let body = Waking::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        RecordKind::WakingResult => WakingResult::content_references_from_body(bytes)
+            .map_err(|error| decode_error(kind, &error)),
+        RecordKind::ActivationResolution => {
+            ActivationResolution::content_references_from_body(bytes)
+                .map_err(|error| decode_error(kind, &error))
+        }
+        _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+}
+
+fn decode_boundary(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    match kind {
+        RecordKind::TerminalDisposition => {
+            let body =
+                TerminalDisposition::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        RecordKind::Capture => {
+            let body = CaptureRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), vec![body.tree()]))
+        }
+        RecordKind::PublishAttempt => {
+            let body = PublishAttempt::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            let references = [
+                Some(body.source()),
+                body.preserved_pre_state(),
+                body.merged_result(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            Ok((body.id(), references))
+        }
+        RecordKind::BoundaryFailure => {
+            let body =
+                BoundaryFailure::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        RecordKind::StdioFragment => {
+            let body = StdioFragment::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            let references = [
+                body.stdio().stdout().head(),
+                body.stdio().stdout().tail(),
+                body.stdio().stderr().head(),
+                body.stdio().stderr().tail(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            Ok((body.id(), references))
+        }
+        RecordKind::ReuseDecision => {
+            let body =
+                crate::ReuseDecision::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), Vec::new()))
+        }
+        _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+}
+
+fn decode_error(kind: RecordKind, error: &RecordDecodeError) -> LocalCasReclamationError {
+    LocalCasReclamationError::MalformedRecordBody {
+        kind,
+        detail: error.to_string(),
+    }
+}
