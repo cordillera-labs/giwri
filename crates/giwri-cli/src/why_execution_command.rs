@@ -258,6 +258,14 @@ pub struct WhyRuntime {
     pub runtime_resolution_result: String,
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_name: Option<String>,
@@ -320,6 +328,10 @@ pub struct WhyCleanup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyResult {
     pub record: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub disposition: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_code: Option<String>,
@@ -395,6 +407,12 @@ pub struct WhyWaking {
     pub summon: String,
     pub continuation: String,
     pub executor: String,
+    /// Advisory wall-clock time at which this Waking authorized provider and
+    /// payload work; it does not order this attempt against another executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_clock_quality: Option<String>,
     /// Numeric uid the payload was authorized to run as.
     pub effective_uid: u32,
     /// Numeric gid the payload was authorized to run as.
@@ -429,6 +447,14 @@ pub struct WhyWaking {
 pub struct WhyAttempt {
     pub ordinal: u32,
     pub waking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_clock_quality: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_waking: Option<String>,
     /// The disposition its `WakingResult` recorded, absent when it recorded
@@ -591,6 +617,10 @@ pub struct WhyGraphInstance {
     pub project: String,
     pub admission_capture: String,
     pub admission_tree: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_capture_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_capture_clock_quality: Option<String>,
     pub definition_text: WhyPinnedContent,
     pub normalized_ritual: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,6 +708,11 @@ pub struct WhyAuthority {
     pub selection_source: String,
     /// The strength of the evidence behind it.
     pub assurance: String,
+    /// Advisory timestamp of this independently created boundary fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     /// The execution environment that performed the crossing, absent for an
     /// operation no engine executed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -804,7 +839,15 @@ pub struct WhyRuntimeResolution {
     pub runtime_definition: String,
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_clock_quality: Option<String>,
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realization_class: Option<String>,
@@ -1242,12 +1285,19 @@ pub fn explain_runtime_resolution(
     value: &str,
 ) -> Result<WhyRuntimeResolution, GiwriError> {
     let (resolution, result) = resolve_runtime_resolution(recorded, value)?;
+    let authorized_at = resolution.authorized_at();
+    let (result_observed_at_utc_ms, result_clock_quality) =
+        observation_timestamp_parts(result.map(giwri_engine::RuntimeResolutionResult::observed_at));
     let mut answer = WhyRuntimeResolution {
         resolution: resolution.id().to_string(),
         runtime: resolution.runtime().as_str().to_owned(),
         runtime_definition: resolution.runtime_definition().to_string(),
         provider: resolution.provider().as_str().to_owned(),
+        authorized_at_utc_ms: Some(authorized_at.utc_ms()),
+        authorization_clock_quality: Some(clock_quality_keyword(authorized_at.clock()).to_owned()),
         result: result.map(|result| result.id().to_string()),
+        result_observed_at_utc_ms,
+        result_clock_quality,
         status: "ambiguous".to_owned(),
         realization_class: None,
         identity: None,
@@ -1327,8 +1377,22 @@ fn render_facts(indent: &str, heading: &str, facts: &BTreeMap<String, String>) -
 #[must_use]
 pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
     let mut lines = vec![answer.statement.clone()];
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "RuntimeResolution authorization",
+        answer.authorized_at_utc_ms,
+        answer.authorization_clock_quality.as_deref(),
+    );
     if let Some(result) = &answer.result {
         lines.push(format!("  result {result}"));
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "RuntimeResolutionResult",
+            answer.result_observed_at_utc_ms,
+            answer.result_clock_quality.as_deref(),
+        );
     }
     lines.push(format!("  provider: {}", answer.provider));
     if let Some(identity) = &answer.identity {
@@ -1421,6 +1485,8 @@ fn secret_of(secret: &giwri_engine::RecordedSecretProvenance) -> WhySecret {
 fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
     WhyResult {
         record: evidence.id().to_string(),
+        observed_at_utc_ms: Some(evidence.observed_at().utc_ms()),
+        clock_quality: Some(clock_quality_keyword(evidence.observed_at().clock()).to_owned()),
         disposition: evidence.disposition().key().to_owned(),
         detail_code: evidence.detail().map(|code| code.keyword().to_owned()),
         never_launched: never_launched(evidence.detail()),
@@ -1506,6 +1572,10 @@ fn runtime_of(recorded: &Recorded, waking: &Waking) -> WhyRuntime {
         return WhyRuntime {
             runtime_resolution_result: result_id.to_string(),
             status: "unknown".to_owned(),
+            resolution_authorized_at_utc_ms: None,
+            resolution_clock_quality: None,
+            result_observed_at_utc_ms: None,
+            result_clock_quality: None,
             resolution: None,
             runtime_name: None,
             runtime_definition: None,
@@ -1518,9 +1588,17 @@ fn runtime_of(recorded: &Recorded, waking: &Waking) -> WhyRuntime {
         };
     };
     let resolution = recorded.runtime_resolution(result.resolution());
+    let (resolution_authorized_at_utc_ms, resolution_clock_quality) =
+        observation_timestamp_parts(resolution.map(RuntimeResolution::authorized_at));
+    let (result_observed_at_utc_ms, result_clock_quality) =
+        observation_timestamp_parts(Some(result.observed_at()));
     let mut answer = WhyRuntime {
         runtime_resolution_result: result_id.to_string(),
         status: result.outcome().keyword().to_owned(),
+        resolution_authorized_at_utc_ms,
+        resolution_clock_quality,
+        result_observed_at_utc_ms,
+        result_clock_quality,
         resolution: Some(result.resolution().to_string()),
         runtime_name: resolution.map(|r| r.runtime().as_str().to_owned()),
         runtime_definition: resolution.map(|r| r.runtime_definition().to_string()),
@@ -1692,6 +1770,7 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         .and_then(giwri_engine::ResolvedInputSet::observed_at);
     let (resolved_input_set_observed_at_utc_ms, resolved_input_set_clock_quality) =
         observation_timestamp_parts(input_set_observed_at);
+    let authorized_at = waking.authorized_at();
     Ok(WhyWaking {
         waking: id.to_string(),
         record: waking.id().to_string(),
@@ -1699,6 +1778,8 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         summon: waking.summon().as_str().to_owned(),
         continuation: waking.continuation().to_string(),
         executor: waking.executor().to_string(),
+        authorized_at_utc_ms: Some(authorized_at.utc_ms()),
+        authorization_clock_quality: Some(clock_quality_keyword(authorized_at.clock()).to_owned()),
         effective_uid: waking.effective_uid(),
         effective_gid: waking.effective_gid(),
         attempt_ordinal: waking.coordinates().ordinal(),
@@ -1790,6 +1871,16 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .map(|waking| WhyAttempt {
                 ordinal: waking.coordinates().ordinal(),
                 waking: waking.waking().to_string(),
+                authorized_at_utc_ms: Some(waking.authorized_at().utc_ms()),
+                authorization_clock_quality: Some(
+                    clock_quality_keyword(waking.authorized_at().clock()).to_owned(),
+                ),
+                result_observed_at_utc_ms: recorded
+                    .evidence_of(waking.waking())
+                    .map(|evidence| evidence.observed_at().utc_ms()),
+                result_clock_quality: recorded.evidence_of(waking.waking()).map(|evidence| {
+                    clock_quality_keyword(evidence.observed_at().clock()).to_owned()
+                }),
                 previous_waking: waking
                     .coordinates()
                     .previous()
@@ -1967,6 +2058,7 @@ pub fn explain_graph_instance(
         Vec::new()
     };
     let started_at = instance.started_at();
+    let admission_capture_observed_at = capture.authority().timestamp();
     Ok(WhyGraphInstance {
         graph_instance: id.to_string(),
         continuation: continuation.id().to_string(),
@@ -1977,6 +2069,10 @@ pub fn explain_graph_instance(
         project: capture.authority().project().to_string(),
         admission_capture: capture.id().to_string(),
         admission_tree: capture.tree().to_string(),
+        admission_capture_observed_at_utc_ms: Some(admission_capture_observed_at.utc_ms()),
+        admission_capture_clock_quality: Some(
+            clock_quality_keyword(admission_capture_observed_at.clock()).to_owned(),
+        ),
         definition_text: WhyPinnedContent {
             identity: instance.definition_text().to_string(),
             content: definition_text,
@@ -2278,6 +2374,8 @@ fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAutho
         principal: principal_kind_keyword(used.principal().kind()).to_owned(),
         selection_source: selection_source_keyword(used.selection_source()).to_owned(),
         assurance: assurance_keyword(used.assurance()).to_owned(),
+        observed_at_utc_ms: Some(authority.timestamp().utc_ms()),
+        clock_quality: Some(clock_quality_keyword(authority.timestamp().clock()).to_owned()),
         executor: authority.executor().map(|executor| executor.to_string()),
     }
 }
@@ -2443,6 +2541,8 @@ fn terminal_only_boundary_failure(
             principal: "not recorded".to_owned(),
             selection_source: "not recorded".to_owned(),
             assurance: "not recorded".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
             executor: None,
         },
         statement: format!(
@@ -2534,6 +2634,13 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
         "terminal disposition",
         answer.terminal_observed_at_utc_ms,
         answer.terminal_clock_quality.as_deref(),
+    );
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "boundary record authority",
+        answer.authority.observed_at_utc_ms,
+        answer.authority.clock_quality.as_deref(),
     );
     // Every fact the record carries about the transition, in the vocabulary the
     // publication itself used. A destructive crossing is exactly the one an
@@ -2711,6 +2818,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         "  authorized as {} by executor {} in continuation {}",
         answer.record, answer.executor, answer.continuation
     ));
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "Waking authorization",
+        answer.authorized_at_utc_ms,
+        answer.authorization_clock_quality.as_deref(),
+    );
     lines.push(format!(
         "  payload identity: uid {} gid {} ({})",
         answer.effective_uid, answer.effective_gid, answer.envelope.sandbox
@@ -2774,6 +2888,20 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         "  runtime: result {} is {}",
         answer.runtime.runtime_resolution_result, answer.runtime.status
     ));
+    append_observation_time(
+        &mut lines,
+        "    ",
+        "RuntimeResolution authorization",
+        answer.runtime.resolution_authorized_at_utc_ms,
+        answer.runtime.resolution_clock_quality.as_deref(),
+    );
+    append_observation_time(
+        &mut lines,
+        "    ",
+        "RuntimeResolutionResult",
+        answer.runtime.result_observed_at_utc_ms,
+        answer.runtime.result_clock_quality.as_deref(),
+    );
     if let Some(name) = &answer.runtime.runtime_name {
         lines.push(format!(
             "    Runtime '{name}' (definition {})",
@@ -2826,6 +2954,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 result.record, result.disposition, result.elapsed_ms
             ),
         });
+        append_observation_time(
+            &mut lines,
+            "    ",
+            "WakingResult",
+            result.observed_at_utc_ms,
+            result.clock_quality.as_deref(),
+        );
         if result.never_launched {
             lines.push(
                 "    the payload never launched: this Waking was authorized and its outcome is \
@@ -2910,23 +3045,7 @@ pub fn render_activation(answer: &WhyActivation) -> String {
         answer.terminal_observed_at_utc_ms,
         answer.terminal_clock_quality.as_deref(),
     );
-    if answer.attempts.is_empty() {
-        lines.push("  no Waking was ever authorized for it".to_owned());
-    } else {
-        lines.push("  attempts:".to_owned());
-        for attempt in &answer.attempts {
-            lines.push(match &attempt.disposition {
-                Some(disposition) => format!(
-                    "    {}: waking {} ended '{disposition}'",
-                    attempt.ordinal, attempt.waking
-                ),
-                None => format!(
-                    "    {}: waking {} recorded no result and may have executed",
-                    attempt.ordinal, attempt.waking
-                ),
-            });
-        }
-    }
+    render_activation_attempts(&mut lines, &answer.attempts);
     if let Some(resolution) = &answer.resolution {
         lines.push(match resolution.basis_kind.as_str() {
             "substitution" => format!(
@@ -2980,6 +3099,40 @@ pub fn render_activation(answer: &WhyActivation) -> String {
     lines.join("\n")
 }
 
+fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) {
+    if attempts.is_empty() {
+        lines.push("  no Waking was ever authorized for it".to_owned());
+        return;
+    }
+    lines.push("  attempts:".to_owned());
+    for attempt in attempts {
+        lines.push(match &attempt.disposition {
+            Some(disposition) => format!(
+                "    {}: waking {} ended '{disposition}'",
+                attempt.ordinal, attempt.waking
+            ),
+            None => format!(
+                "    {}: waking {} recorded no result and may have executed",
+                attempt.ordinal, attempt.waking
+            ),
+        });
+        append_observation_time(
+            lines,
+            "      ",
+            "Waking authorization",
+            attempt.authorized_at_utc_ms,
+            attempt.authorization_clock_quality.as_deref(),
+        );
+        append_observation_time(
+            lines,
+            "      ",
+            "WakingResult",
+            attempt.result_observed_at_utc_ms,
+            attempt.result_clock_quality.as_deref(),
+        );
+    }
+}
+
 fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mut Vec<String>) {
     lines.push(format!(
         "  belongs to GraphInstance {} through continuation {}",
@@ -3024,14 +3177,11 @@ fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mu
 #[must_use]
 pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
     let mut lines = vec![format!(
-        "graph instance {} started at {} ms UTC ({})",
+        "graph instance {} started at {} ms UTC ({}; advisory, not causal order)",
         answer.graph_instance, answer.started_at_utc_ms, answer.clock_quality
     )];
     lines.push(format!("  root continuation: {}", answer.continuation));
-    lines.push(format!(
-        "  project {} through admission Capture {} (tree {})",
-        answer.project, answer.admission_capture, answer.admission_tree
-    ));
+    render_admission_capture(answer, &mut lines);
     lines.push(format!(
         "  source snapshot {} from {} path '{}'",
         answer.definition_text.identity, answer.source.kind, answer.source.path
@@ -3122,6 +3272,20 @@ pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
         }
     }
     lines.join("\n")
+}
+
+fn render_admission_capture(answer: &WhyGraphInstance, lines: &mut Vec<String>) {
+    lines.push(format!(
+        "  project {} through admission Capture {} (tree {})",
+        answer.project, answer.admission_capture, answer.admission_tree
+    ));
+    append_observation_time(
+        lines,
+        "  ",
+        "admission Capture",
+        answer.admission_capture_observed_at_utc_ms,
+        answer.admission_capture_clock_quality.as_deref(),
+    );
 }
 
 fn render_graph_instance_activation(
@@ -3521,6 +3685,92 @@ mod tests {
         );
     }
 
+    fn assert_waking_observation_times(machine: &serde_json::Value, rendered: &str) {
+        assert!(machine["authorized_at_utc_ms"].is_number());
+        assert_eq!(machine["authorization_clock_quality"], "unknown");
+        assert!(machine["result"]["observed_at_utc_ms"].is_number());
+        assert_eq!(machine["result"]["clock_quality"], "unknown");
+        assert!(machine["runtime"]["resolution_authorized_at_utc_ms"].is_number());
+        assert_eq!(machine["runtime"]["resolution_clock_quality"], "unknown");
+        assert!(machine["runtime"]["result_observed_at_utc_ms"].is_number());
+        assert_eq!(machine["runtime"]["result_clock_quality"], "unknown");
+        assert_timestamp_rendering(
+            rendered,
+            &[
+                "Waking authorization",
+                "WakingResult",
+                "RuntimeResolution authorization",
+                "RuntimeResolutionResult",
+            ],
+        );
+
+        let mut legacy_machine = machine.clone();
+        legacy_machine
+            .as_object_mut()
+            .unwrap()
+            .remove("authorized_at_utc_ms");
+        legacy_machine
+            .as_object_mut()
+            .unwrap()
+            .remove("authorization_clock_quality");
+        for field in [
+            "resolution_authorized_at_utc_ms",
+            "resolution_clock_quality",
+            "result_observed_at_utc_ms",
+            "result_clock_quality",
+        ] {
+            legacy_machine["runtime"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+        }
+        for field in ["observed_at_utc_ms", "clock_quality"] {
+            legacy_machine["result"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+        }
+        let legacy: WhyWaking = serde_json::from_value(legacy_machine)
+            .expect("older why output decodes without invented timestamps");
+        assert_eq!(legacy.authorized_at_utc_ms, None);
+        assert_eq!(legacy.result.unwrap().observed_at_utc_ms, None);
+    }
+
+    fn assert_runtime_resolution_observation_times(answer: &WhyRuntimeResolution, rendered: &str) {
+        let machine = serde_json::to_value(answer).unwrap();
+        assert_timestamp_json(
+            &machine,
+            "authorized_at_utc_ms",
+            "authorization_clock_quality",
+        );
+        assert!(rendered.contains("RuntimeResolution authorization observed at "));
+        if answer.result.is_some() {
+            assert!(machine["result_observed_at_utc_ms"].is_number());
+            assert_eq!(machine["result_clock_quality"], "unknown");
+            assert!(rendered.contains("RuntimeResolutionResult observed at "));
+        } else {
+            assert_timestamp_absent_json(
+                &machine,
+                "result_observed_at_utc_ms",
+                "result_clock_quality",
+            );
+            assert!(!rendered.contains("RuntimeResolutionResult observed at "));
+        }
+        assert!(
+            rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
+    }
+
+    fn assert_admission_capture_time(machine: &serde_json::Value, rendered: &str) {
+        assert_timestamp_json(
+            &machine["payload"],
+            "admission_capture_observed_at_utc_ms",
+            "admission_capture_clock_quality",
+        );
+        assert_timestamp_rendering(rendered, &["admission Capture"]);
+    }
+
     fn activation_for(recorded: &Recorded, summon: &str) -> ActivationId {
         recorded
             .activations
@@ -3912,6 +4162,8 @@ mod tests {
         assert!(rendered.contains("cleanup: removed"), "{rendered}");
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_waking_observation_times(&machine, &rendered);
         assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 
@@ -4236,6 +4488,7 @@ mod tests {
             rendered.contains("failed") && rendered.contains("provider setup produced no Waking"),
             "{rendered}"
         );
+        assert_runtime_resolution_observation_times(&failed, &rendered);
 
         // The same fact, asked by the result's own identity.
         let by_result = explain_runtime_resolution(&recorded, &failed_result.id().to_string())
@@ -4253,6 +4506,7 @@ mod tests {
                 && rendered.contains("no workflow payload may have run"),
             "{rendered}"
         );
+        assert_runtime_resolution_observation_times(&ambiguous, &rendered);
         assert_ne!(
             rendered,
             render_runtime_resolution(&failed),
@@ -5478,6 +5732,7 @@ mod tests {
         assert_eq!(resultless_answer.result, None);
         assert_eq!(resultless_answer.failure_code, None);
         let rendered = render_runtime_resolution(&resultless_answer);
+        assert_runtime_resolution_observation_times(&resultless_answer, &rendered);
         assert!(
             rendered.contains(
                 "an ambiguous provider operation that proves no workflow payload may have run"
@@ -5823,9 +6078,17 @@ mod tests {
         assert!(rendered.contains("  attempts:"), "{rendered}");
         assert!(rendered.contains("ended 'resolved'"), "{rendered}");
         assert!(rendered.contains("resolved by waking "), "{rendered}");
+        assert_timestamp_rendering(&rendered, &["Waking authorization", "WakingResult"]);
 
         let json = serde_json::to_string(&answer).unwrap();
         let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(machine["attempts"][0]["authorized_at_utc_ms"].is_number());
+        assert_eq!(
+            machine["attempts"][0]["authorization_clock_quality"],
+            "unknown"
+        );
+        assert!(machine["attempts"][0]["result_observed_at_utc_ms"].is_number());
+        assert_eq!(machine["attempts"][0]["result_clock_quality"], "unknown");
         assert!(machine["resolution"]["observed_at_utc_ms"].is_number());
         assert_eq!(machine["resolution"]["clock_quality"], "unknown");
         assert_eq!(
@@ -6080,6 +6343,13 @@ mod tests {
             Some(previous.to_string())
         );
         assert_eq!(answer.attempts[1].disposition, None);
+        let machine = serde_json::to_value(&answer).unwrap();
+        assert!(machine["attempts"][1]["authorized_at_utc_ms"].is_number());
+        assert!(
+            machine["attempts"][1]
+                .get("result_observed_at_utc_ms")
+                .is_none()
+        );
 
         let later = explain_waking(&recorded, &second.to_string()).unwrap();
         assert_eq!(later.attempt_ordinal, 1);
@@ -6731,6 +7001,7 @@ mod tests {
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_str(&graph_machine).unwrap();
+        assert_admission_capture_time(&value, &graph_human);
         assert_eq!(value["payload"]["graph_instance"], graph_instance);
         assert_eq!(
             value["payload"]["project"],
@@ -7504,6 +7775,8 @@ mod tests {
                 project: "project".to_owned(),
                 admission_capture: "capture".to_owned(),
                 admission_tree: "tree".to_owned(),
+                admission_capture_observed_at_utc_ms: Some(1_724_700_000_002),
+                admission_capture_clock_quality: Some("unknown".to_owned()),
                 definition_text: WhyPinnedContent {
                     identity: "definition".to_owned(),
                     content: "source".to_owned(),
@@ -7737,7 +8010,13 @@ mod tests {
         assert!(capture.transition.created.is_empty());
         assert!(capture.authority.executor.is_some());
         assert_eq!(capture.authority.principal, "unknown");
+        assert_timestamp_json(
+            &serde_json::to_value(&capture).unwrap()["authority"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
         let rendered = render_boundary(&capture);
+        assert_timestamp_rendering(&rendered, &["boundary record authority"]);
         assert!(
             rendered.contains("no Waking: the engine performed this crossing itself"),
             "{rendered}"
@@ -7761,6 +8040,12 @@ mod tests {
             "a Publish produces no value slot, so its resolved row carries none"
         );
         let rendered = render_boundary(&publish);
+        assert_timestamp_json(
+            &serde_json::to_value(&publish).unwrap()["authority"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
+        assert_timestamp_rendering(&rendered, &["boundary record authority"]);
         assert!(rendered.contains("created"), "{rendered}");
         assert!(rendered.contains("performed by executor"), "{rendered}");
 
@@ -7811,6 +8096,11 @@ mod tests {
             "an engine-executed crossing names the executor that performed it"
         );
         assert_ne!(answer.authority.continuation, "not recorded");
+        assert_timestamp_json(
+            &serde_json::to_value(&answer).unwrap()["authority"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
         let statement = &answer.statement;
         assert!(
             statement.starts_with("the boundary capture of incoming/ did not complete:"),
@@ -7824,6 +8114,10 @@ mod tests {
         );
         assert!(
             rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("boundary record authority observed at "),
             "{rendered}"
         );
         assert!(rendered.contains("performed by executor"), "{rendered}");
@@ -8106,6 +8400,8 @@ mod tests {
                 principal: "unknown".to_owned(),
                 selection_source: "unknown".to_owned(),
                 assurance: "asserted".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
                 executor: None,
             },
             statement: "the Activation published tree:blake3:cc to /p/out".to_owned(),
@@ -8176,6 +8472,8 @@ mod tests {
                 principal: "unknown".to_owned(),
                 selection_source: "unknown".to_owned(),
                 assurance: "asserted".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
                 executor: None,
             },
             statement: "the Activation observed /p/incoming".to_owned(),
