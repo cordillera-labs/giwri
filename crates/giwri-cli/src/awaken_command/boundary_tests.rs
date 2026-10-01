@@ -8,6 +8,7 @@ fn held(root: &Path) -> ProjectAnchor {
 }
 use giwri_domain::{InvocationCause, RecordKind};
 use giwri_engine::{CaptureRecord, PublishAttempt, recorded_family};
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_store::{
     DurabilityObservation, DurabilityPoint, DurableRecordRegistry, RecordRegistry,
     RecordTransaction, RecordingDurability, RegistryFailPoint,
@@ -1348,7 +1349,7 @@ fn resume_finds_a_policy_successor_absent_at_the_selected_cut() {
 }
 
 #[test]
-fn resume_refuses_a_settled_instance_after_project_identity_changes() {
+fn resume_does_not_treat_project_attribution_as_authorization() {
     let project = project();
     let path = write_ritual(project.path(), LINEAR);
     let anchor = held(project.path());
@@ -1375,7 +1376,7 @@ fn resume_refuses_a_settled_instance_after_project_identity_changes() {
     )
     .len();
 
-    let manifest = project.path().join("giwri.toml");
+    let manifest = project.path().join(PROJECT_MANIFEST);
     let original_manifest = fs::read_to_string(&manifest).expect("the project manifest reads");
     let changed_manifest = original_manifest.replace(
         "01920000-0000-7000-8000-000000000001",
@@ -1387,14 +1388,17 @@ fn resume_refuses_a_settled_instance_after_project_identity_changes() {
     );
     fs::write(&manifest, changed_manifest).expect("the changed project identity is written");
 
-    let error = run_resume_anchored(&anchor, continuation, &[], None, &mut Vec::new())
-        .expect_err("a settled history cannot resume under another project identity");
-    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
-    assert!(error.to_string().contains("project id does not match"));
+    let (resumed, sound) = run_resume_anchored(&anchor, continuation, &[], None, &mut Vec::new())
+        .expect("project attribution does not authorize or deny resumption");
+    assert!(sound, "{resumed:?}");
+    assert_eq!(
+        resumed.resume.as_ref().map(|report| report.no_work),
+        Some(true)
+    );
     assert_eq!(
         recorded(project.path(), RecordKind::Capture, CaptureRecord::decode).len(),
         captures_before,
-        "refusal does not admit another Capture"
+        "the no-work resume does not admit another Capture"
     );
     assert_eq!(
         recorded(
@@ -1404,7 +1408,7 @@ fn resume_refuses_a_settled_instance_after_project_identity_changes() {
         )
         .len(),
         continuations_before,
-        "refusal does not admit a child continuation"
+        "the no-work resume does not admit a child continuation"
     );
 }
 
@@ -5134,7 +5138,7 @@ fn resume_refuses_missing_pinned_graph_instance_dependencies() {
         let counts_before = resume_pinned_record_counts(project.path());
         fs::remove_file(&object).expect("only the selected pinned CAS object is removed");
         assert!(path.is_file(), "the live Ritual source remains available");
-        assert!(project.path().join("giwri.toml").is_file());
+        assert!(project.path().join(PROJECT_MANIFEST).is_file());
 
         let error = run_resume_anchored(
             &held(project.path()),
@@ -5810,7 +5814,7 @@ fn a_boundary_capture_records_its_activation_and_executor() {
 fn a_widening_capture_selection_is_refused_before_anything_is_observed() {
     let project = project();
     fs::write(
-            project.path().join("giwri.toml"),
+            project.path().join(PROJECT_MANIFEST),
             "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
         )
         .expect("the fixture configuration is written");
@@ -6500,7 +6504,7 @@ fn a_publish_whose_project_root_stopped_naming_it_is_refused_before_it_crosses()
     let root = enclosing.path().join("live");
     fs::create_dir(&root).unwrap();
     fs::write(
-            root.join("giwri.toml"),
+            root.join(PROJECT_MANIFEST),
             "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
