@@ -1,7 +1,7 @@
 # Plan: read-only local CAS store statistics
 
 **Date:** 2026-09-30
-**Status:** Validated; awaiting commit/PR
+**Status:** PR #139 open, stacked on PR #138
 **Scope:** Add a read-only `giwri store stats` command that reports the current local CAS object count and retained payload-byte total. It uses the already-complete local object inventory and never creates engine state to answer an empty-store query.
 **Consumes:** M3 storage telemetry direction in `docs/roadmap.md`; the ephemeral per-Preserve observer in PR #138; `LocalObjectStore::stored_identities` and the optional `EnumeratesContent` capability.
 **Does not implement:** physical I/O or allocated-block accounting, persisted measurement records, remote/backend-wide inventory guarantees, reclamation/deletion, or the separate typed-reference/hash-index reclamation design.
@@ -36,4 +36,4 @@
 - [x] Run focused crate/CLI tests, formatting, workspace clippy/tests, and the repository coverage gate.
 - [x] Review the diff for accidental state creation, partial-result reporting, and unsupported physical-byte claims.
 - [x] Build and smoke-test the actual CLI binary against an initialized empty project.
-- [ ] Commit and open a follow-on PR.
+- [x] Commit and open a follow-on PR.
