@@ -374,6 +374,11 @@ pub struct WhyAmbiguity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyFragment {
     pub record: String,
+    /// Advisory wall-clock observation; absent on legacy fragment records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub stdout: WhyStream,
     pub stderr: WhyStream,
 }
@@ -398,6 +403,11 @@ pub struct WhyWaking {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_waking: Option<String>,
     pub resolved_input_set: String,
+    /// Advisory chronology of this input set, absent on legacy records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_input_set_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_input_set_clock_quality: Option<String>,
     /// The inputs that set states, absent when no admitted record names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<WhyInput>>,
@@ -440,6 +450,11 @@ pub struct WhyResolution {
     /// read a field that says so, not parse an identity.
     pub basis_kind: String,
     pub basis: String,
+    /// Advisory wall-clock observation; absent on legacy resolution records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
 }
 
 /// What exact-reuse planning decided for one Activation.
@@ -469,6 +484,11 @@ pub struct WhyReuse {
     pub reason: Option<String>,
     /// The engine's own account of the decision.
     pub statement: String,
+    /// Advisory wall-clock observation; absent on legacy decision records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
 }
 
 /// The answer to `why activation <activation-id>`.
@@ -481,6 +501,12 @@ pub struct WhyActivation {
     pub observed_at_utc_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_quality: Option<String>,
+    /// Advisory wall-clock observation of the terminal disposition, when one
+    /// is present in recorded history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_clock_quality: Option<String>,
     /// The frontier row's stable keyword, as [`FrontierState::keyword`]
     /// states it.
     pub state: String,
@@ -676,6 +702,12 @@ pub struct WhyBoundary {
     pub state: String,
     /// The recorded outcome's own keyword, as the crossing's family spells it.
     pub outcome: String,
+    /// Advisory wall-clock observation of the Activation's terminal
+    /// disposition, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_clock_quality: Option<String>,
     /// Where the crossing touched the mutable filesystem.
     pub location: String,
     /// The immutable value the crossing produced or applied.
@@ -722,6 +754,11 @@ const AMBIGUITY_GUIDANCE: &str = "the destination may differ from both its prior
 pub struct WhyConflictSummary {
     pub record: String,
     pub nodes: Vec<String>,
+    /// Advisory wall-clock observation; absent on legacy conflict records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
 }
 
 /// One contradicting pair of the deterministic overlap witness.
@@ -746,6 +783,11 @@ pub struct WhyOverlap {
 pub struct WhyInputConflict {
     pub activation: String,
     pub record: String,
+    /// Advisory wall-clock observation; absent on legacy conflict records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub overlaps: Vec<WhyOverlap>,
 }
 
@@ -1395,6 +1437,15 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
     }
 }
 
+fn observation_timestamp_parts(
+    observed_at: Option<ObservationTimestamp>,
+) -> (Option<i64>, Option<String>) {
+    (
+        observed_at.map(ObservationTimestamp::utc_ms),
+        observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
+    )
+}
+
 /// The ambiguity of an attempt that never reported, decided by the effective
 /// policy the Waking itself recorded rather than by any current declaration.
 fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
@@ -1419,8 +1470,11 @@ fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
 
 /// What one recorded fragment says.
 fn fragment_of(fragment: &StdioFragment) -> WhyFragment {
+    let (observed_at_utc_ms, clock_quality) = observation_timestamp_parts(fragment.observed_at());
     WhyFragment {
         record: fragment.id().to_string(),
+        observed_at_utc_ms,
+        clock_quality,
         stdout: stream_of(fragment.stdio().stdout()),
         stderr: stream_of(fragment.stdio().stderr()),
     }
@@ -1631,6 +1685,13 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         .expect("resolve_waking answered only for an attempt a recorded Waking names");
     let evidence = recorded.evidence_of(id);
     let resolved = waking.resolved_input_set();
+    let input_set_observed_at = recorded
+        .input_sets
+        .iter()
+        .find(|set| set.id() == resolved)
+        .and_then(giwri_engine::ResolvedInputSet::observed_at);
+    let (resolved_input_set_observed_at_utc_ms, resolved_input_set_clock_quality) =
+        observation_timestamp_parts(input_set_observed_at);
     Ok(WhyWaking {
         waking: id.to_string(),
         record: waking.id().to_string(),
@@ -1646,6 +1707,8 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
             .previous()
             .map(|previous| previous.to_string()),
         resolved_input_set: resolved.to_string(),
+        resolved_input_set_observed_at_utc_ms,
+        resolved_input_set_clock_quality,
         inputs: recorded
             .input_sets
             .iter()
@@ -1669,14 +1732,20 @@ fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<Why
         .conflicts
         .iter()
         .find(|conflict| conflict.activation() == activation)
-        .map(|conflict| WhyConflictSummary {
-            record: conflict.id().to_string(),
-            nodes: conflict
-                .witness()
-                .overlaps()
-                .iter()
-                .map(|overlap| overlap.overlap().node().as_node().to_owned())
-                .collect(),
+        .map(|conflict| {
+            let (observed_at_utc_ms, clock_quality) =
+                observation_timestamp_parts(conflict.observed_at());
+            WhyConflictSummary {
+                record: conflict.id().to_string(),
+                nodes: conflict
+                    .witness()
+                    .overlaps()
+                    .iter()
+                    .map(|overlap| overlap.overlap().node().as_node().to_owned())
+                    .collect(),
+                observed_at_utc_ms,
+                clock_quality,
+            }
         })
 }
 
@@ -1695,6 +1764,13 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
         .iter()
         .find(|activation| activation.activation_id() == id);
     let observed_at = activation_record.and_then(ActivationRecord::observed_at);
+    let terminal_observed_at = recorded
+        .terminals
+        .iter()
+        .find(|terminal| terminal.activation() == id)
+        .and_then(giwri_engine::TerminalDisposition::observed_at);
+    let (terminal_observed_at_utc_ms, terminal_clock_quality) =
+        observation_timestamp_parts(terminal_observed_at);
     let provenance = activation_record
         .map(|activation| activation_provenance(recorded, activation))
         .transpose()?;
@@ -1702,6 +1778,8 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
         activation: id.to_string(),
         observed_at_utc_ms: observed_at.map(ObservationTimestamp::utc_ms),
         clock_quality: observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
+        terminal_observed_at_utc_ms,
+        terminal_clock_quality,
         state: state.keyword().to_owned(),
         statement: state.to_string(),
         terminal: state.is_terminal(),
@@ -1725,10 +1803,16 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .resolutions
             .iter()
             .find(|resolution| resolution.activation() == id)
-            .map(|resolution| WhyResolution {
-                record: resolution.id().to_string(),
-                basis_kind: resolution.basis().keyword().to_owned(),
-                basis: resolution.basis().to_string(),
+            .map(|resolution| {
+                let (observed_at_utc_ms, clock_quality) =
+                    observation_timestamp_parts(resolution.observed_at());
+                WhyResolution {
+                    record: resolution.id().to_string(),
+                    basis_kind: resolution.basis().keyword().to_owned(),
+                    basis: resolution.basis().to_string(),
+                    observed_at_utc_ms,
+                    clock_quality,
+                }
             }),
         reuse: recorded
             .reuse_decisions
@@ -2155,6 +2239,7 @@ fn corrupt_provenance(location: &str, detail: &str) -> GiwriError {
 /// One recorded exact-reuse decision, rendered.
 fn why_reuse(decision: &ReuseDecision) -> WhyReuse {
     let answer = decision.answer();
+    let (observed_at_utc_ms, clock_quality) = observation_timestamp_parts(decision.observed_at());
     WhyReuse {
         record: decision.id().to_string(),
         outcome: answer.outcome().keyword().to_owned(),
@@ -2166,6 +2251,8 @@ fn why_reuse(decision: &ReuseDecision) -> WhyReuse {
         },
         reason: answer.reason().map(|reason| reason.keyword().to_owned()),
         statement: answer.to_string(),
+        observed_at_utc_ms,
+        clock_quality,
     }
 }
 
@@ -2210,6 +2297,13 @@ fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAutho
 pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary, GiwriError> {
     let id = resolve_activation(recorded, RecordedQuestion::Boundary.location(), value)?;
     let state = recorded.frontier.of(id);
+    let terminal_observed_at = recorded
+        .terminals
+        .iter()
+        .find(|terminal| terminal.activation() == id)
+        .and_then(giwri_engine::TerminalDisposition::observed_at);
+    let (terminal_observed_at_utc_ms, terminal_clock_quality) =
+        observation_timestamp_parts(terminal_observed_at);
 
     if let Some((continuation, observation)) = recorded.captures.iter().find_map(|record| {
         boundary_cause(record.authority())
@@ -2222,6 +2316,8 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             record: observation.id().to_string(),
             state: state.keyword().to_owned(),
             outcome: "observed".to_owned(),
+            terminal_observed_at_utc_ms,
+            terminal_clock_quality,
             location: observation.source().root().display().to_string(),
             value: observation.tree().to_string(),
             transition: PublishTransition::default(),
@@ -2249,6 +2345,8 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             record: attempt.id().to_string(),
             state: state.keyword().to_owned(),
             outcome: attempt.outcome().keyword().to_owned(),
+            terminal_observed_at_utc_ms,
+            terminal_clock_quality,
             location: attempt.destination().root().display().to_string(),
             value: attempt.source().to_string(),
             transition: PublishTransition::of(attempt),
@@ -2331,6 +2429,10 @@ fn terminal_only_boundary_failure(
         record: terminal.id().to_string(),
         state: state.to_owned(),
         outcome: disposition.to_owned(),
+        terminal_observed_at_utc_ms: terminal.observed_at().map(ObservationTimestamp::utc_ms),
+        terminal_clock_quality: terminal
+            .observed_at()
+            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
         location: "not recorded".to_owned(),
         value: "not recorded".to_owned(),
         transition: PublishTransition::default(),
@@ -2368,6 +2470,10 @@ fn recorded_boundary_failure(
         record: detail.id().to_string(),
         state: state.to_owned(),
         outcome: terminal.disposition().key().to_owned(),
+        terminal_observed_at_utc_ms: terminal.observed_at().map(ObservationTimestamp::utc_ms),
+        terminal_clock_quality: terminal
+            .observed_at()
+            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
         location: detail.location().to_owned(),
         // A crossing that did not resolve produced no immutable value, and a
         // value member that named one would be the answer inventing a fact.
@@ -2396,15 +2502,22 @@ fn recorded_boundary_failure(
 #[must_use]
 pub fn render_boundary(answer: &WhyBoundary) -> String {
     if answer.kind == "boundary" {
-        return [
+        let mut lines = vec![
             format!("activation {}: {}", answer.activation, answer.statement),
             format!(
                 "  boundary {} recorded as {}, frontier state '{}'",
                 answer.outcome, answer.record, answer.state
             ),
             "  no Waking: the engine performed this crossing itself".to_owned(),
-        ]
-        .join("\n");
+        ];
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "terminal disposition",
+            answer.terminal_observed_at_utc_ms,
+            answer.terminal_clock_quality.as_deref(),
+        );
+        return lines.join("\n");
     }
     let mut lines = vec![
         format!("activation {}: {}", answer.activation, answer.statement),
@@ -2415,6 +2528,13 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
         format!("  at {}", answer.location),
         "  no Waking: the engine performed this crossing itself".to_owned(),
     ];
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "terminal disposition",
+        answer.terminal_observed_at_utc_ms,
+        answer.terminal_clock_quality.as_deref(),
+    );
     // Every fact the record carries about the transition, in the vocabulary the
     // publication itself used. A destructive crossing is exactly the one an
     // operator asks about, and an answer naming only what was created would
@@ -2496,6 +2616,10 @@ pub fn explain_input_conflict(
     Ok(WhyInputConflict {
         activation: id.to_string(),
         record: conflict.id().to_string(),
+        observed_at_utc_ms: conflict.observed_at().map(ObservationTimestamp::utc_ms),
+        clock_quality: conflict
+            .observed_at()
+            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
         overlaps: conflict
             .witness()
             .overlaps()
@@ -2550,6 +2674,21 @@ fn render_stream(indent: &str, label: &str, stream: &WhyStream) -> Vec<String> {
     lines
 }
 
+/// Adds a timestamp line only when both chronology and clock quality exist.
+fn append_observation_time(
+    lines: &mut Vec<String>,
+    indent: &str,
+    subject: &str,
+    observed_at_utc_ms: Option<i64>,
+    clock_quality: Option<&str>,
+) {
+    if let (Some(utc_ms), Some(quality)) = (observed_at_utc_ms, clock_quality) {
+        lines.push(format!(
+            "{indent}{subject} observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+        ));
+    }
+}
+
 /// Renders the human-readable answer to `why waking`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -2595,6 +2734,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
             answer.resolved_input_set
         )),
     }
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "resolved input set",
+        answer.resolved_input_set_observed_at_utc_ms,
+        answer.resolved_input_set_clock_quality.as_deref(),
+    );
     let ceilings = &answer.envelope.ceilings;
     lines.push(format!(
         "  envelope: sandbox {}, network {}, ceiling {}ms, ambiguous_retry {}",
@@ -2712,6 +2858,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 "    fragment {}: what its streams had said, which decides nothing above",
                 fragment.record
             ));
+            append_observation_time(
+                &mut lines,
+                "      ",
+                "stdio fragment",
+                fragment.observed_at_utc_ms,
+                fragment.clock_quality.as_deref(),
+            );
             lines.extend(render_stream("      ", "stdout", &fragment.stdout));
             lines.extend(render_stream("      ", "stderr", &fragment.stderr));
         }
@@ -2750,6 +2903,13 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             "  Activation observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
         ));
     }
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "terminal disposition",
+        answer.terminal_observed_at_utc_ms,
+        answer.terminal_clock_quality.as_deref(),
+    );
     if answer.attempts.is_empty() {
         lines.push("  no Waking was ever authorized for it".to_owned());
     } else {
@@ -2778,12 +2938,26 @@ pub fn render_activation(answer: &WhyActivation) -> String {
                 resolution.basis, resolution.record
             ),
         });
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "Activation resolution",
+            resolution.observed_at_utc_ms,
+            resolution.clock_quality.as_deref(),
+        );
     }
     if let Some(reuse) = &answer.reuse {
         lines.push(format!(
             "  exact reuse: {}, recorded as {}",
             reuse.statement, reuse.record
         ));
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "reuse decision",
+            reuse.observed_at_utc_ms,
+            reuse.clock_quality.as_deref(),
+        );
     }
     if let Some(conflict) = &answer.conflict {
         lines.push(format!(
@@ -2792,6 +2966,13 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             conflict.nodes.len(),
             conflict.nodes.join(", ")
         ));
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "input conflict",
+            conflict.observed_at_utc_ms,
+            conflict.clock_quality.as_deref(),
+        );
     }
     if let Some(provenance) = &answer.provenance {
         render_activation_provenance(provenance, &mut lines);
@@ -2998,6 +3179,13 @@ pub fn render_input_conflict(answer: &WhyInputConflict) -> String {
         "activation {} was terminalized 'input_conflicted' by {}",
         answer.activation, answer.record
     )];
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "input conflict",
+        answer.observed_at_utc_ms,
+        answer.clock_quality.as_deref(),
+    );
     lines.push(format!(
         "  {} contradicting pair(s):",
         answer.overlaps.len()
@@ -3299,6 +3487,38 @@ mod tests {
     /// Reopens the project and reads back everything it recorded.
     fn reopen(root: &Path) -> Recorded {
         Recorded::read("test", &held(root)).expect("a project this test itself wrote is readable")
+    }
+
+    fn assert_timestamp(observed_at_utc_ms: Option<i64>, clock_quality: Option<&str>) {
+        assert!(observed_at_utc_ms.is_some());
+        assert_eq!(clock_quality, Some("unknown"));
+    }
+
+    fn assert_timestamp_json(value: &serde_json::Value, utc_ms_key: &str, quality_key: &str) {
+        assert!(value[utc_ms_key].is_number());
+        assert_eq!(value[quality_key], "unknown");
+    }
+
+    fn assert_timestamp_absent_json(
+        value: &serde_json::Value,
+        utc_ms_key: &str,
+        quality_key: &str,
+    ) {
+        assert!(value.get(utc_ms_key).is_none());
+        assert!(value.get(quality_key).is_none());
+    }
+
+    fn assert_timestamp_rendering(rendered: &str, subjects: &[&str]) {
+        for subject in subjects {
+            assert!(
+                rendered.contains(&format!("{subject} observed at ")),
+                "{subject} timestamp missing:\n{rendered}"
+            );
+        }
+        assert!(
+            rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
     }
 
     fn activation_for(recorded: &Recorded, summon: &str) -> ActivationId {
@@ -3604,6 +3824,11 @@ mod tests {
         assert_eq!(answer.envelope.sandbox, "unsandboxed");
         assert_eq!(answer.envelope.network, "denied");
         assert_eq!(answer.envelope.ambiguous_retry, "safe");
+        assert!(answer.resolved_input_set_observed_at_utc_ms.is_some());
+        assert_eq!(
+            answer.resolved_input_set_clock_quality.as_deref(),
+            Some("unknown")
+        );
         assert!(
             answer
                 .envelope
@@ -3632,6 +3857,22 @@ mod tests {
         assert!(
             provenance.starts_with("activation_resolution:"),
             "a 'resolution' input is authoritative through an ActivationResolution: {provenance}"
+        );
+
+        let input_set_json = serde_json::to_value(&answer).unwrap();
+        assert!(input_set_json["resolved_input_set_observed_at_utc_ms"].is_number());
+        assert_eq!(
+            input_set_json["resolved_input_set_clock_quality"],
+            "unknown"
+        );
+        let input_set_rendered = render_waking(&answer);
+        assert!(
+            input_set_rendered.contains("resolved input set observed at "),
+            "the fact's time is rendered beside the input set: {input_set_rendered}"
+        );
+        assert!(
+            input_set_rendered.contains("advisory, not causal order"),
+            "time does not imply causal order: {input_set_rendered}"
         );
 
         let result = answer.result.as_ref().expect("a reported attempt");
@@ -5584,6 +5825,9 @@ mod tests {
         assert!(rendered.contains("resolved by waking "), "{rendered}");
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(machine["resolution"]["observed_at_utc_ms"].is_number());
+        assert_eq!(machine["resolution"]["clock_quality"], "unknown");
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&json).unwrap(),
             answer
@@ -5651,6 +5895,7 @@ mod tests {
         let settled = answer.resolution.as_ref().expect("a settled Activation");
         assert_eq!(settled.basis_kind, "substitution");
         assert_eq!(settled.basis, source.to_string());
+        assert_timestamp(settled.observed_at_utc_ms, settled.clock_quality.as_deref());
 
         let reuse = answer.reuse.as_ref().expect("a recorded decision");
         assert_eq!(reuse.outcome, "hit");
@@ -5659,6 +5904,7 @@ mod tests {
         assert_eq!(reuse.reason, None);
         assert_eq!(reuse.key, Some(key.to_string()));
         assert!(reuse.statement.contains("2 distinct witnesses"));
+        assert_timestamp(reuse.observed_at_utc_ms, reuse.clock_quality.as_deref());
 
         let rendered = render_activation(&answer);
         assert!(
@@ -5673,12 +5919,25 @@ mod tests {
             rendered.contains("exact reuse: substituted from"),
             "{rendered}"
         );
+        assert_timestamp_rendering(&rendered, &["Activation resolution", "reuse decision"]);
         assert!(
             rendered.contains("no Waking was ever authorized for it"),
             "{rendered}"
         );
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_timestamp_absent_json(
+            &machine,
+            "terminal_observed_at_utc_ms",
+            "terminal_clock_quality",
+        );
+        assert_timestamp_json(
+            &machine["resolution"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
+        assert_timestamp_json(&machine["reuse"], "observed_at_utc_ms", "clock_quality");
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&json).unwrap(),
             answer
@@ -5727,6 +5986,57 @@ mod tests {
             render_activation(&answer).contains("source_unconfined"),
             "the reason reaches the operator"
         );
+    }
+
+    #[test]
+    fn legacy_observation_times_stay_absent_from_activation_why() {
+        let answer = WhyActivation {
+            activation: "activation".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
+            state: "resolved".to_owned(),
+            statement: "resolved".to_owned(),
+            terminal: true,
+            authorizes_attempt: false,
+            attempts: Vec::new(),
+            resolution: Some(WhyResolution {
+                record: "resolution".to_owned(),
+                basis_kind: "waking".to_owned(),
+                basis: "waking".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+            }),
+            reuse: Some(WhyReuse {
+                record: "reuse".to_owned(),
+                outcome: "miss".to_owned(),
+                key: None,
+                source: None,
+                witnesses: None,
+                reason: Some("source_unconfined".to_owned()),
+                statement: "not reused".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+            }),
+            conflict: Some(WhyConflictSummary {
+                record: "conflict".to_owned(),
+                nodes: Vec::new(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+            }),
+            provenance: None,
+        };
+
+        let machine = serde_json::to_value(&answer).unwrap();
+        assert!(machine.get("observed_at_utc_ms").is_none());
+        assert!(machine.get("terminal_observed_at_utc_ms").is_none());
+        for fact in ["resolution", "reuse", "conflict"] {
+            assert!(machine[fact].get("observed_at_utc_ms").is_none());
+            assert!(machine[fact].get("clock_quality").is_none());
+        }
+        let human = render_activation(&answer);
+        assert!(!human.contains("observed at"), "{human}");
     }
 
     /// Several attempts at one Activation are reported in recorded ordinal
@@ -5802,6 +6112,11 @@ mod tests {
         assert!(row.resolution.is_none());
         let summary = row.conflict.as_ref().expect("a witnessed contradiction");
         assert_eq!(summary.nodes, vec!["/shared.txt", "/t/missing.txt"]);
+        assert_timestamp(summary.observed_at_utc_ms, summary.clock_quality.as_deref());
+        assert_timestamp(
+            row.terminal_observed_at_utc_ms,
+            row.terminal_clock_quality.as_deref(),
+        );
         let rendered_row = render_activation(&row);
         assert!(
             rendered_row.contains("no Waking was ever authorized for it"),
@@ -5812,8 +6127,20 @@ mod tests {
                 .contains("witnesses 2 contradicting pair(s) at: /shared.txt, /t/missing.txt"),
             "{rendered_row}"
         );
+        assert_timestamp_rendering(&rendered_row, &["input conflict", "terminal disposition"]);
 
         let row_json = serde_json::to_string(&row).unwrap();
+        let row_machine: serde_json::Value = serde_json::from_str(&row_json).unwrap();
+        assert_timestamp_json(
+            &row_machine,
+            "terminal_observed_at_utc_ms",
+            "terminal_clock_quality",
+        );
+        assert_timestamp_json(
+            &row_machine["conflict"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&row_json).unwrap(),
             row
@@ -5822,6 +6149,7 @@ mod tests {
         let answer = explain_input_conflict(&recorded, &activation.to_string()).unwrap();
         assert_eq!(answer.record, summary.record);
         assert_eq!(answer.overlaps.len(), 2);
+        assert_timestamp(answer.observed_at_utc_ms, answer.clock_quality.as_deref());
 
         let same_node = &answer.overlaps[0];
         assert_eq!(same_node.relation, "equal");
@@ -5853,9 +6181,12 @@ mod tests {
         assert!(rendered.contains("2 contradicting pair(s):"), "{rendered}");
         assert!(rendered.contains("[equal]"), "{rendered}");
         assert!(rendered.contains("[contains]"), "{rendered}");
+        assert_timestamp_rendering(&rendered, &["input conflict"]);
         assert!(rendered.contains("holds nothing but"), "{rendered}");
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_timestamp_json(&machine, "observed_at_utc_ms", "clock_quality");
         assert_eq!(
             serde_json::from_str::<WhyInputConflict>(&json).unwrap(),
             answer
@@ -7469,6 +7800,8 @@ mod tests {
         assert_eq!(answer.state, "terminal_without_value");
         assert_eq!(answer.location, "incoming/");
         assert_eq!(answer.value, "none");
+        assert!(answer.terminal_observed_at_utc_ms.is_some());
+        assert_eq!(answer.terminal_clock_quality.as_deref(), Some("unknown"));
         assert!(answer.transition.created.is_empty());
         assert!(!answer.ambiguous);
         assert_eq!(answer.guidance, None);
@@ -7485,6 +7818,14 @@ mod tests {
         );
         let rendered = render_boundary(&answer);
         assert!(rendered.contains("at incoming/"), "{rendered}");
+        assert!(
+            rendered.contains("terminal disposition observed at "),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
         assert!(rendered.contains("performed by executor"), "{rendered}");
         assert!(
             !rendered.contains("durable failure detail is not recorded"),
@@ -7502,6 +7843,9 @@ mod tests {
         assert_eq!(detail.crossing(), giwri_engine::BoundaryCrossing::Capture);
         assert!(detail.established().is_empty());
         assert!(!detail.refusal().is_empty());
+        let machine = serde_json::to_value(&answer).unwrap();
+        assert!(machine["terminal_observed_at_utc_ms"].is_number());
+        assert_eq!(machine["terminal_clock_quality"], "unknown");
     }
 
     /// A Publish refused at an occupied destination did not resolve, so it
@@ -7750,6 +8094,8 @@ mod tests {
             record: "publish:an-id".to_owned(),
             state: "boundary_resolved".to_owned(),
             outcome: "applied".to_owned(),
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
             location: "/p/out".to_owned(),
             value: "tree:blake3:cc".to_owned(),
             transition: transition.clone(),
@@ -7818,6 +8164,8 @@ mod tests {
             record: "capture:an-id".to_owned(),
             state: "boundary_resolved".to_owned(),
             outcome: "observed".to_owned(),
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
             location: "/p/incoming".to_owned(),
             value: "tree-1".to_owned(),
             transition: PublishTransition::default(),
@@ -8359,6 +8707,8 @@ mod tests {
 
         let rendered = ambiguity.fragment.as_ref().expect("the fragment is found");
         assert_eq!(rendered.record, record.to_string());
+        assert!(rendered.observed_at_utc_ms.is_some());
+        assert_eq!(rendered.clock_quality.as_deref(), Some("unknown"));
         assert_eq!(
             rendered.stderr.head.as_deref(),
             Some(said.to_string().as_str())
@@ -8372,7 +8722,14 @@ mod tests {
         assert!(answer.result.is_none(), "the ambiguity is untouched");
         assert!(ambiguity.replays, "and so is the replay decision");
 
+        let human = render_waking(&answer);
+        assert!(human.contains("stdio fragment observed at "), "{human}");
+        assert!(human.contains("advisory, not causal order"), "{human}");
+
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(machine["ambiguity"]["fragment"]["observed_at_utc_ms"].is_number());
+        assert_eq!(machine["ambiguity"]["fragment"]["clock_quality"], "unknown");
         assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 }
