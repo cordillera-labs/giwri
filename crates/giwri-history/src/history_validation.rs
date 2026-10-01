@@ -1003,13 +1003,14 @@ where
 mod tests {
     use super::*;
     use crate::history_fixture as fixture;
-    use crate::history_query::{Selection, scion};
+    use crate::history_query::{Selection, advance_frontier, effective_parents, scion, tethered};
     use crate::record_body::HistoryName;
     use giwri_store::AssumedDurable;
     use giwri_store::{
         ContentStore, DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry,
         RecordingDurability, RegistryFailPoint,
     };
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     const GRIMOIRE: u64 = 1;
@@ -1050,6 +1051,514 @@ mod tests {
 
     fn history() -> HistoryClosure {
         HistoryClosure::assemble(base()).expect("the base history is sound")
+    }
+
+    #[derive(Clone, Copy)]
+    struct ReplicaBranch {
+        label: &'static str,
+        first_revision: u64,
+        tip_revision: u64,
+        first_advance: u64,
+        tip_advance: u64,
+    }
+
+    #[derive(Clone, Copy)]
+    struct ReplicaFixture {
+        grimoire: u64,
+        root: u64,
+        shared_child: u64,
+        unresolved: u64,
+        unresolved_child: u64,
+        tether: u64,
+        other_grimoire: u64,
+        other_root: u64,
+        derivation: u64,
+        bloodline: u64,
+        initial_advance: u64,
+        branches: [ReplicaBranch; 3],
+    }
+
+    fn replica_fixture() -> ReplicaFixture {
+        ReplicaFixture {
+            grimoire: 1,
+            root: 10,
+            shared_child: 11,
+            unresolved: 13,
+            unresolved_child: 14,
+            tether: 50,
+            other_grimoire: 2,
+            other_root: 20,
+            derivation: 51,
+            bloodline: 30,
+            initial_advance: 40,
+            branches: [
+                ReplicaBranch {
+                    label: "replica-a",
+                    first_revision: 101,
+                    tip_revision: 102,
+                    first_advance: 201,
+                    tip_advance: 202,
+                },
+                ReplicaBranch {
+                    label: "replica-b",
+                    first_revision: 111,
+                    tip_revision: 112,
+                    first_advance: 211,
+                    tip_advance: 212,
+                },
+                ReplicaBranch {
+                    label: "replica-c",
+                    first_revision: 121,
+                    tip_revision: 122,
+                    first_advance: 221,
+                    tip_advance: 222,
+                },
+            ],
+        }
+    }
+
+    /// Reverse the identity ordering of the three semantic tips while keeping
+    /// every explicit parent and observed-frontier relationship attached to its
+    /// branch. If a projection changes meaning under this permutation, it was
+    /// using identity order as causality.
+    fn replica_fixture_with_reordered_tip_ids() -> ReplicaFixture {
+        let mut fixture = replica_fixture();
+        fixture.branches[0].tip_revision = 122;
+        fixture.branches[1].tip_revision = 112;
+        fixture.branches[2].tip_revision = 102;
+        fixture
+    }
+
+    fn shared_replica_records(fixture: ReplicaFixture) -> Vec<HistoryRecord> {
+        let grimoire = fixture::identity_at::<GrimoireId>(fixture.grimoire);
+        let other_grimoire = fixture::identity_at::<GrimoireId>(fixture.other_grimoire);
+        let bloodline = fixture::identity_at::<BloodlineId>(fixture.bloodline);
+        vec![
+            fixture::grimoire(fixture.grimoire).into(),
+            fixture::root(fixture.root, grimoire).into(),
+            fixture::child(fixture.shared_child, grimoire, &[fixture.root]).into(),
+            fixture::unresolved(fixture.unresolved, grimoire).into(),
+            fixture::child(fixture.unresolved_child, grimoire, &[fixture.unresolved]).into(),
+            fixture::tether(fixture.tether, fixture.unresolved, &[fixture.shared_child]).into(),
+            fixture::grimoire(fixture.other_grimoire).into(),
+            fixture::root(fixture.other_root, other_grimoire).into(),
+            fixture::derivation(fixture.derivation, fixture.shared_child, fixture.other_root)
+                .into(),
+            fixture::bloodline(fixture.bloodline, grimoire, "stable").into(),
+            fixture::advance(fixture.initial_advance, bloodline, fixture.root, &[]).into(),
+        ]
+    }
+
+    fn branch_records(fixture: ReplicaFixture, branch: ReplicaBranch) -> Vec<HistoryRecord> {
+        let grimoire = fixture::identity_at::<GrimoireId>(fixture.grimoire);
+        let bloodline = fixture::identity_at::<BloodlineId>(fixture.bloodline);
+        vec![
+            fixture::child(branch.first_revision, grimoire, &[fixture.shared_child]).into(),
+            fixture::advance(
+                branch.first_advance,
+                bloodline,
+                branch.first_revision,
+                &[fixture.initial_advance],
+            )
+            .into(),
+            fixture::child(branch.tip_revision, grimoire, &[branch.first_revision]).into(),
+            fixture::advance(
+                branch.tip_advance,
+                bloodline,
+                branch.tip_revision,
+                &[branch.first_advance],
+            )
+            .into(),
+        ]
+    }
+
+    fn replica_records(fixture: ReplicaFixture, branch: ReplicaBranch) -> Vec<HistoryRecord> {
+        let mut records = shared_replica_records(fixture);
+        records.extend(branch_records(fixture, branch));
+        records
+    }
+
+    fn replica_closure(
+        fixture: ReplicaFixture,
+        branch: ReplicaBranch,
+        reverse_records: bool,
+    ) -> HistoryClosure {
+        let mut records = replica_records(fixture, branch);
+        if reverse_records {
+            records.reverse();
+        }
+        HistoryClosure::assemble(records).expect("each replica holds a sound causal branch")
+    }
+
+    /// The production API intentionally exposes no merge command: this test
+    /// composes the canonical held records through the one trusted assembly
+    /// validator, just as a future transport adapter will.
+    fn records_of(history: &HistoryClosure) -> Vec<HistoryRecord> {
+        let mut records = Vec::with_capacity(history.len());
+        records.extend(history.grimoires.values().cloned().map(Into::into));
+        records.extend(history.revisions.values().cloned().map(Into::into));
+        records.extend(history.tethers.values().cloned().map(Into::into));
+        records.extend(history.bloodlines.values().cloned().map(Into::into));
+        records.extend(history.advances.values().cloned().map(Into::into));
+        records.extend(history.derivations.values().cloned().map(Into::into));
+        records
+    }
+
+    fn joined(left: &HistoryClosure, right: &HistoryClosure) -> HistoryResult<HistoryClosure> {
+        let mut records = records_of(left);
+        records.extend(records_of(right));
+        HistoryClosure::assemble(records)
+    }
+
+    fn claimed_branch_labels(
+        history: &HistoryClosure,
+        fixture: ReplicaFixture,
+    ) -> BTreeSet<&'static str> {
+        let claimants = scion(history, fixture::identity_at(fixture.bloodline)).claimants();
+        assert_eq!(claimants.len(), fixture.branches.len());
+        claimants
+            .into_iter()
+            .map(|claimant| {
+                fixture
+                    .branches
+                    .iter()
+                    .find(|branch| {
+                        fixture::identity_at::<RitualRevisionId>(branch.tip_revision) == claimant
+                    })
+                    .map(|branch| branch.label)
+                    .expect("every maximal claimant is one replica's explicit tip")
+            })
+            .collect()
+    }
+
+    fn assert_explicit_replica_edges(history: &HistoryClosure, fixture: ReplicaFixture) {
+        let bloodline = fixture::identity_at::<BloodlineId>(fixture.bloodline);
+        let initial_advance = fixture::identity_at::<BloodlineAdvanceId>(fixture.initial_advance);
+        for branch in fixture.branches {
+            let first_revision = fixture::identity_at::<RitualRevisionId>(branch.first_revision);
+            let tip_revision = fixture::identity_at::<RitualRevisionId>(branch.tip_revision);
+            let first_advance = fixture::identity_at::<BloodlineAdvanceId>(branch.first_advance);
+            let tip_advance = fixture::identity_at::<BloodlineAdvanceId>(branch.tip_advance);
+
+            assert_eq!(
+                history
+                    .revision(first_revision)
+                    .expect("first branch revision is present")
+                    .ancestry()
+                    .intrinsic_parents(),
+                &[fixture::identity_at(fixture.shared_child)]
+            );
+            assert_eq!(
+                history
+                    .revision(tip_revision)
+                    .expect("tip revision is present")
+                    .ancestry()
+                    .intrinsic_parents(),
+                &[first_revision]
+            );
+            assert_eq!(
+                history
+                    .advance(first_advance)
+                    .expect("first branch advance is present")
+                    .observed_frontier()
+                    .as_slice(),
+                &[initial_advance]
+            );
+            assert_eq!(
+                history
+                    .advance(tip_advance)
+                    .expect("tip branch advance is present")
+                    .observed_frontier()
+                    .as_slice(),
+                &[first_advance]
+            );
+            assert_eq!(
+                history.advance(tip_advance).expect("present").bloodline(),
+                bloodline
+            );
+        }
+
+        let unresolved = fixture::identity_at::<RitualRevisionId>(fixture.unresolved);
+        assert_eq!(
+            effective_parents(history, unresolved),
+            vec![fixture::identity_at(fixture.shared_child)],
+            "the copied TetherResolution remains an explicit causal parent"
+        );
+        assert!(tethered(history, unresolved));
+        let derivation = history
+            .derivation(fixture::identity_at(fixture.derivation))
+            .expect("the copied cross-Grimoire relation remains present");
+        assert_eq!(
+            derivation.source_revision(),
+            fixture::identity_at(fixture.shared_child)
+        );
+        assert_eq!(
+            derivation.destination_root(),
+            fixture::identity_at(fixture.other_root)
+        );
+    }
+
+    fn record_authority_at(utc_ms: i64) -> giwri_domain::AuthorityContext {
+        let authority = fixture::authority();
+        giwri_domain::AuthorityContext::new(
+            giwri_domain::ObservationTimestamp::new(utc_ms, authority.timestamp().clock()),
+            authority.principal().clone(),
+            authority.invocation().clone(),
+            authority.project(),
+        )
+    }
+
+    fn with_timestamp(record: HistoryRecord, utc_ms: i64) -> HistoryRecord {
+        let authority = record_authority_at(utc_ms);
+        match record {
+            HistoryRecord::Grimoire(record) => {
+                Grimoire::new(record.id(), authority, record.label().cloned()).into()
+            }
+            HistoryRecord::RitualRevision(record) => RitualRevision::new(
+                record.id(),
+                record.grimoire(),
+                record.ancestry().clone(),
+                record.document_snapshot(),
+                record.normalized().clone(),
+                record.normalization_schema(),
+                authority,
+                record.authorship().cloned(),
+                record.source().cloned(),
+            )
+            .expect("the original revision's typed fields remain valid")
+            .into(),
+            HistoryRecord::TetherResolution(record) => TetherResolution::new(
+                record.id(),
+                record.subject(),
+                crate::ritual_revision::ParentSet::assert(
+                    "fixture:retimestamped-tether",
+                    record.parents().to_vec(),
+                )
+                .expect("the original parent set remains canonical"),
+                authority,
+            )
+            .into(),
+            HistoryRecord::Bloodline(record) => Bloodline::new(
+                record.id(),
+                record.grimoire(),
+                record.name().clone(),
+                authority,
+            )
+            .into(),
+            HistoryRecord::BloodlineAdvance(record) => BloodlineAdvance::new(
+                record.id(),
+                record.bloodline(),
+                record.target(),
+                record.observed_frontier().clone(),
+                authority,
+            )
+            .into(),
+            HistoryRecord::GrimoireDerivation(record) => GrimoireDerivation::new(
+                record.id(),
+                record.source_revision(),
+                record.destination_root(),
+                authority,
+            )
+            .into(),
+        }
+    }
+
+    fn assert_every_join_order_converges(
+        replicas: &[HistoryClosure; 3],
+        expected: &HistoryClosure,
+        fixture: ReplicaFixture,
+        expected_labels: &BTreeSet<&'static str>,
+    ) {
+        // The six arrival permutations and both binary groupings must agree.
+        // Every intermediate join re-enters the same history validator; no
+        // timestamp, UUID, or ingestion order selects one branch.
+        for [first, second, third] in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let left_grouped = joined(
+                &joined(&replicas[first], &replicas[second]).expect("the first pair converges"),
+                &replicas[third],
+            )
+            .expect("left-associated union converges");
+            let right_grouped = joined(
+                &replicas[first],
+                &joined(&replicas[second], &replicas[third]).expect("the second pair converges"),
+            )
+            .expect("right-associated union converges");
+
+            assert_eq!(left_grouped, right_grouped);
+            assert_eq!(left_grouped, *expected);
+            assert_eq!(
+                claimed_branch_labels(&left_grouped, fixture),
+                *expected_labels
+            );
+            assert_eq!(
+                scion(&left_grouped, fixture::identity_at(fixture.bloodline)),
+                scion(expected, fixture::identity_at(fixture.bloodline))
+            );
+            assert_explicit_replica_edges(&left_grouped, fixture);
+        }
+    }
+
+    fn assert_tip_identity_order_is_not_causality(expected_labels: &BTreeSet<&'static str>) {
+        // Reverse the identities assigned to semantic tips. Canonical
+        // presentation order changes, but claimant roles and causal edges do not.
+        let reordered_fixture = replica_fixture_with_reordered_tip_ids();
+        let reordered = reordered_fixture
+            .branches
+            .map(|branch| replica_closure(reordered_fixture, branch, false));
+        let reordered_join = joined(
+            &joined(&reordered[2], &reordered[0]).expect("reordered pair converges"),
+            &reordered[1],
+        )
+        .expect("reordered identity union converges");
+        assert_eq!(
+            claimed_branch_labels(&reordered_join, reordered_fixture),
+            *expected_labels
+        );
+        assert_explicit_replica_edges(&reordered_join, reordered_fixture);
+        assert_eq!(
+            scion(
+                &reordered_join,
+                fixture::identity_at(reordered_fixture.bloodline)
+            )
+            .claimants(),
+            vec![
+                fixture::identity_at::<RitualRevisionId>(102),
+                fixture::identity_at::<RitualRevisionId>(112),
+                fixture::identity_at::<RitualRevisionId>(122),
+            ],
+            "canonical identity order is not a causal choice"
+        );
+    }
+
+    fn assert_timestamps_do_not_define_causality(
+        fixture: ReplicaFixture,
+        expected: &HistoryClosure,
+        expected_labels: &BTreeSet<&'static str>,
+    ) {
+        // Every branch tip is causally downstream while carrying an earlier
+        // wall clock than its predecessor.
+        let mut retimestamped = Vec::new();
+        for branch in fixture.branches {
+            for record in replica_records(fixture, branch) {
+                let utc_ms = match &record {
+                    HistoryRecord::BloodlineAdvance(advance)
+                        if advance.id()
+                            == fixture::identity_at::<BloodlineAdvanceId>(branch.first_advance) =>
+                    {
+                        2_000
+                    }
+                    HistoryRecord::BloodlineAdvance(advance)
+                        if advance.id()
+                            == fixture::identity_at::<BloodlineAdvanceId>(branch.tip_advance) =>
+                    {
+                        1_000
+                    }
+                    _ => 0,
+                };
+                retimestamped.push(with_timestamp(record, utc_ms));
+            }
+        }
+        let retimestamped = HistoryClosure::assemble(retimestamped)
+            .expect("timestamp order cannot invalidate explicit history edges");
+        assert_eq!(
+            claimed_branch_labels(&retimestamped, fixture),
+            *expected_labels
+        );
+        assert_eq!(
+            scion(&retimestamped, fixture::identity_at(fixture.bloodline)).claimants(),
+            scion(expected, fixture::identity_at(fixture.bloodline)).claimants()
+        );
+        assert_explicit_replica_edges(&retimestamped, fixture);
+        for branch in fixture.branches {
+            let first = retimestamped
+                .advance(fixture::identity_at(branch.first_advance))
+                .expect("first advance is present");
+            let tip = retimestamped
+                .advance(fixture::identity_at(branch.tip_advance))
+                .expect("tip advance is present");
+            assert!(
+                tip.authority().timestamp().utc_ms() < first.authority().timestamp().utc_ms(),
+                "the explicit causal descendant intentionally has an earlier wall clock"
+            );
+        }
+    }
+
+    fn assert_divergent_copy_fails_as_integrity_error(
+        fixture: ReplicaFixture,
+        expected: &HistoryClosure,
+    ) {
+        let mut forged_records = replica_records(fixture, fixture.branches[0]);
+        let forged_grimoire = Grimoire::new(
+            fixture::identity_at(fixture.grimoire),
+            fixture::authority(),
+            Some(HistoryName::new("fixture", "forged-copy").expect("recordable")),
+        );
+        let original = forged_records
+            .iter_mut()
+            .find(|record| record.id() == forged_grimoire.id().as_record_id())
+            .expect("the replica carries the copied Grimoire");
+        *original = forged_grimoire.into();
+        let forged_replica = HistoryClosure::assemble(forged_records)
+            .expect("the changed body is valid in isolation");
+        let divergent = joined(expected, &forged_replica)
+            .expect_err("one identity cannot add a competing body");
+        assert!(matches!(
+            divergent.kind(),
+            HistoryErrorKind::DivergentRecordBody(_)
+        ));
+    }
+
+    #[test]
+    fn three_replica_history_union_converges_without_inventing_causality() {
+        let fixture = replica_fixture();
+        let replicas = fixture
+            .branches
+            .map(|branch| replica_closure(fixture, branch, true));
+        let expected = HistoryClosure::assemble(replicas.iter().flat_map(records_of).collect())
+            .expect("three compatible replicas have one identity-preserving closure");
+        let expected_labels = BTreeSet::from(["replica-a", "replica-b", "replica-c"]);
+        assert_eq!(claimed_branch_labels(&expected, fixture), expected_labels);
+        assert_explicit_replica_edges(&expected, fixture);
+        assert_eq!(
+            advance_frontier(&expected, fixture::identity_at(fixture.bloodline)),
+            fixture
+                .branches
+                .map(|branch| fixture::identity_at::<BloodlineAdvanceId>(branch.tip_advance))
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "each replica's causal tip remains maximal"
+        );
+        assert_eq!(
+            expected.len(),
+            shared_replica_records(fixture).len()
+                + fixture
+                    .branches
+                    .iter()
+                    .map(|branch| branch_records(fixture, *branch).len())
+                    .sum::<usize>()
+        );
+
+        assert_every_join_order_converges(&replicas, &expected, fixture, &expected_labels);
+
+        // Union is idempotent for copied observations, not just commutative and
+        // associative across distinct replica branches.
+        assert_eq!(
+            joined(&expected, &expected).expect("copy is idempotent"),
+            expected
+        );
+
+        assert_tip_identity_order_is_not_causality(&expected_labels);
+        assert_timestamps_do_not_define_causality(fixture, &expected, &expected_labels);
+        assert_divergent_copy_fails_as_integrity_error(fixture, &expected);
     }
 
     fn refused(records: Vec<HistoryRecord>) -> HistoryError {

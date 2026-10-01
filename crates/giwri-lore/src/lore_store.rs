@@ -1101,7 +1101,10 @@ mod tests {
     use super::*;
     use crate::history_probe::{Probe, authority, identity, name};
     use giwri_domain::ENGINE_STATE_DIRECTORY;
-    use giwri_history::{Selection, tethered};
+    use giwri_history::{
+        BloodlineAdvance, HistoryRecord, Selection, advance_frontier, scion, tethered,
+    };
+    use std::collections::BTreeSet;
     use std::fs;
 
     #[test]
@@ -1123,6 +1126,324 @@ mod tests {
         let opened = LoreStore::open(directory.path()).unwrap();
         assert!(opened.history().is_empty());
         assert!(format!("{opened:?}").contains("LoreStore"));
+    }
+
+    fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            let source_path = entry.path();
+            let destination_path = destination.join(entry.file_name());
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                fs::create_dir(&destination_path)?;
+                copy_tree(&source_path, &destination_path)?;
+            } else {
+                fs::copy(&source_path, &destination_path)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn replica_branch_documents(label: &str) -> (String, String) {
+        let first = Probe::BASE.replace("[\"make\"]", &format!("[\"make\", \"{label}-first\"]"));
+        let second = first.replace(&format!("{label}-first"), &format!("{label}-tip"));
+        (first, second)
+    }
+
+    fn record_branch_revision(
+        store: &mut LoreStore,
+        binding: &RitualBinding,
+        document: &str,
+    ) -> RitualRevisionId {
+        let bound = store
+            .resolve("ci", binding)
+            .expect("the copied binding resolves");
+        store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                document,
+                &RecordIntent::ordinary(),
+            )
+            .expect("the isolated replica advances its own branch")
+            .revision
+            .id()
+    }
+
+    fn advance_for_target(
+        store: &LoreStore,
+        bloodline: BloodlineId,
+        target: RitualRevisionId,
+    ) -> BloodlineAdvance {
+        store
+            .history()
+            .advances_of(bloodline)
+            .into_iter()
+            .find(|advance| advance.target() == target)
+            .expect("each recorded revision has its own BloodlineAdvance")
+            .clone()
+    }
+
+    struct BranchObservations {
+        first_revision: RitualRevisionId,
+        first_advance: giwri_history::BloodlineAdvanceId,
+        tip_revision: RitualRevisionId,
+        tip_advance: giwri_history::BloodlineAdvanceId,
+        records: [HistoryRecord; 4],
+    }
+
+    fn branch_observations(
+        store: &LoreStore,
+        bloodline: BloodlineId,
+        first: RitualRevisionId,
+        tip: RitualRevisionId,
+    ) -> BranchObservations {
+        let first_advance = advance_for_target(store, bloodline, first);
+        let tip_advance = advance_for_target(store, bloodline, tip);
+        BranchObservations {
+            first_revision: first,
+            first_advance: first_advance.id(),
+            tip_revision: tip,
+            tip_advance: tip_advance.id(),
+            records: [
+                HistoryRecord::RitualRevision(
+                    store
+                        .history()
+                        .revision(first)
+                        .expect("the first branch revision is held")
+                        .clone(),
+                ),
+                HistoryRecord::BloodlineAdvance(first_advance),
+                HistoryRecord::RitualRevision(
+                    store
+                        .history()
+                        .revision(tip)
+                        .expect("the branch tip revision is held")
+                        .clone(),
+                ),
+                HistoryRecord::BloodlineAdvance(tip_advance),
+            ],
+        }
+    }
+
+    fn held_history_records(
+        store: &LoreStore,
+        grimoire: GrimoireId,
+        bloodline: BloodlineId,
+    ) -> Vec<HistoryRecord> {
+        let history = store.history();
+        let mut records = vec![
+            HistoryRecord::Grimoire(
+                history
+                    .grimoire(grimoire)
+                    .expect("the replica holds the common Grimoire")
+                    .clone(),
+            ),
+            HistoryRecord::Bloodline(
+                history
+                    .bloodline(bloodline)
+                    .expect("the replica holds the common Bloodline")
+                    .clone(),
+            ),
+        ];
+        records.extend(history.revisions().cloned().map(HistoryRecord::from));
+        records.extend(
+            history
+                .advances_of(bloodline)
+                .into_iter()
+                .cloned()
+                .map(HistoryRecord::from),
+        );
+        records
+    }
+
+    fn preserve_revision_payload(
+        source: &LoreStore,
+        destination: &LoreStore,
+        record: &HistoryRecord,
+    ) {
+        if let HistoryRecord::RitualRevision(revision) = record {
+            let bytes = source
+                .content()
+                .load(&revision.document_snapshot())
+                .expect("the source replica retains its exact DefinitionText");
+            let preserved = destination
+                .content()
+                .preserve(giwri_domain::DigestDomain::DefinitionText, &bytes)
+                .expect("copy the referenced immutable payload before its record");
+            assert_eq!(
+                preserved.digest(),
+                revision.document_snapshot(),
+                "content transfer preserves the logical identity"
+            );
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct ConvergenceExpectations {
+        records: usize,
+        revisions: usize,
+        advances: usize,
+        base_advance: giwri_history::BloodlineAdvanceId,
+    }
+
+    fn assert_reopened_convergence(
+        destination_path: &Path,
+        observations: &[BranchObservations],
+        grimoire: GrimoireId,
+        bloodline: BloodlineId,
+        expected: ConvergenceExpectations,
+    ) {
+        let reopened = LoreStore::open(destination_path).expect("reopen merged history");
+        let audit = reopened.verify();
+        assert!(
+            audit.is_clean(),
+            "joined durable history verifies: {audit:?}"
+        );
+        assert_eq!(audit.records, expected.records);
+        assert_eq!(audit.admissions, expected.records);
+        assert_eq!(reopened.history().revisions().count(), expected.revisions);
+        assert_eq!(
+            reopened.history().advances_of(bloodline).len(),
+            expected.advances
+        );
+        assert_eq!(reopened.history().bloodlines_of(grimoire).len(), 1);
+
+        for branch in observations {
+            let first = reopened
+                .history()
+                .advance(branch.first_advance)
+                .expect("the first causal advance was reopened");
+            let tip = reopened
+                .history()
+                .advance(branch.tip_advance)
+                .expect("the branch tip advance was reopened");
+            assert_eq!(first.target(), branch.first_revision);
+            assert_eq!(
+                first.observed_frontier().as_slice(),
+                &[expected.base_advance]
+            );
+            assert_eq!(tip.target(), branch.tip_revision);
+            assert_eq!(tip.observed_frontier().as_slice(), &[branch.first_advance]);
+            assert_eq!(
+                reopened
+                    .history()
+                    .revision(branch.tip_revision)
+                    .expect("the branch tip revision was reopened")
+                    .ancestry()
+                    .intrinsic_parents(),
+                &[branch.first_revision]
+            );
+        }
+
+        let final_revisions: BTreeSet<_> = observations
+            .iter()
+            .map(|branch| branch.tip_revision)
+            .collect();
+        let final_advances: BTreeSet<_> = observations
+            .iter()
+            .map(|branch| branch.tip_advance)
+            .collect();
+        assert_eq!(
+            advance_frontier(reopened.history(), bloodline),
+            final_advances.into_iter().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            scion(reopened.history(), bloodline),
+            Selection::Rival(final_revisions.into_iter().collect())
+        );
+    }
+
+    #[test]
+    fn three_copied_lore_replicas_admit_concurrent_descendants_and_reopen() {
+        let Probe {
+            directory: source_directory,
+            store: source_store,
+            grimoire,
+            bloodline,
+            ..
+        } = Probe::new();
+        let source_path = source_directory.path().to_path_buf();
+        drop(source_store);
+
+        // One byte-for-byte authored history becomes three isolated project
+        // replicas plus the merge destination. The source handle is closed
+        // before copying so each durable store begins from one stable snapshot.
+        let directories: [tempfile::TempDir; 4] =
+            std::array::from_fn(|_| tempfile::TempDir::new().expect("replica directory"));
+        for directory in &directories {
+            copy_tree(&source_path, directory.path()).expect("copy the durable base history");
+        }
+        let binding = RitualBinding {
+            path: giwri_domain::LogicalPath::new("ci.toml").expect("portable binding path"),
+            grimoire: grimoire.as_record_id(),
+            default_bloodline: Some(bloodline.as_record_id()),
+        };
+
+        let mut replicas: Vec<LoreStore> = directories[..3]
+            .iter()
+            .map(|directory| LoreStore::open(directory.path()).expect("open copied replica"))
+            .collect();
+        let mut observations = Vec::with_capacity(3);
+        for (index, store) in replicas.iter_mut().enumerate() {
+            let label = ["replica-a", "replica-b", "replica-c"][index];
+            let (first_document, tip_document) = replica_branch_documents(label);
+            let first = record_branch_revision(store, &binding, &first_document);
+            let tip = record_branch_revision(store, &binding, &tip_document);
+            observations.push(branch_observations(store, bloodline, first, tip));
+        }
+
+        // The destination itself is an independent byte-copy of the common
+        // base. Replay copied shared observations as well as the three branches
+        // in an interleaving that respects only each branch's explicit parents.
+        let mut destination = LoreStore::open(directories[3].path()).expect("open merge target");
+        let base_record_count = destination.history().len();
+        let base_revision_count = destination.history().revisions().count();
+        let base_advance_count = destination.history().advances_of(bloodline).len();
+        let base_advance_id = destination.history().advances_of(bloodline)[0].id();
+        for stage in 0..4 {
+            for replica in [2, 0, 1] {
+                let record = &observations[replica].records[stage];
+                preserve_revision_payload(&replicas[replica], &destination, record);
+                destination
+                    .admit(record)
+                    .expect("the next explicit branch fact has all referents");
+                destination
+                    .admit(record)
+                    .expect("repeating the copied observation is identity-idempotent");
+            }
+        }
+        for replica in [1, 2, 0] {
+            let mut copied = held_history_records(&replicas[replica], grimoire, bloodline);
+            copied.reverse();
+            for record in copied {
+                destination
+                    .admit(&record)
+                    .expect("copied base and branch observations reconverge by identity");
+            }
+        }
+        let expected_revisions = base_revision_count + observations.len() * 2;
+        let expected_advances = base_advance_count + observations.len() * 2;
+        let expected_records = base_record_count
+            + observations
+                .iter()
+                .map(|branch| branch.records.len())
+                .sum::<usize>();
+        drop(destination);
+        drop(replicas);
+        assert_reopened_convergence(
+            directories[3].path(),
+            &observations,
+            grimoire,
+            bloodline,
+            ConvergenceExpectations {
+                records: expected_records,
+                revisions: expected_revisions,
+                advances: expected_advances,
+                base_advance: base_advance_id,
+            },
+        );
     }
 
     /// The atomic pair, then two separate finalizations. `track` is porcelain
