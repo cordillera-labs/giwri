@@ -1667,6 +1667,12 @@ impl WakingResult {
         &self.secrets
     }
 
+    /// When this terminal attempt fact was observed.
+    #[must_use]
+    pub const fn observed_at(&self) -> ObservationTimestamp {
+        self.observed_at
+    }
+
     /// The measured elapsed interval of the physical attempt.
     #[must_use]
     pub const fn elapsed(&self) -> ObservationDuration {
@@ -2011,6 +2017,7 @@ pub struct WakingResultEvidence {
     disposition: Disposition,
     detail: Option<DetailCode>,
     elapsed_ms: u64,
+    observed_at: ObservationTimestamp,
     candidates: Vec<RecordedSlot>,
     stdio: StdioFacts,
     cleanup: CleanupOutcome,
@@ -2049,6 +2056,7 @@ impl WakingResultEvidence {
                 disposition: reader.named("disposition", Disposition::from_key)?,
                 detail,
                 elapsed_ms: reader.count("elapsed_ms")?,
+                observed_at: reader.object("observed_at", decode_timestamp)?,
                 candidates: reader.object("candidate", |candidates| {
                     candidates
                         .entries()
@@ -2100,6 +2108,12 @@ impl WakingResultEvidence {
     #[must_use]
     pub const fn elapsed_ms(&self) -> u64 {
         self.elapsed_ms
+    }
+
+    /// When this terminal attempt fact was observed.
+    #[must_use]
+    pub const fn observed_at(&self) -> ObservationTimestamp {
+        self.observed_at
     }
 
     /// Every declared slot's recorded observation, satisfied or not.

@@ -54,6 +54,13 @@ fn evidence_body(candidate: CanonicalJson, cleanup: CanonicalJson) -> Vec<u8> {
         member("disposition_detail", CanonicalJson::null()),
         member("elapsed_ms", CanonicalJson::integer(7)),
         member(
+            "observed_at",
+            timestamp_value(ObservationTimestamp::new(
+                1_724_700_009_000,
+                ClockQuality::Synchronized,
+            )),
+        ),
+        member(
             "id",
             CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
         ),
@@ -89,6 +96,13 @@ fn evidence_reads_a_recorded_detail_code_back() {
         ),
         member("disposition_detail", detail),
         member("elapsed_ms", CanonicalJson::integer(7)),
+        member(
+            "observed_at",
+            timestamp_value(ObservationTimestamp::new(
+                1_724_700_009_000,
+                ClockQuality::Synchronized,
+            )),
+        ),
         member(
             "id",
             CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
@@ -235,6 +249,13 @@ fn a_malformed_secret_delivery_member_is_refused() {
         ),
         member("disposition_detail", CanonicalJson::null()),
         member("elapsed_ms", CanonicalJson::integer(7)),
+        member(
+            "observed_at",
+            timestamp_value(ObservationTimestamp::new(
+                1_724_700_009_000,
+                ClockQuality::Synchronized,
+            )),
+        ),
         member(
             "id",
             CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
@@ -2466,6 +2487,7 @@ fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     ])
     .with_cleanup(CleanupOutcome::Removed);
 
+    let observed_at = ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized);
     let result = WakingResult::new(
         plan.mint_record(RecordKind::WakingResult),
         WakingId::generate(),
@@ -2478,11 +2500,12 @@ fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
         Vec::new(),
         CleanupOutcome::Removed,
         provenance.clone(),
-        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        observed_at,
         ObservationDuration::from_millis(4),
     );
 
     assert_eq!(result.secrets(), &provenance);
+    assert_eq!(result.observed_at(), observed_at);
     let rendered = encoded(result.to_canonical_bytes());
     assert!(rendered.contains(r#""secret_delivery":{"#), "{rendered}");
     assert!(rendered.contains(r#""ref":"agent-api""#), "{rendered}");
@@ -2494,6 +2517,7 @@ fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     // was ever written.
     let evidence = WakingResultEvidence::decode(&result.to_canonical_bytes())
         .expect("the evidence half reads the same body back");
+    assert_eq!(evidence.observed_at(), observed_at);
     assert_eq!(evidence.secrets().cleanup(), Some(&CleanupOutcome::Removed));
     let recorded = &evidence.secrets().secrets()[0];
     assert_eq!(recorded.reference().as_str(), "agent-api");

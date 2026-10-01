@@ -354,6 +354,13 @@ impl RuntimeResolutionResult {
         &self.outcome
     }
 
+    /// When the provider result was observed, as the recording executor's
+    /// wall clock read it.
+    #[must_use]
+    pub const fn observed_at(&self) -> ObservationTimestamp {
+        self.observed_at
+    }
+
     /// What was obtained, when anything was.
     #[must_use]
     pub const fn realization(&self) -> Option<&RealizationFacts> {
@@ -1428,11 +1435,12 @@ mod tests {
     #[test]
     fn a_resolved_result_body_states_the_realization_at_its_honest_strength() {
         let resolution = RecordId::generate(RecordKind::RuntimeResolution);
+        let observed_at = observed();
         let result = RuntimeResolutionResult::resolved(
             RecordId::generate(RecordKind::RuntimeResolutionResult),
             resolution,
             RealizationFacts::of(&WholeTreeRuntime::exactly("sha256:aaa", "/executor/local")),
-            observed(),
+            observed_at,
         );
 
         let rendered = encoded(result.to_canonical_bytes());
@@ -1455,6 +1463,7 @@ mod tests {
         );
 
         assert_eq!(result.resolution(), resolution);
+        assert_eq!(result.observed_at(), observed_at);
         assert_eq!(result.id().kind(), RecordKind::RuntimeResolutionResult);
         assert_eq!(
             RuntimeResolutionResult::DOMAIN,
