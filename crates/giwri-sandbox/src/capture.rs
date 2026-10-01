@@ -920,6 +920,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn taken_at_least_waits_for_a_reader_to_observe_bytes() {
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reader_progress = Arc::clone(&taken);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(POLL_INTERVAL * 50);
+            reader_progress.store(1, Ordering::SeqCst);
+        });
+
+        taken_at_least(&taken, 1, "delayed");
+        reader.join().expect("the reader progress thread");
+        assert_eq!(taken.load(Ordering::SeqCst), 1);
+    }
+
     fn captured(capture: &StreamCapture) -> Vec<u8> {
         match capture.head() {
             CapturedBytes::Resident(bytes) => bytes.clone(),

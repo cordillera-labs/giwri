@@ -32,10 +32,14 @@
 use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::durability::{DurabilityObservation, FailPoint};
 use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
+use crate::preserve_observation::{
+    PreserveObservation, PreserveObservationHandle, PreserveObserver,
+};
 use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
 use giwri_domain::{ContentDigest, ContentRef, DigestDomain, StorageObjectId, render_bare_hex};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Hex characters in the shard segment of a deterministic placement.
 const PLACEMENT_SHARD_HEX: usize = 2;
@@ -162,6 +166,7 @@ fn require_durability_claim(
 pub struct ContentStore<P: PhysicalObjectStore> {
     objects: P,
     observation: DurabilityObservation,
+    preserve_observer: Option<PreserveObservationHandle>,
     index: Option<Arc<dyn ContentIndex>>,
 }
 
@@ -183,8 +188,22 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
         Self {
             objects,
             observation,
+            preserve_observer: None,
             index: None,
         }
+    }
+
+    /// Attaches an ephemeral observer for successfully acknowledged Preserve
+    /// operations.
+    ///
+    /// The observer is called once per successful operation with the submitted
+    /// logical bytes, payload bytes newly retained under a content identity,
+    /// and timing measurements. The retained-payload count is not a measure of
+    /// physical writes or allocated disk space. No observation is persisted.
+    #[must_use]
+    pub fn with_preserve_observer(mut self, observer: Arc<dyn PreserveObserver>) -> Self {
+        self.preserve_observer = Some(PreserveObservationHandle::by(observer));
+        self
     }
 
     /// Attaches a rebuildable content-index collaborator.
@@ -230,10 +249,16 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
     /// [`StoreErrorKind::DurabilityInterrupted`] when an observer stopped the
     /// insertion at a named boundary.
     pub fn preserve(&self, domain: DigestDomain, bytes: &[u8]) -> StoreResult<Preserved> {
+        let preserve_started = self.preserve_observer.as_ref().map(|_| Instant::now());
+        let hashing_started = self.preserve_observer.as_ref().map(|_| Instant::now());
         let digest = ContentDigest::compute(domain, bytes);
+        let hashing_duration = hashing_started.map_or(Duration::ZERO, |started| started.elapsed());
         require_durability_claim(self.objects.capabilities(), &digest)?;
-        self.objects
+        let adapter_started = self.preserve_observer.as_ref().map(|_| Instant::now());
+        let outcome = self
+            .objects
             .put_if_absent(&physical_identity(&digest), bytes)?;
+        let adapter_duration = adapter_started.map_or(Duration::ZERO, |started| started.elapsed());
         self.observation
             .pass(FailPoint::BeforeAcknowledgement, &digest.to_string())?;
         if let Some(index) = &self.index {
@@ -243,6 +268,23 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
             // deterministic placement. Only the identity-conflict exception
             // [`ContentIndex::install_best_effort`] keeps can surface here.
             index.install_best_effort(&ContentDescriptor::whole(digest))?;
+        }
+        if let (Some(observer), Some(started)) = (&self.preserve_observer, preserve_started) {
+            let logical_bytes_submitted = bytes.len();
+            let newly_retained_payload_bytes = if outcome.stored() {
+                logical_bytes_submitted
+            } else {
+                0
+            };
+            observer.preserved(PreserveObservation::new(
+                digest,
+                logical_bytes_submitted,
+                newly_retained_payload_bytes,
+                outcome,
+                hashing_duration,
+                adapter_duration,
+                started.elapsed(),
+            ));
         }
         Ok(Preserved(digest))
     }
@@ -305,6 +347,7 @@ mod tests {
     use crate::object_store::{
         ObjectStat, ObjectStoreCapabilities, PhysicalObjectStore, PutOutcome,
     };
+    use crate::preserve_observation::RecordingPreserveObserver;
     use crate::store_error::assert_kind;
     use std::sync::Arc;
     use tempfile::TempDir;
@@ -495,6 +538,64 @@ mod tests {
             DigestDomain::ALL.len(),
             "each domain's value is a distinct physical object"
         );
+    }
+
+    #[test]
+    fn preserve_observer_distinguishes_submitted_from_newly_retained_payload() {
+        let observer = Arc::new(RecordingPreserveObserver::new());
+        let store = memory().with_preserve_observer(observer.clone());
+
+        let first = store
+            .preserve(DigestDomain::FileContent, b"same bytes")
+            .expect("first call preserves");
+        let second = store
+            .preserve(DigestDomain::FileContent, b"same bytes")
+            .expect("repeat converges");
+        let third = store
+            .preserve(DigestDomain::FileContent, b"other")
+            .expect("distinct call preserves");
+
+        assert_eq!(first.digest(), second.digest());
+        assert_ne!(first.digest(), third.digest());
+
+        let observations = observer.observations();
+        assert_eq!(observations.len(), 3);
+        assert_eq!(observations[0].digest(), first.digest());
+        assert_eq!(observations[0].logical_bytes_submitted(), 10);
+        assert_eq!(observations[0].newly_retained_payload_bytes(), 10);
+        assert_eq!(observations[0].outcome(), PutOutcome::Stored);
+        assert_eq!(observations[1].digest(), second.digest());
+        assert_eq!(observations[1].logical_bytes_submitted(), 10);
+        assert_eq!(observations[1].newly_retained_payload_bytes(), 0);
+        assert_eq!(observations[1].outcome(), PutOutcome::AlreadyPresent);
+        assert_eq!(observations[2].logical_bytes_submitted(), 5);
+        assert_eq!(observations[2].newly_retained_payload_bytes(), 5);
+        assert_eq!(observations[2].outcome(), PutOutcome::Stored);
+    }
+
+    #[test]
+    fn preserve_observer_does_not_report_a_call_interrupted_before_acknowledgement() {
+        let durability = Arc::new(RecordingDurability::aborting_at(
+            FailPoint::BeforeAcknowledgement,
+        ));
+        let metrics = Arc::new(RecordingPreserveObserver::new());
+        let store = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            DurabilityObservation::by(durability),
+        )
+        .with_preserve_observer(metrics.clone());
+        let digest =
+            ContentDigest::compute(DigestDomain::FileContent, b"durable but unacknowledged");
+
+        assert_eq!(
+            store
+                .preserve(DigestDomain::FileContent, b"durable but unacknowledged")
+                .expect_err("the injected interruption stops acknowledgement")
+                .kind(),
+            &StoreErrorKind::DurabilityInterrupted(FailPoint::BeforeAcknowledgement)
+        );
+        assert!(store.contains(&digest).expect("answers"));
+        assert!(metrics.observations().is_empty());
     }
 
     #[test]

@@ -212,7 +212,9 @@ Representative conformance and benchmark workloads should eventually include:
 - high-contention authoritative result records;
 - reclamation of unreachable physical objects.
 
-Metrics should distinguish logical bytes submitted, novel logical bytes, physical bytes written, deduplication ratio, hashing cost, objects/second, bytes/second, record latency, materialization latency, and storage amplification.
+Metrics should distinguish logical bytes submitted, novel logical bytes, physical bytes written, deduplication ratio, hashing cost, objects/second, bytes/second, record latency, materialization latency, and storage amplification. The first Preserve-level observer reports submitted logical bytes and **newly retained payload bytes** from the adapter's `Stored` / `AlreadyPresent` result, along with hashing, adapter-call, and total Preserve durations. Newly retained payload bytes describe logical CAS growth; they are not physical bytes written or allocated space. In particular, a local adapter may write staging data even when the object is already present. Actual physical-I/O and allocation metrics require separate backend instrumentation.
+
+These Preserve observations are optional, in-memory measurements for short benchmarks and experiments. They are not authoritative records and do not enter CAS identity, registries, or provenance. Store-wide inventory/statistics are a separate follow-on slice because the physical-store contract has no complete enumeration operation.
 
 The purpose is to let boring implementations compete empirically while semantic identity remains stable.
 

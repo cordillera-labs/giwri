@@ -93,6 +93,7 @@ mod local_objects;
 mod memory_objects;
 mod memory_registry;
 mod object_store;
+mod preserve_observation;
 mod record_registry;
 mod recovery;
 mod registry_conformance;
@@ -129,6 +130,7 @@ pub use memory_registry::{MemoryRecordRegistry, MemoryTransaction};
 pub use object_store::{
     ObjectStat, ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore, PutOutcome,
 };
+pub use preserve_observation::{PreserveObservation, PreserveObserver, RecordingPreserveObserver};
 pub use record_registry::{
     Finalized, PreservedContent, RecordRegistry, RecordTransaction, RegisteredRecord,
     RegistryCapabilities, RegistryProperty,
