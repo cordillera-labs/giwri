@@ -38,11 +38,14 @@
 use crate::activation::ReuseOutcome;
 use crate::exec_records::{ActivationResolution, first_absent};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+    BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
+    optional_timestamp, parsed, record_identity,
 };
 use crate::reuse_key::ReuseKey;
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ActivationId, DigestDomain, ExecutionContinuationId, RecordId, RecordKind};
+use giwri_domain::{
+    ActivationId, DigestDomain, ExecutionContinuationId, ObservationTimestamp, RecordId, RecordKind,
+};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction as _,
     StoreError,
@@ -191,6 +194,7 @@ pub struct ReuseDecision {
     id: RecordId,
     activation: ActivationId,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
     key: Option<ReuseKey>,
     answer: ReuseAnswer,
 }
@@ -205,16 +209,29 @@ impl ReuseDecision {
     /// where no contract could be computed — and present for every other,
     /// including the retry refusal that never performed a lookup.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         id: RecordId,
         activation: ActivationId,
         key: Option<ReuseKey>,
         answer: ReuseAnswer,
     ) -> Self {
+        Self::new_at(id, activation, key, answer, current_timestamp())
+    }
+
+    /// Creates a reuse decision with an explicit chronology value.
+    #[must_use]
+    pub const fn new_at(
+        id: RecordId,
+        activation: ActivationId,
+        key: Option<ReuseKey>,
+        answer: ReuseAnswer,
+        observed_at: ObservationTimestamp,
+    ) -> Self {
         Self {
             id,
             activation,
             continuation: None,
+            observed_at: Some(observed_at),
             key,
             answer,
         }
@@ -245,6 +262,12 @@ impl ReuseDecision {
         self.continuation
     }
 
+    /// When this reuse decision was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
+
     /// The execution contract the decision was reached against.
     #[must_use]
     pub const fn key(&self) -> Option<ReuseKey> {
@@ -260,23 +283,16 @@ impl ReuseDecision {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        let mut members = vec![
-            member(
-                "activation",
-                CanonicalJson::string(self.activation.to_string()),
-            ),
-            member("id", CanonicalJson::string(self.id.to_string())),
-            member(
-                "outcome",
-                CanonicalJson::string(self.answer.outcome().keyword()),
-            ),
-        ];
-        if let Some(continuation) = self.continuation {
-            members.push(member(
-                "continuation",
-                CanonicalJson::string(continuation.to_string()),
-            ));
-        }
+        let mut members = activation_observation_members(
+            self.id,
+            self.activation,
+            self.continuation,
+            self.observed_at,
+        );
+        members.push(member(
+            "outcome",
+            CanonicalJson::string(self.answer.outcome().keyword()),
+        ));
         // Every optional member is absent rather than null, for the reason
         // every other family's is: a null would claim the fact exists and went
         // unstated, and each absence here means something exact — no
@@ -334,6 +350,7 @@ impl ReuseDecision {
                 id: record_identity(reader, RecordKind::ReuseDecision)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 continuation: reader.optional_continuation()?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
                 key: reader
                     .optional_text("key")?
                     .map(|value| {
@@ -598,6 +615,13 @@ mod tests {
         RecordId::generate(RecordKind::ActivationResolution)
     }
 
+    fn without_record_member(bytes: &[u8], name: &str) -> Vec<u8> {
+        let parsed = CanonicalJson::parse(bytes).expect("record body parses");
+        let mut members = parsed.members().expect("record body is an object").to_vec();
+        members.retain(|(member, _)| member != name);
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
     fn hit(activation: ActivationId, source: RecordId) -> ReuseDecision {
         ReuseDecision::new(
             RecordId::generate(RecordKind::ReuseDecision),
@@ -643,6 +667,13 @@ mod tests {
         let source = source();
         let decided = hit(activation, source);
         let rendered = String::from_utf8(decided.to_canonical_bytes()).expect("canonical JSON");
+        assert_eq!(
+            decided
+                .observed_at()
+                .expect("new fact has a timestamp")
+                .clock(),
+            giwri_domain::ClockQuality::Unknown
+        );
         for expected in [
             format!(r#""activation":"{activation}""#),
             format!(r#""id":"{}""#, decided.id()),
@@ -661,6 +692,15 @@ mod tests {
             ReuseDecision::decode(&decided.to_canonical_bytes()).expect("a decision reads back"),
             decided
         );
+        let legacy = without_record_member(&decided.to_canonical_bytes(), "observed_at");
+        let decoded_legacy = ReuseDecision::decode(&legacy)
+            .expect("legacy decision reads without an invented timestamp");
+        assert_eq!(decoded_legacy.observed_at(), None);
+        assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
+        let malformed = String::from_utf8(decided.to_canonical_bytes())
+            .expect("canonical JSON")
+            .replace("\"clock\":\"unknown\"", "\"clock\":\"untrusted\"");
+        assert!(ReuseDecision::decode(malformed.as_bytes()).is_err());
         assert_eq!(
             decided.continuation(),
             None,

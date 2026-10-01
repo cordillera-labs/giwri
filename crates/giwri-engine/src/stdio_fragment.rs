@@ -46,7 +46,7 @@
 //! left to write with. That absence is likewise not evidence of anything.
 
 use giwri_domain::CanonicalJson;
-use giwri_domain::{DigestDomain, RecordId, RecordKind, WakingId};
+use giwri_domain::{DigestDomain, ObservationTimestamp, RecordId, RecordKind, WakingId};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction as _,
     StoreError,
@@ -54,7 +54,8 @@ use giwri_store::{
 
 use crate::exec_records::{StdioFacts, StreamFact};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+    BodyReader, RecordDecodeError, body, current_timestamp, member, optional_timestamp,
+    optional_timestamp_member, parsed, record_identity,
 };
 
 /// What one ambiguous Waking's streams had said.
@@ -63,6 +64,7 @@ pub struct StdioFragment {
     id: RecordId,
     waking: WakingId,
     stdio: StdioFacts,
+    observed_at: Option<ObservationTimestamp>,
 }
 
 impl StdioFragment {
@@ -78,10 +80,22 @@ impl StdioFragment {
     /// observed something it did not.
     #[must_use]
     pub fn new(id: RecordId, waking: WakingId, stdio: &StdioFacts) -> Self {
+        Self::new_at(id, waking, stdio, current_timestamp())
+    }
+
+    /// Creates a fragment with an explicit chronology value.
+    #[must_use]
+    pub fn new_at(
+        id: RecordId,
+        waking: WakingId,
+        stdio: &StdioFacts,
+        observed_at: ObservationTimestamp,
+    ) -> Self {
         Self {
             id,
             waking,
             stdio: StdioFacts::new(incomplete(stdio.stdout()), incomplete(stdio.stderr())),
+            observed_at: Some(observed_at),
         }
     }
 
@@ -103,14 +117,22 @@ impl StdioFragment {
         &self.stdio
     }
 
+    /// When this fragment was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
+
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
+        let mut members = vec![
             member("id", CanonicalJson::string(self.id.to_string())),
             member("stdio", self.stdio.to_canonical_value()),
             member("waking", CanonicalJson::string(self.waking.to_string())),
-        ])
+        ];
+        members.extend(optional_timestamp_member(self.observed_at));
+        body(members)
     }
 
     /// The fragment one recorded body states.
@@ -131,6 +153,7 @@ impl StdioFragment {
                 id: record_identity(reader, RecordKind::StdioFragment)?,
                 waking: reader.named("waking", |id| id.parse().ok())?,
                 stdio: reader.object("stdio", StdioFacts::decode)?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
             })
         })?;
         // The same refusal the recorder applies, applied to history. A body
@@ -216,6 +239,13 @@ mod tests {
         )
     }
 
+    fn without_record_member(bytes: &[u8], name: &str) -> Vec<u8> {
+        let parsed = giwri_domain::CanonicalJson::parse(bytes).expect("record body parses");
+        let mut members = parsed.members().expect("record body is an object").to_vec();
+        members.retain(|(member, _)| member != name);
+        giwri_domain::CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
     /// A fragment carries an identity of its own family that *references* the
     /// Waking. One identity naming two bodies is the integrity failure the
     /// persistence freeze forbids, and a diagnostic record is no exception.
@@ -275,6 +305,19 @@ mod tests {
         );
         let bytes = fragment.to_canonical_bytes();
         assert_eq!(StdioFragment::decode(&bytes).unwrap(), fragment);
+        assert_eq!(
+            fragment
+                .observed_at()
+                .expect("new fact has a timestamp")
+                .clock(),
+            giwri_domain::ClockQuality::Unknown
+        );
+
+        let legacy = without_record_member(&bytes, "observed_at");
+        let decoded_legacy = StdioFragment::decode(&legacy)
+            .expect("legacy fragment is readable without synthetic chronology");
+        assert_eq!(decoded_legacy.observed_at(), None);
+        assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
 
         let rendered = String::from_utf8(bytes).expect("canonical bytes");
         let claiming = rendered.replacen("\"complete\":false", "\"complete\":true", 1);

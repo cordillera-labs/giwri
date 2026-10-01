@@ -59,8 +59,9 @@ use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 use crate::input_conflict::TerminalDisposition;
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, body_with_schema, decode_timestamp, member, parsed,
-    record_identity, timestamp_value,
+    BodyReader, RecordDecodeError, activation_observation_members, body, body_with_schema,
+    current_timestamp, decode_timestamp, member, optional_timestamp, parsed, record_identity,
+    timestamp_value,
 };
 use crate::resource_ceilings::EffectiveResourceCeilings;
 use crate::reuse_decision::ReuseDecision;
@@ -2139,6 +2140,7 @@ pub struct ActivationResolutionFacts {
     activation: ActivationId,
     basis: Basis,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
 }
 
 // clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
@@ -2157,6 +2159,7 @@ impl ActivationResolutionFacts {
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 basis: reader.named("basis", Basis::of_recorded)?,
                 continuation: reader.optional_continuation()?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
             })
         })
     }
@@ -2183,6 +2186,12 @@ impl ActivationResolutionFacts {
     #[must_use]
     pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
         self.continuation
+    }
+
+    /// When the resolution was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
     }
 }
 
@@ -2271,6 +2280,7 @@ pub struct ActivationResolution {
     activation: ActivationId,
     basis: Basis,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
     slots: Vec<SlotCandidate>,
 }
 
@@ -2281,17 +2291,30 @@ impl ActivationResolution {
 
     /// The resolution of `activation` on `basis`, exposing `slots`.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         id: RecordId,
         activation: ActivationId,
         basis: Basis,
         slots: Vec<SlotCandidate>,
+    ) -> Self {
+        Self::new_at(id, activation, basis, slots, current_timestamp())
+    }
+
+    /// Creates a resolution with an explicit chronology value.
+    #[must_use]
+    pub const fn new_at(
+        id: RecordId,
+        activation: ActivationId,
+        basis: Basis,
+        slots: Vec<SlotCandidate>,
+        observed_at: ObservationTimestamp,
     ) -> Self {
         Self {
             id,
             activation,
             basis,
             continuation: None,
+            observed_at: Some(observed_at),
             slots,
         }
     }
@@ -2345,7 +2368,7 @@ impl ActivationResolution {
     /// `id` comes first, as it does for [`Self::new`] and
     /// [`Self::of_candidates`].
     #[must_use]
-    pub const fn of_substitution(
+    pub fn of_substitution(
         id: RecordId,
         activation: ActivationId,
         source: RecordId,
@@ -2374,6 +2397,12 @@ impl ActivationResolution {
     #[must_use]
     pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
         self.continuation
+    }
+
+    /// When this resolution was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
     }
 
     /// The declared slot values now available to downstream dataflow.
@@ -2409,6 +2438,7 @@ impl ActivationResolution {
             reader.named("activation", |text| text.parse::<ActivationId>().ok())?;
             reader.named("basis", Basis::of_recorded)?;
             reader.optional_continuation()?;
+            optional_timestamp(reader, "observed_at")?;
             let references = reader.object("slot", |slots| {
                 slots
                     .entries()
@@ -2442,39 +2472,31 @@ impl ActivationResolution {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        let members = vec![
-            member(
-                "activation",
-                CanonicalJson::string(self.activation.to_string()),
+        let mut members = activation_observation_members(
+            self.id,
+            self.activation,
+            self.continuation,
+            self.observed_at,
+        );
+        members.push(member(
+            "basis",
+            CanonicalJson::string(self.basis.to_string()),
+        ));
+        members.push(member(
+            "slot",
+            CanonicalJson::object_of_distinct_members(
+                self.slots
+                    .iter()
+                    .map(|candidate| {
+                        member(
+                            candidate.slot().as_str(),
+                            CanonicalJson::string(candidate.value().to_string()),
+                        )
+                    })
+                    .collect(),
             ),
-            member("basis", CanonicalJson::string(self.basis.to_string())),
-            member("id", CanonicalJson::string(self.id.to_string())),
-            member(
-                "slot",
-                CanonicalJson::object_of_distinct_members(
-                    self.slots
-                        .iter()
-                        .map(|candidate| {
-                            member(
-                                candidate.slot().as_str(),
-                                CanonicalJson::string(candidate.value().to_string()),
-                            )
-                        })
-                        .collect(),
-                ),
-            ),
-        ];
-        body(
-            members
-                .into_iter()
-                .chain(self.continuation.map(|continuation| {
-                    member(
-                        "continuation",
-                        CanonicalJson::string(continuation.to_string()),
-                    )
-                }))
-                .collect(),
-        )
+        ));
+        body(members)
     }
 }
 

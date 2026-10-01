@@ -1,7 +1,8 @@
 //! Durable execution-provenance records and their canonical codecs.
 
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, path_member, path_value,
+    BodyReader, RecordDecodeError, body, current_timestamp, decode_timestamp, member,
+    optional_timestamp, optional_timestamp_member, parsed, path_member, path_value,
     record_identity, timestamp_value,
 };
 use crate::{ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EntrySelectionSource};
@@ -815,6 +816,7 @@ pub struct ExecutionContinuationRecord {
     graph_instance: RecordId,
     parent: Option<RecordId>,
     frontier: Option<Vec<RecordId>>,
+    observed_at: Option<ObservationTimestamp>,
 }
 
 impl ExecutionContinuationRecord {
@@ -827,6 +829,22 @@ impl ExecutionContinuationRecord {
     ///
     /// Returns an error when either identity has the wrong record family.
     pub fn root(id: RecordId, graph_instance: RecordId) -> Result<Self, RecordDecodeError> {
+        Self::root_at(id, graph_instance, current_timestamp())
+    }
+
+    /// Creates a root continuation with an explicit chronology value.
+    ///
+    /// This form is useful when the caller has captured the observation time
+    /// at a more precise semantic boundary than record construction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either identity has the wrong record family.
+    pub fn root_at(
+        id: RecordId,
+        graph_instance: RecordId,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
         validate_record_kind(id, RecordKind::ExecutionContinuation, "id")?;
         validate_record_kind(graph_instance, RecordKind::GraphInstance, "graph_instance")?;
         Ok(Self {
@@ -834,6 +852,7 @@ impl ExecutionContinuationRecord {
             graph_instance,
             parent: None,
             frontier: None,
+            observed_at: Some(observed_at),
         })
     }
 
@@ -861,6 +880,12 @@ impl ExecutionContinuationRecord {
         self.frontier.as_deref()
     }
 
+    /// When this continuation fact was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
+
     /// Creates a child continuation from one exact parent segment.
     ///
     /// An empty `frontier` is valid: it means the parent had no direct records
@@ -877,6 +902,23 @@ impl ExecutionContinuationRecord {
         parent: RecordId,
         frontier: Vec<RecordId>,
     ) -> Result<Self, RecordDecodeError> {
+        Self::child_at(id, graph_instance, parent, frontier, current_timestamp())
+    }
+
+    /// Creates a child continuation with an explicit chronology value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an identity has the wrong record family, the
+    /// parent is the child itself, or the frontier is not a strictly sorted,
+    /// duplicate-free list of allowed execution record families.
+    pub fn child_at(
+        id: RecordId,
+        graph_instance: RecordId,
+        parent: RecordId,
+        frontier: Vec<RecordId>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
         validate_record_kind(id, RecordKind::ExecutionContinuation, "id")?;
         validate_record_kind(graph_instance, RecordKind::GraphInstance, "graph_instance")?;
         validate_record_kind(parent, RecordKind::ExecutionContinuation, "parent")?;
@@ -892,6 +934,7 @@ impl ExecutionContinuationRecord {
             graph_instance,
             parent: Some(parent),
             frontier: Some(frontier),
+            observed_at: Some(observed_at),
         })
     }
 
@@ -918,6 +961,7 @@ impl ExecutionContinuationRecord {
                 ),
             ));
         }
+        members.extend(optional_timestamp_member(self.observed_at));
         body(members)
     }
 
@@ -932,6 +976,7 @@ impl ExecutionContinuationRecord {
         let value = parsed(bytes)?;
         BodyReader::of_record(&value, |reader| {
             let id = record_identity(reader, RecordKind::ExecutionContinuation)?;
+            let observed_at = optional_timestamp(reader, "observed_at")?;
             let graph_instance =
                 typed_reference(reader, "graph_instance", RecordKind::GraphInstance)?;
             let parent_kind = RecordKind::ExecutionContinuation;
@@ -972,6 +1017,7 @@ impl ExecutionContinuationRecord {
                 graph_instance,
                 parent,
                 frontier,
+                observed_at,
             })
         })
     }
@@ -985,6 +1031,7 @@ pub struct ActivationRecord {
     continuation: RecordId,
     summon: Name,
     origin: ActivationOrigin,
+    observed_at: Option<ObservationTimestamp>,
 }
 
 impl ActivationRecord {
@@ -1001,6 +1048,23 @@ impl ActivationRecord {
     /// constructors.
     #[must_use]
     pub fn new(context: &ActivationContext, continuation: ExecutionContinuationId) -> Self {
+        Self::new_at(context, continuation, current_timestamp())
+    }
+
+    /// Creates an Activation fact with an explicit chronology value.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a typed scheduler identity cannot be represented as its
+    /// corresponding durable record identity. The scheduler creates both
+    /// inputs from validated `UUIDv7` identifiers and owns the closed origin
+    /// constructors.
+    #[must_use]
+    pub fn new_at(
+        context: &ActivationContext,
+        continuation: ExecutionContinuationId,
+        observed_at: ObservationTimestamp,
+    ) -> Self {
         let id = RecordId::new(RecordKind::Activation, context.activation().as_uuid())
             .expect("an ActivationId is a valid UUIDv7 record identity");
         let continuation = RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
@@ -1010,6 +1074,7 @@ impl ActivationRecord {
             continuation,
             summon: context.summon().clone(),
             origin: context.origin().clone(),
+            observed_at: Some(observed_at),
         }
     }
 
@@ -1048,10 +1113,16 @@ impl ActivationRecord {
         &self.origin
     }
 
+    /// When this Activation fact was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
+
     /// Encodes this value as its one canonical record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
+        let mut members = vec![
             member(
                 "continuation",
                 CanonicalJson::string(self.continuation.to_string()),
@@ -1059,7 +1130,9 @@ impl ActivationRecord {
             member("id", CanonicalJson::string(self.id.to_string())),
             member("origin", origin_value(&self.origin)),
             member("summon", CanonicalJson::string(self.summon.as_str())),
-        ])
+        ];
+        members.extend(optional_timestamp_member(self.observed_at));
+        body(members)
     }
 
     /// Reads a canonical body, refusing missing, unknown, ill-typed, or
@@ -1073,6 +1146,7 @@ impl ActivationRecord {
         let value = parsed(bytes)?;
         BodyReader::of_record(&value, |reader| {
             let id = record_identity(reader, RecordKind::Activation)?;
+            let observed_at = optional_timestamp(reader, "observed_at")?;
             let continuation =
                 typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
             let summon = reader.named("summon", |value| value.parse::<Name>().ok())?;
@@ -1083,6 +1157,7 @@ impl ActivationRecord {
                 continuation,
                 summon,
                 origin,
+                observed_at,
             })
         })
     }
@@ -2090,6 +2165,19 @@ mod tests {
         assert_eq!(decoded.graph_instance(), graph_instance);
         assert!(decoded.parent().is_none());
         assert!(decoded.frontier().is_none());
+        assert_eq!(
+            decoded
+                .observed_at()
+                .expect("new fact has a timestamp")
+                .clock(),
+            giwri_domain::ClockQuality::Unknown
+        );
+
+        let legacy = rewrite_member(&continuation.to_canonical_bytes(), "observed_at", None);
+        let decoded_legacy = ExecutionContinuationRecord::decode(&legacy)
+            .expect("the earlier body without time remains readable");
+        assert_eq!(decoded_legacy.observed_at(), None);
+        assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
     }
 
     #[test]
@@ -2357,7 +2445,20 @@ mod tests {
                 selection: EntrySelectionSource::AutomaticSoleEntry,
             }
         );
+        assert_eq!(
+            decoded
+                .observed_at()
+                .expect("new fact has a timestamp")
+                .clock(),
+            giwri_domain::ClockQuality::Unknown
+        );
         assert!(incoming_edges(decoded.origin()).is_none());
+
+        let legacy = rewrite_member(&activation.to_canonical_bytes(), "observed_at", None);
+        let decoded_legacy = ActivationRecord::decode(&legacy)
+            .expect("the earlier body without time remains readable");
+        assert_eq!(decoded_legacy.observed_at(), None);
+        assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
     }
 
     #[test]

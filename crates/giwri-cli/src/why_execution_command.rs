@@ -42,7 +42,9 @@ use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
 use giwri_domain::{ActivationId, ContentDigest, ContentRef, RecordId, RecordKind, WakingId};
-use giwri_domain::{AuthorityContext, InvocationCause, clock_quality_keyword};
+use giwri_domain::{
+    AuthorityContext, InvocationCause, ObservationTimestamp, clock_quality_keyword,
+};
 use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
     ActivationOrigin, ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
@@ -473,6 +475,12 @@ pub struct WhyReuse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyActivation {
     pub activation: String,
+    /// Advisory wall-clock observation; causal order remains explicit in the
+    /// continuation and provenance relations below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     /// The frontier row's stable keyword, as [`FrontierState::keyword`]
     /// states it.
     pub state: String,
@@ -584,6 +592,11 @@ pub struct WhyGraphInstance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyGraphInstanceContinuation {
     pub continuation: String,
+    /// Advisory wall-clock observation; causal order is expressed by `parent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     /// The exact direct-segment cut this continuation froze from its parent.
@@ -617,6 +630,11 @@ pub struct WhyGraphInstanceActivation {
     pub activation: String,
     pub summon: String,
     pub state: String,
+    /// Advisory wall-clock observation, independent of branch/causal order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub provenance: WhyActivationProvenance,
 }
 
@@ -1672,14 +1690,18 @@ fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<Why
 pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivation, GiwriError> {
     let id = resolve_activation(recorded, RecordedQuestion::Activation.location(), value)?;
     let state = recorded.frontier.of(id);
-    let provenance = recorded
+    let activation_record = recorded
         .activations
         .iter()
-        .find(|activation| activation.activation_id() == id)
+        .find(|activation| activation.activation_id() == id);
+    let observed_at = activation_record.and_then(ActivationRecord::observed_at);
+    let provenance = activation_record
         .map(|activation| activation_provenance(recorded, activation))
         .transpose()?;
     Ok(WhyActivation {
         activation: id.to_string(),
+        observed_at_utc_ms: observed_at.map(ObservationTimestamp::utc_ms),
+        clock_quality: observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
         state: state.keyword().to_owned(),
         statement: state.to_string(),
         terminal: state.is_terminal(),
@@ -1835,6 +1857,10 @@ pub fn explain_graph_instance(
         .filter(|record| record.graph_instance() == id)
         .map(|record| WhyGraphInstanceContinuation {
             continuation: record.id().to_string(),
+            observed_at_utc_ms: record.observed_at().map(ObservationTimestamp::utc_ms),
+            clock_quality: record
+                .observed_at()
+                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
             parent: record.parent().map(|parent| parent.to_string()),
             frontier: record
                 .frontier()
@@ -2039,6 +2065,10 @@ fn graph_instance_branch(
                 .of(activation.activation_id())
                 .keyword()
                 .to_owned(),
+            observed_at_utc_ms: activation.observed_at().map(ObservationTimestamp::utc_ms),
+            clock_quality: activation
+                .observed_at()
+                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
             provenance,
         });
     }
@@ -2713,6 +2743,13 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             "no further attempt is authorized"
         }
     ));
+    if let (Some(utc_ms), Some(quality)) =
+        (answer.observed_at_utc_ms, answer.clock_quality.as_deref())
+    {
+        lines.push(format!(
+            "  Activation observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+        ));
+    }
     if answer.attempts.is_empty() {
         lines.push("  no Waking was ever authorized for it".to_owned());
     } else {
@@ -2845,6 +2882,14 @@ pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
                 )),
                 None => lines.push(format!("    {} is the root", continuation.continuation)),
             }
+            if let (Some(utc_ms), Some(quality)) = (
+                continuation.observed_at_utc_ms,
+                continuation.clock_quality.as_deref(),
+            ) {
+                lines.push(format!(
+                    "      observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+                ));
+            }
             if let Some(frontier) = &continuation.frontier {
                 lines.push(format!(
                     "      parent cut: {} direct record(s) [{}]",
@@ -2907,6 +2952,14 @@ fn render_graph_instance_activation(
         "{indent}{} '{}' is '{}' (created by {})",
         activation.activation, activation.summon, activation.state, activation.continuation
     ));
+    if let (Some(utc_ms), Some(quality)) = (
+        activation.observed_at_utc_ms,
+        activation.clock_quality.as_deref(),
+    ) {
+        lines.push(format!(
+            "{indent}  observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+        ));
+    }
     match activation.provenance.origin.as_str() {
         "entry" => lines.push(format!(
             "{indent}  entry root: {} ({})",
@@ -6359,6 +6412,9 @@ mod tests {
             value["payload"]["continuations"].as_array().unwrap().len(),
             1
         );
+        let continuation = &value["payload"]["continuations"][0];
+        assert!(continuation["observed_at_utc_ms"].is_number());
+        assert_eq!(continuation["clock_quality"], "unknown");
         assert_eq!(value["payload"]["branches"].as_array().unwrap().len(), 1);
         let configuration: serde_json::Value = serde_json::from_str(
             value["payload"]["effective_configuration"]["content"]
@@ -6368,12 +6424,37 @@ mod tests {
         .unwrap();
         assert_eq!(configuration["selection_source"], "automatic_sole_entry");
         let activations = value["payload"]["activations"].as_array().unwrap();
-        let root = activations
+        let root_activation = activations
             .iter()
             .find(|row| row["summon"] == "build")
             .unwrap();
-        assert_eq!(root["provenance"]["origin"], "entry");
-        assert_eq!(root["provenance"]["selected"], true);
+        assert!(root_activation["observed_at_utc_ms"].is_number());
+        assert_eq!(root_activation["clock_quality"], "unknown");
+        assert_eq!(root_activation["provenance"]["origin"], "entry");
+        assert_eq!(root_activation["provenance"]["selected"], true);
+        let activation_id = root_activation["activation"].as_str().unwrap();
+        let activation_machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::Activation,
+            activation_id,
+        )
+        .unwrap();
+        let activation_value: serde_json::Value =
+            serde_json::from_str(&activation_machine).unwrap();
+        assert_eq!(
+            activation_value["payload"]["observed_at_utc_ms"],
+            root_activation["observed_at_utc_ms"]
+        );
+        assert_eq!(activation_value["payload"]["clock_quality"], "unknown");
+        let activation_human = run(
+            false,
+            root.path(),
+            RecordedQuestion::Activation,
+            activation_id,
+        )
+        .unwrap();
+        assert!(activation_human.contains("advisory, not causal order"));
         let consumer = activations
             .iter()
             .find(|row| row["summon"] == "report")
@@ -7127,6 +7208,8 @@ mod tests {
             activation: "entry-activation".to_owned(),
             summon: "unused".to_owned(),
             state: "no_attempt_authorized".to_owned(),
+            observed_at_utc_ms: Some(1_724_700_000_001),
+            clock_quality: Some("unknown".to_owned()),
             provenance: WhyActivationProvenance {
                 graph_instance: "graph".to_owned(),
                 continuation: "continuation".to_owned(),
@@ -7142,6 +7225,8 @@ mod tests {
             activation: "join-activation".to_owned(),
             summon: "report".to_owned(),
             state: "no_attempt_authorized".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
             provenance: WhyActivationProvenance {
                 graph_instance: "graph".to_owned(),
                 continuation: "continuation".to_owned(),
@@ -7160,25 +7245,40 @@ mod tests {
         let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));
         assert!(rendered.contains("entry root: not selected (unknown selection rule)"));
         assert!(rendered.contains("did not satisfy the AND-join"));
+        assert!(
+            rendered
+                .contains("observed at 1724700000001 ms UTC (unknown; advisory, not causal order)")
+        );
 
         let mut siblings = answer(Vec::new());
         siblings.continuations = vec![
             WhyGraphInstanceContinuation {
                 continuation: "root".to_owned(),
+                observed_at_utc_ms: Some(1_724_700_000_002),
+                clock_quality: Some("unknown".to_owned()),
                 parent: None,
                 frontier: None,
             },
             WhyGraphInstanceContinuation {
                 continuation: "left".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
                 parent: Some("root".to_owned()),
                 frontier: Some(vec!["activation:root".to_owned()]),
             },
             WhyGraphInstanceContinuation {
                 continuation: "right".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
                 parent: Some("root".to_owned()),
                 frontier: Some(vec!["activation:root".to_owned()]),
             },
         ];
+        let rendered = render_graph_instance(&siblings);
+        assert!(
+            rendered
+                .contains("observed at 1724700000002 ms UTC (unknown; advisory, not causal order)")
+        );
         siblings.branches = vec![
             WhyGraphInstanceBranch {
                 leaf: "left".to_owned(),
