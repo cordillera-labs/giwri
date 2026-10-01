@@ -794,7 +794,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
         Ok(ActivationOutcome::Substituted {
-            decision: decision.clone(),
+            decision: Box::new(decision.clone()),
             resolution,
         })
     }
@@ -1851,16 +1851,14 @@ impl Attempt {
 pub enum ActivationOutcome {
     /// A physical attempt was authorized and observed.
     ///
-    /// Boxed: an [`Attempt`] carries a whole `Waking` and a whole
-    /// `WakingResult`, and a substitution carries two much smaller records, so
-    /// an unboxed pair would make every caller of the common answer pay for
-    /// the rarer one.
+    /// Boxed so callers of the common outcome do not pay for an entire
+    /// Waking/result pair when the attempt branch is the rarer, larger shape.
     Attempted(Box<Attempt>),
     /// An eligible prior resolution was substituted. No process ran, no Waking
     /// exists, and no fault decision was evaluated.
     Substituted {
-        /// The decision that reached the substitution.
-        decision: ReuseDecision,
+        /// The decision that reached the substitution, boxed to bound enum size.
+        decision: Box<ReuseDecision>,
         /// The current-run resolution it produced.
         resolution: ActivationResolution,
     },
@@ -1882,9 +1880,9 @@ impl ActivationOutcome {
     /// the Waking it authorized rather than carried here: this answers only
     /// "was this outcome a substitution, and which one".
     #[must_use]
-    pub const fn decision(&self) -> Option<&ReuseDecision> {
+    pub fn decision(&self) -> Option<&ReuseDecision> {
         match self {
-            Self::Substituted { decision, .. } => Some(decision),
+            Self::Substituted { decision, .. } => Some(decision.as_ref()),
             Self::Attempted(_) => None,
         }
     }
@@ -6658,7 +6656,7 @@ mod tests {
         assert!(refused.resolution().is_none());
 
         let substituted = ActivationOutcome::Substituted {
-            decision: ReuseDecision::new(
+            decision: Box::new(ReuseDecision::new(
                 RecordId::generate(RecordKind::ReuseDecision),
                 ActivationId::generate(),
                 None,
@@ -6666,7 +6664,7 @@ mod tests {
                     source: RecordId::generate(RecordKind::ActivationResolution),
                     witnesses: 1,
                 },
-            ),
+            )),
             resolution: ActivationResolution::of_substitution(
                 RecordId::generate(RecordKind::ActivationResolution),
                 ActivationId::generate(),
@@ -6717,7 +6715,7 @@ mod tests {
             Vec::new(),
         );
         let substituted = ActivationOutcome::Substituted {
-            decision,
+            decision: Box::new(decision),
             resolution,
         };
         assert!(substituted.resolution().is_some());

@@ -52,7 +52,9 @@
 //! values is a different Activation.
 
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ActivationId, ExecutionContinuationId, RecordId, RecordKind};
+use giwri_domain::{
+    ActivationId, ExecutionContinuationId, ObservationTimestamp, RecordId, RecordKind,
+};
 use giwri_grammar::{AccessMode, Name, ViewPath};
 use giwri_ritual::{EdgeBinding, ValueSource};
 use giwri_store::{
@@ -63,7 +65,8 @@ use std::fmt;
 use crate::input_conflict::{InputConflictFact, OverlapWitness, WitnessedOverlap};
 use crate::projection::{Coherence, ImmutableValue, Projection, compose};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+    BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
+    optional_timestamp, parsed, record_identity,
 };
 
 /// The record family whose recorded fact makes a value of one source class
@@ -514,6 +517,7 @@ pub struct ResolvedInputSet {
     id: RecordId,
     activation: ActivationId,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
     inputs: Vec<ResolvedInput>,
     stdin: Option<ResolvedStdin>,
 }
@@ -541,6 +545,13 @@ impl ResolvedInputSet {
     #[must_use]
     pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
         self.continuation
+    }
+
+    /// When this resolved-input observation was created; absent only on
+    /// legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
     }
 
     /// Assigns this input observation to its owning continuation.
@@ -574,35 +585,22 @@ impl ResolvedInputSet {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(
-            vec![
-                member(
-                    "activation",
-                    CanonicalJson::string(self.activation.to_string()),
-                ),
-                member("id", CanonicalJson::string(self.id.to_string())),
-                member(
-                    "inputs",
-                    CanonicalJson::array(self.inputs.iter().map(ResolvedInput::to_canonical_value)),
-                ),
-            ]
-            .into_iter()
-            // Absent rather than null: a Summon that declares no `stdin` has an
-            // empty standard input, and an explicit null would be claiming it
-            // reads something unnamed.
-            .chain(
-                self.stdin
-                    .as_ref()
-                    .map(|stdin| member("stdin", stdin.to_canonical_value())),
-            )
-            .chain(self.continuation.map(|continuation| {
-                member(
-                    "continuation",
-                    CanonicalJson::string(continuation.to_string()),
-                )
-            }))
-            .collect(),
-        )
+        let mut members = activation_observation_members(
+            self.id,
+            self.activation,
+            self.continuation,
+            self.observed_at,
+        );
+        members.push(member(
+            "inputs",
+            CanonicalJson::array(self.inputs.iter().map(ResolvedInput::to_canonical_value)),
+        ));
+        // Absent rather than null: no `stdin` means empty input, not an
+        // unspecified named value.
+        if let Some(stdin) = &self.stdin {
+            members.push(member("stdin", stdin.to_canonical_value()));
+        }
+        body(members)
     }
 
     /// The resolved input set one recorded body states.
@@ -624,6 +622,7 @@ impl ResolvedInputSet {
                 id: record_identity(reader, RecordKind::ResolvedInputSet)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 continuation: reader.optional_continuation()?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
                 inputs: reader
                     .array("inputs")?
                     .iter()
@@ -722,6 +721,7 @@ pub fn resolve_inputs<P: PhysicalObjectStore>(
             id: RecordId::generate(RecordKind::ResolvedInputSet),
             activation,
             continuation: None,
+            observed_at: Some(current_timestamp()),
             inputs,
             stdin,
         }))
@@ -1188,6 +1188,8 @@ mod tests {
         )
         .expect("one input coheres");
         let encoded = String::from_utf8(set.to_canonical_bytes()).expect("UTF-8");
+        let observed_at = set.observed_at().expect("new facts have a timestamp");
+        assert_eq!(observed_at.clock(), giwri_domain::ClockQuality::Unknown);
 
         assert_eq!(
             encoded,
@@ -1196,14 +1198,24 @@ mod tests {
                     r#"{{"activation":"{activation}","id":"{id}","inputs":[{{"#,
                     r#""access":"read","provenance":"{provenance}","slot":"workspace","#,
                     r#""source":"resolution","target":"/app","#,
-                    r#""value":{{"content":"{payload}","kind":"file"}}}}],"schema":1}}"#
+                    r#""value":{{"content":"{payload}","kind":"file"}}}}],"observed_at":{{"clock":"unknown","utc_ms":{utc_ms}}},"schema":1}}"#
                 ),
                 activation = set.activation(),
                 id = set.id(),
                 provenance = set.inputs()[0].provenance(),
                 payload = payload,
+                utc_ms = observed_at.utc_ms(),
             )
         );
+        let legacy_member = format!(
+            r#","observed_at":{{"clock":"unknown","utc_ms":{}}}"#,
+            observed_at.utc_ms()
+        );
+        let legacy = encoded.replace(&legacy_member, "");
+        let decoded = ResolvedInputSet::decode(legacy.as_bytes())
+            .expect("legacy fact without chronology remains readable");
+        assert_eq!(decoded.observed_at(), None);
+        assert_eq!(decoded.to_canonical_bytes(), legacy.as_bytes());
         // The canonical target is the node, not the authored trailing slash:
         // two spellings of one target must not encode as two facts.
         assert!(!encoded.contains(r#""target":"/app/""#));

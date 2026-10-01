@@ -34,11 +34,11 @@
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
-use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader};
 use giwri_domain::{
-    ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId, ObservationTimestamp,
-    RecordId, RecordKind,
+    ActivationId, ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId,
+    ObservationTimestamp, RecordId, RecordKind,
 };
+use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader};
 use std::cell::RefCell;
 use std::fmt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -751,6 +751,55 @@ pub(crate) fn timestamp_value(timestamp: ObservationTimestamp) -> CanonicalJson 
             CanonicalJson::saturating_integer(i128::from(timestamp.utc_ms())),
         ),
     ])
+}
+
+/// The canonical optional `observed_at` member shared by timestamped record
+/// families. A missing legacy value stays omitted, never materialized as null.
+pub(crate) fn optional_timestamp_member(
+    timestamp: Option<ObservationTimestamp>,
+) -> Option<(String, CanonicalJson)> {
+    timestamp.map(|timestamp| member("observed_at", timestamp_value(timestamp)))
+}
+
+/// The common identity, Activation, continuation, and time envelope shared by
+/// independently recorded Activation-owned facts.
+pub(crate) fn activation_observation_members(
+    id: RecordId,
+    activation: ActivationId,
+    continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
+) -> Vec<(String, CanonicalJson)> {
+    let mut members = vec![
+        member("activation", CanonicalJson::string(activation.to_string())),
+        member("id", CanonicalJson::string(id.to_string())),
+    ];
+    if let Some(continuation) = continuation {
+        members.push(member(
+            "continuation",
+            CanonicalJson::string(continuation.to_string()),
+        ));
+    }
+    members.extend(optional_timestamp_member(observed_at));
+    members
+}
+
+/// Captures the current wall-clock chronology when this executor has no
+/// clock-quality signal to report. `unknown` is preferable to silently
+/// claiming synchronization, and the value never participates in causality.
+pub(crate) fn current_timestamp() -> ObservationTimestamp {
+    ObservationTimestamp::observe(ClockQuality::Unknown)
+}
+
+/// Reads an optional observation time. Absence is retained for legacy record
+/// bodies; it must not be reconstructed from `UUIDv7` time or another clock.
+pub(crate) fn optional_timestamp(
+    reader: &BodyReader<'_>,
+    member: &str,
+) -> Result<Option<ObservationTimestamp>, RecordDecodeError> {
+    match reader.optional_member(member) {
+        Some(_) => reader.object(member, decode_timestamp).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// The stable keyword one wall-clock reading's self-reported quality is

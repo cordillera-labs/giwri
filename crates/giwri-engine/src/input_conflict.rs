@@ -47,7 +47,9 @@
 //! (a `WakingResult`, or the conflict fact here), never to the disposition.
 
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ActivationId, DigestDomain, ExecutionContinuationId, RecordId, RecordKind};
+use giwri_domain::{
+    ActivationId, DigestDomain, ExecutionContinuationId, ObservationTimestamp, RecordId, RecordKind,
+};
 use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction,
@@ -57,7 +59,8 @@ use std::fmt;
 use crate::input_resolution::{InputResolutionError, ResolvedInput};
 use crate::projection::Overlap;
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, member, parsed, record_identity,
+    BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
+    optional_timestamp, parsed, record_identity,
 };
 
 /// One contradiction, and the two declared inputs that could not both hold.
@@ -201,6 +204,7 @@ pub struct InputConflictFact {
     id: RecordId,
     activation: ActivationId,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
     witness: OverlapWitness,
 }
 
@@ -209,11 +213,23 @@ impl InputConflictFact {
     pub const DOMAIN: DigestDomain = DigestDomain::InputConflict;
 
     #[must_use]
-    pub const fn new(id: RecordId, activation: ActivationId, witness: OverlapWitness) -> Self {
+    pub fn new(id: RecordId, activation: ActivationId, witness: OverlapWitness) -> Self {
+        Self::new_at(id, activation, witness, current_timestamp())
+    }
+
+    /// Creates a conflict observation with an explicit chronology value.
+    #[must_use]
+    pub const fn new_at(
+        id: RecordId,
+        activation: ActivationId,
+        witness: OverlapWitness,
+        observed_at: ObservationTimestamp,
+    ) -> Self {
         Self {
             id,
             activation,
             continuation: None,
+            observed_at: Some(observed_at),
             witness,
         }
     }
@@ -242,6 +258,12 @@ impl InputConflictFact {
         self.continuation
     }
 
+    /// When this conflict observation was created; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
+
     /// The deterministic overlap witness.
     #[must_use]
     pub const fn witness(&self) -> &OverlapWitness {
@@ -265,25 +287,14 @@ impl InputConflictFact {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        let members = vec![
-            member(
-                "activation",
-                CanonicalJson::string(self.activation.to_string()),
-            ),
-            member("id", CanonicalJson::string(self.id.to_string())),
-            member("witness", self.witness.to_canonical_value()),
-        ];
-        body(
-            members
-                .into_iter()
-                .chain(self.continuation.map(|continuation| {
-                    member(
-                        "continuation",
-                        CanonicalJson::string(continuation.to_string()),
-                    )
-                }))
-                .collect(),
-        )
+        let mut members = activation_observation_members(
+            self.id,
+            self.activation,
+            self.continuation,
+            self.observed_at,
+        );
+        members.push(member("witness", self.witness.to_canonical_value()));
+        body(members)
     }
 
     /// The whole conflict fact one recorded body states, witness included.
@@ -308,6 +319,7 @@ impl InputConflictFact {
                 id: record_identity(reader, RecordKind::InputConflict)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 continuation: reader.optional_continuation()?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
                 witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
             })
         })
@@ -334,6 +346,7 @@ pub struct InputConflictFacts {
     id: RecordId,
     activation: ActivationId,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
 }
 
 impl InputConflictFacts {
@@ -350,6 +363,7 @@ impl InputConflictFacts {
                 id: record_identity(reader, RecordKind::InputConflict)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 continuation: reader.optional_continuation()?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
             })
         })
     }
@@ -371,6 +385,12 @@ impl InputConflictFacts {
     pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
         self.continuation
     }
+
+    /// When the source conflict was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
 }
 
 /// The semantic fate of one Activation.
@@ -384,6 +404,7 @@ pub struct TerminalDisposition {
     activation: ActivationId,
     disposition: Disposition,
     continuation: Option<ExecutionContinuationId>,
+    observed_at: Option<ObservationTimestamp>,
 }
 
 impl TerminalDisposition {
@@ -391,12 +412,24 @@ impl TerminalDisposition {
     pub const DOMAIN: DigestDomain = DigestDomain::TerminalDisposition;
 
     #[must_use]
-    pub const fn new(id: RecordId, activation: ActivationId, disposition: Disposition) -> Self {
+    pub fn new(id: RecordId, activation: ActivationId, disposition: Disposition) -> Self {
+        Self::new_at(id, activation, disposition, current_timestamp())
+    }
+
+    /// Creates a terminal disposition with an explicit chronology value.
+    #[must_use]
+    pub const fn new_at(
+        id: RecordId,
+        activation: ActivationId,
+        disposition: Disposition,
+        observed_at: ObservationTimestamp,
+    ) -> Self {
         Self {
             id,
             activation,
             disposition,
             continuation: None,
+            observed_at: Some(observed_at),
         }
     }
 
@@ -428,6 +461,12 @@ impl TerminalDisposition {
         self.continuation
     }
 
+    /// When this terminal fact was observed; absent only on legacy bodies.
+    #[must_use]
+    pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
+        self.observed_at
+    }
+
     /// Whether a Waking stands behind this disposition, and therefore whether
     /// there is any physical attempt retry could repeat.
     ///
@@ -453,25 +492,17 @@ impl TerminalDisposition {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        let members = vec![
-            member(
-                "activation",
-                CanonicalJson::string(self.activation.to_string()),
-            ),
-            member("disposition", CanonicalJson::string(self.disposition.key())),
-            member("id", CanonicalJson::string(self.id.to_string())),
-        ];
-        body(
-            members
-                .into_iter()
-                .chain(self.continuation.map(|continuation| {
-                    member(
-                        "continuation",
-                        CanonicalJson::string(continuation.to_string()),
-                    )
-                }))
-                .collect(),
-        )
+        let mut members = activation_observation_members(
+            self.id,
+            self.activation,
+            self.continuation,
+            self.observed_at,
+        );
+        members.push(member(
+            "disposition",
+            CanonicalJson::string(self.disposition.key()),
+        ));
+        body(members)
     }
 
     /// The terminal disposition one recorded body states.
@@ -492,6 +523,7 @@ impl TerminalDisposition {
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
                 continuation: reader.optional_continuation()?,
+                observed_at: optional_timestamp(reader, "observed_at")?,
             })
         })
     }
@@ -714,7 +746,10 @@ mod tests {
 
         let read = InputConflictFact::decode(&fact.to_canonical_bytes())
             .expect("what the encoder beside it wrote");
+        let projected = InputConflictFacts::decode(&fact.to_canonical_bytes())
+            .expect("the recovery projection reads chronology too");
         assert_eq!(read, fact);
+        assert_eq!(projected.observed_at(), fact.observed_at());
         assert_eq!(read.continuation(), None, "legacy facts remain readable");
         assert_eq!(read.witness().overlaps().len(), 1);
         assert_eq!(
@@ -1054,18 +1089,32 @@ mod tests {
             Disposition::InputConflicted,
         );
         let encoded = String::from_utf8(record.to_canonical_bytes()).expect("UTF-8");
+        let observed_at = record.observed_at().expect("new facts have a timestamp");
+        assert_eq!(observed_at.clock(), giwri_domain::ClockQuality::Unknown);
 
         assert_eq!(
             encoded,
             format!(
                 concat!(
                     r#"{{"activation":"{activation}","disposition":"input_conflicted","#,
-                    r#""id":"{id}","schema":1}}"#
+                    r#""id":"{id}","observed_at":{{"clock":"unknown","utc_ms":{utc_ms}}},"schema":1}}"#
                 ),
                 activation = activation,
                 id = record.id(),
+                utc_ms = observed_at.utc_ms(),
             )
         );
+        let legacy_member = format!(
+            r#","observed_at":{{"clock":"unknown","utc_ms":{}}}"#,
+            observed_at.utc_ms()
+        );
+        let legacy = encoded.replace(&legacy_member, "");
+        let decoded = TerminalDisposition::decode(legacy.as_bytes())
+            .expect("legacy fact without chronology remains readable");
+        assert_eq!(decoded.observed_at(), None);
+        assert_eq!(decoded.to_canonical_bytes(), legacy.as_bytes());
+        let malformed = encoded.replace("\"clock\":\"unknown\"", "\"clock\":\"untrusted\"");
+        assert!(TerminalDisposition::decode(malformed.as_bytes()).is_err());
         assert_eq!(record.activation(), activation);
         assert_eq!(record.disposition(), Disposition::InputConflicted);
         assert_eq!(
@@ -1109,15 +1158,28 @@ mod tests {
         let fact = fixture::simple_conflict(&store);
         let encoded = String::from_utf8(fact.to_canonical_bytes()).expect("UTF-8");
         let witness = String::from_utf8(fact.witness().to_canonical_bytes()).expect("UTF-8");
+        let observed_at = fact.observed_at().expect("new facts have a timestamp");
+        assert_eq!(observed_at.clock(), giwri_domain::ClockQuality::Unknown);
 
         assert_eq!(
             encoded,
             format!(
-                r#"{{"activation":"{activation}","id":"{id}","schema":1,"witness":{witness}}}"#,
+                r#"{{"activation":"{activation}","id":"{id}","observed_at":{{"clock":"unknown","utc_ms":{utc_ms}}},"schema":1,"witness":{witness}}}"#,
                 activation = fact.activation(),
                 id = fact.id(),
+                utc_ms = observed_at.utc_ms(),
+                witness = witness,
             )
         );
+        let legacy_member = format!(
+            r#","observed_at":{{"clock":"unknown","utc_ms":{}}}"#,
+            observed_at.utc_ms()
+        );
+        let legacy = encoded.replace(&legacy_member, "");
+        let decoded = InputConflictFact::decode(legacy.as_bytes())
+            .expect("legacy fact without chronology remains readable");
+        assert_eq!(decoded.observed_at(), None);
+        assert_eq!(decoded.to_canonical_bytes(), legacy.as_bytes());
         assert_eq!(fact.id().kind(), RecordKind::InputConflict);
         assert_eq!(InputConflictFact::DOMAIN, DigestDomain::InputConflict);
 

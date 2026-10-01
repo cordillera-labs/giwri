@@ -30,6 +30,13 @@ fn name(value: &str) -> Name {
     Name::new(value).expect("a canonical name")
 }
 
+fn without_record_member(bytes: &[u8], name: &str) -> Vec<u8> {
+    let parsed = CanonicalJson::parse(bytes).expect("record body parses");
+    let mut members = parsed.members().expect("record body is an object").to_vec();
+    members.retain(|(member, _)| member != name);
+    CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+}
+
 /// One `WakingResult` body stating `candidate` and `cleanup`, and the
 /// ordinary exact members beside them.
 ///
@@ -659,6 +666,35 @@ fn a_waking_records_the_contract_its_realization_identified() {
 /// A resolution says what its values are the values *of*, and the two
 /// spellings are discriminable without a tag — which is what lets a body
 /// written before substitution existed decode with no migration.
+fn assert_resolution_timestamp_projection_and_legacy(resolution: &ActivationResolution) {
+    let bytes = resolution.to_canonical_bytes();
+    let facts = ActivationResolutionFacts::decode(&bytes).expect("a resolution projects");
+    assert_eq!(facts.basis(), resolution.basis());
+    assert_eq!(facts.id(), resolution.id());
+    assert_eq!(facts.observed_at(), resolution.observed_at());
+    assert_eq!(
+        facts
+            .observed_at()
+            .expect("new resolution has a timestamp")
+            .clock(),
+        ClockQuality::Unknown
+    );
+    assert_eq!(facts.continuation(), None);
+    assert_eq!(
+        recorded_slot_values(&bytes).expect("the values project"),
+        vec![(name("report"), digest(b"an answer"))],
+    );
+
+    let legacy = without_record_member(&bytes, "observed_at");
+    let legacy_facts = ActivationResolutionFacts::decode(&legacy)
+        .expect("legacy resolution projects without a synthetic time");
+    assert_eq!(legacy_facts.observed_at(), None);
+    assert!(
+        ActivationResolution::content_references_from_body(&legacy).is_ok(),
+        "typed root discovery still accepts the legacy body"
+    );
+}
+
 #[test]
 fn a_resolution_states_whether_it_was_attempted_or_substituted() {
     let plan = planned();
@@ -693,21 +729,8 @@ fn a_resolution_states_whether_it_was_attempted_or_substituted() {
     assert_ne!(substituted.id(), attempted.id(), "a fresh current-run fact");
     assert!(format!("{:?}", substituted.basis()).contains("Substitution"));
 
-    for resolution in [&attempted, &substituted] {
-        let facts = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
-            .expect("a resolution projects");
-        assert_eq!(facts.basis(), resolution.basis());
-        assert_eq!(facts.id(), resolution.id());
-        assert_eq!(
-            facts.continuation(),
-            None,
-            "legacy resolutions remain readable"
-        );
-        assert_eq!(
-            recorded_slot_values(&resolution.to_canonical_bytes()).expect("the values project"),
-            vec![(name("report"), digest(b"an answer"))],
-        );
-    }
+    assert_resolution_timestamp_projection_and_legacy(&attempted);
+    assert_resolution_timestamp_projection_and_legacy(&substituted);
 
     let continuation = ExecutionContinuationId::generate();
     let owned = attempted.clone().in_continuation(continuation);
