@@ -1785,6 +1785,9 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use tempfile::TempDir;
 
+    #[path = "../tests/differential.rs"]
+    mod differential;
+
     type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {

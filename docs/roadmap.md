@@ -192,8 +192,14 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - Implement `giwri reclaim plan`, simple local cache eviction, and unreachable-object collection through engine-only administrative APIs.
 - Ensure local reclamation logic is separate from Interment history and cannot erase authoritative historical identity.
 - Ensure `stash` inspection cannot mutate historical retention.
-- Add differential clean/incremental and reclamation-root safety fixtures.
-- Add merge and force Publish, and the built-in Publish node. M2 landed only the safe/create-only mode, which is the one that displaces nothing; both remaining modes overwrite destination state and therefore inherit the preservation-first obligation that the displaced state be recoverable through recorded immutable content before it is displaced.
+- **Differential clean/incremental CAS capture fixture:** confirm that clean and
+  incremental captures of the same final filesystem state converge on the same
+  canonical tree while the incremental store retains superseded immutable
+  values. Implemented in `giwri-engine::capture_walk`.
+- Add reclamation-root safety fixtures; this remains open until CAS-wide
+  reclamation has an implemented root-discovery contract.
+- ~~Add standalone merge and force Publish modes.~~ **Done:** `giwri publish` supports safe, merge, and force modes; merge requires an explicit common base, and displacing modes preserve the destination pre-state before mutation.
+- Add the built-in Publish node. The boundary-Summon authored surface intentionally remains safe/create-only until its effect-attempt, idempotency, and retry semantics are specified.
 
 The run-root plus static-resume slices do not implement mapped expansion or Gather resume, branch-selection/reconciliation after divergence, semantic migration into a new GraphInstance, analysis/telemetry, repeated cross-replica merge validation, or broader provenance consumers. Those remain open M3/M4 work rather than implied by `why graph-instance` or ordinary leaf resume.
 
