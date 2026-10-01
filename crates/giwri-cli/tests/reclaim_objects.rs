@@ -91,7 +91,9 @@ fn seed_graph_root(project_root: &std::path::Path) -> (ContentDigest, ContentDig
     transaction
         .admit(graph.id(), body)
         .expect("admits the typed graph root");
-    transaction.finalize().expect("commits the root admission");
+    transaction
+        .finalize()
+        .expect("durably records the root admission");
 
     drop(registry);
     (live_tree.digest(), orphan.digest())
