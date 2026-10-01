@@ -202,7 +202,9 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
   values. Implemented in `giwri-engine::capture_walk`.
 - ~~Add reclamation-root safety fixtures.~~ **Done on this branch:** typed-family reference fixtures, nested/shared-tree reachability, unsupported/malformed/missing/corrupt/symlink refusal, non-creating planning, and actual-binary apply coverage.
 - ~~Add standalone merge and force Publish modes.~~ **Done:** `giwri publish` supports safe, merge, and force modes; merge requires an explicit common base, and displacing modes preserve the destination pre-state before mutation.
-- Add the built-in Publish node. The boundary-Summon authored surface intentionally remains safe/create-only until its effect-attempt, idempotency, and retry semantics are specified.
+- ~~Add the safe-only built-in Publish node.~~ **Done:** a boundary Publish Summon executes engine-side as a safe/create-only sink, records its attempt and terminal outcome, and refuses collisions before mutation. `publish_ambiguous` is never automatically replayed.
+- Define any broader automatic Publish retry policy separately; retries must not be inferred from the existence of the safe-only node. See the corresponding entries in `DEFERRED.md` for retry policy and authored merge/force modes.
+- Authored merge/force modes for boundary Publish remain a separate future schema and disposition design; standalone `giwri publish --mode merge|force` does not imply authored graph support.
 
 The run-root plus static-resume slices do not implement mapped expansion or Gather resume, branch-selection/reconciliation after divergence, semantic migration into a new GraphInstance, analysis/telemetry, repeated cross-replica merge validation, or broader provenance consumers. Those remain open M3/M4 work rather than implied by `why graph-instance` or ordinary leaf resume.
 
