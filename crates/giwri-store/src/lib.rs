@@ -98,6 +98,7 @@ mod record_registry;
 mod recovery;
 mod registry_conformance;
 mod store_error;
+mod store_stats;
 mod tree_store;
 
 pub use assumed_durable::AssumedDurable;
@@ -143,3 +144,4 @@ pub use registry_conformance::{
     run_record_registry_conformance,
 };
 pub use store_error::{StoreError, StoreErrorKind, StoreResult};
+pub use store_stats::ContentInventoryStats;

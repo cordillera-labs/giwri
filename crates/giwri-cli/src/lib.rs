@@ -58,6 +58,10 @@
 //!   nothing and does not open or create the engine substrate. `--json` prints
 //!   a `MachineEnvelope` around the Capture-only `StatusPayload`; later status
 //!   sections can extend that payload.
+//! - `giwri store stats` — report the current local CAS object count and the
+//!   sum of retained payload bytes, without creating an absent store or
+//!   claiming filesystem allocation or physical I/O. `--json` prints a
+//!   `MachineEnvelope` with `object_count` and `retained_payload_bytes`.
 //!
 //! Every document-analysis subcommand accepts the Ritual document positionally
 //! or as `--file`, and a global `--project <giwri.toml>` that is parsed and
@@ -114,6 +118,7 @@ mod reclaim_command;
 mod ritual_command;
 mod sandbox_warning_report;
 mod status_command;
+mod store_stats_command;
 mod validate_command;
 mod why_command;
 mod why_execution_command;

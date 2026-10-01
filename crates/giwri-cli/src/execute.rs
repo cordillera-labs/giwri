@@ -36,7 +36,7 @@
 #![cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
 
 use crate::capture_warning_report::{capture_warnings, warning_line};
-use crate::cli::{Cli, Command, StaticQuestion, WhyTarget};
+use crate::cli::{Cli, Command, StaticQuestion, StoreCommand, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
@@ -197,6 +197,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
         } => return dispatch_reclaim(&cli, form, out, err),
+        Command::Store {
+            action: StoreCommand::Stats,
+        } => return dispatch_store_stats(&cli, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
         // The `why` family splits here rather than downstream. A
@@ -634,6 +637,20 @@ fn dispatch_reclaim(
     match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
         Ok(anchored) => report_rendered(
             crate::reclaim_command::run_anchored(cli.json, &anchored, asked, idle_days),
+            cli.json,
+            out,
+            err,
+        ),
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// Inspects the current local CAS inventory without opening or creating any
+/// other engine state.
+fn dispatch_store_stats(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_rendered(
+            crate::store_stats_command::run_anchored(cli.json, &anchored),
             cli.json,
             out,
             err,
@@ -1511,6 +1528,51 @@ mod tests {
             "plan",
         ]);
         assert!(uninitialized.contains("giwri init"), "{uninitialized}");
+    }
+
+    #[test]
+    fn store_stats_dispatches_as_a_read_only_inventory_report() {
+        use giwri_store::PhysicalObjectStore as _;
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (empty, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "store", "stats"]);
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(empty.contains("0 objects"), "{empty}");
+        assert!(empty.contains("0 retained payload bytes"), "{empty}");
+        assert!(!project.path().join(".giwri").exists());
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        let objects = giwri_store::LocalObjectStore::create(project.path()).unwrap();
+        let id = giwri_domain::StorageObjectId::new("file/aa/payload").unwrap();
+        assert_eq!(
+            objects.put_if_absent(&id, b"payload"),
+            Ok(giwri_store::PutOutcome::Stored)
+        );
+        drop(objects);
+
+        let (report, stderr, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "store", "stats"]);
+        let value: serde_json::Value = serde_json::from_str(&report).unwrap();
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(value["payload"]["object_count"], 1);
+        assert_eq!(value["payload"]["retained_payload_bytes"], 7);
+        assert!(value["payload"].get("physical_io_bytes").is_none());
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        let uninitialized = tempfile::tempdir().unwrap();
+        let (_, refusal, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            uninitialized.path().to_str().unwrap(),
+            "store",
+            "stats",
+        ]);
+        assert!(refusal.contains("giwri init"), "{refusal}");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
 
     fn assert_usage_error(args: &[&str], expected: &str) {
