@@ -7,7 +7,9 @@ fn held(root: &Path) -> ProjectAnchor {
     ProjectAnchor::open(root).expect("a fixture project root opens")
 }
 use giwri_domain::{InvocationCause, RecordKind};
-use giwri_engine::{CaptureRecord, PublishAttempt, recorded_family};
+use giwri_engine::{
+    BoundaryCrossing, BoundaryFailure, CaptureRecord, PublishAttempt, recorded_family,
+};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_store::{
     DurabilityObservation, DurabilityPoint, DurableRecordRegistry, RecordRegistry,
@@ -66,8 +68,10 @@ fn resume_restores_the_recorded_capture_after_the_live_source_changes() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -243,8 +247,10 @@ fn resume_keeps_the_pinned_multi_entry_selection_and_skips_unactivated_join() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -401,8 +407,7 @@ fn resume_refuses_a_publish_with_an_unrecorded_outcome_before_admitting_a_child(
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            workspace.path(),
+            ObservedRunOptions::new(DurabilityObservation::by(observer), workspace.path()),
             &mut Vec::new(),
         );
         let Err(error) = result else {
@@ -482,8 +487,7 @@ fn resume_does_not_replay_a_successful_publish_before_its_successor() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            workspace.path(),
+            ObservedRunOptions::new(DurabilityObservation::by(observer), workspace.path()),
             &mut Vec::new(),
         );
         if attempt.is_ok() {
@@ -996,8 +1000,10 @@ fn interrupted_collection_with_pending_report() -> (
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -1226,8 +1232,10 @@ fn resume_finds_a_policy_successor_absent_at_the_selected_cut() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -1436,8 +1444,10 @@ fn resume_replays_a_settled_producer_and_retries_its_consumer() {
         true,
         &[],
         None,
-        DurabilityObservation::by(recorder.clone()),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(recorder.clone()),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .expect("the baseline attempt's durable result is observed");
@@ -1465,8 +1475,10 @@ fn resume_replays_a_settled_producer_and_retries_its_consumer() {
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &default_workspace_root(),
+        ObservedRunOptions::new(
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        ),
         &mut Vec::new(),
     )
     .expect_err("the terminal group is interrupted after its Waking");
@@ -1643,8 +1655,10 @@ fn resume_does_not_replay_a_terminal_failure_while_its_interrupted_diagnosis_res
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -1829,8 +1843,10 @@ fn resume_keeps_an_input_conflict_terminal_and_resumes_only_its_diagnosis() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -2029,8 +2045,10 @@ fn resume_retries_a_safe_private_waking_with_its_recorded_coordinates() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -2145,8 +2163,10 @@ fn resume_refuses_an_unsafe_ambiguous_waking_before_admitting_a_child() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -2398,8 +2418,10 @@ fn interrupted_linear_before_report_waking_with(
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -2593,8 +2615,10 @@ fn interrupted_attempt_observed_root() -> (
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -4071,8 +4095,10 @@ fn resume_refuses_pending_work_that_reaches_a_collection_input() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         )
         .is_ok()
@@ -5184,8 +5210,10 @@ fn resume_reuses_stdin_admitted_before_the_consumer_waking() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -5370,8 +5398,10 @@ fn resume_retries_a_stdin_waking_with_the_same_recorded_input_set_and_bytes() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            &default_workspace_root(),
+            ObservedRunOptions::new(
+                DurabilityObservation::by(observer),
+                &default_workspace_root(),
+            ),
             &mut Vec::new(),
         );
         if result.is_ok() {
@@ -5653,8 +5683,7 @@ fn interrupted_run_root_admission_exposes_neither_root_record() {
         true,
         &[],
         None,
-        DurabilityObservation::by(observer),
-        &std::env::temp_dir(),
+        ObservedRunOptions::new(DurabilityObservation::by(observer), &std::env::temp_dir()),
         &mut Vec::new(),
     );
     assert!(result.is_err(), "the second transaction is root admission");
@@ -6078,8 +6107,7 @@ fn resume_keeps_a_boundary_failure_in_its_cause_owned_root_segment() {
             true,
             &[],
             None,
-            DurabilityObservation::by(observer),
-            workspace.path(),
+            ObservedRunOptions::new(DurabilityObservation::by(observer), workspace.path()),
             &mut Vec::new(),
         );
         if attempt.is_ok() {
@@ -6585,8 +6613,7 @@ fn a_publish_whose_attempt_cannot_be_recorded_is_ambiguous_and_keeps_its_progres
                 true,
                 &[],
                 None,
-                DurabilityObservation::by(recorder),
-                workspace.path(),
+                ObservedRunOptions::new(DurabilityObservation::by(recorder), workspace.path()),
                 &mut Vec::new(),
             )
             .ok()?;
@@ -6670,8 +6697,7 @@ fn a_boundary_terminal_that_cannot_be_recorded_fails_the_invocation() {
             true,
             &[],
             None,
-            DurabilityObservation::by(recorder),
-            workspace.path(),
+            ObservedRunOptions::new(DurabilityObservation::by(recorder), workspace.path()),
             &mut Vec::new(),
         );
         if let Err(error) = attempt

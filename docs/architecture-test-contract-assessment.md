@@ -566,6 +566,16 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `a_completed_boundary_capture_is_resolved_by_its_own_observation`,
   `every_unresolved_boundary_terminal_round_trips_without_a_waking`,
   `a_capture_with_no_boundary_cause_belongs_to_no_activation`; and the
+  CLI composition in `crates/giwri-cli/src/awaken_command/boundary.rs`, held by
+  `crates/giwri-cli/src/awaken_command/boundary_tests.rs` —
+  `a_boundary_activation_creates_no_waking_and_no_activation_resolution`,
+  `a_publish_whose_attempt_cannot_be_recorded_is_ambiguous_and_keeps_its_progress`,
+  and `resume_does_not_replay_a_successful_publish_before_its_successor`; the
+  paired explanation in `crates/giwri-cli/src/why_execution_command/boundary.rs`,
+  held by `crates/giwri-cli/src/why_execution_command/tests/boundary.rs` —
+  `why_boundary_explains_both_directions_from_their_own_records`,
+  `why_boundary_explains_a_restarted_failed_capture_from_its_recorded_detail`,
+  and `why_boundary_states_every_transition_fact_on_both_surfaces`; and the
   end-to-end `crates/giwri-cli/tests/boundary_summon_execution.rs` —
   `the_boundary_example_runs_admission_capture_reobserve_vigil_and_publish`.
 - **Class:** behavioral execution fixture + restart/recovery fixture.
