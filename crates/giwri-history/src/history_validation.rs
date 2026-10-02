@@ -268,6 +268,26 @@ impl HistoryClosure {
         self.derivations.get(&id)
     }
 
+    /// Every cross-Grimoire derivation naming `revision` as its source or
+    /// destination, in canonical identity order.
+    ///
+    /// The result is a derived inspection view over the admitted derivation
+    /// records. Its ordering is for determinism only and does not imply
+    /// chronology or direction beyond each record's typed endpoints.
+    #[must_use]
+    pub fn derivations_touching_revision(
+        &self,
+        revision: RitualRevisionId,
+    ) -> Vec<&GrimoireDerivation> {
+        self.derivations
+            .values()
+            .filter(|derivation| {
+                derivation.source_revision() == revision
+                    || derivation.destination_root() == revision
+            })
+            .collect()
+    }
+
     /// Every tether asserting ancestry for one revision, in identity order.
     #[must_use]
     pub fn tethers_of(&self, subject: RitualRevisionId) -> Vec<&TetherResolution> {
@@ -1577,7 +1597,10 @@ mod tests {
         assert!(empty.bloodline(stable()).is_none());
         assert!(empty.advance(fixture::identity_at(A1)).is_none());
         assert!(empty.derivation(fixture::identity_at(50)).is_none());
-        assert!(empty.tethers_of(revision(D4)).is_empty());
+        assert_eq!(
+            empty.tethers_of(revision(D4)),
+            Vec::<&TetherResolution>::new()
+        );
         assert!(format!("{empty:?}").contains("HistoryClosure"));
 
         let assembled = history();
@@ -2091,7 +2114,7 @@ mod tests {
         assert!(format!("{fault:?}").contains("History"));
 
         let as_error: &dyn std::error::Error = &fault;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
     }
 
     /// Grimoire creation is the one atomic multi-record group: both records
@@ -2408,7 +2431,7 @@ mod tests {
         let report = verify_history(&content, &registry);
         assert!(report.is_clean(), "{report}");
         assert_eq!(report.records_decoded(), 6);
-        assert!(report.findings().is_empty());
+        assert_eq!(report.findings(), []);
         assert!(report.substrate().is_clean());
         assert!(report.to_string().contains("6 history records decoded"));
         assert!(format!("{report:?}").contains("HistoryVerificationReport"));

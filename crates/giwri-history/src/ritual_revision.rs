@@ -509,7 +509,7 @@ mod tests {
         );
         assert!(record.is_root());
         assert_eq!(record.ancestry().placement(), "root");
-        assert!(record.ancestry().intrinsic_parents().is_empty());
+        assert_eq!(record.ancestry().intrinsic_parents(), []);
         assert_eq!(record.grimoire(), grimoire);
         assert_eq!(record.normalization_schema(), fixture::schema());
         assert_eq!(record.authority(), &fixture::authority());
@@ -538,7 +538,7 @@ mod tests {
         assert!(!bytes.contains("parents"), "{bytes}");
         assert!(!bytes.contains("known_parents"), "{bytes}");
         assert_eq!(record.ancestry(), &Ancestry::Unresolved);
-        assert!(record.ancestry().intrinsic_parents().is_empty());
+        assert_eq!(record.ancestry().intrinsic_parents(), []);
         assert!(!record.is_root());
 
         // A forged body that smuggles a parent set into `Unresolved` is not a

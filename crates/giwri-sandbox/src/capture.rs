@@ -1091,7 +1091,7 @@ mod tests {
 
         assert!(observed.complete());
         assert_eq!(observed.retained(), 0);
-        assert!(captured(&observed).is_empty());
+        assert_eq!(captured(&observed), [] as [u8; 0]);
         assert!(!observed.truncated());
     }
 
@@ -1311,8 +1311,8 @@ mod tests {
             "far more than a pipe buffer went through, so it was really read"
         );
         assert_eq!(observed.retained(), 0);
-        assert!(captured(&observed).is_empty());
-        assert!(observed.tail().is_empty());
+        assert_eq!(captured(&observed), [] as [u8; 0]);
+        assert_eq!(observed.tail(), &[] as &[u8]);
         assert!(
             !observed.truncated(),
             "nothing was kept and nothing is claimed to have been dropped"

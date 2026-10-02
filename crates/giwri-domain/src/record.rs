@@ -431,7 +431,7 @@ mod tests {
                 assert!(RecordKind::ALL.contains(kind));
             }
             if let Standing::NotARecord(reason) = standing {
-                assert!(!reason.is_empty());
+                assert_ne!(*reason, "");
             }
         }
     }

@@ -165,11 +165,11 @@ bytes. Those are correspondence candidates only, never an origin claim.
 
 ## Command surface
 
-The command spelling is deliberately transitional and is **not** frozen;
-Grimoire/Bloodline-oriented spelling waits until the authority split has been
-exercised. One positional document path, the global `--json` and `--project`
-flags (the project root defaults to the current directory and must already
-exist).
+The `ritual` mutation-command spelling is deliberately transitional and is
+**not** frozen; a later renaming decision is separate from the implemented
+read-only workflow-history query nouns below. Document-taking commands use one
+positional path, with global `--json` and `--project` flags (the project root
+defaults to the current directory and must already exist).
 
 | Subcommand | What it does | Needs an existing substrate |
 | --- | --- | --- |
@@ -179,6 +179,25 @@ exist).
 | `snapshot <path> [--note <text>]` | preserve the exact working definition with ancestry unresolved | yes |
 | `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
 | `verify` | verify everything the project holds | yes |
+
+The three read-only workflow-history questions use typed record IDs and no
+document positional:
+
+```text
+giwri --project . why grimoire grimoire:<uuid>
+giwri --project . why ritual-revision ritual_revision:<uuid>
+giwri --project . why bloodline bloodline:<uuid>
+```
+
+These query the project's admitted local `HistoryClosure`, not the current
+binding or Ritual file. A missing local history identity is reported as
+unknown in this closure. A `RitualRevision` report keeps explicit ancestry,
+authorship, source, and derivation evidence separate from content identity; a
+Bloodline report preserves every advancement and its observed frontier, even
+when converged replicas leave rival Scion claimants. IDs are rendered in
+canonical identity order for deterministic output, never as a timeline, and
+timestamps are advisory only. The actual binary exercises all three forms in
+`cargo test -p giwri-cli --test why_workflow_history`.
 
 ### Porcelain composes primitives; it never fuses them
 
@@ -286,7 +305,11 @@ only the pre-M2 layout has no way into this build; nothing reads it.
 - **Recording a `TetherResolution` or a `GrimoireDerivation`.** Their storage,
   validation, and derived queries exist and are exercised; no facade or CLI
   operation authors one yet.
-- **Grimoire/Bloodline CLI vocabulary**, Bloodline rename, and the
-  operation-message authoring surface. See `DEFERRED.md`.
+- **Mutation-command renaming**, Bloodline rename, and the operation-message
+  authoring surface. The read-only `why grimoire`, `why ritual-revision`, and
+  `why bloodline` query nouns are implemented; see
+  [`history-identity-vocabulary.md`](history-identity-vocabulary.md) for their
+  deliberately narrow naming decision and `DEFERRED.md` for the remaining
+  authoring surface.
 - **Physical reclamation.** This layer never deletes or rewrites what it has
   recorded; that is a different authority.

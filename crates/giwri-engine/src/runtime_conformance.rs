@@ -430,7 +430,7 @@ impl Run {
             ],
             "the least-authority graph runs agent, then offline test, then publish"
         );
-        assert!(self.skipped.is_empty());
+        assert_eq!(self.skipped, [] as [std::string::String; 0]);
         self.attempts
     }
 }

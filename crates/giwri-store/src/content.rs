@@ -599,7 +599,10 @@ mod tests {
             &StoreErrorKind::DurabilityInterrupted(FailPoint::BeforeAcknowledgement)
         );
         assert!(store.contains(&digest).expect("answers"));
-        assert!(metrics.observations().is_empty());
+        assert_eq!(
+            metrics.observations(),
+            [] as [crate::PreserveObservation; 0]
+        );
     }
 
     #[test]

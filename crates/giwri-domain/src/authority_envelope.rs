@@ -743,7 +743,7 @@ mod tests {
         assert!(refused.to_string().contains("no exact JCS number"));
         assert!(format!("{refused:?}").contains("UnencodableTimestamp"));
         let as_error: &dyn std::error::Error = &refused;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
     }
 
     /// The envelope is a function of the context alone: the same context

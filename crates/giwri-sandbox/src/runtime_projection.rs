@@ -692,8 +692,11 @@ mod tests {
             Vec::new(),
             Duration::from_secs(1),
         );
-        assert!(bare.runtime().is_empty());
-        assert!(projected_entries(&bare).unwrap().is_empty());
+        assert_eq!(bare.runtime(), []);
+        assert_eq!(
+            projected_entries(&bare).unwrap(),
+            [] as [crate::runtime_projection::ProjectedEntry; 0]
+        );
     }
 
     /// A declared scope over a projected path is an ordinary overmount and is

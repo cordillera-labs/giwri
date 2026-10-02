@@ -174,7 +174,7 @@ fn resume_reports_a_system_temporary_directory_failure_through_the_real_cli() {
             .is_some_and(|message| message.contains("cannot create workspace")),
         "the error explains the failed workspace creation: {envelope}"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 
     let objects = LocalObjectStore::create(project.path()).expect("the store remains openable");
     let content = Arc::new(ContentStore::new(objects));
@@ -245,5 +245,5 @@ fn why_refuses_to_enumerate_a_malformed_authoritative_registry_through_the_real_
             .is_some_and(|message| message.contains("not-a-record-id")),
         "the refusal identifies the corrupt admission row: {envelope}"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }

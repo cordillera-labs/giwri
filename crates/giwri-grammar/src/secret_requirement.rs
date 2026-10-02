@@ -336,7 +336,7 @@ mod tests {
             EnvironmentVariableNameError::LeadingDigit,
         ] {
             assert!(error.to_string().contains("environment-variable name"));
-            assert!(!format!("{error:?}").is_empty());
+            assert_ne!(format!("{error:?}"), "");
         }
     }
 
@@ -393,7 +393,7 @@ mod tests {
             SecretFileNameError::NotNormalized,
         ] {
             assert!(error.to_string().contains("secret file name"));
-            assert!(!format!("{error:?}").is_empty());
+            assert_ne!(format!("{error:?}"), "");
         }
     }
 

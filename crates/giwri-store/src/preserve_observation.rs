@@ -242,7 +242,7 @@ mod tests {
         .join();
         assert!(panic.is_err(), "the child poisons the lock on purpose");
 
-        assert!(recorder.observations().is_empty());
+        assert_eq!(recorder.observations(), [] as [PreserveObservation; 0]);
         let digest = ContentDigest::compute(DigestDomain::FileContent, b"recovered");
         let observation = PreserveObservation::new(
             digest,

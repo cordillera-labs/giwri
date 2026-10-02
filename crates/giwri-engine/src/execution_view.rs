@@ -810,8 +810,8 @@ mod tests {
         let assembled = ExecutionView::new(view.path().to_path_buf(), Vec::new(), Vec::new());
         assert_eq!(assembled.aliases(&engine_root).unwrap(), Vec::new());
         assert_eq!(assembled.root(), view.path());
-        assert!(assembled.scopes().is_empty());
-        assert!(assembled.harvest_roots().is_empty());
+        assert_eq!(assembled.scopes(), []);
+        assert_eq!(assembled.harvest_roots(), []);
         assert_eq!(
             assembled.host_path(&path("/app/main.rs")),
             view.path().join("app").join("main.rs")

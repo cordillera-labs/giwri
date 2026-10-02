@@ -623,7 +623,7 @@ fn a_response_this_provider_cannot_realize_is_refused() {
     let refusal = realize(&provider, &sourced_graph(&registry.reference("empty")))
         .expect_err("an image with no layers realizes no userspace");
     assert_eq!(refusal.code(), &name(UNUSABLE));
-    assert!(!empty.digest.is_empty());
+    assert_ne!(empty.digest, "");
 
     // A reference this provider's own grammar accepts and the distribution
     // protocol does not. GIWRI's repository rule admits `-` anywhere in a
@@ -777,7 +777,7 @@ fn an_already_materialized_root_filesystem_is_not_merged_again() {
         root.join("witness").exists(),
         "a materialized tree named by its manifest digest is reused, not rebuilt"
     );
-    assert!(!published.digest.is_empty());
+    assert_ne!(published.digest, "");
 }
 
 /// Registry credentials are unreachable from anything durable. Nothing in a
@@ -862,7 +862,7 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
         RealizationStrength::Strong
     );
     assert_eq!(realization.userspace().len(), 1);
-    assert!(realization.environment().is_empty());
+    assert_eq!(realization.environment(), []);
     assert!(!realization.platform().is_empty());
     assert!(!realization.provenance().is_empty());
     assert!(

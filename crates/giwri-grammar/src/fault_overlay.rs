@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn an_overlay_without_rules_is_a_declared_but_inert_overlay() {
-        assert!(overlay(SEEDED).unwrap().rules.is_empty());
+        assert_eq!(overlay(SEEDED).unwrap().rules, [] as [crate::FaultRule; 0]);
     }
 
     #[test]

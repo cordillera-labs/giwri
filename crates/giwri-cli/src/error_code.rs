@@ -197,6 +197,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::PathOutsideProject => "path_outside_project",
         CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
+        CliErrorKind::MalformedHistoryId { .. } => "malformed_history_id",
         CliErrorKind::InvalidRitualName(_) => "invalid_ritual_name",
         CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
         CliErrorKind::ProjectAlreadyInitialized => "project_already_initialized",

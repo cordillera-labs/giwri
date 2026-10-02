@@ -512,7 +512,7 @@ fn each_runtimes_sandbox_spec_carries_only_its_own_secrets_and_network_authority
 
     // Every realization projected the same OCI userspace: the composition
     // under test is the secret/network seam, not the realization identity.
-    assert!(!repair.runtime().is_empty());
+    assert_ne!(repair.runtime(), []);
     assert_eq!(repair.runtime(), test.runtime());
     assert_eq!(repair.runtime(), publish.runtime());
 }

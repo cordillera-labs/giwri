@@ -524,9 +524,9 @@ fn a_terminal_disposition_without_a_resolution_has_no_semantic_value() {
             .contains("without a semantic result value")
     );
 
-    assert!(!frontier.to_string().is_empty());
+    assert_ne!(frontier.to_string(), "");
     assert_eq!(frontier.activations()[0].activation(), plan.activation());
-    assert!(!frontier.activations()[0].to_string().is_empty());
+    assert_ne!(frontier.activations()[0].to_string(), "");
     assert!(format!("{frontier:?}").contains("ExecutionFrontier"));
     assert_eq!(frontier.clone(), frontier);
 }
@@ -1155,12 +1155,11 @@ fn a_storage_failure_is_reported_rather_than_classified() {
         giwri_store::StoreErrorKind::MissingContent,
     ));
     assert!(matches!(failure, RecoveryFailure::Storage(_)));
-    assert!(!failure.to_string().is_empty());
+    assert_ne!(failure.to_string(), "");
     assert!(std::error::Error::source(&failure).is_some());
-    assert!(
-        !RecoveryFailure::Integrity(IntegrityFailureKind::IncompleteEnumeration)
-            .to_string()
-            .is_empty()
+    assert_ne!(
+        RecoveryFailure::Integrity(IntegrityFailureKind::IncompleteEnumeration).to_string(),
+        ""
     );
 }
 
@@ -2684,8 +2683,8 @@ fn an_empty_child_segment_composes_the_frozen_ancestor_frontier() {
     assert_eq!(first.continuation(), execution_continuation_id(leaf));
     assert_eq!(first.segments().len(), 3);
     assert_eq!(first.segments()[0].record_ids(), &[ancestor_activation]);
-    assert!(first.segments()[1].record_ids().is_empty());
-    assert!(first.segments()[2].record_ids().is_empty());
+    assert_eq!(first.segments()[1].record_ids(), []);
+    assert_eq!(first.segments()[2].record_ids(), []);
     assert!(first.contains(ancestor_activation));
     assert_eq!(
         first

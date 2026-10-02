@@ -216,14 +216,24 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             WhyTarget::Recorded(recorded, id) => {
                 return dispatch_recorded_why(&cli, recorded, id, out, err);
             }
+            WhyTarget::Workflow(workflow, id) => {
+                return dispatch_workflow_why(&cli, workflow, id, out, err);
+            }
             WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
         },
     };
 
-    // The one Ritual document path is resolved here, beside clap's own usage
-    // errors and before any file is read: naming neither or both of its two
-    // forms is a usage error, and the contract is that a usage error is
-    // always an exit-2 stderr diagnostic, `--json` or not.
+    dispatch_document_command(&cli, file, &document_command, out, err)
+}
+
+/// Resolves one document argument and runs the narrowed static command.
+fn dispatch_document_command(
+    cli: &Cli,
+    file: &crate::document_loading::FileArgs,
+    command: &DocumentCommand<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
     let path = match file.resolve() {
         Ok(path) => path,
         Err(usage_error) => {
@@ -245,7 +255,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
     }
 
-    match run_command(&document_command, cli.json, &path, warnings.clone()) {
+    match run_command(command, cli.json, &path, warnings.clone()) {
         Ok(report) => {
             let _ = writeln!(out, "{report}");
             ExitCode::from(EXIT_SUCCESS)
@@ -417,6 +427,27 @@ fn dispatch_recorded_why(
         Err(reported) => return reported,
     };
     report_recorded_why(cli.json, &anchored, recorded, id, out, err)
+}
+
+/// Answers one immutable Ritual workflow-history `why` question.
+fn dispatch_workflow_why(
+    cli: &Cli,
+    workflow: crate::cli::WorkflowQuestion,
+    id: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    match crate::why_history_command::run_anchored(cli.json, &anchored, workflow, id) {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
 }
 
 /// Resolves the project root an `awaken` invocation runs against and runs it.
@@ -1166,7 +1197,7 @@ mod tests {
     #[test]
     fn process_os_arguments_use_the_same_utf8_conversion() {
         let converted = convert_argv(std::env::args_os()).unwrap();
-        assert!(!converted.is_empty());
+        assert_ne!(converted, [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -1186,7 +1217,7 @@ mod tests {
             "--history-revision",
             "not-a-record-id",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
         assert!(stderr.contains("expected a typed RitualRevision record id"));
     }
@@ -1218,7 +1249,7 @@ mod tests {
             "--history-revision",
             &wrong_family_text,
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
         assert!(
             stderr.contains(&format!("cannot associate {wrong_family}")),
@@ -1232,7 +1263,7 @@ mod tests {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
         assert!(stdout.starts_with("valid: 12 summon(s)"));
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
     }
 
     #[test]
@@ -1243,14 +1274,14 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["protocol_version"], 1);
         assert_eq!(value["payload"]["summon_count"], 12);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
     }
 
     #[test]
     fn a_failed_validate_reports_the_located_error_on_stderr() {
         let file = fixture("giwri_schema = ");
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("invalid TOML"));
     }
 
@@ -1259,7 +1290,7 @@ mod tests {
         let file = fixture("giwri_schema = ");
         let (stdout, stderr) =
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["protocol_version"], 1);
         assert_eq!(value["error"]["code"], "syntax");
@@ -1303,7 +1334,7 @@ mod tests {
             "absent",
             "build",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("no Summon, expansion site, or gather named 'absent'"));
     }
 
@@ -1313,11 +1344,11 @@ mod tests {
         let path = file.path().to_str().unwrap();
 
         let (stdout, stderr) = run_args(&["giwri", "inspect", path]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("invalid TOML"));
 
         let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "a"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("invalid TOML"));
     }
 
@@ -1327,11 +1358,11 @@ mod tests {
         let path = file.path().to_str().unwrap();
 
         let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "absent"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("no Summon named 'absent' is declared"));
 
         let (stdout, stderr) = run_args(&["giwri", "why", path, "skipped-if", "absent"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("no Summon named 'absent' is declared"));
     }
 
@@ -1346,8 +1377,8 @@ mod tests {
             "validate",
             ritual.path().to_str().unwrap(),
         ]);
-        assert!(stdout.is_empty());
-        assert!(!stderr.is_empty());
+        assert_eq!(stdout, "");
+        assert_ne!(stderr, "");
     }
 
     #[test]
@@ -1363,8 +1394,8 @@ mod tests {
             "validate",
             ritual.path().to_str().unwrap(),
         ]);
-        assert!(!stdout.is_empty());
-        assert!(stderr.is_empty());
+        assert_ne!(stdout, "");
+        assert_eq!(stderr, "");
     }
 
     /// A `giwri.toml` whose first `exclude` entry is already covered by its
@@ -1438,7 +1469,7 @@ mod tests {
     #[test]
     fn a_capture_warning_stays_visible_when_the_command_it_preceded_fails() {
         let (stdout, stderr, status) = run_failing_with_project(USELESS_NARROWING, false);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(
             stderr.starts_with("warning: capture.exclude[0]:"),
             "human mode prints the warning ahead of the failure"
@@ -1480,7 +1511,7 @@ mod tests {
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
 
         let (stdout, _, _) = run_with_project(effective, true);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -1694,7 +1725,7 @@ mod tests {
             .unwrap()
             .stored_identities()
             .unwrap();
-        assert!(remaining.is_empty());
+        assert_eq!(remaining, [] as [giwri_domain::StorageObjectId; 0]);
         assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
     }
 
@@ -1786,7 +1817,7 @@ mod tests {
         ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "project_not_initialized");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
 
@@ -1833,15 +1864,15 @@ mod tests {
     #[test]
     fn help_is_printed_to_stdout_and_exits_success() {
         let (stdout, stderr) = run_args(&["giwri", "--help"]);
-        assert!(!stdout.is_empty());
-        assert!(stderr.is_empty());
+        assert_ne!(stdout, "");
+        assert_eq!(stderr, "");
     }
 
     #[test]
     fn an_unknown_subcommand_is_a_usage_error_on_stderr() {
         let (stdout, stderr) = run_args(&["giwri", "frobnicate"]);
-        assert!(stdout.is_empty());
-        assert!(!stderr.is_empty());
+        assert_eq!(stdout, "");
+        assert_ne!(stderr, "");
     }
 
     #[test]
@@ -1871,7 +1902,7 @@ mod tests {
             .collect();
         let (stdout, stderr) = run_os_args(args_os);
         assert!(stdout.starts_with("valid: 12 summon(s)"));
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
     }
 
     #[cfg(unix)]
@@ -1882,7 +1913,7 @@ mod tests {
         let broken = OsString::from_vec(vec![0xFF, 0x2E, b't', b'o', b'm', b'l']);
         let args_os = vec![OsString::from("giwri"), OsString::from("validate"), broken];
         let (stdout, stderr) = run_os_args(args_os);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("argv[2]"));
         assert!(stderr.contains("the argument is not valid UTF-8"));
     }
@@ -1942,7 +1973,7 @@ mod tests {
             "--unlinked",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -1965,7 +1996,7 @@ mod tests {
             "--unlinked",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2006,7 +2037,7 @@ mod tests {
         assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
         assert_eq!(envelope["payload"]["resume"]["parent"], root_id);
         assert!(envelope["payload"]["resume"]["child"].is_null());
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2022,7 +2053,7 @@ mod tests {
         ]);
         let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2034,7 +2065,7 @@ mod tests {
         let malformed = run_args_with_status(&["giwri", "--json", "resume", "not-a-record"]);
         let envelope: serde_json::Value = serde_json::from_str(&malformed.0).unwrap();
         assert_eq!(envelope["error"]["code"], "graph_instance_admission");
-        assert!(malformed.1.is_empty());
+        assert_eq!(malformed.1, "");
         assert_eq!(malformed.2, ExitCode::from(EXIT_FAILURE));
 
         let capture = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Capture);
@@ -2048,7 +2079,7 @@ mod tests {
                 .unwrap()
                 .contains("found capture")
         );
-        assert!(wrong_family.1.is_empty());
+        assert_eq!(wrong_family.1, "");
         assert_eq!(wrong_family.2, ExitCode::from(EXIT_FAILURE));
 
         let continuation =
@@ -2062,7 +2093,7 @@ mod tests {
             &continuation.to_string(),
             "--events",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("--json and --events cannot both be given"));
         assert_eq!(status, ExitCode::from(EXIT_USAGE));
     }
@@ -2088,7 +2119,7 @@ mod tests {
                 .unwrap()
                 .contains("giwri.toml")
         );
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
 
@@ -2200,7 +2231,7 @@ mod tests {
             &mut bare_err,
         );
         let bare_stdout = String::from_utf8(bare_out).unwrap();
-        assert!(String::from_utf8(bare_err).unwrap().is_empty());
+        assert_eq!(String::from_utf8(bare_err).unwrap(), "");
         let bare_value: serde_json::Value = serde_json::from_str(&bare_stdout).unwrap();
         assert!(
             bare_value.get("warnings").is_none(),
@@ -2309,7 +2340,7 @@ mod tests {
             "awaken",
             missing.to_str().unwrap(),
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("could not read the file"));
         assert_eq!(
             format!("{status:?}"),
@@ -2353,7 +2384,7 @@ mod tests {
 
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--project", root, "why", "waking", "unreadable"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("why.waking:"), "stderr was {stderr:?}");
         assert_eq!(
             format!("{status:?}"),
@@ -2413,6 +2444,631 @@ mod tests {
         );
     }
 
+    fn history_fixture_authority() -> giwri_domain::AuthorityContext {
+        use giwri_domain::{
+            Assurance, ClockQuality, Interface, InvocationCause, ObservationTimestamp,
+            PrincipalRef, PrincipalUse, ProjectId, SelectionSource,
+        };
+
+        giwri_domain::AuthorityContext::new(
+            ObservationTimestamp::new(1_700_000_000_000, ClockQuality::Unknown),
+            PrincipalUse::new(
+                PrincipalRef::unknown(),
+                SelectionSource::Unknown,
+                Assurance::Asserted,
+            ),
+            InvocationCause::Direct {
+                interface: Interface::Cli,
+            },
+            "01920000-0000-7000-8000-000000000001"
+                .parse::<ProjectId>()
+                .expect("the fixture spells a version 7 ProjectId"),
+        )
+    }
+
+    fn history_id<T: giwri_history::HistoryIdentity>(value: &str) -> T {
+        let record_id = value
+            .parse::<giwri_domain::RecordId>()
+            .expect("the CLI fixture returns a typed record identity");
+        T::adopt("test", record_id).expect("the identity has the expected family")
+    }
+
+    /// Workflow-history queries cover the complete local authoritative closure
+    /// and remain independent of the current Ritual file. The fixture includes
+    /// a root, two rival child selections, an unselected Bloodline, and an
+    /// explicit cross-Grimoire derivation.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one end-to-end history fixture checks every entity projection against the same admitted closure and corrupted working file; splitting it would hide the shared no-current-document invariant across separate setups."
+    )]
+    #[test]
+    fn why_workflow_history_reports_entities_and_preserved_divergence() {
+        use giwri_history::{
+            Ancestry, AuthorshipEvidence, Bloodline, BloodlineId, GrimoireDerivation,
+            GrimoireDerivationId, HistoryIdentity, HistoryName, HistoryRecord, NormalizedDomains,
+            ParentSet, RitualRevision, RitualRevisionId,
+        };
+        use giwri_lore::{
+            AdvanceOutcome, BoundRitual, IdenticalContentPolicy, ImportPlan, LoreStore,
+            RecordIntent, RivalPolicy,
+        };
+
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (tracked, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            &ritual,
+            "--name",
+            "ci",
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{tracked}");
+        let tracked: serde_json::Value = serde_json::from_str(&tracked).unwrap();
+        let tracked = &tracked["payload"];
+        let grimoire =
+            history_id::<giwri_history::GrimoireId>(tracked["grimoire"].as_str().unwrap());
+        let root_revision =
+            history_id::<RitualRevisionId>(tracked["root_revision"].as_str().unwrap());
+        let bloodline = history_id::<BloodlineId>(tracked["bloodline"].as_str().unwrap());
+
+        let (initial_human, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "why",
+            "bloodline",
+            &bloodline.to_string(),
+        ]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initial_human}"
+        );
+        assert!(initial_human.contains("selects"), "{initial_human}");
+
+        let (initial, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "bloodline",
+            &bloodline.to_string(),
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {initial}");
+        let initial: serde_json::Value = serde_json::from_str(&initial).unwrap();
+        assert_eq!(initial["payload"]["selection"]["state"], "scion");
+        assert_eq!(
+            initial["payload"]["selection"]["claimants"],
+            serde_json::json!([root_revision.to_string()])
+        );
+
+        let mut store = LoreStore::open(project.path()).unwrap();
+        let authority = history_fixture_authority();
+        let bound = BoundRitual {
+            alias: "ci".to_owned(),
+            grimoire,
+            bloodline,
+        };
+        let original = std::fs::read_to_string(&ritual).unwrap();
+        let first_text = format!("# first authored observation\n{original}");
+        let first = store
+            .record(
+                &authority,
+                &bound,
+                "r.toml",
+                &first_text,
+                &RecordIntent {
+                    expected: Some(root_revision),
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Refuse,
+                },
+            )
+            .unwrap();
+        assert!(matches!(first.advance, AdvanceOutcome::Advanced(_)));
+        let rival_text = format!("# concurrent authored observation\n{original}");
+        let rival = store
+            .record(
+                &authority,
+                &bound,
+                "r.toml",
+                &rival_text,
+                &RecordIntent {
+                    expected: Some(root_revision),
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Accept,
+                },
+            )
+            .unwrap();
+        assert!(rival.advance.created_a_rival());
+
+        let authored_text = format!("# authored evidence\n{original}");
+        let (authored_identity, _) =
+            giwri_ritual::DocumentIdentity::compute(&authored_text).unwrap();
+        let _preserved = store
+            .content()
+            .preserve(
+                giwri_domain::DigestDomain::DefinitionText,
+                authored_text.as_bytes(),
+            )
+            .unwrap();
+        let authored_revision = RitualRevision::new(
+            RitualRevisionId::generate(),
+            grimoire,
+            Ancestry::Parents(ParentSet::assert("test", vec![root_revision]).unwrap()),
+            authored_identity.definition_text(),
+            NormalizedDomains::new(
+                "test",
+                authored_identity.normalized_definition(),
+                authored_identity.normalized_fault_overlay(),
+                authored_identity.normalized_run_metadata(),
+            )
+            .unwrap(),
+            store
+                .history()
+                .revision(root_revision)
+                .unwrap()
+                .normalization_schema(),
+            history_fixture_authority(),
+            Some(AuthorshipEvidence::new(
+                giwri_domain::PrincipalRef::new(
+                    giwri_domain::PrincipalKind::Human,
+                    Some(giwri_domain::PrincipalId::new("author-1").unwrap()),
+                    Some("History Author".to_owned()),
+                ),
+                giwri_domain::Assurance::Authenticated,
+            )),
+            None,
+        )
+        .unwrap();
+        let authored_revision_id = authored_revision.id();
+        store
+            .admit(&HistoryRecord::RitualRevision(authored_revision))
+            .unwrap();
+        let unresolved_revision = RitualRevision::new(
+            RitualRevisionId::generate(),
+            grimoire,
+            Ancestry::Unresolved,
+            authored_identity.definition_text(),
+            NormalizedDomains::new(
+                "test",
+                authored_identity.normalized_definition(),
+                authored_identity.normalized_fault_overlay(),
+                authored_identity.normalized_run_metadata(),
+            )
+            .unwrap(),
+            store
+                .history()
+                .revision(root_revision)
+                .unwrap()
+                .normalization_schema(),
+            history_fixture_authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let unresolved_revision_id = unresolved_revision.id();
+        store
+            .admit(&HistoryRecord::RitualRevision(unresolved_revision))
+            .unwrap();
+        let detached_child = RitualRevision::new(
+            RitualRevisionId::generate(),
+            grimoire,
+            Ancestry::Parents(ParentSet::assert("test", vec![unresolved_revision_id]).unwrap()),
+            authored_identity.definition_text(),
+            NormalizedDomains::new(
+                "test",
+                authored_identity.normalized_definition(),
+                authored_identity.normalized_fault_overlay(),
+                authored_identity.normalized_run_metadata(),
+            )
+            .unwrap(),
+            store
+                .history()
+                .revision(root_revision)
+                .unwrap()
+                .normalization_schema(),
+            history_fixture_authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let detached_child_id = detached_child.id();
+        store
+            .admit(&HistoryRecord::RitualRevision(detached_child))
+            .unwrap();
+
+        // Include an actual normalized record with both optional domains so
+        // the history projection proves it preserves those digest identities.
+        let domain_text = giwri_grammar::WORKED_EXAMPLE;
+        let (domain_identity, _) = giwri_ritual::DocumentIdentity::compute(domain_text).unwrap();
+        let fault_overlay = domain_identity.normalized_fault_overlay().unwrap();
+        let run_metadata = domain_identity.normalized_run_metadata().unwrap();
+        let domain_revision = RitualRevision::new(
+            RitualRevisionId::generate(),
+            grimoire,
+            Ancestry::Parents(ParentSet::assert("test", vec![root_revision]).unwrap()),
+            domain_identity.definition_text(),
+            NormalizedDomains::new(
+                "test",
+                domain_identity.normalized_definition(),
+                Some(fault_overlay),
+                Some(run_metadata),
+            )
+            .unwrap(),
+            store
+                .history()
+                .revision(root_revision)
+                .unwrap()
+                .normalization_schema(),
+            history_fixture_authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let domain_revision_id = domain_revision.id();
+        store
+            .content()
+            .preserve(
+                giwri_domain::DigestDomain::DefinitionText,
+                domain_text.as_bytes(),
+            )
+            .unwrap();
+        store
+            .admit(&HistoryRecord::RitualRevision(domain_revision))
+            .unwrap();
+
+        let unselected = Bloodline::new(
+            BloodlineId::generate(),
+            grimoire,
+            HistoryName::new("test", "unselected").unwrap(),
+            authority.clone(),
+        );
+        let unselected_id = unselected.id();
+        store.admit(&HistoryRecord::Bloodline(unselected)).unwrap();
+        let fork_text = original.replace("name = \"ci\"", "name = \"forked\"");
+        let fork = store
+            .import(
+                &authority,
+                "forked.toml",
+                &fork_text,
+                &ImportPlan::PreserveApocryphal,
+            )
+            .unwrap();
+        let fork_root = fork.registration().unwrap().root_revision.id();
+        store
+            .admit(&HistoryRecord::GrimoireDerivation(GrimoireDerivation::new(
+                GrimoireDerivationId::generate(),
+                root_revision,
+                fork_root,
+                authority,
+            )))
+            .unwrap();
+        let independent = store
+            .import(
+                &history_fixture_authority(),
+                "independent-copy.toml",
+                &original,
+                &ImportPlan::EstablishNewRoot {
+                    name: giwri_grammar::Name::new("independent").unwrap(),
+                },
+            )
+            .unwrap();
+        let independent_registration = independent.registration().unwrap();
+        let independent_grimoire = independent_registration.grimoire;
+        let independent_root = independent_registration.root_revision.id();
+        let record_count = store.history().len();
+        drop(store);
+
+        // A history explanation is from admitted facts, never the current file.
+        std::fs::write(&ritual, "not a valid Ritual document").unwrap();
+
+        let query = |entity: &str, id: &str| {
+            let (stdout, stderr, status) =
+                run_args_with_status(&["giwri", "--json", "--project", root, "why", entity, id]);
+            assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {stdout}");
+            assert!(stderr.is_empty(), "{stderr}");
+            serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["payload"].clone()
+        };
+
+        let grimoire_report = query("grimoire", &grimoire.to_string());
+        assert_eq!(grimoire_report["grimoire"], grimoire.to_string());
+        assert_eq!(grimoire_report["root_revision"], root_revision.to_string());
+        assert_eq!(grimoire_report["revisions"].as_array().unwrap().len(), 7);
+        assert_eq!(grimoire_report["bloodlines"].as_array().unwrap().len(), 2);
+        assert_eq!(grimoire_report["derivations"].as_array().unwrap().len(), 1);
+        let revision_ids: Vec<_> = grimoire_report["revisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|revision| revision["id"].as_str().unwrap())
+            .collect();
+        assert!(revision_ids.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let authored_report = query("ritual-revision", &authored_revision_id.to_string());
+        assert_eq!(authored_report["ancestry"], "parents");
+        assert_eq!(authored_report["placement"], "tethered");
+        assert_eq!(
+            authored_report["intrinsic_parents"],
+            serde_json::json!([root_revision.to_string()])
+        );
+        assert_eq!(
+            authored_report["authorship"]["author"]["label"],
+            "History Author"
+        );
+        assert_eq!(authored_report["authorship"]["assurance"], "authenticated");
+
+        let unresolved_report = query("ritual-revision", &unresolved_revision_id.to_string());
+        assert_eq!(unresolved_report["ancestry"], "unresolved");
+        assert_eq!(unresolved_report["placement"], "unresolved");
+        let detached_report = query("ritual-revision", &detached_child_id.to_string());
+        assert_eq!(detached_report["ancestry"], "parents");
+        assert_eq!(detached_report["placement"], "untethered");
+        assert_eq!(
+            detached_report["effective_parents"],
+            serde_json::json!([unresolved_revision_id.to_string()])
+        );
+
+        let domains_report = query("ritual-revision", &domain_revision_id.to_string());
+        assert_eq!(
+            domains_report["normalized_fault_overlay"],
+            fault_overlay.to_string()
+        );
+        assert_eq!(
+            domains_report["normalized_run_metadata"],
+            run_metadata.to_string()
+        );
+
+        let revision_report = query("ritual-revision", &fork_root.to_string());
+        assert_eq!(revision_report["ritual_revision"], fork_root.to_string());
+        assert_eq!(revision_report["ancestry"], "root");
+        assert_eq!(revision_report["placement"], "tethered");
+        assert_eq!(
+            revision_report["source_origin"],
+            "apocryphal import: origin not locally verifiable"
+        );
+        assert_eq!(revision_report["derivations"].as_array().unwrap().len(), 1);
+
+        let original_revision_report = query("ritual-revision", &root_revision.to_string());
+        let independent_revision_report = query("ritual-revision", &independent_root.to_string());
+        assert_eq!(
+            original_revision_report["document_snapshot"],
+            independent_revision_report["document_snapshot"],
+            "the two independent observations preserve identical content"
+        );
+        assert!(
+            independent_revision_report["derivations"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "content identity is correspondence, never a derivation claim"
+        );
+        let independent_grimoire_report = query("grimoire", &independent_grimoire.to_string());
+        assert_eq!(
+            independent_grimoire_report["derivations"]
+                .as_array()
+                .unwrap()
+                .as_slice(),
+            &[] as &[serde_json::Value]
+        );
+
+        let bloodline_report = query("bloodline", &bloodline.to_string());
+        assert_eq!(bloodline_report["selection"]["state"], "rival");
+        assert_eq!(bloodline_report["advances"].as_array().unwrap().len(), 3);
+        let claimants = bloodline_report["selection"]["claimants"]
+            .as_array()
+            .unwrap();
+        assert_eq!(claimants.len(), 2);
+        assert!(claimants.contains(&serde_json::json!(first.revision.id().to_string())));
+        assert!(claimants.contains(&serde_json::json!(rival.revision.id().to_string())));
+        let advance_ids: Vec<_> = bloodline_report["advances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|advance| advance["id"].as_str().unwrap())
+            .collect();
+        assert!(advance_ids.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(bloodline_report, query("bloodline", &bloodline.to_string()));
+
+        let (human, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "why",
+            "bloodline",
+            &bloodline.to_string(),
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {human}");
+        assert!(human.contains("rival Scion claimants"), "{human}");
+        assert!(
+            human.contains("canonical identity order; not chronology"),
+            "{human}"
+        );
+
+        let (human_grimoire, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "why",
+            "grimoire",
+            &grimoire.to_string(),
+        ]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {human_grimoire}"
+        );
+        assert!(
+            human_grimoire.contains("root revision:"),
+            "{human_grimoire}"
+        );
+
+        for (revision_id, expected) in [
+            (authored_revision_id, "History Author"),
+            (fork_root, "apocryphal import"),
+            (root_revision, "document snapshot:"),
+        ] {
+            let (human_revision, stderr, status) = run_args_with_status(&[
+                "giwri",
+                "--project",
+                root,
+                "why",
+                "ritual-revision",
+                &revision_id.to_string(),
+            ]);
+            assert_eq!(
+                status,
+                ExitCode::from(EXIT_SUCCESS),
+                "{stderr}: {human_revision}"
+            );
+            assert!(human_revision.contains(expected), "{human_revision}");
+        }
+
+        let unselected_report = query("bloodline", &unselected_id.to_string());
+        assert_eq!(unselected_report["selection"]["state"], "unselected");
+        assert_eq!(
+            unselected_report["advances"].as_array().unwrap().as_slice(),
+            &[] as &[serde_json::Value]
+        );
+
+        for (entity, kind) in [
+            ("grimoire", giwri_domain::RecordKind::Grimoire),
+            ("ritual-revision", giwri_domain::RecordKind::RitualRevision),
+            ("bloodline", giwri_domain::RecordKind::Bloodline),
+        ] {
+            let unknown_id = giwri_domain::RecordId::generate(kind);
+            let (unknown, _, status) = run_args_with_status(&[
+                "giwri",
+                "--json",
+                "--project",
+                root,
+                "why",
+                entity,
+                &unknown_id.to_string(),
+            ]);
+            assert_eq!(status, ExitCode::from(EXIT_FAILURE), "{unknown}");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&unknown).unwrap()["error"]["code"],
+                "unknown_referent"
+            );
+        }
+        assert_eq!(
+            LoreStore::open(project.path()).unwrap().history().len(),
+            record_count
+        );
+    }
+
+    #[test]
+    fn why_workflow_history_failures_are_typed_and_do_not_create_a_store() {
+        let (project, _) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let grimoire = "grimoire:01920000-0000-7000-8000-000000000099";
+        assert!(!project.path().join(".giwri").exists());
+
+        for entity in ["grimoire", "ritual-revision", "bloodline"] {
+            let (malformed, _, status) = run_args_with_status(&[
+                "giwri",
+                "--json",
+                "--project",
+                root,
+                "why",
+                entity,
+                "not-an-id",
+            ]);
+            assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&malformed).unwrap()["error"]["code"],
+                "malformed_history_id"
+            );
+            assert!(!project.path().join(".giwri").exists());
+        }
+
+        let wrong_family = "bloodline:01920000-0000-7000-8000-000000000099";
+        let (wrong, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "grimoire",
+            wrong_family,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&wrong).unwrap()["error"]["code"],
+            "record_kind_mismatch"
+        );
+        assert!(!project.path().join(".giwri").exists());
+
+        let (absent, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "grimoire",
+            grimoire,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&absent).unwrap()["error"]["code"],
+            "store_not_initialized"
+        );
+        assert!(!project.path().join(".giwri").exists());
+    }
+
+    #[test]
+    fn why_workflow_history_fails_closed_when_record_bodies_are_unavailable() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (tracked, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            &ritual,
+            "--name",
+            "ci",
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{tracked}");
+        let tracked: serde_json::Value = serde_json::from_str(&tracked).unwrap();
+        let grimoire = tracked["payload"]["grimoire"].as_str().unwrap();
+        let objects = project
+            .path()
+            .join(
+                giwri_domain::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store/objects");
+        std::fs::remove_dir_all(&objects).unwrap();
+
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "grimoire",
+            grimoire,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["error"]["code"],
+            "unreadable_object_store"
+        );
+        assert!(
+            !objects.exists(),
+            "the query must not recreate missing objects"
+        );
+    }
+
     /// Every project-state command requires an initialized root: an explicit
     /// `--project` naming a directory with no `giwri.toml` is one refusal,
     /// spelled identically across the commands that resolve a project.
@@ -2424,7 +3080,8 @@ mod tests {
         std::fs::write(&ritual, "").unwrap();
         let ritual = ritual.to_str().unwrap().to_owned();
         let waking = "01a04a1b-7343-71c2-8e05-21e9e50ed142";
-        let commands: [&[&str]; 4] = [
+        let bloodline = "bloodline:01a04a1b-7343-71c2-8e05-21e9e50ed142";
+        let commands: [&[&str]; 5] = [
             &["giwri", "--json", "--project", &root, "status"],
             &[
                 "giwri",
@@ -2443,6 +3100,15 @@ mod tests {
                 "why",
                 "waking",
                 waking,
+            ],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "why",
+                "bloodline",
+                bloodline,
             ],
             &[
                 "giwri",
@@ -2479,7 +3145,7 @@ mod tests {
             "init",
         ]);
         assert!(stdout.starts_with("initialized project '"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2491,7 +3157,7 @@ mod tests {
             project.path().to_str().unwrap(),
             "init",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("never overwrites"), "{stderr}");
         assert_eq!(
             format!("{status:?}"),
@@ -2509,7 +3175,7 @@ mod tests {
             "capture",
         ]);
         assert!(stdout.starts_with("captured:"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2526,7 +3192,7 @@ mod tests {
             project.path().to_str().unwrap(),
             "capture",
         ]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "project_not_initialized");
         assert_eq!(
@@ -2633,7 +3299,7 @@ mod tests {
         let status = dispatch_status(&cli, &search, &mut out, &mut err);
         let stdout = String::from_utf8(out).unwrap();
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(err.is_empty());
+        assert_eq!(err, [] as [u8; 0]);
         assert_eq!(value["error"]["code"], "unreadable_file");
         assert_eq!(
             format!("{status:?}"),
@@ -2672,7 +3338,7 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let (_, stderr, capture_status) =
             run_args_with_status(&["giwri", "--project", root, "capture"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{capture_status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2682,7 +3348,7 @@ mod tests {
         assert!(before > 0, "Capture made immutable objects");
 
         let (_, stderr, status) = run_args_with_status(&["giwri", "--project", root, "status"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(count_files(&objects), before);
         assert_eq!(
             format!("{status:?}"),
@@ -2699,7 +3365,7 @@ mod tests {
         let root = populated.path().to_str().unwrap();
         let (_, stderr, init_status) =
             run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{init_status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2707,7 +3373,7 @@ mod tests {
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
         assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
         assert_eq!(
@@ -2732,7 +3398,7 @@ mod tests {
         let empty_root = empty.path().to_str().unwrap();
         let (_, stderr, init_status) =
             run_args_with_status(&["giwri", "--project", empty_root, "init"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{init_status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2767,8 +3433,14 @@ mod tests {
         );
         let manifest = std::fs::read_to_string(populated.path().join("giwri.toml")).unwrap();
         let config = giwri_grammar::ProjectConfig::parse(&manifest).unwrap();
-        assert!(config.capture.include.is_empty());
-        assert!(config.capture.exclude.is_empty());
+        assert_eq!(
+            config.capture.include,
+            [] as [giwri_grammar::CapturePattern; 0]
+        );
+        assert_eq!(
+            config.capture.exclude,
+            [] as [giwri_grammar::CapturePattern; 0]
+        );
 
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
@@ -2847,7 +3519,7 @@ mod tests {
                 "status",
             ]);
             let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-            assert!(stderr.is_empty());
+            assert_eq!(stderr, "");
             assert_eq!(value["error"]["code"], "capture_observation_failed");
             assert_eq!(
                 format!("{status:?}"),
@@ -3056,7 +3728,7 @@ mod tests {
             target.to_str().unwrap(),
         ]);
         assert!(stdout.starts_with("published: created"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3090,7 +3762,7 @@ mod tests {
             destination.path().to_str().unwrap(),
         ]);
         assert!(stdout.starts_with("refused:"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))

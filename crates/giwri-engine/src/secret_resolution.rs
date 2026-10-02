@@ -1392,9 +1392,9 @@ mod tests {
             SecretUnresolved::Unconfigured,
             SecretUnresolved::Absent,
         ] {
-            assert!(!reason.keyword().is_empty());
-            assert!(!reason.to_string().is_empty());
-            assert!(!format!("{reason:?}").is_empty());
+            assert_ne!(reason.keyword(), "");
+            assert_ne!(reason.to_string(), "");
+            assert_ne!(format!("{reason:?}"), "");
         }
         assert_eq!(
             InvocationSecretSource::default(),
@@ -1497,7 +1497,7 @@ mod tests {
         let delivered = deliver_secrets(nothing, None).expect("nothing to deliver");
         assert!(delivered.process_environment_contribution().is_empty());
         assert!(delivered.files().is_empty());
-        assert!(delivered.provenance().secrets().is_empty());
+        assert_eq!(delivered.provenance().secrets(), []);
 
         let filed = graph("secrets = [{ ref = \"agent-api\", file = \"token\" }]\n");
         let resolved = resolve_runtime_secrets(
@@ -1670,7 +1670,7 @@ mod tests {
             BodyReader::test_item("secret_delivery", &empty_body).expect("an object");
         let empty_recorded =
             RecordedSecretDelivery::decode(&empty_reader).expect("the empty shape decodes");
-        assert!(empty_recorded.secrets().is_empty());
+        assert_eq!(empty_recorded.secrets(), []);
         assert_eq!(empty_recorded.cleanup(), None);
 
         let unresolved = SecretProvenance::unresolved(&requirement, "invocation-environment");

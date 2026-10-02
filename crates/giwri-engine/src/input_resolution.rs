@@ -1157,16 +1157,16 @@ mod tests {
         )
         .expect_err("an unanswerable store is not a semantic conflict");
         assert!(matches!(fault, InputResolutionError::Storage(_)));
-        assert!(!fault.to_string().is_empty());
+        assert_ne!(fault.to_string(), "");
         let as_error: &dyn std::error::Error = &fault;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
     }
 
     #[test]
     fn an_activation_with_no_declared_inputs_resolves_to_an_empty_set() {
         let (store, _) = fixture::store();
         let set = fixture::coherent(&store, &[]).expect("nothing contradicts nothing");
-        assert!(set.inputs().is_empty());
+        assert_eq!(set.inputs(), []);
         assert!(
             String::from_utf8(set.to_canonical_bytes())
                 .expect("UTF-8")

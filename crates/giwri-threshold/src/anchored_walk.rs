@@ -2687,7 +2687,10 @@ mod tests {
         let relative = Path::new(".giwri/runtime/nix-held-roots");
         let created = AnchoredDirectory::create_beneath(workspace.path(), relative)
             .expect("the remainder is created");
-        assert!(created.entry_names().expect("the anchor lists").is_empty());
+        assert_eq!(
+            created.entry_names().expect("the anchor lists"),
+            [] as [std::ffi::OsString; 0]
+        );
         assert!(workspace.path().join(relative).is_dir());
 
         AnchoredDirectory::create_beneath(workspace.path(), relative)

@@ -735,7 +735,7 @@ mod tests {
         );
         let bytes = recorded.to_canonical_bytes().expect("the envelope encodes");
         let read = BoundaryFailure::decode(&bytes).expect("it reads back");
-        assert!(read.established().is_empty());
+        assert_eq!(read.established(), &[] as &[std::path::PathBuf]);
         assert_eq!(read.crossing(), BoundaryCrossing::Capture);
     }
 
@@ -1065,7 +1065,7 @@ mod tests {
                 matches!(refused, BoundaryFailureError::Pairing(actual) if actual == expected),
                 "{refused} was not the refusal {expected} names"
             );
-            assert!(!refused.to_string().is_empty());
+            assert_ne!(refused.to_string(), "");
             assert!(
                 registry
                     .enumerate(None)

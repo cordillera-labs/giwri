@@ -639,7 +639,7 @@ mod tests {
             crate::resource_ceilings::DEFAULT_CEILING,
             "a Waking always runs under a ceiling, and the effective one is recordable"
         );
-        assert!(bare.capabilities().is_empty());
+        assert_eq!(bare.capabilities(), []);
         assert!(
             bare.environment().is_empty(),
             "a Runtime declaring no env leaves the plan's environment empty"

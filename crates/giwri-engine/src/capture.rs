@@ -1829,7 +1829,7 @@ mod tests {
             vec!["README.md".to_owned(), "src".to_owned()]
         );
         assert_eq!(outcome.tree(), outcome.record().tree());
-        assert!(outcome.warnings().is_empty());
+        assert_eq!(outcome.warnings(), []);
         assert_eq!(outcome.finalized().len(), 1, "one observation, one record");
 
         // The observation is authoritative, and its body is the one preserved.
@@ -2478,7 +2478,7 @@ mod tests {
         )
         .expect_err("the observer stops the admission at its barrier");
         assert_eq!(admission_failure(&refused), "storage");
-        assert!(!refused.to_string().is_empty());
+        assert_ne!(refused.to_string(), "");
         assert!(
             observer
                 .registry_reached()
@@ -2943,7 +2943,7 @@ mod tests {
             evidence.include().is_empty(),
             "the authored selection is recorded as it was written"
         );
-        assert!(evidence.exclude().is_empty());
+        assert_eq!(evidence.exclude(), &[] as &[String]);
     }
 
     /// A refined Capture is anchored to the same held root as everything else
@@ -3181,7 +3181,7 @@ mod tests {
             &registry,
         )
         .expect("a complete mapping has nothing to refuse");
-        assert!(complete.host_warnings().is_empty());
+        assert_eq!(complete.host_warnings(), []);
         let project_tree = store
             .load_tree(&complete.tree())
             .expect("the staged tree is preserved after a clean walk");

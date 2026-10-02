@@ -1723,11 +1723,11 @@ mod tests {
                 0,
                 "provider work that may be externally observable began without authority"
             );
-            assert!(
+            assert_eq!(
                 registry
                     .enumerate(Some(RecordKind::RuntimeResolution))
-                    .expect("the registry answers")
-                    .is_empty()
+                    .expect("the registry answers"),
+                [] as [giwri_store::RegisteredRecord; 0]
             );
         }
     }
@@ -1816,7 +1816,7 @@ mod tests {
         assert!(operations[0].state().authorizes_waking());
         assert!(!operations[0].state().proves_payload_ran());
         assert_eq!(operations[0].state().keyword(), "resolved");
-        assert!(!operations[0].to_string().is_empty());
+        assert_ne!(operations[0].to_string(), "");
         assert!(format!("{:?}", operations[0]).contains("ProviderOperation"));
     }
 
@@ -1861,17 +1861,17 @@ mod tests {
             !operations[0].state().authorizes_waking(),
             "no Waking may be authorized without a successful result"
         );
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::Waking))
-                .expect("the registry answers")
-                .is_empty()
+                .expect("the registry answers"),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::WakingResult))
-                .expect("the registry answers")
-                .is_empty()
+                .expect("the registry answers"),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 
@@ -1921,7 +1921,7 @@ mod tests {
                 std::error::Error::source(&interrupted).is_some(),
                 "a storage failure explains itself through the store's own error"
             );
-            assert!(!interrupted.to_string().is_empty());
+            assert_ne!(interrupted.to_string(), "");
             assert!(
                 !operations[0].state().proves_payload_ran(),
                 "an ambiguous provider operation is never evidence that a payload ran"
@@ -1934,11 +1934,11 @@ mod tests {
                     .is_empty(),
                 "recovery must not fabricate the result the operation never reported"
             );
-            assert!(
+            assert_eq!(
                 registry
                     .enumerate(Some(RecordKind::Waking))
-                    .expect("the registry answers")
-                    .is_empty()
+                    .expect("the registry answers"),
+                [] as [giwri_store::RegisteredRecord; 0]
             );
         }
     }
@@ -2434,11 +2434,11 @@ mod tests {
         let operations = provider_operations(&store, &registry).expect("a readable history");
         assert_eq!(operations[0].state(), &ProviderOperationState::Ambiguous);
         assert!(!operations[0].state().proves_payload_ran());
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::Waking))
-                .expect("the registry answers")
-                .is_empty()
+                .expect("the registry answers"),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
 
         // Nothing unexplainable is held: the next question performs a new

@@ -57,6 +57,12 @@ pub enum CliErrorKind {
     /// `ritual record --expect-head`: the given value does not name a
     /// `RitualRevision`.
     MalformedRevisionId(RecordIdError),
+    /// `why <history-entity>`: the supplied identity is not a valid typed
+    /// record id.
+    MalformedHistoryId {
+        entity: String,
+        source: RecordIdError,
+    },
     /// `ritual track --name` / `ritual import --name`: the given value is not
     /// a valid authored name.
     InvalidRitualName(NameError),
@@ -124,6 +130,12 @@ impl fmt::Display for CliErrorKind {
             }
             Self::MalformedRevisionId(error) => {
                 write!(f, "'--expect-head' does not name a RitualRevision: {error}")
+            }
+            Self::MalformedHistoryId { entity, source } => {
+                write!(
+                    f,
+                    "'{entity}' does not name a typed history record: {source}"
+                )
             }
             Self::InvalidRitualName(error) => {
                 write!(f, "'--name' is not a valid Ritual name: {error}")

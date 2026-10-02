@@ -2711,11 +2711,9 @@ mod tests {
             1,
             "the bootstrap Runtime's two admissions became durable before the interruption"
         );
-        assert!(
-            registry
-                .enumerate(Some(RecordKind::Waking))
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::Waking)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 
@@ -2952,7 +2950,7 @@ mod tests {
              and a record of externally observable work is not withdrawn because a \
              later step failed"
         );
-        assert!(entries(&timeline).is_empty());
+        assert_eq!(entries(&timeline), [] as [std::string::String; 0]);
         assert!(failure.to_string().contains("no Waking was authorized"));
         assert!(std::error::Error::source(&failure).is_some());
     }
@@ -3362,11 +3360,11 @@ mod tests {
         assert!(first.left_activation_unresolved());
         assert_eq!(first.fate(), None);
         assert!(registry.lookup(first.result().id()).unwrap().is_some());
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::ActivationResolution))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
         assert!(
             registry
@@ -3454,7 +3452,7 @@ mod tests {
                 .all(|value| !value.path().as_node().starts_with("/dist/tmp")),
             "scratch is not eligible state and never enters the retained set"
         );
-        assert!(!retained_evidence(&attempt).is_empty());
+        assert_ne!(retained_evidence(&attempt), []);
     }
 
     /// The retention seam: §13's second question, asked of the same eligible
@@ -3560,11 +3558,11 @@ mod tests {
                 .is_empty(),
             "and no terminal fact was synthesized to make retry policy applicable"
         );
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::TerminalDisposition))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
         assert!(launched(&timeline));
         assert_eq!(waking.as_uuid().get_version_num(), 7);
@@ -4064,7 +4062,7 @@ mod tests {
                 ("check", Disposition::Resolved)
             ]
         );
-        assert!(runner.skipped.is_empty());
+        assert_eq!(runner.skipped, [] as [giwri_grammar::Name; 0]);
         assert_eq!(runner.attempts.len(), 2);
 
         // Every record the two attempts produced is authoritative, and every
@@ -4215,7 +4213,7 @@ mod tests {
             stopped,
             crate::scheduler::TraversalError::Decision(_)
         ));
-        assert!(runner.attempts.is_empty());
+        assert_eq!(runner.attempts, [] as [crate::waking::Attempt; 0]);
         assert!(
             registry
                 .enumerate(Some(RecordKind::Waking))
@@ -4367,7 +4365,7 @@ mod tests {
         ));
 
         for failure in [slots, harvest, record] {
-            assert!(!failure.to_string().is_empty());
+            assert_ne!(failure.to_string(), "");
             assert!(std::error::Error::source(&failure).is_some());
             assert!(format!("{failure:?}").len() > 2);
         }
@@ -4531,11 +4529,9 @@ mod tests {
         assert_eq!(provenance.secrets()[0].delivery(), "env");
 
         // And it is a Waking with a result, so ambiguity recovery never sees it.
-        assert!(
-            !registry
-                .enumerate(Some(RecordKind::WakingResult))
-                .unwrap()
-                .is_empty()
+        assert_ne!(
+            registry.enumerate(Some(RecordKind::WakingResult)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 
@@ -5765,11 +5761,11 @@ mod tests {
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::CaptureUnenforceable
         );
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::StdioFragment))
-                .expect("the registry answers")
-                .is_empty()
+                .expect("the registry answers"),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 

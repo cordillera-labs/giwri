@@ -331,7 +331,7 @@ mod tests {
             .discard("an-absent-key")
             .expect("a missing rebuildable table has nothing to discard");
 
-        assert!(index.enumerate().unwrap().is_empty());
+        assert_eq!(index.enumerate().unwrap(), [] as [ContentDescriptor; 0]);
     }
 
     #[cfg(unix)]

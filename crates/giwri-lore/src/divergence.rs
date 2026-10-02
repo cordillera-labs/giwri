@@ -254,7 +254,7 @@ mod tests {
         let divergence = Divergence::between(&scion, &identity(Probe::BASE));
         assert_eq!(divergence, Divergence::Clean);
         assert!(divergence.is_clean());
-        assert!(divergence.diverged_domains().is_empty());
+        assert_eq!(divergence.diverged_domains(), []);
     }
 
     #[test]

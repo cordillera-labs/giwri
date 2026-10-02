@@ -1121,7 +1121,7 @@ mod tests {
             NixResolutionError::StatedAbsent(PathBuf::from("/absent")),
             NixResolutionError::Incomplete(PathBuf::from("/absent/nix")),
         ] {
-            assert!(!error.to_string().is_empty());
+            assert_ne!(error.to_string(), "");
         }
         assert_eq!(NixOrigin::Daemon.to_string(), "daemon-profile");
         assert_eq!(NixOrigin::User.keyword(), "user-profile");

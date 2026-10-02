@@ -1379,7 +1379,10 @@ mod tests {
         // The consumer declares no input entry at all, so the duplicate-entry
         // and scope-composition walks have nothing of the stdin value to see —
         // which is the point: a value with no target cannot overlap one.
-        assert!(graph.ritual().summons[&name("b")].inputs.is_empty());
+        assert_eq!(
+            graph.ritual().summons[&name("b")].inputs,
+            [] as [giwri_grammar::InputEntry; 0]
+        );
     }
 
     /// A stdin source resolves against the declared producers exactly as an
@@ -1460,7 +1463,7 @@ mod tests {
         assert_eq!(graph.entries(), &BTreeSet::from([name("a")]));
         assert!(graph.templates().is_empty());
         assert_eq!(graph.ritual().name, name("r"));
-        assert!(graph.relations().is_empty());
+        assert_eq!(graph.relations(), []);
 
         assert_eq!(
             graph.edges(),

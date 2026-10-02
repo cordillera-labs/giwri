@@ -382,6 +382,50 @@ mod tests {
     }
 
     #[test]
+    fn derivation_links_for_a_revision_are_complete_and_identity_ordered() {
+        use crate::GrimoireDerivationId;
+
+        let first_grimoire = fixture::identity_at::<GrimoireId>(1);
+        let second_grimoire = fixture::identity_at::<GrimoireId>(2);
+        let third_grimoire = fixture::identity_at::<GrimoireId>(3);
+        let source = revision(10);
+        let second_root = revision(20);
+        let third_root = revision(30);
+        let closure = assembled(vec![
+            fixture::grimoire(1).into(),
+            fixture::root(10, first_grimoire).into(),
+            fixture::grimoire(2).into(),
+            fixture::root(20, second_grimoire).into(),
+            fixture::grimoire(3).into(),
+            fixture::root(30, third_grimoire).into(),
+            fixture::derivation(51, 10, 30).into(),
+            fixture::derivation(50, 10, 20).into(),
+        ]);
+
+        let links = closure.derivations_touching_revision(source);
+        assert_eq!(
+            links.iter().map(|link| link.id()).collect::<Vec<_>>(),
+            vec![
+                fixture::identity_at::<GrimoireDerivationId>(50),
+                fixture::identity_at::<GrimoireDerivationId>(51),
+            ]
+        );
+        assert_eq!(
+            closure
+                .derivations_touching_revision(second_root)
+                .iter()
+                .map(|link| link.destination_root())
+                .collect::<Vec<_>>(),
+            vec![second_root]
+        );
+        assert_eq!(
+            closure.derivations_touching_revision(revision(999)),
+            Vec::<&crate::derivation::GrimoireDerivation>::new()
+        );
+        assert_eq!(third_root, fixture::identity_at::<RitualRevisionId>(30));
+    }
+
+    #[test]
     fn effective_parents_compose_every_tether_by_set_union() {
         let grimoire = grimoire();
         let mut records = whole_model();
@@ -495,10 +539,16 @@ mod tests {
 
         let selection = scion(&closure, stable());
         assert_eq!(selection, Selection::Unselected);
-        assert!(selection.claimants().is_empty());
+        assert_eq!(selection.claimants(), [] as [RitualRevisionId; 0]);
         assert_eq!(selection.resolved("b").expect("no divergence"), None);
-        assert!(advance_frontier(&closure, stable()).is_empty());
-        assert!(scion_claimants(&closure, stable()).is_empty());
+        assert_eq!(
+            advance_frontier(&closure, stable()),
+            [] as [BloodlineAdvanceId; 0]
+        );
+        assert_eq!(
+            scion_claimants(&closure, stable()),
+            [] as [RitualRevisionId; 0]
+        );
     }
 
     #[test]
