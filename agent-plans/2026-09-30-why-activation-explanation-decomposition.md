@@ -26,3 +26,8 @@
 - `cargo +stable fmt -p giwri-cli -- --check`, strict CLI Clippy, workspace Clippy, workspace all-features tests/doctests, repository rules, and duplication gate passed.
 - `./scripts/coverage.sh` passed: 99.16% regions, 100.00% functions, 99.93% summary line coverage, and zero uncovered LCOV lines.
 - `./scripts/check.sh` reached and passed coverage, then returned nonzero in the unrelated desktop dependency audit: 3 existing `brace-expansion` advisories (1 moderate, 2 high). Desktop typecheck, formatting, and build succeeded; this slice changes no desktop or package-lock files.
+
+## Refresh after the stacked base merged
+
+- Reapplied the extraction onto `fix/resume-attribution-not-authorization` after PRs #131 and #132 merged. Kept the newer GraphInstance and boundary modules, and moved the activation-specific provenance tests rather than duplicating them.
+- Refreshed tree validation: all 515 `giwri-cli` tests passed, strict all-target/all-feature CLI Clippy passed, formatting and diff checks passed, and `./scripts/coverage.sh` passed at 99.16% regions, 100.00% functions, 99.93% summary lines, with zero uncovered LCOV lines.
