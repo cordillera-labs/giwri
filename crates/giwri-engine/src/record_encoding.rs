@@ -1171,8 +1171,8 @@ mod tests {
             },
             RecordDecodeError::UnclaimedMember("later".to_owned()),
         ] {
-            assert!(!error.to_string().is_empty());
-            assert!(!format!("{error:?}").is_empty());
+            assert_ne!(error.to_string(), "");
+            assert_ne!(format!("{error:?}"), "");
             assert_eq!(error.clone(), error);
         }
     }

@@ -371,7 +371,7 @@ fn graph_instance_source_refuses_unresolvable_or_nonportable_paths_and_missing_c
         .digest();
     let error =
         graph_instance_source(&ritual_path, &anchored, broken_tree, b"", &content).unwrap_err();
-    assert!(!error.is_empty());
+    assert_ne!(error, "");
 }
 
 pub(super) fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {
@@ -1578,7 +1578,7 @@ fn an_unparseable_capture_envelope_never_begins_execution() {
         "graph_instance_admission",
         "the envelope is refused where it is read, before an instance is admitted"
     );
-    assert!(!error.to_string().is_empty());
+    assert_ne!(error.to_string(), "");
 }
 
 /// A useless authored narrowing is a warning on an admission that
@@ -1644,7 +1644,10 @@ fn an_unmapped_node_under_refuse_stops_the_instance_before_any_activation() {
         RecordKind::ExecutionContinuation,
         RecordKind::Activation,
     ] {
-        assert!(registry.enumerate(Some(kind)).unwrap().is_empty());
+        assert_eq!(
+            registry.enumerate(Some(kind)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
+        );
     }
     let source_digest = ContentDigest::compute(
         giwri_domain::DigestDomain::DefinitionText,

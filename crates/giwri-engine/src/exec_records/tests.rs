@@ -189,7 +189,7 @@ fn recorded_cleanup_reads_back_every_outcome_and_refuses_an_unrecorded_one() {
         assert_eq!(evidence.elapsed_ms(), 7);
         assert_eq!(evidence.disposition(), Disposition::Resolved);
         assert_eq!(evidence.detail(), None);
-        assert!(evidence.candidates().is_empty());
+        assert_eq!(evidence.candidates(), []);
     }
 
     let satisfied = CanonicalJson::object_of_distinct_members(vec![member(
@@ -1522,7 +1522,7 @@ fn a_terminal_group_records_the_attempt_and_the_activations_fate_together() {
         "a terminal disposition carries no semantic value for anything downstream"
     );
     assert_eq!(terminal.domain(), TerminalDisposition::DOMAIN);
-    assert!(!terminal.to_canonical_bytes().is_empty());
+    assert_ne!(terminal.to_canonical_bytes(), [] as [u8; 0]);
 }
 
 /// The third group, which is not a group at all: a retryable failure
@@ -2254,7 +2254,10 @@ fn read_content_is_never_harvested_however_much_of_it_a_view_holds() {
         view.harvest_roots().is_empty(),
         "a read scope is input, and has no persistence-eligible root at all"
     );
-    assert!(harvest_evidence(&store, &view).unwrap().is_empty());
+    assert_eq!(
+        harvest_evidence(&store, &view).unwrap(),
+        [] as [crate::exec_records::harvest_evidence::HarvestedValue; 0]
+    );
 }
 
 #[test]

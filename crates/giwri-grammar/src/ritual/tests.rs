@@ -357,11 +357,11 @@ fn a_summon_declaring_only_a_command_takes_every_settled_default() {
         "an unselected Runtime is the Ritual default, resolved during graph validation"
     );
     assert_eq!(parsed.timeout, None);
-    assert!(parsed.inputs.is_empty());
-    assert!(parsed.bindings.is_empty());
+    assert_eq!(parsed.inputs, [] as [crate::ritual::InputEntry; 0]);
+    assert_eq!(parsed.bindings, [] as [crate::ritual::Binding; 0]);
     assert!(parsed.slots.is_empty());
     assert_eq!(parsed.policy, None);
-    assert!(parsed.after.is_empty());
+    assert_eq!(parsed.after, [] as [crate::name::Name; 0]);
 }
 
 #[test]
@@ -770,7 +770,10 @@ fn a_runtime_declares_secret_requirements_by_reference_and_delivery_adapter() {
     );
 
     let bare = runtime("capabilities = []\n").unwrap();
-    assert!(bare.runtimes[&name("agent")].secrets.is_empty());
+    assert_eq!(
+        bare.runtimes[&name("agent")].secrets,
+        [] as [crate::secret_requirement::SecretRequirement; 0]
+    );
     assert!(!bare.runtimes[&name("agent")].requires_secrets());
     assert!(
         runtime("secrets = []\n").unwrap().runtimes[&name("agent")]

@@ -664,7 +664,7 @@ mod tests {
         let fetch_runtime = &ritual.runtimes[&name("networked")];
         let offline = &ritual.runtimes[&name("offline")];
         assert_eq!(fetch_runtime.capabilities, vec![Capability::Network]);
-        assert!(offline.capabilities.is_empty());
+        assert_eq!(offline.capabilities, [] as [crate::ritual::Capability; 0]);
         assert!(fetch.has_external_effect_authority(fetch_runtime));
         assert_eq!(
             fetch.effective_ambiguous_retry(fetch_runtime),
@@ -724,7 +724,7 @@ mod tests {
             fetch.policy.is_none(),
             "omitted policy is not an empty policy"
         );
-        assert!(fetch.after.is_empty());
+        assert_eq!(fetch.after, [] as [crate::name::Name; 0]);
 
         assert_eq!(
             ritual.summons[&name("build")].reuse,

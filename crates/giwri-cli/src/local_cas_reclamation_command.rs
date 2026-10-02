@@ -418,11 +418,11 @@ mod tests {
         let objects = LocalObjectStore::open_existing(root.path())
             .expect("opens the existing object layout")
             .expect("the object layout remains present");
-        assert!(
+        assert_eq!(
             objects
                 .stored_identities()
-                .expect("enumerates remaining content")
-                .is_empty()
+                .expect("enumerates remaining content"),
+            [] as [giwri_domain::StorageObjectId; 0]
         );
     }
 

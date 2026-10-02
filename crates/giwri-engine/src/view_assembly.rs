@@ -1691,7 +1691,7 @@ mod tests {
         ];
         for (kind, message) in cases {
             assert_eq!(kind.to_string(), message);
-            assert!(!format!("{kind:?}").is_empty());
+            assert_ne!(format!("{kind:?}"), "");
         }
 
         let staging = AssemblyError::new(

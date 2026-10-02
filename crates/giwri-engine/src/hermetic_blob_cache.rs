@@ -561,7 +561,7 @@ mod tests {
             .store(&digest, b"layer bytes")
             .expect("converges rather than failing");
         assert_eq!(first, second);
-        assert!(residue_in(&cache.at(BLOBS)).is_empty());
+        assert_eq!(residue_in(&cache.at(BLOBS)), [] as [std::string::String; 0]);
         assert_eq!(cache.held(&digest), Some(first));
     }
 
@@ -654,7 +654,7 @@ mod tests {
             .expect("converges rather than failing");
         assert_eq!(stored, cache.blob(&digest));
         assert_eq!(cache.held(&digest), Some(stored));
-        assert!(residue_in(&cache.at(BLOBS)).is_empty());
+        assert_eq!(residue_in(&cache.at(BLOBS)), [] as [std::string::String; 0]);
     }
 
     /// A name already taken by bytes that are not the ones it names is not a
@@ -678,7 +678,7 @@ mod tests {
             b"somebody else's bytes",
             "a refusal removes nothing: the entry could be another writer's live object"
         );
-        assert!(residue_in(&cache.at(BLOBS)).is_empty());
+        assert_eq!(residue_in(&cache.at(BLOBS)), [] as [std::string::String; 0]);
 
         // Nor is an entry that cannot be read at all: unread bytes are never
         // bytes that agree with their name.
@@ -708,7 +708,7 @@ mod tests {
             .expect_err("only a regular file can be the blob its name promises");
         assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
         assert!(cache.blob(&digest).is_dir(), "a refusal removes nothing");
-        assert!(residue_in(&cache.at(BLOBS)).is_empty());
+        assert_eq!(residue_in(&cache.at(BLOBS)), [] as [std::string::String; 0]);
     }
 
     /// A symlink wearing a published tree's name is not that tree. Following
@@ -850,7 +850,7 @@ mod tests {
             "the losing copy is discarded, not left as residue"
         );
         assert!(cache.materialized(&digest));
-        assert!(residue_in(&cache.at(ROOTS)).is_empty());
+        assert_eq!(residue_in(&cache.at(ROOTS)), [] as [std::string::String; 0]);
     }
 
     /// Concurrent realizations of one manifest inside one process — the
@@ -891,7 +891,7 @@ mod tests {
         );
         assert!(cache.materialized(&digest));
         assert_eq!(fs::read(published[0].join("bin")).unwrap(), b"userspace");
-        assert!(residue_in(&cache.at(ROOTS)).is_empty());
+        assert_eq!(residue_in(&cache.at(ROOTS)), [] as [std::string::String; 0]);
         assert_eq!(
             fs::read_dir(cache.at(ROOTS)).unwrap().count(),
             1,
@@ -928,7 +928,7 @@ mod tests {
 
         assert!(stored.iter().all(|path| *path == cache.blob(&digest)));
         assert_eq!(cache.held(&digest), Some(cache.blob(&digest)));
-        assert!(residue_in(&cache.at(BLOBS)).is_empty());
+        assert_eq!(residue_in(&cache.at(BLOBS)), [] as [std::string::String; 0]);
         assert_eq!(fs::read_dir(cache.at(BLOBS)).unwrap().count(), 1);
     }
 

@@ -2416,11 +2416,11 @@ mod tests {
         )
         .expect_err("child admission must propagate a missing durability claim");
         assert_eq!(refusal.kind(), &StoreErrorKind::DurabilityNotClaimed);
-        assert!(
+        assert_eq!(
             unclaimed_registry
                 .enumerate(Some(RecordKind::ExecutionContinuation))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 

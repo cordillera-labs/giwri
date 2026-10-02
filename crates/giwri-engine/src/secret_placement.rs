@@ -656,7 +656,7 @@ mod tests {
             PlacementRefusal::EnginePrivateRoot(engine.clone()),
         ] {
             assert!(refusal.to_string().contains("may not overlap the"));
-            assert!(!refusal.keyword().is_empty());
+            assert_ne!(refusal.keyword(), "");
             assert!(refusal.region().is_absolute());
             assert_eq!(refusal.clone(), refusal);
         }

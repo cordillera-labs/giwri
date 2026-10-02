@@ -1862,7 +1862,7 @@ mod tests {
                 keywords.insert(reason.keyword()),
                 "{reason:?} is spelled twice"
             );
-            assert!(!reason.to_string().is_empty());
+            assert_ne!(reason.to_string(), "");
             assert!(format!("{reason:?}").len() > 2);
         }
         assert_eq!(

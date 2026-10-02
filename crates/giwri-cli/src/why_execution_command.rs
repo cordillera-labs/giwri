@@ -4606,8 +4606,8 @@ mod tests {
         // still declares `userspace`/`environment`, and this call is the only
         // proof they were wired up correctly rather than left as an
         // unreachable stub of the trait.
-        assert!(realization.userspace().is_empty());
-        assert!(realization.environment().is_empty());
+        assert_eq!(realization.userspace(), []);
+        assert_eq!(realization.environment(), []);
         let facts = giwri_engine::RealizationFacts::of(&realization);
         let result = RuntimeResolutionResult::resolved(
             RecordId::generate(RecordKind::RuntimeResolutionResult),
@@ -4869,8 +4869,8 @@ mod tests {
         // wired up correctly rather than left as an unreachable stub of the
         // trait -- the same reasoning `StrongFixtureRealization`'s own test
         // states.
-        assert!(realization.userspace().is_empty());
-        assert!(realization.environment().is_empty());
+        assert_eq!(realization.userspace(), []);
+        assert_eq!(realization.environment(), []);
         giwri_engine::RealizationFacts::of(&realization)
     }
 
@@ -7175,8 +7175,14 @@ mod tests {
                 );
             }
             let child = &branch["segments"].as_array().unwrap()[1];
-            assert!(child["activations"].as_array().unwrap().is_empty());
-            assert!(child["wakings"].as_array().unwrap().is_empty());
+            assert_eq!(
+                child["activations"].as_array().unwrap().as_slice(),
+                &[] as &[serde_json::Value]
+            );
+            assert_eq!(
+                child["wakings"].as_array().unwrap().as_slice(),
+                &[] as &[serde_json::Value]
+            );
         }
         assert!(
             value["payload"]["activations"]
@@ -7946,7 +7952,7 @@ mod tests {
             (RecordedQuestion::GraphInstance, "why.graph-instance"),
         ] {
             assert_eq!(question.location(), location);
-            assert!(!format!("{question:?}").is_empty());
+            assert_ne!(format!("{question:?}"), "");
         }
 
         // Four questions, four locations: a rejection never reports the
@@ -8007,7 +8013,7 @@ mod tests {
         assert_eq!(capture.outcome, "observed");
         assert!(!capture.ambiguous);
         assert_eq!(capture.guidance, None);
-        assert!(capture.transition.created.is_empty());
+        assert_eq!(capture.transition.created, [] as [std::string::String; 0]);
         assert!(capture.authority.executor.is_some());
         assert_eq!(capture.authority.principal, "unknown");
         assert_timestamp_json(
@@ -8032,7 +8038,7 @@ mod tests {
         let publish = explain_boundary(&recorded, &published.to_string()).unwrap();
         assert_eq!(publish.kind, "publish");
         assert_eq!(publish.outcome, "created");
-        assert!(!publish.transition.created.is_empty());
+        assert_ne!(publish.transition.created, [] as [std::string::String; 0]);
         assert!(!publish.ambiguous);
         assert_eq!(publish.guidance, None);
         assert_eq!(
@@ -8087,7 +8093,7 @@ mod tests {
         assert_eq!(answer.value, "none");
         assert!(answer.terminal_observed_at_utc_ms.is_some());
         assert_eq!(answer.terminal_clock_quality.as_deref(), Some("unknown"));
-        assert!(answer.transition.created.is_empty());
+        assert_eq!(answer.transition.created, [] as [std::string::String; 0]);
         assert!(!answer.ambiguous);
         assert_eq!(answer.guidance, None);
         assert_eq!(answer.authority.principal, "unknown");
@@ -8135,8 +8141,8 @@ mod tests {
             .expect("the dispatcher recorded the detail");
         assert_eq!(detail.id().to_string(), answer.record);
         assert_eq!(detail.crossing(), giwri_engine::BoundaryCrossing::Capture);
-        assert!(detail.established().is_empty());
-        assert!(!detail.refusal().is_empty());
+        assert_eq!(detail.established(), &[] as &[std::path::PathBuf]);
+        assert_ne!(detail.refusal(), "");
         let machine = serde_json::to_value(&answer).unwrap();
         assert!(machine["terminal_observed_at_utc_ms"].is_number());
         assert_eq!(machine["terminal_clock_quality"], "unknown");
@@ -8300,8 +8306,11 @@ mod tests {
         drop(content);
 
         let recorded = reopen(root.path());
-        assert!(recorded.attempts_at(activation).is_empty());
-        assert!(recorded.attempts.is_empty());
+        assert_eq!(
+            recorded.attempts_at(activation),
+            [] as [&giwri_engine::Waking; 0]
+        );
+        assert_eq!(recorded.attempts, [] as [giwri_engine::PublishAttempt; 0]);
         let answer = explain_boundary(&recorded, &activation.to_string())
             .expect("the terminal-only boundary failure answers truthfully");
         assert_eq!(answer.kind, "boundary");

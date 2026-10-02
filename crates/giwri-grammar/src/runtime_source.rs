@@ -628,8 +628,8 @@ mod tests {
             OciReferenceError::OverlongComponent,
             OciReferenceError::MalformedDigest,
         ] {
-            assert!(!error.to_string().is_empty());
-            assert!(!format!("{error:?}").is_empty());
+            assert_ne!(error.to_string(), "");
+            assert_ne!(format!("{error:?}"), "");
         }
     }
 
@@ -749,8 +749,8 @@ mod tests {
             NixInstallableError::ControlCharacter,
             NixInstallableError::TooLong,
         ] {
-            assert!(!error.to_string().is_empty());
-            assert!(!format!("{error:?}").is_empty());
+            assert_ne!(error.to_string(), "");
+            assert_ne!(format!("{error:?}"), "");
         }
     }
 

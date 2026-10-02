@@ -724,7 +724,7 @@ mod tests {
             ProviderTextError::TooLong,
         ] {
             assert!(error.to_string().contains("provider-stated value"));
-            assert!(!format!("{error:?}").is_empty());
+            assert_ne!(format!("{error:?}"), "");
         }
         let statable = stated("linux");
         assert_eq!(statable.to_string(), "linux");
@@ -818,7 +818,7 @@ mod tests {
             "PATH",
             "a realization may contribute non-secret environment"
         );
-        assert!(scattered.environment().is_empty());
+        assert_eq!(scattered.environment(), []);
         assert_eq!(whole.platform().get(&name("os")), Some(&stated("linux")));
         assert!(scattered.platform().is_empty());
         assert_eq!(

@@ -564,7 +564,7 @@ mod tests {
         );
         let refused = addressable("sha512:abc").expect_err("V1 addresses sha256 alone");
         assert_eq!(refused.code(), UNUSABLE);
-        assert!(!refused.detail().is_empty());
+        assert_ne!(refused.detail(), "");
     }
 
     /// A registry that never answered is distinguished from one that answered

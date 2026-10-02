@@ -269,7 +269,7 @@ fn shared_tree_children_are_visited_once_and_remain_reachable() {
     let plan = plan_local_cas_reclamation(&content, &registry)
         .expect("a duplicated edge does not confuse the visited set");
 
-    assert!(plan.candidates().is_empty());
+    assert_eq!(plan.candidates(), []);
     assert!(plan.reachable_count() >= 5);
 }
 
@@ -328,11 +328,11 @@ fn apply_recomputes_then_discards_index_entries_before_removing_only_candidates(
     content
         .load(&tree.digest())
         .expect("the registered tree root remains resident");
-    assert!(
+    assert_eq!(
         plan_local_cas_reclamation(&content, &registry)
             .expect("the recomputed inventory is complete")
-            .candidates()
-            .is_empty()
+            .candidates(),
+        []
     );
 }
 
@@ -490,7 +490,7 @@ fn a_symlink_inside_the_object_layout_refuses_apply_without_touching_its_target(
     let error = apply_local_cas_reclamation(&content, &mut registry, &index)
         .expect_err("the complete inventory refuses a symlink entry");
 
-    assert!(!error.to_string().is_empty());
+    assert_ne!(error.to_string(), "");
     assert_eq!(
         std::fs::read(&victim).expect("the outside sentinel remains"),
         b"must remain untouched"
@@ -633,7 +633,7 @@ fn physical_removal_error_reports_the_successful_prefix() {
         } => {
             assert_eq!(removed_count, 1);
             assert_eq!(removed_payload_bytes, first_candidate_bytes);
-            assert!(!detail.is_empty());
+            assert_ne!(detail, "");
         }
         other => panic!("expected an interrupted removal, got {other}"),
     }
@@ -697,7 +697,7 @@ fn reclamation_error_display_and_source_are_complete() {
     ];
 
     for error in errors {
-        assert!(!error.to_string().is_empty());
+        assert_ne!(error.to_string(), "");
         if matches!(
             error,
             LocalCasReclamationError::Storage(_) | LocalCasReclamationError::IndexDiscard(_)

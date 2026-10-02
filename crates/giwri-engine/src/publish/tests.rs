@@ -170,7 +170,7 @@ fn an_occupied_file_destination_refuses_before_mutation() {
 
     assert_eq!(fs::read(&destination).unwrap(), b"old\n");
     assert_eq!(published.outcome().keyword(), "refused_collision");
-    assert!(published.outcome().created().is_empty());
+    assert_eq!(published.outcome().created(), &[] as &[std::path::PathBuf]);
     assert_eq!(
         published.outcome().collisions().len(),
         1,
@@ -318,7 +318,7 @@ fn an_unwritable_parent_stops_a_file_attempt_at_a_recorded_partial() {
     permissions.set_mode(0o755);
     fs::set_permissions(workspace.path(), permissions).unwrap();
     assert_eq!(published.outcome().keyword(), "partial");
-    assert!(published.outcome().created().is_empty());
+    assert_eq!(published.outcome().created(), &[] as &[std::path::PathBuf]);
     assert_eq!(
         published.outcome().refusal().unwrap().path(),
         destination.as_path()
@@ -422,7 +422,7 @@ fn a_destination_with_no_parent_skips_the_parent_preflight() {
         publish_safe_file(source, Path::new("/"), authority(), &store, &registry).unwrap();
 
     assert_eq!(published.outcome().keyword(), "refused_collision");
-    assert!(published.outcome().created().is_empty());
+    assert_eq!(published.outcome().created(), &[] as &[std::path::PathBuf]);
     assert_eq!(
         published.record().destination().pre_state(),
         NodeState::Directory
@@ -448,7 +448,7 @@ fn a_safe_publish_creates_the_whole_tree_with_fidelity_and_no_aliases() {
         .expect("the attempt completes");
 
     assert_eq!(outcome.outcome().keyword(), "created");
-    assert!(outcome.outcome().collisions().is_empty());
+    assert_eq!(outcome.outcome().collisions(), &[] as &[Collision]);
     assert!(outcome.outcome().refusal().is_none());
     let published = contents(&destination);
     assert_eq!(
@@ -591,7 +591,7 @@ fn a_collision_refuses_the_attempt_without_mutating_the_destination() {
             ),
         ]
     );
-    assert!(outcome.outcome().created().is_empty());
+    assert_eq!(outcome.outcome().created(), &[] as &[std::path::PathBuf]);
 
     // Nothing was written: not the colliding paths, and not the
     // non-colliding ones either. The refusal is all-or-nothing.
@@ -821,7 +821,7 @@ fn a_refusal_after_the_first_creation_is_a_truthful_partial() {
     let refusal = outcome.outcome().refusal().expect("a partial was refused");
     let created = outcome.outcome().created();
     assert_eq!(refusal.path(), occupied.join("lib.rs"));
-    assert!(!refusal.message().is_empty());
+    assert_ne!(refusal.message(), "");
     assert_eq!(
         created,
         [
@@ -923,7 +923,7 @@ fn an_unproducible_value_refuses_at_the_path_it_was_bound_for() {
     assert_eq!(published.outcome().keyword(), "partial");
     let refusal = published.outcome().refusal().expect("a partial names one");
     assert_eq!(refusal.path(), destination.join("README.md"));
-    assert!(!refusal.message().is_empty());
+    assert_ne!(refusal.message(), "");
     assert_eq!(
         published.outcome().created(),
         [destination.as_path()],
@@ -1308,7 +1308,7 @@ fn something_that_is_neither_file_nor_directory_is_a_collision() {
     let collisions = outcome.outcome().collisions();
     assert_eq!(collisions.len(), 1);
     assert!(outcome.outcome().refusal().is_none());
-    assert!(outcome.outcome().created().is_empty());
+    assert_eq!(outcome.outcome().created(), &[] as &[std::path::PathBuf]);
     assert_eq!(collisions[0].found(), NodeState::Other);
     assert_eq!(collisions[0].needed(), NodeState::File);
     assert!(
@@ -1541,7 +1541,7 @@ fn a_publish_attempt_body_is_pinned_to_exactly_these_bytes() {
         body.contains(&format!(r#""path":"{}/only.txt""#, partial_root.display())),
         "{body}"
     );
-    assert!(partial.outcome().created().is_empty());
+    assert_eq!(partial.outcome().created(), &[] as &[std::path::PathBuf]);
     assert!(partial.outcome().to_string().starts_with("partial after 0"));
     fs::set_permissions(&partial_root, fs::Permissions::from_mode(0o755)).expect("restored");
 
@@ -3877,7 +3877,7 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
             record,
             "the round trip is lossless for {shape}"
         );
-        assert!(!record.outcome().to_string().is_empty());
+        assert_ne!(record.outcome().to_string(), "");
         seen.push(shape);
     }
     seen.sort_unstable();

@@ -935,7 +935,7 @@ mod tests {
         let refused = record_input_conflict(&store, &interrupted, &fact, &disposition)
             .expect_err("the observer stops the group at its barrier");
         assert!(matches!(refused, ConflictGroupOutcome::Resolution(_)));
-        assert!(!refused.to_string().is_empty());
+        assert_ne!(refused.to_string(), "");
         assert!(
             observer
                 .registry_reached()
@@ -1076,7 +1076,7 @@ mod tests {
         );
 
         let as_error: &dyn std::error::Error = &refused;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
         assert!(format!("{refused:?}").contains("DivergentActivation"));
     }
 

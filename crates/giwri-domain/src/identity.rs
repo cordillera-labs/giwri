@@ -265,7 +265,7 @@ mod tests {
             "project identity must be a version 7 UUID"
         );
         let as_error: &dyn std::error::Error = &ProjectIdError::NotVersion7;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
         assert!(format!("{:?}", ProjectIdError::MalformedUuid).contains("MalformedUuid"));
 
         assert!(serde_json::from_str::<ProjectId>("\"nope\"").is_err());

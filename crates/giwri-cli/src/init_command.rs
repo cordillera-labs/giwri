@@ -599,7 +599,10 @@ mod tests {
         assert!(rendered.contains("Capture grant is empty"), "{rendered}");
         let written = fs::read_to_string(root.path().join("giwri.toml")).unwrap();
         let config = ProjectConfig::parse(&written).expect("what init writes, the schema accepts");
-        assert!(config.capture.include.is_empty());
+        assert_eq!(
+            config.capture.include,
+            [] as [giwri_grammar::CapturePattern; 0]
+        );
     }
 
     #[test]

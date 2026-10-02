@@ -59,10 +59,9 @@ fn assert_no_references(
     domain: DigestDomain,
     bytes: &[u8],
 ) {
-    assert!(
-        decode_body(content, id, domain, bytes)
-            .expect("the canonical body decodes")
-            .is_empty()
+    assert_eq!(
+        decode_body(content, id, domain, bytes).expect("the canonical body decodes"),
+        [] as [giwri_domain::ContentDigest; 0]
     );
 }
 

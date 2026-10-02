@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn an_empty_reserved_set_is_a_caller_owned_value() {
         let empty = ReservedPaths::empty();
-        assert!(empty.paths().is_empty());
+        assert_eq!(empty.paths(), []);
     }
 
     #[test]

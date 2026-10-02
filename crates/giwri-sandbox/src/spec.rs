@@ -1467,7 +1467,7 @@ mod tests {
         let bare = spec();
         assert_eq!(bare.network(), NetworkAuthority::Denied);
         assert_eq!(bare.working_directory().as_node(), "/");
-        assert!(bare.scopes().is_empty());
+        assert_eq!(bare.scopes(), []);
         assert!(bare.ceilings().is_empty());
         assert!(bare.environment().is_empty());
         assert_eq!(bare.stdout(), &OutputRouting::Discard);

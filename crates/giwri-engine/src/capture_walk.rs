@@ -1896,7 +1896,7 @@ mod tests {
 
         let (staged, observations) =
             stage_root_at(&anchor, root.path(), boundary).expect("the source stages");
-        assert!(observations.unmapped.is_empty());
+        assert_eq!(observations.unmapped, [] as [std::string::String; 0]);
         let preserved = staged
             .preserve(&store)
             .expect("the clean staged tree is preserved child-before-parent");
@@ -1939,7 +1939,7 @@ mod tests {
         let (staged, observations) =
             stage_root_at(&anchor, root.path(), WholeRoot).expect("the staged walk completes");
 
-        assert!(observations.unmapped.is_empty());
+        assert_eq!(observations.unmapped, [] as [std::string::String; 0]);
         assert!(
             staged_store.physical_objects().is_empty(),
             "staging computes the same tree without persisting before acceptance"
@@ -2608,7 +2608,7 @@ mod tests {
         // An explicitly empty Capture: an intentionally empty project state,
         // which is a real preserved tree rather than nothing at all.
         let empty = digest_of(&store, root.path(), "[capture]\ninclude = []\n");
-        assert!(names(&store, &empty).is_empty());
+        assert_eq!(names(&store, &empty), [] as [std::string::String; 0]);
         assert_eq!(
             empty,
             TreeRecord::new([]).expect("the empty record").digest(),
@@ -2712,7 +2712,7 @@ mod tests {
             root.path(),
             "[capture]\ninclude = [\"src/absent/\"]\n",
         );
-        assert!(names(&store, &nothing).is_empty());
+        assert_eq!(names(&store, &nothing), [] as [std::string::String; 0]);
 
         // An include naming a file selects the file and not its siblings, and a
         // sibling *file* on the way is never read.
@@ -2767,7 +2767,10 @@ mod tests {
             CaptureBoundary::new(&swallowed.capture, &ReservedPaths::from(&swallowed)),
         )
         .expect("an emptied include never fails a Capture");
-        assert!(names(&store, &empty.digest()).is_empty());
+        assert_eq!(
+            names(&store, &empty.digest()),
+            [] as [std::string::String; 0]
+        );
     }
 
     /// Invariant 6: an entry the walk cannot read, name, locate, or represent is
@@ -3690,7 +3693,10 @@ mod tests {
             }]
         );
         assert_eq!(report.unmapped, ["README.md"]);
-        assert!(report.unmatched.is_empty());
+        assert_eq!(
+            report.unmatched,
+            [] as [crate::capture_walk::UnmatchedPattern; 0]
+        );
 
         let grant = config(
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\", \"target/\"]\n",
@@ -3730,7 +3736,10 @@ mod tests {
             ["a/b/keep.txt"]
         );
         assert_eq!(report.unmapped, ["outside.txt"]);
-        assert!(report.excluded.is_empty());
+        assert_eq!(
+            report.excluded,
+            [] as [crate::capture_walk::ExcludedRoot; 0]
+        );
     }
 
     #[test]
@@ -3743,7 +3752,10 @@ mod tests {
 
         let absent = classify(root.path(), grant);
         assert_eq!(absent.unmapped, ["target"]);
-        assert!(absent.excluded.is_empty());
+        assert_eq!(
+            absent.excluded,
+            [] as [crate::capture_walk::ExcludedRoot; 0]
+        );
         assert_eq!(
             absent.unmatched,
             vec![UnmatchedPattern {
@@ -3762,7 +3774,10 @@ mod tests {
                 by: ExclusionReason::Grant(ExcludeIndex::Authored(0)),
             }]
         );
-        assert!(present.unmatched.is_empty());
+        assert_eq!(
+            present.unmatched,
+            [] as [crate::capture_walk::UnmatchedPattern; 0]
+        );
     }
 
     #[test]
@@ -3795,7 +3810,10 @@ mod tests {
             root.path(),
             "[capture]\ninclude = []\nexclude = [\"absent/\"]\n",
         );
-        assert!(empty.unmatched.is_empty());
+        assert_eq!(
+            empty.unmatched,
+            [] as [crate::capture_walk::UnmatchedPattern; 0]
+        );
     }
 
     #[test]
@@ -3936,7 +3954,10 @@ mod tests {
         let report = sink.inner.finish();
 
         assert_eq!(report.unmapped, ["target"]);
-        assert!(report.unmatched.is_empty());
+        assert_eq!(
+            report.unmatched,
+            [] as [crate::capture_walk::UnmatchedPattern; 0]
+        );
         assert!(!root.path().join("target").exists());
     }
 
@@ -3965,7 +3986,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["giwri.toml", "keep.txt"]
         );
-        assert!(report.excluded.is_empty());
+        assert_eq!(
+            report.excluded,
+            [] as [crate::capture_walk::ExcludedRoot; 0]
+        );
     }
 
     #[test]

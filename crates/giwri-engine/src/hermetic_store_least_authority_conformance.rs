@@ -381,7 +381,7 @@ fn each_runtimes_specification_carries_only_its_own_secrets_and_network_authorit
             Some(&declared.to_owned())
         );
     }
-    assert!(!agent.runtime().is_empty());
+    assert_ne!(agent.runtime(), []);
     assert_eq!(targets(&agent), targets(&offline));
     assert_eq!(targets(&agent), targets(&publish));
 }

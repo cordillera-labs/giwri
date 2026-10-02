@@ -1197,7 +1197,7 @@ mod tests {
     #[test]
     fn process_os_arguments_use_the_same_utf8_conversion() {
         let converted = convert_argv(std::env::args_os()).unwrap();
-        assert!(!converted.is_empty());
+        assert_ne!(converted, [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -1217,7 +1217,7 @@ mod tests {
             "--history-revision",
             "not-a-record-id",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
         assert!(stderr.contains("expected a typed RitualRevision record id"));
     }
@@ -1249,7 +1249,7 @@ mod tests {
             "--history-revision",
             &wrong_family_text,
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
         assert!(
             stderr.contains(&format!("cannot associate {wrong_family}")),
@@ -1263,7 +1263,7 @@ mod tests {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
         assert!(stdout.starts_with("valid: 12 summon(s)"));
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
     }
 
     #[test]
@@ -1274,14 +1274,14 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["protocol_version"], 1);
         assert_eq!(value["payload"]["summon_count"], 12);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
     }
 
     #[test]
     fn a_failed_validate_reports_the_located_error_on_stderr() {
         let file = fixture("giwri_schema = ");
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("invalid TOML"));
     }
 
@@ -1290,7 +1290,7 @@ mod tests {
         let file = fixture("giwri_schema = ");
         let (stdout, stderr) =
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["protocol_version"], 1);
         assert_eq!(value["error"]["code"], "syntax");
@@ -1334,7 +1334,7 @@ mod tests {
             "absent",
             "build",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("no Summon, expansion site, or gather named 'absent'"));
     }
 
@@ -1344,11 +1344,11 @@ mod tests {
         let path = file.path().to_str().unwrap();
 
         let (stdout, stderr) = run_args(&["giwri", "inspect", path]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("invalid TOML"));
 
         let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "a"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("invalid TOML"));
     }
 
@@ -1358,11 +1358,11 @@ mod tests {
         let path = file.path().to_str().unwrap();
 
         let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "absent"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("no Summon named 'absent' is declared"));
 
         let (stdout, stderr) = run_args(&["giwri", "why", path, "skipped-if", "absent"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("no Summon named 'absent' is declared"));
     }
 
@@ -1377,8 +1377,8 @@ mod tests {
             "validate",
             ritual.path().to_str().unwrap(),
         ]);
-        assert!(stdout.is_empty());
-        assert!(!stderr.is_empty());
+        assert_eq!(stdout, "");
+        assert_ne!(stderr, "");
     }
 
     #[test]
@@ -1394,8 +1394,8 @@ mod tests {
             "validate",
             ritual.path().to_str().unwrap(),
         ]);
-        assert!(!stdout.is_empty());
-        assert!(stderr.is_empty());
+        assert_ne!(stdout, "");
+        assert_eq!(stderr, "");
     }
 
     /// A `giwri.toml` whose first `exclude` entry is already covered by its
@@ -1469,7 +1469,7 @@ mod tests {
     #[test]
     fn a_capture_warning_stays_visible_when_the_command_it_preceded_fails() {
         let (stdout, stderr, status) = run_failing_with_project(USELESS_NARROWING, false);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(
             stderr.starts_with("warning: capture.exclude[0]:"),
             "human mode prints the warning ahead of the failure"
@@ -1511,7 +1511,7 @@ mod tests {
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
 
         let (stdout, _, _) = run_with_project(effective, true);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -1725,7 +1725,7 @@ mod tests {
             .unwrap()
             .stored_identities()
             .unwrap();
-        assert!(remaining.is_empty());
+        assert_eq!(remaining, [] as [giwri_domain::StorageObjectId; 0]);
         assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
     }
 
@@ -1817,7 +1817,7 @@ mod tests {
         ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "project_not_initialized");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
 
@@ -1864,15 +1864,15 @@ mod tests {
     #[test]
     fn help_is_printed_to_stdout_and_exits_success() {
         let (stdout, stderr) = run_args(&["giwri", "--help"]);
-        assert!(!stdout.is_empty());
-        assert!(stderr.is_empty());
+        assert_ne!(stdout, "");
+        assert_eq!(stderr, "");
     }
 
     #[test]
     fn an_unknown_subcommand_is_a_usage_error_on_stderr() {
         let (stdout, stderr) = run_args(&["giwri", "frobnicate"]);
-        assert!(stdout.is_empty());
-        assert!(!stderr.is_empty());
+        assert_eq!(stdout, "");
+        assert_ne!(stderr, "");
     }
 
     #[test]
@@ -1902,7 +1902,7 @@ mod tests {
             .collect();
         let (stdout, stderr) = run_os_args(args_os);
         assert!(stdout.starts_with("valid: 12 summon(s)"));
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
     }
 
     #[cfg(unix)]
@@ -1913,7 +1913,7 @@ mod tests {
         let broken = OsString::from_vec(vec![0xFF, 0x2E, b't', b'o', b'm', b'l']);
         let args_os = vec![OsString::from("giwri"), OsString::from("validate"), broken];
         let (stdout, stderr) = run_os_args(args_os);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("argv[2]"));
         assert!(stderr.contains("the argument is not valid UTF-8"));
     }
@@ -1973,7 +1973,7 @@ mod tests {
             "--unlinked",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -1996,7 +1996,7 @@ mod tests {
             "--unlinked",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2037,7 +2037,7 @@ mod tests {
         assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
         assert_eq!(envelope["payload"]["resume"]["parent"], root_id);
         assert!(envelope["payload"]["resume"]["child"].is_null());
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2053,7 +2053,7 @@ mod tests {
         ]);
         let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -2065,7 +2065,7 @@ mod tests {
         let malformed = run_args_with_status(&["giwri", "--json", "resume", "not-a-record"]);
         let envelope: serde_json::Value = serde_json::from_str(&malformed.0).unwrap();
         assert_eq!(envelope["error"]["code"], "graph_instance_admission");
-        assert!(malformed.1.is_empty());
+        assert_eq!(malformed.1, "");
         assert_eq!(malformed.2, ExitCode::from(EXIT_FAILURE));
 
         let capture = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Capture);
@@ -2079,7 +2079,7 @@ mod tests {
                 .unwrap()
                 .contains("found capture")
         );
-        assert!(wrong_family.1.is_empty());
+        assert_eq!(wrong_family.1, "");
         assert_eq!(wrong_family.2, ExitCode::from(EXIT_FAILURE));
 
         let continuation =
@@ -2093,7 +2093,7 @@ mod tests {
             &continuation.to_string(),
             "--events",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("--json and --events cannot both be given"));
         assert_eq!(status, ExitCode::from(EXIT_USAGE));
     }
@@ -2119,7 +2119,7 @@ mod tests {
                 .unwrap()
                 .contains("giwri.toml")
         );
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
 
@@ -2231,7 +2231,7 @@ mod tests {
             &mut bare_err,
         );
         let bare_stdout = String::from_utf8(bare_out).unwrap();
-        assert!(String::from_utf8(bare_err).unwrap().is_empty());
+        assert_eq!(String::from_utf8(bare_err).unwrap(), "");
         let bare_value: serde_json::Value = serde_json::from_str(&bare_stdout).unwrap();
         assert!(
             bare_value.get("warnings").is_none(),
@@ -2340,7 +2340,7 @@ mod tests {
             "awaken",
             missing.to_str().unwrap(),
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("could not read the file"));
         assert_eq!(
             format!("{status:?}"),
@@ -2384,7 +2384,7 @@ mod tests {
 
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--project", root, "why", "waking", "unreadable"]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("why.waking:"), "stderr was {stderr:?}");
         assert_eq!(
             format!("{status:?}"),
@@ -2848,11 +2848,12 @@ mod tests {
             "content identity is correspondence, never a derivation claim"
         );
         let independent_grimoire_report = query("grimoire", &independent_grimoire.to_string());
-        assert!(
+        assert_eq!(
             independent_grimoire_report["derivations"]
                 .as_array()
                 .unwrap()
-                .is_empty()
+                .as_slice(),
+            &[] as &[serde_json::Value]
         );
 
         let bloodline_report = query("bloodline", &bloodline.to_string());
@@ -2929,7 +2930,10 @@ mod tests {
 
         let unselected_report = query("bloodline", &unselected_id.to_string());
         assert_eq!(unselected_report["selection"]["state"], "unselected");
-        assert!(unselected_report["advances"].as_array().unwrap().is_empty());
+        assert_eq!(
+            unselected_report["advances"].as_array().unwrap().as_slice(),
+            &[] as &[serde_json::Value]
+        );
 
         for (entity, kind) in [
             ("grimoire", giwri_domain::RecordKind::Grimoire),
@@ -3141,7 +3145,7 @@ mod tests {
             "init",
         ]);
         assert!(stdout.starts_with("initialized project '"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3153,7 +3157,7 @@ mod tests {
             project.path().to_str().unwrap(),
             "init",
         ]);
-        assert!(stdout.is_empty());
+        assert_eq!(stdout, "");
         assert!(stderr.contains("never overwrites"), "{stderr}");
         assert_eq!(
             format!("{status:?}"),
@@ -3171,7 +3175,7 @@ mod tests {
             "capture",
         ]);
         assert!(stdout.starts_with("captured:"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3188,7 +3192,7 @@ mod tests {
             project.path().to_str().unwrap(),
             "capture",
         ]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "project_not_initialized");
         assert_eq!(
@@ -3295,7 +3299,7 @@ mod tests {
         let status = dispatch_status(&cli, &search, &mut out, &mut err);
         let stdout = String::from_utf8(out).unwrap();
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(err.is_empty());
+        assert_eq!(err, [] as [u8; 0]);
         assert_eq!(value["error"]["code"], "unreadable_file");
         assert_eq!(
             format!("{status:?}"),
@@ -3334,7 +3338,7 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let (_, stderr, capture_status) =
             run_args_with_status(&["giwri", "--project", root, "capture"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{capture_status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3344,7 +3348,7 @@ mod tests {
         assert!(before > 0, "Capture made immutable objects");
 
         let (_, stderr, status) = run_args_with_status(&["giwri", "--project", root, "status"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(count_files(&objects), before);
         assert_eq!(
             format!("{status:?}"),
@@ -3361,7 +3365,7 @@ mod tests {
         let root = populated.path().to_str().unwrap();
         let (_, stderr, init_status) =
             run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{init_status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3369,7 +3373,7 @@ mod tests {
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
         assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
         assert_eq!(
@@ -3394,7 +3398,7 @@ mod tests {
         let empty_root = empty.path().to_str().unwrap();
         let (_, stderr, init_status) =
             run_args_with_status(&["giwri", "--project", empty_root, "init"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{init_status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3429,8 +3433,14 @@ mod tests {
         );
         let manifest = std::fs::read_to_string(populated.path().join("giwri.toml")).unwrap();
         let config = giwri_grammar::ProjectConfig::parse(&manifest).unwrap();
-        assert!(config.capture.include.is_empty());
-        assert!(config.capture.exclude.is_empty());
+        assert_eq!(
+            config.capture.include,
+            [] as [giwri_grammar::CapturePattern; 0]
+        );
+        assert_eq!(
+            config.capture.exclude,
+            [] as [giwri_grammar::CapturePattern; 0]
+        );
 
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
@@ -3509,7 +3519,7 @@ mod tests {
                 "status",
             ]);
             let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-            assert!(stderr.is_empty());
+            assert_eq!(stderr, "");
             assert_eq!(value["error"]["code"], "capture_observation_failed");
             assert_eq!(
                 format!("{status:?}"),
@@ -3718,7 +3728,7 @@ mod tests {
             target.to_str().unwrap(),
         ]);
         assert!(stdout.starts_with("published: created"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
@@ -3752,7 +3762,7 @@ mod tests {
             destination.path().to_str().unwrap(),
         ]);
         assert!(stdout.starts_with("refused:"), "{stdout}");
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))

@@ -102,12 +102,15 @@ mod tests {
 
     #[test]
     fn an_effective_capture_reports_no_warnings() {
-        assert!(capture_warnings(&config("")).is_empty());
-        assert!(
+        assert_eq!(
+            capture_warnings(&config("")),
+            [] as [giwri_protocol::MachineWarning; 0]
+        );
+        assert_eq!(
             capture_warnings(&config(
                 "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n"
-            ))
-            .is_empty()
+            )),
+            [] as [giwri_protocol::MachineWarning; 0]
         );
     }
 

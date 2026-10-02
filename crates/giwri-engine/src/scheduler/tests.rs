@@ -199,7 +199,7 @@ fn a_chain_is_walked_in_dependency_order_one_activation_at_a_time() {
     let traversal = traverse(&graph(CHAIN), &BTreeSet::new(), &mut decider).unwrap();
 
     assert_eq!(decider.decided, ["build", "test", "report"]);
-    assert!(decider.skipped.is_empty());
+    assert_eq!(decider.skipped, [] as [std::string::String; 0]);
     assert_eq!(
         traversal.attempted(),
         [&name("build"), &name("test"), &name("report")]
@@ -922,6 +922,6 @@ fn only_a_failed_decision_carries_an_underlying_cause() {
             std::error::Error::source(&structural).is_none(),
             "a graph GIWRI refuses has no underlying cause to report: {structural}"
         );
-        assert!(!structural.to_string().is_empty());
+        assert_ne!(structural.to_string(), "");
     }
 }

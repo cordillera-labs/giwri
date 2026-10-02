@@ -2756,7 +2756,7 @@ mod tests {
         assert_eq!(project.apply(week()).counted(Disposition::Released), 1);
         let again = project.apply(week());
         assert_eq!(again.counted(Disposition::Released), 0);
-        assert!(again.entries().is_empty());
+        assert_eq!(again.entries(), []);
     }
 
     /// The Nix sweep reads and writes one directory.
@@ -3048,7 +3048,7 @@ mod tests {
         )
         .expect("the history reads");
 
-        assert!(report.entries().is_empty());
+        assert_eq!(report.entries(), []);
         assert_eq!(report.form(), ReclamationForm::Plan);
         assert_eq!(report.idle_days(), 7);
         assert!(!provider_cache_root(root.path()).path().exists());

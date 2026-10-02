@@ -613,7 +613,7 @@ mod tests {
                 .contains("requires a tree content identity")
         );
         let as_error: &dyn std::error::Error = &fault;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
         assert!(format!("{fault:?}").contains("ChildDomain"));
 
         assert!(

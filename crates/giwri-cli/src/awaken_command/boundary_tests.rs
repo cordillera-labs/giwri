@@ -5658,29 +5658,29 @@ fn interrupted_run_root_admission_exposes_neither_root_record() {
         &mut Vec::new(),
     );
     assert!(result.is_err(), "the second transaction is root admission");
-    assert!(
+    assert_eq!(
         recorded::<GraphInstanceRecord>(
             project.path(),
             RecordKind::GraphInstance,
             GraphInstanceRecord::decode,
-        )
-        .is_empty()
+        ),
+        [] as [giwri_engine::GraphInstanceRecord; 0]
     );
-    assert!(
+    assert_eq!(
         recorded::<ExecutionContinuationRecord>(
             project.path(),
             RecordKind::ExecutionContinuation,
             ExecutionContinuationRecord::decode,
-        )
-        .is_empty()
+        ),
+        [] as [giwri_engine::ExecutionContinuationRecord; 0]
     );
-    assert!(
+    assert_eq!(
         recorded::<ActivationRecord>(
             project.path(),
             RecordKind::Activation,
             ActivationRecord::decode,
-        )
-        .is_empty()
+        ),
+        [] as [giwri_engine::ActivationRecord; 0]
     );
     assert_eq!(
         recorded::<CaptureRecord>(project.path(), RecordKind::Capture, CaptureRecord::decode).len(),
@@ -6404,7 +6404,10 @@ fn an_established_collision_fails_the_activation_and_leaves_the_destination_alon
     );
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].outcome().keyword(), "refused_collision");
-    assert!(attempts[0].outcome().created().is_empty());
+    assert_eq!(
+        attempts[0].outcome().created(),
+        &[] as &[std::path::PathBuf]
+    );
 }
 
 /// §6 and invariants 20–22: an attempt refused after creation had begun is
