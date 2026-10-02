@@ -418,10 +418,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![second_root]
         );
-        assert!(
-            closure
-                .derivations_touching_revision(revision(999))
-                .is_empty()
+        assert_eq!(
+            closure.derivations_touching_revision(revision(999)),
+            Vec::<&crate::derivation::GrimoireDerivation>::new()
         );
         assert_eq!(third_root, fixture::identity_at::<RitualRevisionId>(30));
     }
@@ -540,10 +539,16 @@ mod tests {
 
         let selection = scion(&closure, stable());
         assert_eq!(selection, Selection::Unselected);
-        assert!(selection.claimants().is_empty());
+        assert_eq!(selection.claimants(), [] as [RitualRevisionId; 0]);
         assert_eq!(selection.resolved("b").expect("no divergence"), None);
-        assert!(advance_frontier(&closure, stable()).is_empty());
-        assert!(scion_claimants(&closure, stable()).is_empty());
+        assert_eq!(
+            advance_frontier(&closure, stable()),
+            [] as [BloodlineAdvanceId; 0]
+        );
+        assert_eq!(
+            scion_claimants(&closure, stable()),
+            [] as [RitualRevisionId; 0]
+        );
     }
 
     #[test]

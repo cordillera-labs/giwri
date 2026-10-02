@@ -1599,8 +1599,8 @@ mod tests {
                 Some(identity(Probe::BASE).definition_text()),
                 "a resolved status stands against the Scion's own bytes"
             );
-            assert!(status.claimants().is_empty());
-            assert!(status.content_matches().is_empty());
+            assert_eq!(status.claimants(), []);
+            assert_eq!(status.content_matches(), []);
         }
     }
 
@@ -1622,7 +1622,7 @@ mod tests {
             .store
             .status(None, "other.toml", &Probe::edited())
             .unwrap();
-        assert!(unmatched.content_matches().is_empty());
+        assert_eq!(unmatched.content_matches(), []);
         assert_eq!(
             unmatched.definition_text(),
             Some(identity(&Probe::edited()).definition_text()),
@@ -2125,7 +2125,7 @@ mod tests {
 
         assert_eq!(revision.ancestry(), &Ancestry::Unresolved);
         assert_eq!(revision.grimoire(), probe.grimoire);
-        assert!(revision.ancestry().intrinsic_parents().is_empty());
+        assert_eq!(revision.ancestry().intrinsic_parents(), []);
         assert_eq!(
             probe.scion(),
             Selection::Scion(probe.root),
@@ -2173,7 +2173,7 @@ mod tests {
                 &ImportPlan::PreserveApocryphal,
             )
             .unwrap();
-        assert!(outcome.content_matches().is_empty());
+        assert_eq!(outcome.content_matches(), []);
         let registration = outcome
             .registration()
             .expect("an unknown definition is preserved apocryphally");
