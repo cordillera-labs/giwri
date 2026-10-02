@@ -496,7 +496,10 @@ mod tests {
         // except its writes answers without effect, so the swallowed
         // refusals above can only have come from install and discard.
         assert_eq!(RefusingWrites.lookup("00").unwrap(), None);
-        assert!(RefusingWrites.enumerate().unwrap().is_empty());
+        assert_eq!(
+            RefusingWrites.enumerate().unwrap(),
+            [] as [ContentDescriptor; 0]
+        );
         RefusingWrites.clear().unwrap();
     }
 

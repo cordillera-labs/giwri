@@ -379,7 +379,7 @@ mod tests {
         let index = DurableContentIndex::create(root.path()).unwrap();
         let error = resolve_content_ref(&content, &index, reference).unwrap_err();
         assert_eq!(error.kind(), &StoreErrorKind::MissingContent);
-        assert!(index.enumerate().unwrap().is_empty());
+        assert_eq!(index.enumerate().unwrap(), [] as [ContentDescriptor; 0]);
     }
 
     /// An index that answers reads from an inner memory index but refuses
@@ -470,7 +470,7 @@ mod tests {
         // have come from the write surfaces.
         assert_eq!(index.enumerate().unwrap().len(), 1);
         index.clear().unwrap();
-        assert!(index.enumerate().unwrap().is_empty());
+        assert_eq!(index.enumerate().unwrap(), [] as [ContentDescriptor; 0]);
     }
 
     #[test]
@@ -525,10 +525,9 @@ mod tests {
         assert_eq!(indexed.len(), 2);
         assert!(indexed.iter().any(|entry| entry.digest() == file.digest()));
         assert!(indexed.iter().any(|entry| entry.digest() == tree.digest()));
-        assert!(
-            verify_local_content_index(&content, &index)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            verify_local_content_index(&content, &index).unwrap(),
+            [] as [std::string::String; 0]
         );
     }
 
