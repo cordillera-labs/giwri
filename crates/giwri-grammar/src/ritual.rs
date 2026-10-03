@@ -936,56 +936,7 @@ fn parse_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
     Ok(from)
 }
 
-/// The closed terminal disposition vocabulary policy switches on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Disposition {
-    Resolved,
-    ExecutionFailed,
-    ContractFailed,
-    InputConflicted,
-    Abandoned,
-    Skipped,
-    PublishAmbiguous,
-}
-
-impl Disposition {
-    /// Every terminal disposition an output policy may route, in a fixed
-    /// order so that effective-policy iteration never depends on which
-    /// classes an author happened to declare.
-    pub const ALL: [Self; 7] = [
-        Self::Resolved,
-        Self::ExecutionFailed,
-        Self::ContractFailed,
-        Self::InputConflicted,
-        Self::Abandoned,
-        Self::Skipped,
-        Self::PublishAmbiguous,
-    ];
-
-    /// The authored `policy` key that routes this disposition.
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Resolved => "resolved",
-            Self::ExecutionFailed => "execution_failed",
-            Self::ContractFailed => "contract_failed",
-            Self::InputConflicted => "input_conflicted",
-            Self::Abandoned => "abandoned",
-            Self::Skipped => "skipped",
-            Self::PublishAmbiguous => "publish_ambiguous",
-        }
-    }
-
-    /// The disposition a recorded key names, or `None` when it names none.
-    ///
-    /// The inverse of [`Self::key`], and public because a recorded terminal
-    /// fact read back from storage has to become this closed vocabulary again
-    /// without a second table of spellings existing to disagree with the first.
-    #[must_use]
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|class| class.key() == key)
-    }
-}
+pub use giwri_domain::Disposition;
 
 /// Producer-side activation routing.
 ///

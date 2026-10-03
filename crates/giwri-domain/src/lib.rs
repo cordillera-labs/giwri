@@ -20,6 +20,7 @@ mod path;
 mod principal;
 mod record;
 mod reserved;
+mod terminal_classification;
 mod time;
 mod tree;
 
@@ -53,5 +54,6 @@ pub use principal::{
 };
 pub use record::{RecordId, RecordIdError, RecordKind};
 pub use reserved::{ENGINE_RESERVED_CAPTURE_SEGMENTS, ENGINE_STATE_DIRECTORY, GIT_DIRECTORY};
+pub use terminal_classification::{AttemptKind, DetailCode, Disposition, EvidenceShape};
 pub use time::{ClockQuality, ObservationDuration, ObservationTimestamp};
 pub use tree::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};

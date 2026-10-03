@@ -23,8 +23,8 @@
 //!
 //! # Two layers, and only one of them is open
 //!
-//! The top layer is [`Disposition`], the closed six-class vocabulary
-//! `giwri-ritual` already owns. Beneath it,
+//! The top layer is [`Disposition`], the closed seven-class vocabulary
+//! shared from `giwri-domain`. Beneath it,
 //! `docs/gather-population-record-encoding.md` freezes a **registry** of detail
 //! codes, each with a fixed evidence shape:
 //!
@@ -43,7 +43,7 @@
 //! execution_failed  secret_unresolved       null      <- added by M2.1
 //! ```
 //!
-//! [`DetailCode`] is that registry, whole. It is stated whole rather than
+//! [`DetailCode`] is that shared registry, whole. It is stated whole rather than
 //! partially because it is one frozen table: a build that knew only the codes
 //! this slice happens to produce could not read a history another slice wrote,
 //! and half a closed vocabulary is not a closed vocabulary. Widening the
@@ -80,190 +80,12 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::PlacementError;
 use crate::secret_resolution::{DeliveryFailure, SecretUnresolved};
 use crate::slot_observation::{SlotFailure, SlotObservation};
-use giwri_domain::CanonicalJson;
+use giwri_domain::{AttemptKind, CanonicalJson};
 use giwri_grammar::{Disposition, Name};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
 use std::fmt;
 
-/// Which evidence shape a detail code carries.
-///
-/// The registry fixes one shape per code, so this is the table's second column
-/// rather than a caller's choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum EvidenceShape {
-    /// `null`.
-    Absent,
-    /// `{"exit_code": <integer>}`.
-    ExitCode,
-    /// `{"signal": <integer>}`.
-    Signal,
-    /// `{"slot": <declared slot name>}`.
-    Slot,
-    /// `{"bindings": [{"from":…, "target":…}, …]}`.
-    Bindings,
-}
-
-/// The frozen V1 registry of terminal detail codes.
-///
-/// Codes are registered and versioned with the schema, never free text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DetailCode {
-    /// The payload chose a non-zero exit status.
-    NonzeroExit,
-    /// The payload, or the sandbox around it, was terminated by a signal.
-    Signalled,
-    /// The wall-clock ceiling was reached.
-    Timeout,
-    /// The attempt was authorized and no payload process ran under it, whether
-    /// because the host refused isolation, the specification was unrealizable,
-    /// a setup step failed, or the image itself could not be started.
-    SpawnFailed,
-    /// A declared slot's path is not in the terminal view.
-    SlotMissing,
-    /// A declared slot's path is there and is something else.
-    SlotKindMismatch,
-    /// A declared slot's path is there, is the right kind, and its semantic
-    /// adapter refused its content.
-    SlotAdapterFailed,
-    /// The Activation's immutable inputs contradicted, before any Waking.
-    InputConflicted,
-    /// Replay of an ambiguous Waking was blocked by the effective policy.
-    AmbiguousRetryUnsafe,
-    /// No further attempt at this Activation is authorized.
-    RetryLimitExhausted,
-    /// A Summon-produced incoming edge was decided as not activated.
-    UpstreamNotActivated,
-    /// A payload secret the pinned Runtime requires could not be resolved or
-    /// delivered, after the Waking was authoritative and before anything was
-    /// spawned.
-    ///
-    /// `spawn_failed` is wrong for this and stays wrong for it: that code
-    /// asserts a spawn was attempted, and here it was not. The distinction is
-    /// the whole point of the code —
-    /// `docs/runtime-environment-and-secret-semantics.md` §8.2 requires the
-    /// classification to preserve "the payload never launched" rather than
-    /// invent a payload failure or a sandbox failure.
-    SecretUnresolved,
-    /// A stream a declared slot claims as a semantic value exceeded its
-    /// effective capture ceiling, so the Waking cannot resolve that stream as a
-    /// value at all.
-    ///
-    /// A semantic capture is exact or failed: truncating one into success would
-    /// present part of what a payload said as the whole of it. Whatever bytes
-    /// were already retained are failure evidence and nothing more. Diagnostic
-    /// truncation is deliberately not this code — it changes no disposition.
-    StdioCaptureLimitExceeded,
-    /// The transport a capture is enforced through could not be established,
-    /// after the Waking was authoritative and before anything was spawned.
-    ///
-    /// `spawn_failed` is wrong for this for the same reason it is wrong for
-    /// `secret_unresolved`: that code asserts a spawn was attempted, and here
-    /// it was not. A ceiling this engine cannot enforce is not a ceiling, so
-    /// `docs/waking-resource-ceiling-semantics.md` §9 requires the refusal to
-    /// happen before the payload rather than the claim to be weakened after it.
-    CaptureUnenforceable,
-}
-
-impl DetailCode {
-    /// Every registered code, in the order the registry states them.
-    pub const ALL: [Self; 14] = [
-        Self::NonzeroExit,
-        Self::Signalled,
-        Self::Timeout,
-        Self::SpawnFailed,
-        Self::SlotMissing,
-        Self::SlotKindMismatch,
-        Self::SlotAdapterFailed,
-        Self::InputConflicted,
-        Self::AmbiguousRetryUnsafe,
-        Self::RetryLimitExhausted,
-        Self::UpstreamNotActivated,
-        Self::SecretUnresolved,
-        Self::StdioCaptureLimitExceeded,
-        Self::CaptureUnenforceable,
-    ];
-
-    /// The registered spelling of this code.
-    #[must_use]
-    pub const fn keyword(self) -> &'static str {
-        match self {
-            Self::NonzeroExit => "nonzero_exit",
-            Self::Signalled => "signalled",
-            Self::Timeout => "timeout",
-            Self::SpawnFailed => "spawn_failed",
-            Self::SlotMissing => "slot_missing",
-            Self::SlotKindMismatch => "slot_kind_mismatch",
-            Self::SlotAdapterFailed => "slot_adapter_failed",
-            Self::InputConflicted => "input_conflicted",
-            Self::AmbiguousRetryUnsafe => "ambiguous_retry_unsafe",
-            Self::RetryLimitExhausted => "retry_limit_exhausted",
-            Self::UpstreamNotActivated => "upstream_not_activated",
-            Self::SecretUnresolved => "secret_unresolved",
-            Self::StdioCaptureLimitExceeded => "stdio_capture_limit_exceeded",
-            Self::CaptureUnenforceable => "capture_unenforceable",
-        }
-    }
-
-    /// The registered code a recorded keyword names, or `None` when it names
-    /// none.
-    ///
-    /// The registry is frozen, so a body naming a code this build does not
-    /// list is refused rather than reported as an unknown string.
-    #[must_use]
-    pub fn of_keyword(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|code| code.keyword() == value)
-    }
-
-    /// The disposition this code details.
-    ///
-    /// The registry assigns each code to exactly one class, so a detail can
-    /// never claim a disposition its code does not belong to.
-    #[must_use]
-    pub const fn disposition(self) -> Disposition {
-        match self {
-            Self::NonzeroExit
-            | Self::Signalled
-            | Self::Timeout
-            | Self::SpawnFailed
-            | Self::SecretUnresolved
-            | Self::StdioCaptureLimitExceeded
-            | Self::CaptureUnenforceable => Disposition::ExecutionFailed,
-            Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
-                Disposition::ContractFailed
-            }
-            Self::InputConflicted => Disposition::InputConflicted,
-            Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
-            Self::UpstreamNotActivated => Disposition::Skipped,
-        }
-    }
-
-    /// The evidence shape this code carries.
-    #[must_use]
-    pub const fn evidence_shape(self) -> EvidenceShape {
-        match self {
-            Self::NonzeroExit => EvidenceShape::ExitCode,
-            Self::Signalled => EvidenceShape::Signal,
-            Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
-                EvidenceShape::Slot
-            }
-            Self::InputConflicted => EvidenceShape::Bindings,
-            Self::Timeout
-            | Self::SpawnFailed
-            | Self::SecretUnresolved
-            | Self::StdioCaptureLimitExceeded
-            | Self::CaptureUnenforceable
-            | Self::AmbiguousRetryUnsafe
-            | Self::RetryLimitExhausted
-            | Self::UpstreamNotActivated => EvidenceShape::Absent,
-        }
-    }
-}
-
-impl fmt::Display for DetailCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.keyword())
-    }
-}
+pub use giwri_domain::{DetailCode, EvidenceShape};
 
 /// One binding that participated in an input contradiction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -934,13 +756,13 @@ impl AttemptOutcome {
     pub fn to_canonical_value(&self) -> CanonicalJson {
         let (kind, detail) = match self {
             Self::Ended(TerminalOutcome::Exited { code }) => {
-                ("exited", CanonicalJson::integer(*code))
+                (AttemptKind::Exited, CanonicalJson::integer(*code))
             }
             Self::Ended(TerminalOutcome::Signalled { signal }) => {
-                ("signalled", CanonicalJson::integer(*signal))
+                (AttemptKind::Signalled, CanonicalJson::integer(*signal))
             }
             Self::Ended(TerminalOutcome::TimedOut { limit }) => (
-                "timed_out",
+                AttemptKind::TimedOut,
                 CanonicalJson::saturating_integer(
                     i128::try_from(limit.as_millis()).unwrap_or(i128::MAX),
                 ),
@@ -949,12 +771,12 @@ impl AttemptOutcome {
             // carries only reasons this build enumerates. See
             // [`PreLaunchFailure::canonical_detail`].
             Self::NeverLaunched(failure) => (
-                "never_launched",
+                AttemptKind::NeverLaunched,
                 CanonicalJson::string(failure.canonical_detail()),
             ),
         };
         CanonicalJson::object_of_distinct_members(vec![
-            member("kind", CanonicalJson::string(kind)),
+            member("kind", CanonicalJson::string(kind.keyword())),
             member("detail", detail),
         ])
     }
@@ -991,18 +813,15 @@ impl AttemptOutcome {
             // The kind decides which of the encoder's three numeric domains
             // the detail has to fall in, so it is carried rather than collapsed
             // to "is it a number".
-            let kind = outcome.named("kind", |kind| match kind {
-                "exited" | "signalled" | "timed_out" | "never_launched" => Some(kind.to_owned()),
-                _ => None,
-            })?;
-            match kind.as_str() {
+            let kind = outcome.named("kind", AttemptKind::of_keyword)?;
+            match kind {
                 // `TerminalOutcome`'s exit code and signal number are both
                 // `i32` (`giwri_sandbox::boundary`), and `CanonicalJson::integer`
                 // takes exactly that. A stored `i64` outside the range is a
                 // shape this runtime cannot construct and therefore cannot have
                 // written, so admitting it would be admitting a record from
                 // somewhere else as one of ours.
-                "exited" | "signalled" => {
+                AttemptKind::Exited | AttemptKind::Signalled => {
                     i32::try_from(outcome.integral("detail")?)
                         .map(drop)
                         .map_err(|_| {
@@ -1017,7 +836,7 @@ impl AttemptOutcome {
                 // never negative, and never past the safe-integer bound the
                 // clamp enforces. `integral` already refuses anything outside
                 // that bound, so what is left to say is the sign.
-                "timed_out" => {
+                AttemptKind::TimedOut => {
                     if outcome.integral("detail")? < 0 {
                         return Err(BodyReader::wrong_shape(
                             "detail",
@@ -1025,7 +844,7 @@ impl AttemptOutcome {
                         ));
                     }
                 }
-                _ => {
+                AttemptKind::NeverLaunched => {
                     outcome.text("detail")?;
                 }
             }
