@@ -78,6 +78,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::CaptureBindingOutsideGrant { .. } => "capture_binding_outside_grant",
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::InvalidJsonShape(_) => "invalid_json_shape",
+        DefinitionErrorKind::InvalidArgumentDefault(_) => "invalid_argument_default",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",

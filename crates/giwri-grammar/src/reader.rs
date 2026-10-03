@@ -9,7 +9,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::{Name, SlotRef};
 use crate::scope::{CapturePattern, ViewPath};
-use giwri_domain::{LogicalPath, ProjectId, RecordId, RecordKind};
+use giwri_domain::{CanonicalJson, LogicalPath, ProjectId, RecordId, RecordKind};
 
 pub(crate) type Result<T> = std::result::Result<T, DefinitionError>;
 
@@ -84,6 +84,43 @@ impl<'a> ValueReader<'a> {
         self.value
             .as_integer()
             .ok_or_else(|| self.wrong_type("an integer"))
+    }
+
+    /// Convert an authored TOML value to exact semantic JSON, with no
+    /// datetime coercion or integer rounding.
+    pub(crate) fn canonical_json(&self) -> Result<CanonicalJson> {
+        match self.value {
+            toml::Value::String(value) => Ok(CanonicalJson::string(value)),
+            toml::Value::Integer(value) => CanonicalJson::exact_integer(*value).map_err(|error| {
+                self.error(DefinitionErrorKind::InvalidArgumentDefault(
+                    error.to_string(),
+                ))
+            }),
+            toml::Value::Float(value) => CanonicalJson::number(*value).map_err(|error| {
+                self.error(DefinitionErrorKind::InvalidArgumentDefault(
+                    error.to_string(),
+                ))
+            }),
+            toml::Value::Boolean(value) => Ok(CanonicalJson::boolean(*value)),
+            toml::Value::Array(_) => Ok(CanonicalJson::array(
+                self.array()?
+                    .into_iter()
+                    .map(|item| item.canonical_json())
+                    .collect::<Result<Vec<_>>>()?,
+            )),
+            toml::Value::Table(_) => Ok(CanonicalJson::object_of_distinct_members(
+                self.table()?
+                    .entries()
+                    .into_iter()
+                    .map(|(key, item)| Ok((key.to_owned(), item.canonical_json()?)))
+                    .collect::<Result<Vec<_>>>()?,
+            )),
+            toml::Value::Datetime(_) => {
+                Err(self.error(DefinitionErrorKind::InvalidArgumentDefault(
+                    "TOML dates and times have no implicit JSON representation".to_owned(),
+                )))
+            }
+        }
     }
 
     pub(crate) fn array(&self) -> Result<Vec<Self>> {

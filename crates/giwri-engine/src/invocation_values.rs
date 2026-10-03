@@ -6,7 +6,7 @@
 //! bytes only after the entire set has passed validation.
 
 use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain};
-use giwri_grammar::{JsonShape, JsonShapeViolation, Name};
+use giwri_grammar::{ArgumentDefinition, JsonShape, JsonShapeViolation, Name};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreResult};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -46,6 +46,14 @@ impl ArgumentDeclaration {
     #[must_use]
     pub fn default_bytes(&self) -> Option<&[u8]> {
         self.default_bytes.as_deref()
+    }
+}
+
+impl TryFrom<&ArgumentDefinition> for ArgumentDeclaration {
+    type Error = JsonShapeViolation;
+
+    fn try_from(authored: &ArgumentDefinition) -> Result<Self, Self::Error> {
+        Self::new(authored.shape.clone(), authored.default.clone())
     }
 }
 
@@ -265,6 +273,25 @@ mod tests {
             Some(CanonicalJson::string("mid")),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn authored_argument_reaches_the_same_admission_validator() {
+        let table = toml::Value::Table(
+            toml::from_str(
+                "kind = 'json'\nshape = { type = 'integer', min = 1, max = 10 }\ndefault = 5",
+            )
+            .unwrap(),
+        );
+        let authored = ArgumentDefinition::from_authored(&table, "ritual.argument.rounds").unwrap();
+        let declaration = ArgumentDeclaration::try_from(&authored).unwrap();
+        let values = InvocationValues::resolve(
+            &BTreeMap::from([(name("rounds"), declaration)]),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(values.values()[0].canonical_bytes(), b"5");
+        assert_eq!(values.values()[0].origin(), InvocationValueOrigin::Default);
     }
 
     #[test]

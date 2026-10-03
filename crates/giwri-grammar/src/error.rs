@@ -63,6 +63,8 @@ pub enum DefinitionErrorKind {
     },
     /// A JSON slot/argument constraint is not a closed, realizable shape.
     InvalidJsonShape(String),
+    /// An argument's authored TOML default cannot become its exact semantic JSON value.
+    InvalidArgumentDefault(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     ConflictingInputSource,
@@ -199,6 +201,9 @@ impl fmt::Display for DefinitionErrorKind {
                 write!(f, "unknown value '{value}'; expected one of {expected}")
             }
             Self::InvalidJsonShape(message) => write!(f, "invalid JSON shape: {message}"),
+            Self::InvalidArgumentDefault(message) => {
+                write!(f, "invalid invocation argument default: {message}")
+            }
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {
                 f.write_str("input entry declares both 'from' and 'evidence-from'")

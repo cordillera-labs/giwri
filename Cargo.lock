@@ -848,6 +848,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "toml",
  "zeroize",
 ]
 

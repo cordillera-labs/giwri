@@ -21,6 +21,7 @@
 //!
 //! [`vocabulary`] is where every name an author may write is defined, once.
 
+mod argument;
 mod authored_duration;
 mod byte_limit;
 mod capture_disposition;
@@ -37,9 +38,11 @@ mod ritual;
 mod runtime_source;
 mod scope;
 mod secret_requirement;
+mod value_source;
 pub mod vocabulary;
 mod worked_example;
 
+pub use argument::ArgumentDefinition;
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
@@ -75,5 +78,6 @@ pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
     SecretFileNameError, SecretRequirement, secret_path_variable,
 };
+pub use value_source::{ValueSource, ValueSourceError, VisitValue};
 pub use vocabulary::reserved::ReservedPaths;
 pub use worked_example::WORKED_EXAMPLE;
