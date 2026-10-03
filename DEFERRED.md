@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Dynamic argv delivery of typed Summon inputs (2026-10-02)
+- **Deferred from:** `docs/typed-value-flow-design.md` §“One semantic input boundary, three delivery adapters,” building on `docs/semantic-value-and-slot-model.md`, `docs/authored-surface-schema.md`, and `docs/state-transition-and-dataflow-semantics.md`.
+- **What remains:** Add an authored argv-element binding adapter: one constrained scalar value becomes exactly one argument; an explicitly ordered, typed collection may expand to several arguments under declared cardinality and byte ceilings. Preserve exact source/value provenance in the Waking and exact-reuse contract. Reject NUL, ambiguous/unordered expansion, secret values, and interpolation into shell command text; keep the executable selection separately pinned. Validate authored ceilings before launch, classify any operating-system `E2BIG` as a known non-launch, and test option-like values, zero elements, and shell-invoking commands.
+- **Why deferred:** The first recurrence slice can bind its inputs through filesystem projections, dynamic environment variables, and the existing immutable-file stdin adapter. Argv is a useful fourth delivery surface for command-line-only tools but adds command-construction and option-injection risks without helping establish control-flow, join, or loop correctness. It is an additive generic input adapter, not a new control node, secret-delivery mechanism, or live inter-Activation channel; schedule it when a real Ritual needs the command-line-only interface.
+- **Status:** Pending
+
 ## Size-based Capture admission budgets (2026-09-24)
 - **Deferred from:** `agent-plans/2026-09-17-capture-unmapped-reporting.md`.
 - **What remains:** Define and enforce a bounded admission budget for the size of included content, with an operator-visible refusal and tests for files, trees and concurrent mutation.
