@@ -52,6 +52,9 @@ pub enum DigestDomain {
     Activation,
     /// Recorded finite collection values as canonical values.
     CollectionValue,
+    /// A generic semantic JSON value in canonical JCS encoding, distinct
+    /// from a mapped collection even when its payload is an array.
+    JsonValue,
     /// Semantic gather population records as canonical values.
     GatherPopulation,
     /// Canonical `Grimoire` history-authority record bodies.
@@ -137,7 +140,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -151,6 +154,7 @@ impl DigestDomain {
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
+        Self::JsonValue,
         Self::GatherPopulation,
         Self::HistoryGrimoire,
         Self::HistoryRitualRevision,
@@ -190,6 +194,7 @@ impl DigestDomain {
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
+            Self::JsonValue => "json-value",
             Self::GatherPopulation => "gather-population",
             Self::HistoryGrimoire => "history-grimoire",
             Self::HistoryRitualRevision => "history-ritual-revision",
@@ -235,6 +240,7 @@ impl DigestDomain {
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
+            Self::JsonValue => "giwri:v1:json-value",
             Self::GatherPopulation => "giwri:v1:gather-population",
             Self::HistoryGrimoire => "giwri:v1:history-grimoire",
             Self::HistoryRitualRevision => "giwri:v1:history-ritual-revision",
@@ -574,6 +580,7 @@ mod tests {
                 "effective-configuration",
             ),
             (DigestDomain::CollectionValue, "collection-value"),
+            (DigestDomain::JsonValue, "json-value"),
             (DigestDomain::GatherPopulation, "gather-population"),
             (DigestDomain::HistoryGrimoire, "history-grimoire"),
             (

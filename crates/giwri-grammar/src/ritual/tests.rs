@@ -1338,6 +1338,7 @@ fn a_summon_slot_requires_its_observation_adapter() {
         SummonSlot {
             adapter: Some(Adapter::Path(ViewPath::new("/report.json").unwrap())),
             kind: SlotKind::File,
+            shape: None,
         }
     );
 
@@ -1364,6 +1365,14 @@ fn a_summon_slot_requires_its_observation_adapter() {
             found: "integer",
         }
     );
+    assert_eq!(
+        kind_of("slots.report = { path = \"/r\", kind = \"file\", shape = { type = \"any\" } }\n"),
+        DefinitionErrorKind::ShapeOnNonJsonSlot,
+    );
+    assert!(matches!(
+        kind_of("slots.report = { path = \"/r\", kind = \"json\" }\n"),
+        DefinitionErrorKind::UnknownValue { .. }
+    ));
 }
 
 #[test]
@@ -2710,6 +2719,7 @@ fn a_summon_slot_claims_exactly_its_declared_keys() {
             (summon_slot::STREAM, "\"stdout\""),
             (summon_slot::LIMIT, "\"1KiB\""),
             (summon_slot::KIND, "\"file\""),
+            (summon_slot::SHAPE, "{ type = \"boolean\" }"),
         ],
         &[summon_slot::PATH, summon_slot::KIND],
         |entries| {

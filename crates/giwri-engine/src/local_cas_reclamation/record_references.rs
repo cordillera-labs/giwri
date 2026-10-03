@@ -5,9 +5,9 @@ use crate::history_payload_refs;
 use crate::record_encoding::RecordDecodeError;
 use crate::{
     ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, InputConflictFact, PublishAttempt, ResolvedInputSet,
-    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
-    WakingResult,
+    GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InputConflictFact, PublishAttempt,
+    ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, StdioFragment,
+    TerminalDisposition, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -16,6 +16,12 @@ use giwri_store::{ContentStore, LocalObjectStore, RegisteredRecord};
 #[cfg(test)]
 #[path = "record_reference_tests.rs"]
 mod tests;
+
+fn input_value_references(value: ImmutableValue) -> impl Iterator<Item = ContentDigest> {
+    let projected = value.content();
+    let semantic = value.semantic_content();
+    std::iter::once(projected).chain((semantic != projected).then_some(semantic))
+}
 
 /// Loads, validates, and decodes one admitted record body using the codec that
 /// owns its record family, then returns only typed references to stored CAS
@@ -174,8 +180,12 @@ fn decode_inputs(
             let references = body
                 .inputs()
                 .iter()
-                .map(|input| input.value().content())
-                .chain(body.stdin().map(|stdin| stdin.value().content()))
+                .flat_map(|input| input_value_references(input.value()))
+                .chain(
+                    body.stdin()
+                        .into_iter()
+                        .flat_map(|stdin| input_value_references(stdin.value())),
+                )
                 .collect();
             Ok((body.id(), references))
         }
@@ -187,10 +197,11 @@ fn decode_inputs(
                 .overlaps()
                 .iter()
                 .flat_map(|overlap| {
-                    std::iter::once(overlap.first().value().content())
-                        .chain(std::iter::once(overlap.second().value().content()))
-                        .chain(overlap.overlap().held().map(|value| value.content()))
-                        .chain(std::iter::once(overlap.overlap().asserted().content()))
+                    [overlap.first().value(), overlap.second().value()]
+                        .into_iter()
+                        .chain(overlap.overlap().held())
+                        .chain(std::iter::once(overlap.overlap().asserted()))
+                        .flat_map(input_value_references)
                 })
                 .collect();
             Ok((body.id(), references))

@@ -113,6 +113,9 @@ fn slot_value(slot: &SummonSlot) -> CanonicalJson {
     if let Some(adapter) = &slot.adapter {
         members.push(member("adapter", adapter_value(adapter)));
     }
+    if let Some(shape) = &slot.shape {
+        members.push(member("shape", shape.to_canonical_json()));
+    }
     CanonicalJson::object_of_distinct_members(members)
 }
 
@@ -317,6 +320,7 @@ mod tests {
         SummonSlot {
             adapter: Some(Adapter::Path(ViewPath::new(path).unwrap())),
             kind: SlotKind::File,
+            shape: None,
         }
     }
 
@@ -418,7 +422,14 @@ mod tests {
 
     /// A slot declared through `adapter`, with `kind`.
     fn adapted(adapter: Option<Adapter>, kind: SlotKind) -> BTreeMap<Name, SummonSlot> {
-        BTreeMap::from([(Name::new("report").unwrap(), SummonSlot { adapter, kind })])
+        BTreeMap::from([(
+            Name::new("report").unwrap(),
+            SummonSlot {
+                adapter,
+                kind,
+                shape: None,
+            },
+        )])
     }
 
     /// One envelope differing from the fixture's in exactly one member.
@@ -672,6 +683,7 @@ mod tests {
                 limit: Some(ByteLimit::parse("4KiB").unwrap()),
             })),
             kind: SlotKind::File,
+            shape: None,
         };
         let without = SummonSlot {
             adapter: Some(Adapter::Stream(StreamSlot {
@@ -679,6 +691,7 @@ mod tests {
                 limit: None,
             })),
             kind: SlotKind::File,
+            shape: None,
         };
         let keyed = |slot: SummonSlot| {
             ReuseKeyBody::new(

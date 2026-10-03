@@ -15,6 +15,7 @@
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
+use crate::json_shape::JsonShape;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
@@ -613,6 +614,8 @@ pub enum SlotKind {
     Tree,
     /// A single JSON array, recorded as a canonical collection value.
     Collection,
+    /// A canonical semantic JSON value, independent of mapped collections.
+    Json,
 }
 
 impl SlotKind {
@@ -627,6 +630,7 @@ impl SlotKind {
             Self::File => "file",
             Self::Tree => "tree",
             Self::Collection => "collection",
+            Self::Json => "json",
         }
     }
 
@@ -636,7 +640,11 @@ impl SlotKind {
     /// reading that record back needs the same table that wrote it.
     #[must_use]
     pub fn of_keyword(value: &str) -> Option<Self> {
-        <Self as Keyword>::from_keyword(value)
+        if value == "json" {
+            Some(Self::Json)
+        } else {
+            <Self as Keyword>::from_keyword(value)
+        }
     }
 }
 
@@ -750,6 +758,8 @@ pub enum Adapter {
 pub struct SummonSlot {
     pub adapter: Option<Adapter>,
     pub kind: SlotKind,
+    /// Only semantic JSON slots may constrain their canonical value shape.
+    pub shape: Option<JsonShape>,
 }
 
 impl SummonSlot {
@@ -811,6 +821,11 @@ impl SummonSlot {
             }
         };
         let kind = reader.required(summon_slot::KIND)?.keyword()?;
+        let shape = match reader.optional(summon_slot::SHAPE) {
+            Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
+            Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
+            None => None,
+        };
         // A stream is a sequence of bytes. `file` says those bytes are the
         // value and `collection` says they are one JSON array; there is no
         // sequence of bytes that is a directory, and a `tree` here would be a
@@ -819,7 +834,11 @@ impl SummonSlot {
             return Err(value.error(DefinitionErrorKind::StreamSlotKind));
         }
         reader.finish()?;
-        Ok(Self { adapter, kind })
+        Ok(Self {
+            adapter,
+            kind,
+            shape,
+        })
     }
 }
 
@@ -1300,7 +1319,7 @@ impl Summon {
                 if slot.path().is_some() {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
                 }
-                if slot.kind == SlotKind::Collection {
+                if !matches!(slot.kind, SlotKind::File | SlotKind::Tree) {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotKind));
                 }
             }

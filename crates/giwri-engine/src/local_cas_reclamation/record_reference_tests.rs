@@ -250,6 +250,38 @@ fn resolved_input_set_references_each_input_and_stdin_value() {
 }
 
 #[test]
+fn json_input_reference_keeps_semantic_and_projected_file_content() {
+    let (_root, content) = local_store();
+    let id = RecordId::generate(RecordKind::ResolvedInputSet);
+    let provenance = RecordId::generate(RecordKind::ActivationResolution);
+    let json = digest(DigestDomain::JsonValue, b"1");
+    let file = digest(DigestDomain::FileContent, b"1");
+    let value = CanonicalJson::object_of_distinct_members(vec![
+        member("content", text(&file)),
+        member("kind", text(TreeEntryKind::File.as_str())),
+        member("semantic", text(&json)),
+    ]);
+    let input = CanonicalJson::object_of_distinct_members(vec![
+        member("access", text("read")),
+        member("provenance", text(&provenance)),
+        member("slot", text("score")),
+        member("source", text("resolution")),
+        member("target", text("/score.json")),
+        member("value", value),
+    ]);
+    let bytes = body(vec![
+        member("activation", text(&ActivationId::generate())),
+        member("id", text(&id)),
+        member("inputs", CanonicalJson::array([input])),
+    ]);
+
+    assert_eq!(
+        decode_body(&content, id, ResolvedInputSet::DOMAIN, &bytes).unwrap(),
+        vec![file, json]
+    );
+}
+
+#[test]
 fn input_conflict_witness_keeps_both_operands_and_all_overlap_values() {
     let (_root, content) = local_store();
     let id = RecordId::generate(RecordKind::InputConflict);

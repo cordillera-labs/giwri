@@ -73,6 +73,7 @@ impl ContentKind {
             | DigestDomain::RuntimeDefinition
             | DigestDomain::EffectiveConfiguration
             | DigestDomain::CollectionValue
+            | DigestDomain::JsonValue
             | DigestDomain::GatherPopulation
             // A key is a claim about a program rather than a record or a
             // workflow value: it names no bytes the store ever holds.

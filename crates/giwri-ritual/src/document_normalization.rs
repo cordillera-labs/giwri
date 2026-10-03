@@ -607,6 +607,9 @@ pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> C
         None => {}
     }
     members.push(member("kind", CanonicalJson::string(slot.kind.keyword())));
+    if let Some(shape) = &slot.shape {
+        members.push(member("shape", shape.to_canonical_json()));
+    }
     CanonicalJson::object_of_distinct_members(members)
 }
 

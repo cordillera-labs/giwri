@@ -42,7 +42,7 @@
 //! answer a user has already been given.
 
 use giwri_domain::CanonicalJson;
-use giwri_domain::{ContentDigest, LogicalPath, TreeEntry, TreeEntryKind};
+use giwri_domain::{ContentDigest, DigestDomain, LogicalPath, TreeEntry, TreeEntryKind};
 use giwri_grammar::{AccessMode, Containment, ViewPath, containment};
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreResult};
 use std::fmt;
@@ -52,13 +52,18 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 /// One immutable value, as the view sees it: what kind of node it is and which
 /// content identity fills it.
 ///
-/// The pair is exactly what a resolved [`TreeEntry`] carries, which is what
-/// lets a narrow projection be compared against a broad tree's own entry with
-/// no translation step in between.
+/// The process-visible pair is exactly what a resolved [`TreeEntry`] carries,
+/// which lets a narrow projection be compared against a broad tree's entry.
+/// A JSON source also retains its separate semantic identity: its canonical
+/// bytes become a file node, but that delivery projection is not a conversion
+/// of the value's type or a replacement for its source digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ImmutableValue {
     kind: TreeEntryKind,
     content: ContentDigest,
+    /// Semantic identity when the filesystem node is only a delivery
+    /// projection of a differently typed value (currently JSON).
+    semantic: Option<ContentDigest>,
 }
 
 /// Error returned when a value cannot describe a node of an execution view.
@@ -72,6 +77,11 @@ pub enum ValueError {
         /// The domain the supplied content identity actually belongs to.
         found: giwri_domain::DigestDomain,
     },
+    /// A JSON-file projection named something other than a JSON value.
+    SemanticDomain {
+        /// The supplied semantic domain.
+        found: DigestDomain,
+    },
 }
 
 impl fmt::Display for ValueError {
@@ -82,6 +92,12 @@ impl fmt::Display for ValueError {
                 "a {kind} value requires a {} content identity, not {found}",
                 kind.child_domain()
             ),
+            Self::SemanticDomain { found } => {
+                write!(
+                    f,
+                    "a JSON-file projection requires a JSON value, not {found}"
+                )
+            }
         }
     }
 }
@@ -99,7 +115,11 @@ impl ImmutableValue {
     /// appear inside a tree can never be asserted at a target either.
     pub fn new(kind: TreeEntryKind, content: ContentDigest) -> Result<Self, ValueError> {
         if content.domain() == kind.child_domain() {
-            Ok(Self { kind, content })
+            Ok(Self {
+                kind,
+                content,
+                semantic: None,
+            })
         } else {
             Err(ValueError::ChildDomain {
                 kind,
@@ -126,17 +146,51 @@ impl ImmutableValue {
         Self::new(TreeEntryKind::File, content)
     }
 
+    /// A canonical JSON value delivered through an ordinary filesystem file.
+    /// The file digest decides view overlap; the JSON digest remains the exact
+    /// semantic source identity in the recorded input and reuse contract.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a file or JSON digest from the wrong domain.
+    pub fn json_file(file: ContentDigest, json: ContentDigest) -> Result<Self, ValueError> {
+        let mut value = Self::file(file)?;
+        if json.domain() != DigestDomain::JsonValue {
+            return Err(ValueError::SemanticDomain {
+                found: json.domain(),
+            });
+        }
+        value.semantic = Some(json);
+        Ok(value)
+    }
+
     /// What kind of node this value fills.
     #[must_use]
     pub const fn kind(&self) -> TreeEntryKind {
         self.kind
     }
 
-    /// The content identity of the value itself. This is the reference
-    /// dataflow routes by, and the only thing that decides agreement.
+    /// The process-visible content identity used for materialization and
+    /// view agreement. Use [`Self::semantic_content`] for typed source identity.
     #[must_use]
     pub const fn content(&self) -> ContentDigest {
         self.content
+    }
+
+    /// The source's typed content identity, which equals the view identity
+    /// for an ordinary file or tree.
+    #[must_use]
+    pub const fn semantic_content(&self) -> ContentDigest {
+        match self.semantic {
+            Some(content) => content,
+            None => self.content,
+        }
+    }
+
+    /// The process-visible node fact, excluding provenance/type metadata.
+    #[must_use]
+    pub fn same_view_node(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.content == other.content
     }
 
     /// The value one already-resolved tree entry describes.
@@ -144,14 +198,22 @@ impl ImmutableValue {
         Self {
             kind: entry.kind(),
             content: *entry.child(),
+            semantic: None,
         }
     }
 
     pub(crate) fn to_canonical_value(self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("content", CanonicalJson::string(self.content.to_string())),
             member("kind", CanonicalJson::string(self.kind.as_str())),
-        ])
+        ];
+        if let Some(semantic) = self.semantic {
+            members.push(member(
+                "semantic",
+                CanonicalJson::string(semantic.to_string()),
+            ));
+        }
+        CanonicalJson::object_of_distinct_members(members)
     }
 
     /// The immutable value one recorded object states.
@@ -164,10 +226,22 @@ impl ImmutableValue {
         BodyReader::item(member, value, |reader| {
             let kind = reader.named("kind", TreeEntryKind::of_str)?;
             let content = reader.named("content", |content| content.parse().ok())?;
-            Self::new(kind, content).map_err(|_| RecordDecodeError::UnexpectedShape {
-                member: member.to_owned(),
-                expected: "an immutable value whose content identity matches its kind",
-            })
+            let mut decoded =
+                Self::new(kind, content).map_err(|_| RecordDecodeError::UnexpectedShape {
+                    member: member.to_owned(),
+                    expected: "an immutable value whose content identity matches its kind",
+                })?;
+            if reader.optional_member("semantic").is_some() {
+                let semantic: ContentDigest = reader.named("semantic", |text| text.parse().ok())?;
+                if kind != TreeEntryKind::File || semantic.domain() != DigestDomain::JsonValue {
+                    return Err(RecordDecodeError::UnexpectedShape {
+                        member: "semantic".to_owned(),
+                        expected: "a JSON semantic identity projected as a file",
+                    });
+                }
+                decoded.semantic = Some(semantic);
+            }
+            Ok(decoded)
         })
     }
 }
@@ -472,7 +546,7 @@ pub fn compose<P: PhysicalObjectStore>(
 fn same_target(relation: Containment, first: &Projection, second: &Projection) -> Coherence {
     let held = first.value();
     let asserted = second.value();
-    if held == asserted {
+    if held.same_view_node(&asserted) {
         return Coherence::Agree;
     }
     Coherence::Contradict(Overlap {
@@ -516,7 +590,7 @@ fn descend<P: PhysicalObjectStore>(
         return contradiction(None, Disagreement::Absent);
     };
     let held = ImmutableValue::of_entry(&entry);
-    if held == asserted {
+    if held.same_view_node(&asserted) {
         return Ok(Coherence::Agree);
     }
     contradiction(
@@ -561,6 +635,34 @@ mod tests {
                 expected: "an immutable value whose content identity matches its kind",
             }
         );
+    }
+
+    #[test]
+    fn json_delivery_retains_semantic_identity_without_changing_view_coherence() {
+        let (store, _) = fixture::store();
+        let file = fixture::file(&store, b"{\"ok\":true}");
+        let json = ContentDigest::compute(DigestDomain::JsonValue, b"{\"ok\":true}");
+        let projected = ImmutableValue::json_file(file, json).unwrap();
+        let ordinary = ImmutableValue::file(file).unwrap();
+
+        assert_eq!(projected.semantic_content(), json);
+        assert_eq!(ordinary.semantic_content(), file);
+        assert_ne!(projected, ordinary, "recorded source types differ");
+        assert_eq!(
+            ImmutableValue::decode("value", &projected.to_canonical_value()).unwrap(),
+            projected
+        );
+        assert_eq!(
+            compose(
+                &store,
+                &fixture::projection("/in.json", projected),
+                &fixture::projection("/in.json", ordinary),
+            )
+            .unwrap(),
+            Coherence::Agree,
+            "the same process-visible file is coherent regardless of source type"
+        );
+        assert!(ImmutableValue::json_file(file, file).is_err());
     }
 
     /// Both witness vocabularies read back through the tables that wrote them.

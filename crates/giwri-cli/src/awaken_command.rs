@@ -45,8 +45,8 @@ use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
 use giwri_domain::{
-    ActivationId, ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId,
-    ObservationTimestamp, RecordId, RecordKind, TreeEntryKind,
+    ActivationId, ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId,
+    ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind, TreeEntryKind,
 };
 use giwri_engine::{
     ActivationDecider, ActivationPlan, ActivationRecord, ActivationResolution, BoundScope,
@@ -68,7 +68,10 @@ use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
 };
-use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use giwri_store::{
+    ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore,
+    PhysicalObjectStore, StoreResult,
+};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -589,6 +592,23 @@ struct Supplied {
     value: ImmutableValue,
 }
 
+/// A semantic JSON value has its own digest domain, but the execution view is
+/// a filesystem tree. Project its already-canonical bytes into an ordinary
+/// file while the source slot and its resolution record retain the typed JSON
+/// identity. Repeated projections converge on the same file-content digest.
+fn json_file_projection<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    digest: ContentDigest,
+) -> StoreResult<ImmutableValue> {
+    assert_eq!(digest.domain(), DigestDomain::JsonValue);
+    let bytes = content.load(&digest)?;
+    let file = content
+        .preserve(DigestDomain::FileContent, &bytes)?
+        .digest();
+    Ok(ImmutableValue::json_file(file, digest)
+        .expect("the input is a JSON digest and preserving file content returns a file digest"))
+}
+
 impl<S: Sandbox> Engine<'_, '_, S> {
     /// The authority context this engine performs one boundary Activation's
     /// filesystem crossing under.
@@ -784,15 +804,21 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             "a Resolved disposition's classification already proved every declared slot has a \
              satisfied candidate",
         );
-        // `slot_kind == SlotKind::Collection` already returned above, so only
-        // the two file-system-backed kinds remain here; a boolean choice
-        // between them needs no arm for the case already ruled out.
-        let value = if slot_kind == SlotKind::Tree {
-            ImmutableValue::tree(digest)
-        } else {
-            ImmutableValue::file(digest)
-        }
-        .expect("slot observation already proved this digest's domain matches its declared kind");
+        let value = match slot_kind {
+            SlotKind::Tree => ImmutableValue::tree(digest)
+                .expect("slot observation already proved a tree digest"),
+            SlotKind::File => ImmutableValue::file(digest)
+                .expect("slot observation already proved a file digest"),
+            SlotKind::Json => json_file_projection(self.content, digest).map_err(|error| {
+                ExecError::new(
+                    &location,
+                    ExecErrorKind::InputResolution(format!(
+                        "could not project JSON value {producer}.{slot} into an execution file: {error}"
+                    )),
+                )
+            })?,
+            SlotKind::Collection => unreachable!("collection inputs were refused above"),
+        };
 
         Ok(Supplied {
             source: ValueSource::Resolution,
@@ -807,9 +833,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     ) -> ViewSpec {
         let mut scopes = Vec::new();
         for input in resolved.inputs() {
-            // This module builds every `ImmutableValue` it resolves itself,
-            // through `ImmutableValue::tree`/`ImmutableValue::file` alone
-            // (see `route_one_input`), so only `Directory`/`File` are ever
+            // This module builds every `ImmutableValue` it resolves itself as
+            // a tree or file, projecting typed JSON to canonical file bytes
+            // before this point, so only `Directory`/`File` are ever
             // actually produced here; a boolean choice between them needs no
             // arm for the wider Merkle-entry kinds this module never hands
             // back.

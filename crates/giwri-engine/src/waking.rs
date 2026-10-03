@@ -130,7 +130,7 @@ use crate::secret_resolution::{
 };
 use crate::slot_observation::SlotCandidate;
 use crate::slot_observation::{
-    SlotObservation, SlotObservationError, observe_slots, observe_stream,
+    SlotObservation, SlotObservationError, observe_slots, observe_stream_slot,
 };
 use crate::stdio_fragment::{StdioFragment, record_stdio_fragment};
 use crate::terminal::{
@@ -738,7 +738,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     KeyedInput::new(
                         input.target().as_node(),
                         input.access(),
-                        input.value().content(),
+                        input.value().semantic_content(),
                     )
                 })
                 .collect(),
@@ -1345,7 +1345,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .filter(|_| !capture.breached())
                 .map(|(name, slot)| {
                     let bytes = resident(capture.head())?;
-                    observe_stream(self.content, name, slot.kind, &bytes)
+                    observe_stream_slot(self.content, name, slot, &bytes)
                 })
                 .transpose()?;
             observed.push((stream, ObservedStream::drained(capture, candidate)));

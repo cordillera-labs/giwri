@@ -194,9 +194,11 @@ pub mod summon_slot {
     pub const LIMIT: &str = "limit";
     /// The slot's value class.
     pub const KIND: &str = "kind";
+    /// A semantic JSON slot's pinned shape constraint.
+    pub const SHAPE: &str = "shape";
 
     /// Every key one Summon slot admits.
-    pub const KEYS: &[&str] = &[PATH, STREAM, LIMIT, KIND];
+    pub const KEYS: &[&str] = &[PATH, STREAM, LIMIT, KIND, SHAPE];
 }
 
 /// One named slot of a gather. Its value is engine-produced, so it has no

@@ -19,6 +19,48 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tempfile::TempDir;
 
+#[test]
+fn json_input_projection_preserves_typed_source_and_materializes_canonical_file() {
+    let root = TempDir::new().unwrap();
+    let content = source_test_store(root.path());
+    let bytes = br#"{"enabled":true,"round":2}"#;
+    let json = content
+        .preserve(DigestDomain::JsonValue, bytes)
+        .unwrap()
+        .digest();
+
+    let first = json_file_projection(&content, json).unwrap();
+    let second = json_file_projection(&content, json).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(json.domain(), DigestDomain::JsonValue);
+    assert_eq!(first.kind(), TreeEntryKind::File);
+    assert_eq!(first.content().domain(), DigestDomain::FileContent);
+    assert_eq!(first.semantic_content(), json);
+    assert_eq!(content.load(&json).unwrap(), bytes);
+    assert_eq!(content.load(&first.content()).unwrap(), bytes);
+    assert_ne!(
+        json,
+        first.content(),
+        "semantic and file identities stay distinct"
+    );
+}
+
+#[test]
+fn missing_json_input_cannot_be_projected_into_a_file() {
+    let root = TempDir::new().unwrap();
+    let content = source_test_store(root.path());
+    let missing = ContentDigest::compute(DigestDomain::JsonValue, b"\"absent\"");
+    assert!(json_file_projection(&content, missing).is_err());
+    assert!(
+        !content
+            .contains(&ContentDigest::compute(
+                DigestDomain::FileContent,
+                b"\"absent\""
+            ))
+            .unwrap()
+    );
+}
+
 /// A file with the packaged helper's trust shape — a regular, non-symlink
 /// file owned by root and writable by neither group nor other — that every
 /// Linux host has by construction. procfs creates this entry root:root

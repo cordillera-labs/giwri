@@ -69,6 +69,10 @@ impl JsonShape {
         Self::parse_at(&ValueReader::new(location, value), 0)
     }
 
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        Self::parse_at(value, 0)
+    }
+
     fn parse_at(value: &ValueReader<'_>, depth: usize) -> Result<Self> {
         if depth > MAX_JSON_SHAPE_DEPTH {
             return Err(value.error(DefinitionErrorKind::InvalidJsonShape(
@@ -104,6 +108,11 @@ impl JsonShape {
                 if max_bytes == 0 {
                     return Err(entry.error(DefinitionErrorKind::InvalidJsonShape(
                         "max_bytes must be a positive integer".to_owned(),
+                    )));
+                }
+                if raw > MAX_EXACT_INTEGER {
+                    return Err(entry.error(DefinitionErrorKind::InvalidJsonShape(
+                        "max_bytes exceeds the JCS exact-integer range".to_owned(),
                     )));
                 }
                 Self::String { max_bytes }
@@ -255,6 +264,59 @@ impl JsonShape {
             }
             _ => false,
         }
+    }
+
+    /// The canonical constraint value included in definition and reuse
+    /// identity. Object fields and enum members are sets, not authored order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a caller constructs an integer or byte bound outside the
+    /// exact-JCS range instead of using the checked authored parser.
+    #[must_use]
+    pub fn to_canonical_json(&self) -> CanonicalJson {
+        use giwri_domain::CanonicalJson as J;
+        let member = |key: &str, value| (key.to_owned(), value);
+        let fields = match self {
+            Self::Any => vec![member("type", J::string("any"))],
+            Self::Boolean => vec![member("type", J::string("boolean"))],
+            Self::Integer { min, max } => vec![
+                member("type", J::string("integer")),
+                member(
+                    "min",
+                    J::exact_integer(*min).expect("validated shape bound"),
+                ),
+                member(
+                    "max",
+                    J::exact_integer(*max).expect("validated shape bound"),
+                ),
+            ],
+            Self::String { max_bytes } => vec![
+                member("type", J::string("string")),
+                member(
+                    "max_bytes",
+                    J::exact_integer(i64::try_from(*max_bytes).expect("validated shape bound"))
+                        .expect("validated shape bound"),
+                ),
+            ],
+            Self::Enum { values } => vec![
+                member("type", J::string("enum")),
+                member("values", J::array(values.iter().map(J::string))),
+            ],
+            Self::Object { fields } => vec![
+                member("type", J::string("object")),
+                member(
+                    "fields",
+                    J::object_of_distinct_members(
+                        fields
+                            .iter()
+                            .map(|(name, shape)| member(name.as_str(), shape.to_canonical_json()))
+                            .collect(),
+                    ),
+                ),
+            ],
+        };
+        J::object_of_distinct_members(fields)
     }
 }
 

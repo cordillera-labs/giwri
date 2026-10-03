@@ -1030,10 +1030,10 @@ pub(super) fn restore_pre_waking_inputs(
         ));
     }
     for input in selected.inputs() {
-        validate_content_ref(content, input.value().content())?;
+        validate_resolved_value(content, input.value())?;
     }
     if let Some(stdin) = selected.stdin() {
-        validate_content_ref(content, stdin.value().content())?;
+        validate_resolved_value(content, stdin.value())?;
     }
     if prior_inputs
         .insert(activation, (*selected).clone())
@@ -1063,10 +1063,10 @@ pub(super) fn restore_attempt_inputs(
         ));
     }
     for input in inputs.inputs() {
-        validate_content_ref(content, input.value().content())?;
+        validate_resolved_value(content, input.value())?;
     }
     if let Some(stdin) = inputs.stdin() {
-        validate_content_ref(content, stdin.value().content())?;
+        validate_resolved_value(content, stdin.value())?;
     }
     if prior_inputs.insert(waking.activation(), inputs).is_some() {
         return Err(format!(
@@ -1108,6 +1108,7 @@ pub(super) fn restore_activation_resolution(
             // preflight conservatively refuses when pending work exists in a
             // selected graph that structurally reaches a Collection input.
             SlotKind::Collection => giwri_domain::DigestDomain::CollectionValue,
+            SlotKind::Json => giwri_domain::DigestDomain::JsonValue,
         };
         if value.domain() != expected {
             return Err(format!(
@@ -1135,6 +1136,30 @@ pub(super) fn restore_activation_resolution(
     })
 }
 
+/// Verifies both identities in a recorded semantic-to-file projection, and
+/// refuses a history that pairs unrelated JSON and file bytes.
+fn validate_resolved_value(
+    content: &ContentStore<LocalObjectStore>,
+    value: giwri_engine::ImmutableValue,
+) -> Result<(), String> {
+    validate_content_ref(content, value.content())?;
+    let semantic = value.semantic_content();
+    if semantic != value.content() {
+        validate_content_ref(content, semantic)?;
+        let projected = content
+            .load(&value.content())
+            .map_err(|error| error.to_string())?;
+        let original = content.load(&semantic).map_err(|error| error.to_string())?;
+        if projected != original {
+            return Err(format!(
+                "recorded JSON value {semantic} does not match its file projection {}",
+                value.content()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Verifies a file/tree value and recursively checks every child a materializer
 /// could need before a child continuation is admitted.
 pub(super) fn validate_content_ref(
@@ -1156,6 +1181,11 @@ pub(super) fn validate_content_ref(
             giwri_domain::DigestDomain::CollectionValue => {
                 content.load(&digest).map_err(|error| {
                     format!("required collection value {digest} is unavailable: {error}")
+                })?;
+            }
+            giwri_domain::DigestDomain::JsonValue => {
+                content.load(&digest).map_err(|error| {
+                    format!("required JSON value {digest} is unavailable: {error}")
                 })?;
             }
             giwri_domain::DigestDomain::Tree => {
@@ -1371,6 +1401,40 @@ pub(super) fn continuation_record_id(continuation: ExecutionContinuationId) -> R
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn resume_refuses_a_json_identity_paired_with_different_projected_bytes() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let json = content
+            .preserve(giwri_domain::DigestDomain::JsonValue, b"1")
+            .unwrap()
+            .digest();
+        let matching_file = content
+            .preserve(giwri_domain::DigestDomain::FileContent, b"1")
+            .unwrap()
+            .digest();
+        let other_file = content
+            .preserve(giwri_domain::DigestDomain::FileContent, b"2")
+            .unwrap()
+            .digest();
+
+        assert!(
+            validate_resolved_value(
+                &content,
+                giwri_engine::ImmutableValue::json_file(matching_file, json).unwrap(),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_resolved_value(
+                &content,
+                giwri_engine::ImmutableValue::json_file(other_file, json).unwrap(),
+            )
+            .unwrap_err()
+            .contains("does not match its file projection")
+        );
+    }
 
     const TWO_SUMMONS: &str = concat!(
         "giwri_schema = \"0.5.0\"\n\n",
