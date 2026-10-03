@@ -80,6 +80,12 @@ impl<'a> ValueReader<'a> {
             .ok_or_else(|| self.wrong_type("a float"))
     }
 
+    pub(crate) fn integer(&self) -> Result<i64> {
+        self.value
+            .as_integer()
+            .ok_or_else(|| self.wrong_type("an integer"))
+    }
+
     pub(crate) fn array(&self) -> Result<Vec<Self>> {
         let array = self
             .value

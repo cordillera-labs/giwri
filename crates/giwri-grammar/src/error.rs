@@ -61,6 +61,8 @@ pub enum DefinitionErrorKind {
         value: String,
         expected: &'static str,
     },
+    /// A JSON slot/argument constraint is not a closed, realizable shape.
+    InvalidJsonShape(String),
     ConflictingInputSource,
     MissingInputSource,
     MissingCommandSlotPath(Name),
@@ -194,6 +196,7 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UnknownValue { value, expected } => {
                 write!(f, "unknown value '{value}'; expected one of {expected}")
             }
+            Self::InvalidJsonShape(message) => write!(f, "invalid JSON shape: {message}"),
             Self::ConflictingInputSource => {
                 f.write_str("input entry declares both 'from' and 'evidence-from'")
             }
