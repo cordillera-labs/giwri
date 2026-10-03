@@ -92,15 +92,32 @@ fn v2_configuration_keeps_its_typed_invocation_value_reachable() {
         instance.id(),
     )
     .unwrap();
-    admit_execution_root(
+    let invocation = crate::InvocationValuesRecord::new(
+        RecordId::generate(RecordKind::InvocationValues),
+        &instance,
+        &continuation,
+        &configuration,
+    )
+    .unwrap();
+    crate::admit_execution_root_with_invocation(
         &content,
         &registry,
         &instance,
         &continuation,
         source_text,
         &configuration,
+        &values,
+        &invocation,
     )
     .unwrap();
+
+    assert_eq!(
+        registry
+            .enumerate(Some(RecordKind::InvocationValues))
+            .unwrap()
+            .len(),
+        1
+    );
 
     let plan = plan_local_cas_reclamation(&content, &registry).unwrap();
     assert!(plan.candidates().is_empty());

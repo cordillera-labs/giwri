@@ -385,7 +385,7 @@ impl EffectiveArgumentReference {
         self.origin
     }
 
-    fn to_canonical_value(&self) -> CanonicalJson {
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("digest", CanonicalJson::string(self.value.to_string())),
             member("name", CanonicalJson::string(self.name.as_str())),
@@ -655,7 +655,7 @@ fn decode_effective_resource_defaults(reader: &BodyReader<'_>) -> Result<(), Rec
     })
 }
 
-fn decode_effective_arguments(
+pub(crate) fn decode_effective_arguments(
     reader: &BodyReader<'_>,
 ) -> Result<Vec<EffectiveArgumentReference>, RecordDecodeError> {
     reader
@@ -864,6 +864,82 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    admit_execution_root_inner(
+        content,
+        registry,
+        instance,
+        continuation,
+        source_text,
+        effective_configuration,
+        None,
+    )
+}
+
+/// Admit a V2 root with its invocation fact in the same registry transaction
+/// that makes the `GraphInstance` and root continuation authoritative.
+///
+/// # Errors
+///
+/// Refuses any mismatched value/configuration/fact before CAS writes, or
+/// returns a storage/registry failure. Values are already semantically
+/// validated by [`InvocationValues::resolve`].
+#[allow(clippy::too_many_arguments)]
+pub fn admit_execution_root_with_invocation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    instance: &GraphInstanceRecord,
+    continuation: &ExecutionContinuationRecord,
+    source_text: &[u8],
+    effective_configuration: &EffectiveConfigurationSnapshot,
+    values: &InvocationValues,
+    invocation: &crate::InvocationValuesRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let reconstructed = EffectiveConfigurationSnapshot::with_invocation_values(
+        effective_configuration.entries(),
+        effective_configuration.selection_source(),
+        values,
+    );
+    if reconstructed != *effective_configuration
+        || !invocation.matches_configuration(effective_configuration)
+        || invocation.graph_instance() != instance.id()
+        || invocation.continuation() != continuation.id()
+        || continuation.parent().is_some()
+        || continuation.frontier().is_some()
+    {
+        return Err(StoreError::new(
+            instance.id().to_string(),
+            StoreErrorKind::ContentDigestMismatch,
+        ));
+    }
+    admit_execution_root_inner(
+        content,
+        registry,
+        instance,
+        continuation,
+        source_text,
+        effective_configuration,
+        Some((values, invocation)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn admit_execution_root_inner<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    instance: &GraphInstanceRecord,
+    continuation: &ExecutionContinuationRecord,
+    source_text: &[u8],
+    effective_configuration: &EffectiveConfigurationSnapshot,
+    invocation: Option<(&InvocationValues, &crate::InvocationValuesRecord)>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
     if ContentDigest::compute(DigestDomain::DefinitionText, source_text) != instance.definition_text
         || ContentDigest::compute(
             DigestDomain::EffectiveConfiguration,
@@ -871,6 +947,7 @@ where
         ) != instance.effective_configuration
         || effective_configuration.digest() != instance.effective_configuration
         || continuation.graph_instance != instance.id
+        || effective_configuration.arguments().is_some() != invocation.is_some()
     {
         return Err(StoreError::new(
             instance.id.to_string(),
@@ -878,6 +955,9 @@ where
         ));
     }
 
+    if let Some((values, _)) = invocation {
+        values.preserve(content)?;
+    }
     content.preserve(DigestDomain::DefinitionText, source_text)?;
     let configuration_bytes = effective_configuration.canonical_bytes();
     content.preserve(DigestDomain::EffectiveConfiguration, configuration_bytes)?;
@@ -886,10 +966,21 @@ where
     let continuation_bytes = continuation.to_canonical_bytes();
     let continuation_body =
         content.preserve(ExecutionContinuationRecord::DOMAIN, &continuation_bytes)?;
+    let invocation_body = invocation
+        .map(|(_, record)| {
+            content.preserve(
+                crate::InvocationValuesRecord::DOMAIN,
+                &record.to_canonical_bytes(),
+            )
+        })
+        .transpose()?;
 
     let mut transaction = registry.begin()?;
     transaction.admit(instance.id, instance_body)?;
     transaction.admit(continuation.id, continuation_body)?;
+    if let (Some((_, record)), Some(body)) = (invocation, invocation_body) {
+        transaction.admit(record.id(), body)?;
+    }
     transaction.finalize()
 }
 
@@ -1712,6 +1803,71 @@ mod tests {
         let activation = ActivationRecord::new(&one_context(), continuation_id);
         super::record_activation(&content, &registry, &activation).unwrap();
         assert_eq!(registry.len(), 3);
+    }
+
+    #[test]
+    fn typed_root_requires_and_atomically_admits_matching_invocation_fact() {
+        let declarations = std::collections::BTreeMap::from([(
+            Name::new("tier").unwrap(),
+            crate::ArgumentDeclaration::new(None, Some(CanonicalJson::string("mid"))).unwrap(),
+        )]);
+        let values =
+            crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+                .unwrap();
+        let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+            &[],
+            EntrySelectionSource::AutomaticSoleEntry,
+            &values,
+        );
+        let instance = graph_instance_with_configuration(
+            GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
+            configuration.digest(),
+        );
+        let root = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let invocation = crate::InvocationValuesRecord::new(
+            record_id(RecordKind::InvocationValues),
+            &instance,
+            &root,
+            &configuration,
+        )
+        .unwrap();
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+
+        assert!(
+            super::admit_execution_root(
+                &content,
+                &registry,
+                &instance,
+                &root,
+                b"provenance fixture",
+                &configuration,
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+
+        super::admit_execution_root_with_invocation(
+            &content,
+            &registry,
+            &instance,
+            &root,
+            b"provenance fixture",
+            &configuration,
+            &values,
+            &invocation,
+        )
+        .unwrap();
+        assert_eq!(registry.len(), 3);
+        let admitted = registry
+            .enumerate(Some(RecordKind::InvocationValues))
+            .unwrap();
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].id(), invocation.id());
     }
 
     #[derive(Clone)]

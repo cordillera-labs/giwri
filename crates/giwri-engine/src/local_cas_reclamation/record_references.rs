@@ -5,9 +5,9 @@ use crate::history_payload_refs;
 use crate::record_encoding::RecordDecodeError;
 use crate::{
     ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InputConflictFact, PublishAttempt,
-    ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, StdioFragment,
-    TerminalDisposition, Waking, WakingResult,
+    GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InputConflictFact,
+    InvocationValuesRecord, PublishAttempt, ResolvedInputSet, RuntimeResolution,
+    RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -58,6 +58,7 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::BloodlineAdvance => DigestDomain::HistoryBloodlineAdvance,
         RecordKind::GrimoireDerivation => DigestDomain::HistoryGrimoireDerivation,
         RecordKind::GraphInstance => GraphInstanceRecord::DOMAIN,
+        RecordKind::InvocationValues => InvocationValuesRecord::DOMAIN,
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
@@ -95,9 +96,10 @@ fn decode_typed_body(
         | RecordKind::Bloodline
         | RecordKind::BloodlineAdvance
         | RecordKind::GrimoireDerivation => decode_history(admitted_id, kind, bytes),
-        RecordKind::GraphInstance | RecordKind::ExecutionContinuation | RecordKind::Activation => {
-            decode_provenance(kind, bytes)
-        }
+        RecordKind::GraphInstance
+        | RecordKind::InvocationValues
+        | RecordKind::ExecutionContinuation
+        | RecordKind::Activation => decode_provenance(kind, bytes),
         RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
         | RecordKind::RuntimeResolutionResult
@@ -153,6 +155,18 @@ fn decode_provenance(
             {
                 references.push(*value);
             }
+            Ok((body.id(), references))
+        }
+        RecordKind::InvocationValues => {
+            let body = InvocationValuesRecord::decode(bytes)
+                .map_err(|error| decode_error(kind, &error))?;
+            let references = std::iter::once(body.effective_configuration())
+                .chain(
+                    body.arguments()
+                        .iter()
+                        .map(crate::EffectiveArgumentReference::value),
+                )
+                .collect();
             Ok((body.id(), references))
         }
         RecordKind::ExecutionContinuation => {

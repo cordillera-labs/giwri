@@ -50,6 +50,7 @@ impl ContentKind {
             | DigestDomain::HistoryBloodlineAdvance
             | DigestDomain::HistoryGrimoireDerivation
             | DigestDomain::GraphInstance
+            | DigestDomain::InvocationValues
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet

@@ -1458,7 +1458,25 @@ impl BranchFixture {
     }
 
     fn graph_and_root(&self) -> (RecordId, RecordId) {
+        let configuration = crate::EffectiveConfigurationSnapshot::new(
+            &[],
+            crate::EntrySelectionSource::AutomaticSoleEntry,
+        );
+        self.graph_and_root_with_configuration(&configuration, false)
+    }
+
+    fn graph_and_root_with_configuration(
+        &self,
+        configuration: &crate::EffectiveConfigurationSnapshot,
+        admit_invocation: bool,
+    ) -> (RecordId, RecordId) {
         let digest = |domain| ContentDigest::compute(domain, b"branch recovery fixture");
+        self.content
+            .preserve(
+                DigestDomain::EffectiveConfiguration,
+                configuration.canonical_bytes(),
+            )
+            .expect("the effective configuration is preserved");
         let project_config = giwri_grammar::ProjectConfig::parse(
                 "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
             )
@@ -1496,7 +1514,7 @@ impl BranchFixture {
             None,
             None,
             digest(DigestDomain::ElaboratedGraph),
-            digest(DigestDomain::EffectiveConfiguration),
+            configuration.digest(),
             admission_capture_id,
             digest(DigestDomain::Tree),
             crate::provenance::GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
@@ -1526,6 +1544,20 @@ impl BranchFixture {
             ExecutionContinuationRecord::DOMAIN,
             &root.to_canonical_bytes(),
         );
+        if admit_invocation {
+            let invocation = crate::InvocationValuesRecord::new(
+                RecordId::generate(RecordKind::InvocationValues),
+                &graph,
+                &root,
+                configuration,
+            )
+            .expect("the invocation fact matches its root");
+            self.admit(
+                invocation.id(),
+                crate::InvocationValuesRecord::DOMAIN,
+                &invocation.to_canonical_bytes(),
+            );
+        }
         (graph_id, root_id)
     }
 
@@ -1809,6 +1841,37 @@ fn project_frontier_reconstructs_a_snapshot_with_an_activation() {
         frontier.activations()[0].state(),
         &FrontierState::NoAttemptAuthorized
     );
+}
+
+#[test]
+fn typed_branch_requires_one_matching_root_invocation_fact() {
+    let declarations = std::collections::BTreeMap::from([(
+        giwri_grammar::Name::new("tier").unwrap(),
+        crate::ArgumentDeclaration::new(None, Some(CanonicalJson::string("mid"))).unwrap(),
+    )]);
+    let values =
+        crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+            .unwrap();
+    let configuration = crate::EffectiveConfigurationSnapshot::with_invocation_values(
+        &[],
+        crate::EntrySelectionSource::AutomaticSoleEntry,
+        &values,
+    );
+
+    let missing = BranchFixture::new();
+    let (_, missing_root) = missing.graph_and_root_with_configuration(&configuration, false);
+    missing.activation(missing_root);
+    assert!(matches!(
+        missing.recover(missing_root),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+
+    let admitted = BranchFixture::new();
+    let (_, admitted_root) = admitted.graph_and_root_with_configuration(&configuration, true);
+    admitted.activation(admitted_root);
+    admitted
+        .recover(admitted_root)
+        .expect("the matching invocation fact permits recovery");
 }
 
 #[test]

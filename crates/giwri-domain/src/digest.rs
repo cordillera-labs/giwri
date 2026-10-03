@@ -44,6 +44,8 @@ pub enum DigestDomain {
     /// pins a loaded definition, admission evidence, and effective invocation
     /// configuration.
     GraphInstance,
+    /// Canonical `InvocationValues` record bodies for one continuation.
+    InvocationValues,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -140,7 +142,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -151,6 +153,7 @@ impl DigestDomain {
         Self::RuntimeDefinition,
         Self::EffectiveConfiguration,
         Self::GraphInstance,
+        Self::InvocationValues,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
@@ -191,6 +194,7 @@ impl DigestDomain {
             Self::RuntimeDefinition => "runtime-definition",
             Self::EffectiveConfiguration => "effective-configuration",
             Self::GraphInstance => "graph-instance",
+            Self::InvocationValues => "invocation-values",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
@@ -237,6 +241,7 @@ impl DigestDomain {
             Self::RuntimeDefinition => "giwri:v1:runtime-definition",
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::GraphInstance => "giwri:v1:graph-instance",
+            Self::InvocationValues => "giwri:v1:invocation-values",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
@@ -601,6 +606,7 @@ mod tests {
                 "history-grimoire-derivation",
             ),
             (DigestDomain::GraphInstance, "graph-instance"),
+            (DigestDomain::InvocationValues, "invocation-values"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",

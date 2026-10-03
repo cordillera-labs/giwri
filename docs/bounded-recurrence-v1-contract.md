@@ -1,6 +1,6 @@
 # Bounded recurrence and typed routing: proposed first-slice contract
 
-**Status:** Authoring syntax approved by the owner, 2026-10-03; operational design remains a proposal, not an implementation or published schema. Existing `giwri_schema = "0.5.0"` documents retain their meaning. The proposed additive mapping, to publish only with implementation, is `giwri_schema = "0.5.1"` → Ritual `0.3.2`, fault overlay `0.0.1`, project `0.3.0`. New record-family schema versions are independent of that authored mapping.
+**Status:** Authoring syntax approved by the owner, 2026-10-03; operational design remains a proposal, not an implementation or published schema. Existing `giwri_schema = "0.5.0"` histories retain their recorded meaning, but the owner chose to keep the latest-only authored parser policy: after the new version is published, live 0.5.0 manifests must migrate. The proposed additive mapping, to publish only with implementation, is `giwri_schema = "0.5.1"` → Ritual `0.3.2`, fault overlay `0.0.1`, project `0.3.0`. New record-family schema versions are independent of that authored mapping.
 
 **Intent:** A Ritual can accept typed invocation values, repeat a bounded body with explicit immutable carry, route one completed Summon's result to any number of independent successors, run them concurrently, and explain every decision after restart. Payloads receive values through authored process bindings. They neither know the values' provenance nor decide scheduler routing.
 

@@ -111,8 +111,10 @@ use crate::capture::CaptureRecord;
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::input_resolution::ResolvedInputSet;
+use crate::invocation_record::InvocationValuesRecord;
 use crate::provenance::{
-    ActivationRecord, ExecutionContinuationRecord, GraphInstanceRecord, is_execution_segment_family,
+    ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
+    GraphInstanceRecord, is_execution_segment_family,
 };
 use crate::publish::PublishAttempt;
 use crate::record_encoding::RecordDecodeError;
@@ -1097,6 +1099,7 @@ where
             roots.len()
         )));
     };
+    validate_root_invocation(content, admission_by_id, graph_instance, &graph, root)?;
     ensure_leaf(continuations, graph_instance, selected_continuation)?;
     Ok(BranchPins {
         graph_instance,
@@ -1104,6 +1107,52 @@ where
         root: root.clone(),
         admission_capture,
     })
+}
+
+fn validate_root_invocation<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    admission_by_id: &HashMap<RecordId, RegisteredRecord>,
+    graph_instance: RecordId,
+    graph: &GraphInstanceRecord,
+    root: &ExecutionContinuationRecord,
+) -> Result<(), RecoveryFailure> {
+    let bytes = content
+        .load(&graph.effective_configuration())
+        .map_err(RecoveryFailure::Storage)?;
+    let configuration = EffectiveConfigurationSnapshot::decode(&bytes).map_err(|error| {
+        invalid_branch(format!(
+            "GraphInstance {graph_instance} has invalid effective configuration: {error}"
+        ))
+    })?;
+    let invocations = admission_by_id
+        .values()
+        .copied()
+        .filter(|registered| registered.kind() == RecordKind::InvocationValues)
+        .map(|registered| {
+            decode_admitted_identity(
+                content,
+                registered,
+                InvocationValuesRecord::decode,
+                InvocationValuesRecord::id,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let matching: Vec<_> = invocations
+        .iter()
+        .filter(|invocation| invocation.graph_instance() == graph_instance)
+        .collect();
+    match (configuration.arguments(), matching.as_slice()) {
+        (None, []) => Ok(()),
+        (Some(_), [invocation])
+            if invocation.continuation() == root.id()
+                && invocation.matches_configuration(&configuration) =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid_branch(format!(
+            "GraphInstance {graph_instance} must have exactly one matching root InvocationValues fact for a typed configuration, and none for a legacy configuration"
+        ))),
+    }
 }
 
 fn ensure_leaf(
@@ -1551,6 +1600,7 @@ impl BranchOwnership {
                 | RecordKind::BloodlineAdvance
                 | RecordKind::GrimoireDerivation
                 | RecordKind::GraphInstance
+                | RecordKind::InvocationValues
                 | RecordKind::ExecutionContinuation
                 | RecordKind::ExpansionInstance
                 | RecordKind::MappedOccurrence

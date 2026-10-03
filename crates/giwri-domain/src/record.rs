@@ -76,6 +76,8 @@ pub enum RecordKind {
     BloodlineAdvance,
     GrimoireDerivation,
     GraphInstance,
+    /// Effective typed invocation values admitted before entry eligibility.
+    InvocationValues,
     ExecutionContinuation,
     Activation,
     ResolvedInputSet,
@@ -114,7 +116,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -122,6 +124,7 @@ impl RecordKind {
         Self::BloodlineAdvance,
         Self::GrimoireDerivation,
         Self::GraphInstance,
+        Self::InvocationValues,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::ResolvedInputSet,
@@ -155,6 +158,7 @@ impl RecordKind {
             Self::BloodlineAdvance => "bloodline_advance",
             Self::GrimoireDerivation => "grimoire_derivation",
             Self::GraphInstance => "graph_instance",
+            Self::InvocationValues => "invocation_values",
             Self::ExecutionContinuation => "execution_continuation",
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
@@ -297,6 +301,7 @@ mod tests {
             (RecordKind::BloodlineAdvance, "bloodline_advance"),
             (RecordKind::GrimoireDerivation, "grimoire_derivation"),
             (RecordKind::GraphInstance, "graph_instance"),
+            (RecordKind::InvocationValues, "invocation_values"),
             (RecordKind::ExecutionContinuation, "execution_continuation"),
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),
