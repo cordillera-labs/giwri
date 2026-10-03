@@ -36,6 +36,7 @@ mod project;
 mod reader;
 mod recurrence_annotation;
 mod ritual;
+mod route_comparison;
 mod runtime_source;
 mod scope;
 mod secret_requirement;
@@ -69,6 +70,7 @@ pub use ritual::{
     InputEntry, InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual,
     RuntimeDefinition, SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
 };
+pub use route_comparison::RouteComparison;
 pub use runtime_source::{
     NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
     OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,

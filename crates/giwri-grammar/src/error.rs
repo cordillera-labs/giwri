@@ -69,6 +69,8 @@ pub enum DefinitionErrorKind {
     InvalidValueSource(crate::value_source::ValueSourceError),
     /// A bounded-cycle entry annotation has an invalid local form.
     InvalidRecurrenceAnnotation(String),
+    /// A route's value comparison has an invalid operator or literal set.
+    InvalidRouteComparison(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     ConflictingInputSource,
@@ -211,6 +213,9 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidValueSource(error) => write!(f, "invalid value source: {error}"),
             Self::InvalidRecurrenceAnnotation(message) => {
                 write!(f, "invalid recurrence annotation: {message}")
+            }
+            Self::InvalidRouteComparison(message) => {
+                write!(f, "invalid route comparison: {message}")
             }
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {
