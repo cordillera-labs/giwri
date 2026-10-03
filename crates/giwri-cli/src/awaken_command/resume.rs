@@ -222,6 +222,12 @@ pub(super) fn load_pinned_selection(
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     let effective = EffectiveConfigurationSnapshot::decode(&effective_bytes)
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    if let Some(arguments) = effective.arguments() {
+        for argument in arguments {
+            validate_content_ref(content, argument.value())
+                .map_err(|error| graph_instance_admission_error(project_root, error))?;
+        }
+    }
     // `ContentStore::load` verifies the requested digest against these bytes,
     // and `decode` recomputes the canonical EffectiveConfiguration digest.
     // Equality is therefore established by those two boundaries, not by a

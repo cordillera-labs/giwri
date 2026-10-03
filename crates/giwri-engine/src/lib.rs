@@ -208,6 +208,7 @@ mod history_payload_refs;
 mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
+mod invocation_values;
 mod local_cas_reclamation;
 mod materialization_cache;
 mod name_acquisition;
@@ -386,6 +387,10 @@ pub use instance_recovery::{
     reconstruct_branches_from_snapshot, reconstruct_from_snapshot, recorded_family,
     tolerantly_recorded_family, unreported_wakings,
 };
+pub use invocation_values::{
+    ArgumentDeclaration, EffectiveInvocationValue, InvocationValueOrigin, InvocationValues,
+    InvocationValuesError,
+};
 pub use local_cas_reclamation::{
     LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,
     LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
@@ -403,9 +408,9 @@ pub use publish::{
 pub use publish_mutation::MergeConflict;
 
 pub use provenance::{
-    ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, admit_execution_continuation, admit_execution_root,
-    record_activation, source_path_spelling,
+    ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
+    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
+    admit_execution_continuation, admit_execution_root, record_activation, source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;

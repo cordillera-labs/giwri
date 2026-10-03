@@ -32,6 +32,14 @@ fn digest(domain: DigestDomain, bytes: &[u8]) -> ContentDigest {
 fn graph_instance(tree: ContentDigest, source_text: &[u8]) -> GraphInstanceRecord {
     let configuration =
         EffectiveConfigurationSnapshot::new(&[], EntrySelectionSource::AutomaticSoleEntry);
+    graph_instance_with_configuration(tree, source_text, configuration.digest())
+}
+
+fn graph_instance_with_configuration(
+    tree: ContentDigest,
+    source_text: &[u8],
+    configuration: ContentDigest,
+) -> GraphInstanceRecord {
     GraphInstanceRecord::new(
         RecordId::generate(RecordKind::GraphInstance),
         digest(DigestDomain::DefinitionText, source_text),
@@ -45,7 +53,7 @@ fn graph_instance(tree: ContentDigest, source_text: &[u8]) -> GraphInstanceRecor
             b"identity only: metadata",
         )),
         digest(DigestDomain::ElaboratedGraph, b"identity only: graph"),
-        configuration.digest(),
+        configuration,
         RecordId::generate(RecordKind::Capture),
         tree,
         GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from("/external/ritual.toml")),
@@ -55,6 +63,84 @@ fn graph_instance(tree: ContentDigest, source_text: &[u8]) -> GraphInstanceRecor
         None,
     )
     .expect("the fixture root is well-typed")
+}
+
+#[test]
+fn v2_configuration_keeps_its_typed_invocation_value_reachable() {
+    let (_root, content) = project();
+    let registry = MemoryRecordRegistry::new();
+    let (tree, _) = tree_with_nested_files(&content);
+    let source_text = b"pinned invocation ritual";
+    let argument = giwri_grammar::Name::new("model_tier").unwrap();
+    let declarations = std::collections::BTreeMap::from([(
+        argument,
+        crate::ArgumentDeclaration::new(None, Some(giwri_domain::CanonicalJson::string("mid")))
+            .unwrap(),
+    )]);
+    let values =
+        crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+            .unwrap();
+    values.preserve(&content).unwrap();
+    let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[],
+        EntrySelectionSource::AutomaticSoleEntry,
+        &values,
+    );
+    let instance = graph_instance_with_configuration(tree, source_text, configuration.digest());
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    admit_execution_root(
+        &content,
+        &registry,
+        &instance,
+        &continuation,
+        source_text,
+        &configuration,
+    )
+    .unwrap();
+
+    let plan = plan_local_cas_reclamation(&content, &registry).unwrap();
+    assert!(plan.candidates().is_empty());
+    assert_eq!(
+        values.values()[0].digest().domain(),
+        DigestDomain::JsonValue
+    );
+}
+
+#[test]
+fn malformed_reachable_configuration_refuses_reclamation_before_deletion() {
+    let (_root, content) = project();
+    let mut registry = MemoryRecordRegistry::new();
+    let (tree, _) = tree_with_nested_files(&content);
+    let source_text = b"pinned definition";
+    content
+        .preserve(DigestDomain::DefinitionText, source_text)
+        .unwrap();
+    let invalid = content
+        .preserve(DigestDomain::EffectiveConfiguration, b"{}")
+        .unwrap();
+    let instance = graph_instance_with_configuration(tree, source_text, invalid.digest());
+    admit_untyped_record(
+        &content,
+        &registry,
+        instance.id(),
+        GraphInstanceRecord::DOMAIN,
+        &instance.to_canonical_bytes(),
+    );
+    let orphan = content
+        .preserve(DigestDomain::FileContent, b"do not sweep")
+        .unwrap();
+
+    let error = apply_local_cas_reclamation(&content, &mut registry, &MemoryContentIndex::new())
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        LocalCasReclamationError::MalformedEffectiveConfiguration(_)
+    ));
+    assert!(content.load(&orphan.digest()).is_ok());
 }
 
 fn tree_with_nested_files(

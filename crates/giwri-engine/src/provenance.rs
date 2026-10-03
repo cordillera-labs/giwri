@@ -1,5 +1,6 @@
 //! Durable execution-provenance records and their canonical codecs.
 
+use crate::invocation_values::{InvocationValueOrigin, InvocationValues};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, current_timestamp, decode_timestamp, member,
     optional_timestamp, optional_timestamp_member, parsed, path_member, path_value,
@@ -362,24 +363,87 @@ impl GraphInstanceRecord {
 /// Canonical effective invocation configuration, stored separately from the
 /// observation record so its digest remains portable and comparable.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveArgumentReference {
+    name: Name,
+    value: ContentDigest,
+    origin: InvocationValueOrigin,
+}
+
+impl EffectiveArgumentReference {
+    #[must_use]
+    pub const fn name(&self) -> &Name {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn value(&self) -> ContentDigest {
+        self.value
+    }
+
+    #[must_use]
+    pub const fn origin(&self) -> InvocationValueOrigin {
+        self.origin
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("digest", CanonicalJson::string(self.value.to_string())),
+            member("name", CanonicalJson::string(self.name.as_str())),
+            member("origin", CanonicalJson::string(self.origin.keyword())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveConfigurationSnapshot {
     digest: ContentDigest,
     canonical_bytes: Vec<u8>,
     entries: Vec<Name>,
     selection_source: EntrySelectionSource,
+    /// `None` is the exact legacy V1 encoding; `Some` is V2, including an
+    /// empty argument set when the new admission contract applies.
+    arguments: Option<Vec<EffectiveArgumentReference>>,
 }
 
 impl EffectiveConfigurationSnapshot {
     /// Creates the V1 snapshot of effective selection and execution-resource defaults.
     #[must_use]
     pub fn new(entries: &[Name], selection: EntrySelectionSource) -> Self {
+        Self::build(entries, selection, None)
+    }
+
+    /// Build the V2 configuration with exact typed argument references and
+    /// their default-versus-provided origins.
+    #[must_use]
+    pub fn with_invocation_values(
+        entries: &[Name],
+        selection: EntrySelectionSource,
+        values: &InvocationValues,
+    ) -> Self {
+        let arguments = values
+            .values()
+            .iter()
+            .map(|value| EffectiveArgumentReference {
+                name: value.name().clone(),
+                value: value.digest(),
+                origin: value.origin(),
+            })
+            .collect();
+        Self::build(entries, selection, Some(arguments))
+    }
+
+    fn build(
+        entries: &[Name],
+        selection: EntrySelectionSource,
+        arguments: Option<Vec<EffectiveArgumentReference>>,
+    ) -> Self {
         let mut entries = entries.to_vec();
         entries.sort();
         entries.dedup();
         let entry_values = entries
             .iter()
             .map(|entry| CanonicalJson::string(entry.as_str()));
-        let bytes = CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("entries", CanonicalJson::array(entry_values)),
             member(
                 "resource_defaults",
@@ -414,27 +478,41 @@ impl EffectiveConfigurationSnapshot {
                     ),
                 ]),
             ),
-            member("schema", CanonicalJson::integer(1)),
+            member(
+                "schema",
+                CanonicalJson::integer(if arguments.is_some() { 2 } else { 1 }),
+            ),
             member(
                 "selection_source",
                 CanonicalJson::string(selection_keyword(selection)),
             ),
-        ])
-        .to_canonical_bytes();
+        ];
+        if let Some(arguments) = &arguments {
+            members.push(member(
+                "arguments",
+                CanonicalJson::array(
+                    arguments
+                        .iter()
+                        .map(EffectiveArgumentReference::to_canonical_value),
+                ),
+            ));
+        }
+        let bytes = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
         let digest = ContentDigest::compute(DigestDomain::EffectiveConfiguration, &bytes);
         Self {
             digest,
             canonical_bytes: bytes,
             entries,
             selection_source: selection,
+            arguments,
         }
     }
 
-    /// Reads and validates one pinned V1 effective configuration.
+    /// Reads and validates a pinned V1 or V2 effective configuration.
     ///
     /// The snapshot is executable authority on resume, so this decoder accepts
-    /// only the schema and resource defaults this build can enforce. It also
-    /// requires the exact canonical spelling produced by [`Self::new`]; an
+    /// only the schemas and resource defaults this build can enforce. It also
+    /// requires the exact canonical spelling produced by the constructors; an
     /// unknown member, reordered/duplicate entry, or changed default is a
     /// refusal rather than a request to reinterpret historical work.
     ///
@@ -442,60 +520,42 @@ impl EffectiveConfigurationSnapshot {
     ///
     /// Returns an error when the JSON is malformed, its schema/defaults are
     /// unsupported, a selected entry is invalid, or the bytes are not this
-    /// build's canonical V1 snapshot.
+    /// build's canonical snapshot for that version.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
-        let (entries, selection_source) = BodyReader::of_record_schema(&value, 1, |reader| {
-            let entries = reader
-                .array("entries")?
-                .iter()
-                .map(|value| {
-                    value
-                        .text()
-                        .and_then(|text| text.parse::<Name>().ok())
-                        .ok_or_else(|| BodyReader::wrong_shape("entries", "an array of names"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let selection_source = reader.named("selection_source", selection_of_keyword)?;
-            reader.object("resource_defaults", |defaults| {
-                for (name, expected) in [
-                    (
-                        "core_file_bytes",
-                        i64::try_from(crate::CORE_FILE_BYTES).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "scratch_bytes",
-                        i64::try_from(crate::DEFAULT_SCRATCH_BYTES).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "scratch_entries",
-                        i64::try_from(crate::DEFAULT_SCRATCH_ENTRIES).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "stderr_bytes",
-                        i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "stdout_bytes",
-                        i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "wall_clock_ms",
-                        i64::try_from(crate::DEFAULT_CEILING.as_millis()).unwrap_or(i64::MAX),
-                    ),
-                ] {
-                    let actual = defaults.integral(name)?;
-                    if actual != expected {
-                        return Err(RecordDecodeError::UnreadableValue {
-                            member: format!("resource_defaults.{name}"),
-                            value: actual.to_string(),
-                        });
-                    }
-                }
-                Ok(())
+        let schema = value
+            .members()
+            .ok_or(RecordDecodeError::NotARecordBody)?
+            .iter()
+            .find(|(name, _)| name == "schema")
+            .and_then(|(_, value)| value.integral())
+            .ok_or_else(|| BodyReader::wrong_shape("schema", "a V1 or V2 integer schema"))?;
+        let expected_schema = match schema {
+            1 => 1,
+            2 => 2,
+            other => return Err(RecordDecodeError::UnsupportedSchema(other)),
+        };
+        let (entries, selection_source, arguments) =
+            BodyReader::of_record_schema(&value, expected_schema, |reader| {
+                let entries = reader
+                    .array("entries")?
+                    .iter()
+                    .map(|value| {
+                        value
+                            .text()
+                            .and_then(|text| text.parse::<Name>().ok())
+                            .ok_or_else(|| BodyReader::wrong_shape("entries", "an array of names"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let selection_source = reader.named("selection_source", selection_of_keyword)?;
+                decode_effective_resource_defaults(reader)?;
+                let arguments = if expected_schema == 2 {
+                    Some(decode_effective_arguments(reader)?)
+                } else {
+                    None
+                };
+                Ok((entries, selection_source, arguments))
             })?;
-            Ok((entries, selection_source))
-        })?;
 
         if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(BodyReader::wrong_shape(
@@ -503,11 +563,21 @@ impl EffectiveConfigurationSnapshot {
                 "strictly sorted, duplicate-free entry names",
             ));
         }
-        let snapshot = Self::new(&entries, selection_source);
+        if let Some(arguments) = &arguments
+            && arguments
+                .windows(2)
+                .any(|pair| pair[0].name >= pair[1].name)
+        {
+            return Err(BodyReader::wrong_shape(
+                "arguments",
+                "strictly sorted, duplicate-free argument names",
+            ));
+        }
+        let snapshot = Self::build(&entries, selection_source, arguments);
         if snapshot.canonical_bytes != bytes {
             return Err(BodyReader::wrong_shape(
                 "effective_configuration",
-                "the exact canonical V1 encoding",
+                "the exact canonical encoding for the stated version",
             ));
         }
         Ok(snapshot)
@@ -536,6 +606,80 @@ impl EffectiveConfigurationSnapshot {
     pub const fn selection_source(&self) -> EntrySelectionSource {
         self.selection_source
     }
+
+    /// The V2 effective argument references, including their origins. `None`
+    /// identifies a legacy V1 configuration rather than an empty V2 set.
+    #[must_use]
+    pub fn arguments(&self) -> Option<&[EffectiveArgumentReference]> {
+        self.arguments.as_deref()
+    }
+}
+
+fn decode_effective_resource_defaults(reader: &BodyReader<'_>) -> Result<(), RecordDecodeError> {
+    reader.object("resource_defaults", |defaults| {
+        for (name, expected) in [
+            (
+                "core_file_bytes",
+                i64::try_from(crate::CORE_FILE_BYTES).unwrap_or(i64::MAX),
+            ),
+            (
+                "scratch_bytes",
+                i64::try_from(crate::DEFAULT_SCRATCH_BYTES).unwrap_or(i64::MAX),
+            ),
+            (
+                "scratch_entries",
+                i64::try_from(crate::DEFAULT_SCRATCH_ENTRIES).unwrap_or(i64::MAX),
+            ),
+            (
+                "stderr_bytes",
+                i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
+            ),
+            (
+                "stdout_bytes",
+                i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
+            ),
+            (
+                "wall_clock_ms",
+                i64::try_from(crate::DEFAULT_CEILING.as_millis()).unwrap_or(i64::MAX),
+            ),
+        ] {
+            let actual = defaults.integral(name)?;
+            if actual != expected {
+                return Err(RecordDecodeError::UnreadableValue {
+                    member: format!("resource_defaults.{name}"),
+                    value: actual.to_string(),
+                });
+            }
+        }
+        Ok(())
+    })
+}
+
+fn decode_effective_arguments(
+    reader: &BodyReader<'_>,
+) -> Result<Vec<EffectiveArgumentReference>, RecordDecodeError> {
+    reader
+        .array("arguments")?
+        .iter()
+        .map(|value| {
+            BodyReader::item("arguments", value, |item| {
+                let name = item.named("name", |name| Name::new(name).ok())?;
+                let value: ContentDigest = item.named("digest", |digest| digest.parse().ok())?;
+                if value.domain() != DigestDomain::JsonValue {
+                    return Err(BodyReader::wrong_shape(
+                        "arguments.digest",
+                        "a JSON-value digest",
+                    ));
+                }
+                let origin = item.named("origin", InvocationValueOrigin::of_keyword)?;
+                Ok(EffectiveArgumentReference {
+                    name,
+                    value,
+                    origin,
+                })
+            })
+        })
+        .collect()
 }
 
 fn validate_digest(
@@ -2103,6 +2247,79 @@ mod tests {
             EffectiveConfigurationSnapshot::decode(&noncanonical).is_err(),
             "semantically equivalent but noncanonical bytes are not pinned authority"
         );
+    }
+
+    #[test]
+    fn v2_effective_configuration_pins_argument_values_and_origins() {
+        let entry = Name::new("review").unwrap();
+        let model = Name::new("model_tier").unwrap();
+        let declarations = std::collections::BTreeMap::from([(
+            model.clone(),
+            crate::ArgumentDeclaration::new(
+                Some(giwri_grammar::JsonShape::Enum {
+                    values: ["mid".to_owned(), "high".to_owned()].into(),
+                }),
+                Some(CanonicalJson::string("mid")),
+            )
+            .unwrap(),
+        )]);
+        let defaulted =
+            crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+                .unwrap();
+        let provided = crate::InvocationValues::resolve(
+            &declarations,
+            &std::collections::BTreeMap::from([(model.clone(), CanonicalJson::string("mid"))]),
+        )
+        .unwrap();
+        let legacy = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let v2_defaulted = EffectiveConfigurationSnapshot::with_invocation_values(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+            &defaulted,
+        );
+        let v2_provided = EffectiveConfigurationSnapshot::with_invocation_values(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+            &provided,
+        );
+        assert_ne!(legacy.digest(), v2_defaulted.digest());
+        assert_ne!(v2_defaulted.digest(), v2_provided.digest());
+        assert_eq!(v2_defaulted.arguments().unwrap()[0].name(), &model);
+        assert_eq!(
+            v2_defaulted.arguments().unwrap()[0].value(),
+            defaulted.values()[0].digest()
+        );
+        assert_eq!(
+            EffectiveConfigurationSnapshot::decode(v2_defaulted.canonical_bytes()).unwrap(),
+            v2_defaulted
+        );
+
+        let duplicate = v2_defaulted.arguments().unwrap()[0].to_canonical_value();
+        let malformed = rewrite_member(
+            v2_defaulted.canonical_bytes(),
+            "arguments",
+            Some(CanonicalJson::array([duplicate.clone(), duplicate])),
+        );
+        assert!(EffectiveConfigurationSnapshot::decode(&malformed).is_err());
+        let wrong_domain = CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "digest",
+                CanonicalJson::string(
+                    ContentDigest::compute(DigestDomain::FileContent, b"mid").to_string(),
+                ),
+            ),
+            member("name", CanonicalJson::string(model.as_str())),
+            member("origin", CanonicalJson::string("default")),
+        ]);
+        let malformed = rewrite_member(
+            v2_defaulted.canonical_bytes(),
+            "arguments",
+            Some(CanonicalJson::array([wrong_domain])),
+        );
+        assert!(EffectiveConfigurationSnapshot::decode(&malformed).is_err());
     }
 
     #[test]
