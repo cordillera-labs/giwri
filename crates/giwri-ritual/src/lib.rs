@@ -21,6 +21,7 @@ mod elaborated_graph;
 mod graph;
 mod graph_error;
 mod record_members;
+mod recurrence;
 mod runtime_identity;
 mod static_plan;
 
@@ -35,5 +36,6 @@ pub use graph::{
     ValidatedRitual, ValueSource,
 };
 pub use graph_error::{GraphError, GraphErrorKind};
+pub use recurrence::{InferredCycle, RecurrenceError, infer_bounded_cycle};
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use static_plan::StaticPlan;
