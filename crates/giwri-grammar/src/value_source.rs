@@ -4,7 +4,7 @@
 //! not alter the meaning of a 0.5.0 `from` field while that remains the only
 //! accepted document version.
 
-use crate::{Name, SlotRef, SlotRefError};
+use crate::{Name, NameError, SlotRef, SlotRefError};
 use std::fmt;
 
 /// A typed semantic source named by a two-component authored reference.
@@ -31,13 +31,52 @@ pub enum VisitValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueSourceError {
     Malformed(SlotRefError),
+    InvalidField(NameError),
 }
 
 impl fmt::Display for ValueSourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Malformed(error) => error.fmt(f),
+            Self::InvalidField(error) => write!(f, "field path: {error}"),
         }
+    }
+}
+
+/// A source and a required JSON object-field path projected from it. A blank
+/// path names the complete value. Semantic shape validation proves every
+/// nonblank field before a predicate can be evaluated.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ValuePath {
+    pub source: ValueSource,
+    pub fields: Vec<Name>,
+}
+
+impl ValuePath {
+    /// Parse `source.name[.required_field...]` without resolving its shape.
+    ///
+    /// # Errors
+    ///
+    /// Refuses malformed source and field names.
+    pub fn parse(text: &str) -> Result<Self, ValueSourceError> {
+        let mut components = text.split('.');
+        let first = components.next().unwrap_or("");
+        let second = components.next().unwrap_or("");
+        let source = ValueSource::parse(&format!("{first}.{second}"))?;
+        let fields = components
+            .map(|field| Name::new(field).map_err(ValueSourceError::InvalidField))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { source, fields })
+    }
+}
+
+impl fmt::Display for ValuePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.source.fmt(f)?;
+        for field in &self.fields {
+            write!(f, ".{field}")?;
+        }
+        Ok(())
     }
 }
 
@@ -124,5 +163,18 @@ mod tests {
         ] {
             assert!(ValueSource::parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn predicate_value_paths_preserve_required_field_components() {
+        let path = ValuePath::parse("review.assessment.verdict").unwrap();
+        assert_eq!(
+            path.source,
+            ValueSource::parse("review.assessment").unwrap()
+        );
+        assert_eq!(path.fields, vec![Name::new("verdict").unwrap()]);
+        assert_eq!(path.to_string(), "review.assessment.verdict");
+        assert!(ValuePath::parse("review.assessment.").is_err());
+        assert!(ValuePath::parse("review").is_err());
     }
 }

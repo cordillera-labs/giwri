@@ -65,6 +65,10 @@ pub enum DefinitionErrorKind {
     InvalidJsonShape(String),
     /// An argument's authored TOML default cannot become its exact semantic JSON value.
     InvalidArgumentDefault(String),
+    /// A typed invocation, visit, or producer-slot source was misspelled.
+    InvalidValueSource(crate::value_source::ValueSourceError),
+    /// A bounded-cycle entry annotation has an invalid local form.
+    InvalidRecurrenceAnnotation(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     ConflictingInputSource,
@@ -203,6 +207,10 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidJsonShape(message) => write!(f, "invalid JSON shape: {message}"),
             Self::InvalidArgumentDefault(message) => {
                 write!(f, "invalid invocation argument default: {message}")
+            }
+            Self::InvalidValueSource(error) => write!(f, "invalid value source: {error}"),
+            Self::InvalidRecurrenceAnnotation(message) => {
+                write!(f, "invalid recurrence annotation: {message}")
             }
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {

@@ -1,0 +1,157 @@
+//! Local syntax of a bounded cycle entry, before control-graph analysis.
+//!
+//! The graph layer proves that one annotated Summon is the unique cycle
+//! entry and that its carry's `next` source is on the inferred back-edge path.
+//! Parsing makes no assertion about those cross-node facts.
+
+use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::json_shape::JsonShape;
+use crate::reader::{Result, ValueReader};
+use crate::{Name, SlotKind, ValueSource};
+
+/// The invocation argument that freezes a bounded cycle's visit budget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaxVisitsDeclaration {
+    pub argument: Name,
+}
+
+impl MaxVisitsDeclaration {
+    /// Parse `max_visits = { from = "invocation.<name>" }`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses non-invocation sources, unknown members, and malformed names.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let from = reader.required("from")?;
+        let source = from.value_source()?;
+        reader.finish()?;
+        match source {
+            ValueSource::Invocation(argument) => Ok(Self { argument }),
+            ValueSource::Visit(_) | ValueSource::Resolution(_) => {
+                Err(from.error(DefinitionErrorKind::InvalidRecurrenceAnnotation(
+                    "max_visits must name a constrained invocation integer".to_owned(),
+                )))
+            }
+        }
+    }
+}
+
+/// One immutable value carried from the first ingress and then from the
+/// previous visit's back-edge path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarryDeclaration {
+    pub kind: SlotKind,
+    pub shape: Option<JsonShape>,
+    pub first: ValueSource,
+    pub next: ValueSource,
+}
+
+impl CarryDeclaration {
+    /// Parse one `carry.<name>` table. Cross-node kind/refinement and path
+    /// validity are proved when the complete graph is available.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown keys/kinds, a shape on a non-JSON carry, malformed
+    /// sources, or a `next` source that is not a resolved producer slot.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let kind_entry = reader.required("kind")?;
+        let kind_text = kind_entry.string()?;
+        let kind = SlotKind::of_keyword(kind_text).ok_or_else(|| {
+            kind_entry.error(DefinitionErrorKind::UnknownValue {
+                value: kind_text.to_owned(),
+                expected: "\"file\", \"tree\", \"collection\", \"json\"",
+            })
+        })?;
+        let shape = match reader.optional("shape") {
+            Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
+            Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
+            None => None,
+        };
+        let first = reader.required("first")?.value_source()?;
+        let next_entry = reader.required("next")?;
+        let next = next_entry.value_source()?;
+        reader.finish()?;
+        if !matches!(next, ValueSource::Resolution(_)) {
+            return Err(
+                next_entry.error(DefinitionErrorKind::InvalidRecurrenceAnnotation(
+                    "carry.next must name a resolved producer slot on the back-edge path"
+                        .to_owned(),
+                )),
+            );
+        }
+        Ok(Self {
+            kind,
+            shape,
+            first,
+            next,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(text: &str) -> toml::Value {
+        toml::Value::Table(toml::from_str(text).unwrap())
+    }
+
+    #[test]
+    fn visit_budget_names_only_an_invocation_value() {
+        let parsed = MaxVisitsDeclaration::from_authored(
+            &table("from = 'invocation.rounds'"),
+            "ritual.summon.review.max_visits",
+        )
+        .unwrap();
+        assert_eq!(parsed.argument.as_str(), "rounds");
+        for from in ["visit.number", "review.count", "invocation.rounds.extra"] {
+            let error = MaxVisitsDeclaration::from_authored(
+                &table(&format!("from = '{from}'")),
+                "ritual.summon.review.max_visits",
+            )
+            .unwrap_err();
+            assert_eq!(error.location(), "ritual.summon.review.max_visits.from");
+        }
+    }
+
+    #[test]
+    fn carry_keeps_its_two_exact_sources_and_json_constraint() {
+        let parsed = CarryDeclaration::from_authored(
+            &table("kind = 'json'\nshape = { type = 'boolean' }\nfirst = 'invocation.start'\nnext = 'fold.choice'"),
+            "ritual.summon.review.carry.choice",
+        )
+        .unwrap();
+        assert_eq!(parsed.kind, SlotKind::Json);
+        assert_eq!(parsed.first.to_string(), "invocation.start");
+        assert_eq!(parsed.next.to_string(), "fold.choice");
+        assert_eq!(parsed.shape, Some(JsonShape::Boolean));
+    }
+
+    #[test]
+    fn carry_refuses_non_output_next_and_shape_on_tree() {
+        for text in [
+            "kind = 'tree'\nfirst = 'project.capture'\nnext = 'visit.plan'",
+            "kind = 'tree'\nshape = { type = 'boolean' }\nfirst = 'project.capture'\nnext = 'fold.plan'",
+            "kind = 'json'\nfirst = 'project.capture'\nnext = 'invocation.plan'",
+        ] {
+            assert!(CarryDeclaration::from_authored(&table(text), "carry.plan").is_err());
+        }
+    }
+}

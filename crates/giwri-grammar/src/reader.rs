@@ -9,6 +9,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::{Name, SlotRef};
 use crate::scope::{CapturePattern, ViewPath};
+use crate::value_source::ValueSource;
 use giwri_domain::{CanonicalJson, LogicalPath, ProjectId, RecordId, RecordKind};
 
 pub(crate) type Result<T> = std::result::Result<T, DefinitionError>;
@@ -152,6 +153,11 @@ impl<'a> ValueReader<'a> {
     pub(crate) fn slot_ref(&self) -> Result<SlotRef> {
         SlotRef::parse(self.string()?)
             .map_err(|error| self.error(DefinitionErrorKind::InvalidSlotReference(error)))
+    }
+
+    pub(crate) fn value_source(&self) -> Result<ValueSource> {
+        ValueSource::parse(self.string()?)
+            .map_err(|error| self.error(DefinitionErrorKind::InvalidValueSource(error)))
     }
 
     pub(crate) fn view_path(&self) -> Result<ViewPath> {

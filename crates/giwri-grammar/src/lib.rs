@@ -34,6 +34,7 @@ mod name;
 mod path_overlap;
 mod project;
 mod reader;
+mod recurrence_annotation;
 mod ritual;
 mod runtime_source;
 mod scope;
@@ -61,6 +62,7 @@ pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
     UnmappedPolicy,
 };
+pub use recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration};
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot,
@@ -78,6 +80,6 @@ pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
     SecretFileNameError, SecretRequirement, secret_path_variable,
 };
-pub use value_source::{ValueSource, ValueSourceError, VisitValue};
+pub use value_source::{ValuePath, ValueSource, ValueSourceError, VisitValue};
 pub use vocabulary::reserved::ReservedPaths;
 pub use worked_example::WORKED_EXAMPLE;
