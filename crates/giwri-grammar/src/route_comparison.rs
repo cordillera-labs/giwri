@@ -1,6 +1,7 @@
 //! Closed scalar comparison operators for unordered route predicates.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::json_shape::JsonShape;
 use crate::reader::{Result, TableReader, ValueReader};
 use giwri_domain::CanonicalJson;
 use std::collections::BTreeMap;
@@ -43,6 +44,21 @@ fn scalar_type(value: &CanonicalJson) -> Option<ScalarType> {
 }
 
 impl RouteComparison {
+    /// Whether the declared scalar shape can satisfy this comparison without
+    /// coercion. Opaque JSON and objects cannot be predicate operands.
+    #[must_use]
+    pub fn is_compatible_with(&self, shape: &JsonShape) -> bool {
+        match self {
+            Self::Eq(value) => shape.validate(value).is_ok() && scalar_shape(shape),
+            Self::In(values) => {
+                scalar_shape(shape) && values.iter().all(|value| shape.validate(value).is_ok())
+            }
+            Self::Lt(_) | Self::Le(_) | Self::Gt(_) | Self::Ge(_) => {
+                matches!(shape, JsonShape::Integer { .. })
+            }
+        }
+    }
+
     /// Parse a standalone table with exactly one comparison operator.
     ///
     /// # Errors
@@ -123,6 +139,16 @@ impl RouteComparison {
     }
 }
 
+fn scalar_shape(shape: &JsonShape) -> bool {
+    matches!(
+        shape,
+        JsonShape::Boolean
+            | JsonShape::Integer { .. }
+            | JsonShape::String { .. }
+            | JsonShape::Enum { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +184,19 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn comparisons_are_checked_against_declared_scalar_shapes() {
+        let count = JsonShape::Integer { min: 1, max: 100 };
+        let tier = JsonShape::Enum {
+            values: ["mid".to_owned(), "high".to_owned()].into(),
+        };
+        assert!(parse("ge = 80").unwrap().is_compatible_with(&count));
+        assert!(!parse("ge = 80").unwrap().is_compatible_with(&tier));
+        assert!(parse("eq = 'mid'").unwrap().is_compatible_with(&tier));
+        assert!(!parse("eq = 'low'").unwrap().is_compatible_with(&tier));
+        assert!(!parse("eq = 101").unwrap().is_compatible_with(&count));
+        assert!(!parse("eq = 1").unwrap().is_compatible_with(&JsonShape::Any));
     }
 }
