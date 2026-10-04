@@ -87,10 +87,8 @@ fn name(value: &str) -> Name {
 }
 
 fn parse(text: &str) -> Result<ValidatedRitual, crate::GraphError> {
-    // Staging only: the accepted authored mapping stays 0.5.0 until the new
-    // parser/runtime cutover is wired atomically. Exercising the additive
-    // grammar fields under today's accepted version keeps graph tests useful
-    // without publishing or accepting the proposed schema early.
+    // Keep the fixture aligned with the parser's current accepted version as
+    // the feature-level tests exercise the same latest-only authored surface.
     let staged = text.replace(
         "giwri_schema = \"0.5.1\"",
         &format!("giwri_schema = \"{}\"", giwri_grammar::SCHEMA_VERSION),

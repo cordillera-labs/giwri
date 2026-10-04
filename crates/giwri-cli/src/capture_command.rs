@@ -174,7 +174,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocked.txt\", \"src.txt\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocked.txt\", \"src.txt\"]\n",
         )
         .unwrap();
         fs::write(directory.path().join("src.txt"), "hello\n").unwrap();
@@ -396,7 +396,7 @@ mod tests {
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"src.txt\"]\nexclude = [\"docs/api\", \"docs\"]\n"
             ),
         )
@@ -547,7 +547,7 @@ mod tests {
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
             ),
         )

@@ -3514,7 +3514,7 @@ mod tests {
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -3530,7 +3530,7 @@ mod tests {
     /// A Capture crossing followed by a Publish of the same subtree, so one
     /// project records both directions of the boundary.
     const CROSSINGS: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -3544,7 +3544,7 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -3554,7 +3554,7 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
         "timeout = \"1s\"\n",
@@ -3563,7 +3563,7 @@ mod tests {
     /// Two independent contradictions at once: two file values asserted at one
     /// node, and a file asserted inside a tree that holds nothing there.
     const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -3593,7 +3593,7 @@ mod tests {
 
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
@@ -3615,7 +3615,7 @@ mod tests {
     /// measure Nix. The realizations are stated as the durable facts the real
     /// adapter states, and read back through the one decode path.
     const NIX_SOURCED: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nname = \"ci\"\ndefault-runtime = \"env\"\nentries = [\"build\"]\n\n",
         "[ritual.runtime.env]\n",
         "source = { nix = \"github:NixOS/nixpkgs/24.05#hello\" }\n",
@@ -3629,7 +3629,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"incoming\", \"out\", \"r.toml\", \"released\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"incoming\", \"out\", \"r.toml\", \"released\"]\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");
@@ -4316,7 +4316,7 @@ mod tests {
     #[test]
     fn a_waking_reports_its_secret_requirements_without_values() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -4368,7 +4368,7 @@ mod tests {
     #[test]
     fn an_unconfigured_secret_renders_as_never_launched() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -7557,7 +7557,7 @@ mod tests {
         fs::write(
             root.path().join("giwri.toml"),
             format!(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"{}\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n[ritual.ci]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n",
+                "giwri_schema = \"0.5.1\"\n[project]\nid = \"{}\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n[ritual.ci]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n",
                 manifest.project.id
             ),
         )

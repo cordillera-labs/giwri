@@ -5,7 +5,7 @@ use giwri_grammar::{
 fn document(summon_body: &str) -> String {
     format!(
         concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\n",
             "name = \"boundary-surface\"\n",
             "entries = [\"only\"]\n",

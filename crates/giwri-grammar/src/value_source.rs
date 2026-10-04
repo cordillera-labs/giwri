@@ -1,7 +1,7 @@
 //! One shared source grammar for immutable input, carry, and routing values.
 //!
 //! This is preparatory for the 0.5.1 authored cutover. It deliberately does
-//! not alter the meaning of a 0.5.0 `from` field while that remains the only
+//! not alter the meaning of a 0.5.1 `from` field while that remains the only
 //! accepted document version.
 
 use crate::{Name, NameError, SlotRef, SlotRefError};

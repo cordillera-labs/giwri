@@ -15,7 +15,7 @@ fn incoming_edges(origin: &ActivationOrigin) -> Option<&[ActivationEdgeOrigin]> 
 }
 
 fn graph(body: &str) -> ValidatedRitual {
-    let document = format!("giwri_schema = \"0.5.0\"\n\n{body}");
+    let document = format!("giwri_schema = \"0.5.1\"\n\n{body}");
     ValidatedRitual::validate(
         RitualDocument::parse(&document)
             .expect("the document parses")

@@ -15,14 +15,14 @@ fn name(value: &str) -> Name {
 /// Runtime of its own, for the tests whose subject *is* the Runtime
 /// declaration.
 fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-    let text = format!("giwri_schema = \"0.5.0\"\n[ritual]\n{body}\n");
+    let text = format!("giwri_schema = \"0.5.1\"\n[ritual]\n{body}\n");
     RitualDocument::parse(&text).map(|document| document.ritual)
 }
 
 /// Wraps an authored `[ritual]` body in the smallest valid document.
 fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
     let text = format!(
-        "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+        "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
     );
     RitualDocument::parse(&text).map(|document| document.ritual)
 }
@@ -1853,7 +1853,7 @@ fn the_ritual_domain_rejects_unknown_and_mistyped_keys() {
         }
     );
     assert_eq!(
-        RitualDocument::parse("giwri_schema = \"0.5.0\"\nritual = 1\n")
+        RitualDocument::parse("giwri_schema = \"0.5.1\"\nritual = 1\n")
             .err()
             .unwrap()
             .kind(),

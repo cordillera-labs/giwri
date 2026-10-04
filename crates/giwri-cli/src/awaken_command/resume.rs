@@ -1443,7 +1443,7 @@ mod tests {
     }
 
     const TWO_SUMMONS: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"resume-tests\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",

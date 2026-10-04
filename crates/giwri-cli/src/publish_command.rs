@@ -475,7 +475,7 @@ mod tests {
         let registry =
             DurableRecordRegistry::observed_by(project_root, content.clone(), observation).unwrap();
         let config =
-            ProjectConfig::parse("giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocker\", \"canonical.txt\", \"file.txt\", \"mine.txt\", \"must-not-exist\", \"nested\", \"other.txt\", \"out\", \"round.json\"]\n").unwrap();
+            ProjectConfig::parse("giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocker\", \"canonical.txt\", \"file.txt\", \"mine.txt\", \"must-not-exist\", \"nested\", \"other.txt\", \"out\", \"round.json\"]\n").unwrap();
         let outcome = capture(
             project_root,
             &config,
@@ -579,7 +579,7 @@ mod tests {
     /// Publish reads the project's own configuration through the anchor it
     /// already holds, exactly as every other project-anchored stage does.
     const MANIFEST: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n[project]\n",
+        "giwri_schema = \"0.5.1\"\n[project]\n",
         "id = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         // Every top-level name this module's fixture roots build. An include
         // entry naming nothing on a given root is inert, so one grant serves
@@ -1270,7 +1270,7 @@ mod tests {
         let source = TempDir::new().unwrap();
         fs::write(
             source.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocker\", \"canonical.txt\", \"file.txt\", \"mine.txt\", \"must-not-exist\", \"nested\", \"other.txt\", \"out\", \"round.json\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"blocker\", \"canonical.txt\", \"file.txt\", \"mine.txt\", \"must-not-exist\", \"nested\", \"other.txt\", \"out\", \"round.json\"]\n",
         )
         .unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();

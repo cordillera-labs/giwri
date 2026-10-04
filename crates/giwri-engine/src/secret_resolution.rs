@@ -1101,7 +1101,7 @@ mod tests {
 
     fn document(secrets: &str) -> RitualDocument {
         let text = format!(
-            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.only]\ncommand = [\"true\"]\n"
         );
@@ -1257,7 +1257,7 @@ mod tests {
         // And the parse boundary is why: two requirements cannot name one
         // destination in the first place.
         let text = format!(
-            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{}\
              [ritual.summon.only]\ncommand = [\"true\"]\n",
             concat!(

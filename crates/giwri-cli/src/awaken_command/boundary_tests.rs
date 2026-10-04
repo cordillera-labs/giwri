@@ -19,7 +19,7 @@ use tempfile::TempDir;
 
 /// A Capture Summon that observes a subtree and hands it to a command.
 const CAPTURES: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"observe\"]\n\n",
     "[ritual.summon.observe]\n",
@@ -36,7 +36,7 @@ const CAPTURES: &str = concat!(
 /// The same shape with a `file` slot, which an engine-side Capture of a
 /// subtree cannot truthfully produce.
 const CAPTURES_A_FILE: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"observe\"]\n\n",
     "[ritual.summon.observe]\n",
@@ -210,7 +210,7 @@ fn resume_restores_the_recorded_capture_after_the_live_source_changes() {
 )]
 fn resume_keeps_the_pinned_multi_entry_selection_and_skips_unactivated_join() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"multi\"\nentries = [\"alpha\", \"beta\", \"unused\"]\n\n",
         "[ritual.summon.alpha]\n",
@@ -813,7 +813,7 @@ fn resume_does_not_replay_a_successful_publish_before_its_successor() {
 fn publishes(destination: &str) -> String {
     format!(
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -918,7 +918,7 @@ fn resume_of_a_settled_collection_output_reports_no_work() {
     let path = write_ritual(
         project.path(),
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"collection-output\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"true\"]\n",
@@ -1204,7 +1204,7 @@ fn resume_refuses_a_missing_settled_collection_value_before_admitting_a_child() 
 )]
 fn resume_finds_a_policy_successor_absent_at_the_selected_cut() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"resume-successor\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
@@ -1621,7 +1621,7 @@ fn resume_replays_a_settled_producer_and_retries_its_consumer() {
 )]
 fn resume_does_not_replay_a_terminal_failure_while_its_interrupted_diagnosis_resumes() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"diagnosis\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"exit 7\"]\n",
@@ -1794,7 +1794,7 @@ fn resume_does_not_replay_a_terminal_failure_while_its_interrupted_diagnosis_res
 )]
 fn resume_keeps_an_input_conflict_terminal_and_resumes_only_its_diagnosis() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"conflict\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\n",
@@ -2008,7 +2008,7 @@ fn resume_keeps_an_input_conflict_terminal_and_resumes_only_its_diagnosis() {
 )]
 fn resume_retries_a_safe_private_waking_with_its_recorded_coordinates() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"private\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -2560,7 +2560,7 @@ fn interrupted_attempt_observed_root() -> (
         let recover_marker = project.path().join("recover-ran.marker");
         let ritual = format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n\n",
+                "giwri_schema = \"0.5.1\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\n",
                 "default-runtime = \"local\"\nname = \"attempt-observed\"\n",
                 "entries = [\"build\"]\n\n",
@@ -4048,7 +4048,7 @@ fn resume_refuses_a_selected_activation_naming_an_unknown_summon() {
 #[test]
 fn resume_refuses_pending_work_that_reaches_a_collection_input() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"collection-input\"\nentries = [\"list\"]\n\n",
         "[ritual.summon.list]\ncommand = [\"true\"]\n",
@@ -4318,7 +4318,7 @@ fn pinned_automatic_entry_selection_refuses_ambiguous_or_inconsistent_history() 
     let digest = |domain| giwri_domain::ContentDigest::compute(domain, b"selection fixture");
     let graph_with_two_entries = crate::document_loading::load_text(
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\n",
             "default-runtime = \"local\"\nname = \"selection\"\n",
             "entries = [\"first\", \"second\"]\n\n",
@@ -5815,7 +5815,7 @@ fn a_widening_capture_selection_is_refused_before_anything_is_observed() {
     let project = project();
     fs::write(
             project.path().join(PROJECT_MANIFEST),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
         )
         .expect("the fixture configuration is written");
     fs::create_dir(project.path().join("allowed")).expect("the fixture directory");
@@ -5879,7 +5879,7 @@ fn a_capture_slot_that_does_not_match_the_observed_kind_fails_the_activation() {
 #[test]
 fn a_sandbox_is_arranged_only_for_the_payloads_this_invocation_can_reach() {
     let forked = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\", \"build\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -5974,7 +5974,7 @@ fn a_capture_source_is_read_by_kind_and_never_through_an_alias() {
 /// behind it. Both producer kinds reach it: a command that exits non-zero,
 /// and a Capture that refuses its source.
 const FAILED_PRODUCER_NO_VALUE_PUBLISH: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"build\"]\n\n",
     "[ritual.summon.build]\n",
@@ -5991,7 +5991,7 @@ const FAILED_PRODUCER_NO_VALUE_PUBLISH: &str = concat!(
 #[test]
 fn a_publish_routed_from_a_producer_that_produced_nothing_records_a_boundary_failure() {
     let refusing_capture = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -6455,7 +6455,7 @@ fn a_publish_stopped_mid_creation_is_ambiguous_and_keeps_its_progress() {
 fn a_publish_that_never_reached_its_destination_is_a_plain_failure() {
     let project = project();
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -6508,14 +6508,14 @@ fn a_publish_whose_project_root_stopped_naming_it_is_refused_before_it_crosses()
     fs::create_dir(&root).unwrap();
     fs::write(
             root.join(PROJECT_MANIFEST),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
 
     let moved = enclosing.path().join("moved");
     let ritual = format!(
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",

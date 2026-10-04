@@ -339,7 +339,7 @@ fn encoded(bytes: Vec<u8>) -> String {
 
 fn fixture(body: &str) -> ValidatedRitual {
     let document = format!(
-        "giwri_schema = \"0.5.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
     );
     let ritual = RitualDocument::parse(&document)
@@ -2468,7 +2468,7 @@ fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     let plan = planned();
     let graph = giwri_ritual::ValidatedRitual::validate(
         giwri_grammar::RitualDocument::parse(
-            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n",

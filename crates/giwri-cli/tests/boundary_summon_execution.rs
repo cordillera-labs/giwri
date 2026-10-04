@@ -24,7 +24,7 @@ use tempfile::TempDir;
 /// The executable worked example. Each Summon is annotated with the boundary
 /// law it stands for.
 const EXAMPLE: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\n",
     "name = \"boundary-summons\"\n",
     "entries = [\"build-report\"]\n",
@@ -68,7 +68,7 @@ fn project() -> TempDir {
     let root = TempDir::new().expect("a temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n",
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n",
     )
     .expect("the configuration is written");
     fs::create_dir(root.path().join("src")).expect("the fixture directory");

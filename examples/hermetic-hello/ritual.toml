@@ -1,4 +1,4 @@
-giwri_schema = "0.5.0"
+giwri_schema = "0.5.1"
 
 [ritual]
 name = "hermetic-hello"

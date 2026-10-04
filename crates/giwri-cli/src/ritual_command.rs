@@ -962,17 +962,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1019,7 +1019,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+                "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
             );
             Self { directory }
         }
@@ -1067,7 +1067,7 @@ mod tests {
                 self.directory.path(),
                 "giwri.toml",
                 &format!(
-                    "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
+                    "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
                 ),
             );
         }
@@ -1368,7 +1368,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1566,7 +1566,7 @@ mod tests {
         write(
             bare.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in ["status", "verify"] {
             let mut args = vec![
@@ -1649,7 +1649,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],

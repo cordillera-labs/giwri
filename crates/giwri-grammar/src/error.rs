@@ -437,7 +437,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.5.0'",
+                "unsupported schema version '0.0.2'; this build accepts '0.5.1'",
             ),
             (
                 DefinitionErrorKind::CaptureBindingOutsideGrant {

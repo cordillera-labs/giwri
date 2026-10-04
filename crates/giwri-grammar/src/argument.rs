@@ -1,8 +1,6 @@
 //! The closed authored declaration of one named invocation value.
 //!
-//! This parser is deliberately not attached to the 0.5.0 Ritual document.
-//! The latest-only authored surface will expose it at the coordinated 0.5.1
-//! cutover, after the rest of the routing and binding syntax is implemented.
+//! This parser is attached to the latest-only 0.5.1 Ritual document surface.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;

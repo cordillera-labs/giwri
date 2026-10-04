@@ -826,7 +826,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -843,7 +843,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -860,7 +860,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.2","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -868,6 +868,23 @@ mod tests {
         assert!(
             !ritual_record(MINIMAL).contains(r#""capabilities""#),
             "an empty capability list is an absent collection like every other"
+        );
+    }
+
+    /// The 0.5.0 mapping remains an immutable part of history even though the
+    /// latest-only parser now rejects that authored value. Reconstructing the
+    /// old domain selection directly pins the historical record bytes.
+    #[test]
+    fn the_historical_050_ritual_record_keeps_its_031_schema_marker() {
+        let mut historical = document(MINIMAL);
+        historical.schemas.ritual = giwri_grammar::SchemaVersion::new("0.3.1").unwrap();
+        assert_eq!(
+            rendered(&normalized_ritual_record(&historical)),
+            concat!(
+                r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
+                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
+                r#""summon":{"only":{"command":["true"]}}}"#
+            )
         );
     }
 
@@ -884,7 +901,7 @@ mod tests {
         let boundary = |body: &str| {
             format!(
                 concat!(
-                    "giwri_schema = \"0.5.0\"\n",
+                    "giwri_schema = \"0.5.1\"\n",
                     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                     "name = \"r\"\n",
                     "entries = [\"only\"]\n",
@@ -959,7 +976,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -1000,7 +1017,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.3.1","#,
+                r#""name":"r","ritual_schema":"0.3.2","#,
                 r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
@@ -1020,7 +1037,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -1135,13 +1152,13 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes has moved to `0.5.0`, and the overlay domain — which
+    /// the author writes has moved to `0.5.1`, and the overlay domain — which
     /// no row has ever moved — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives every bump byte for byte.
     ///
-    /// The `0.5.0` row moved only the `giwri.toml` surface, so the Ritual
-    /// domain stands still across it too and still records `0.3.1`, the version
-    /// the `0.3.1` row gave it. Two domains unmoved by one authored bump is the
+    /// The `0.5.1` row moves the Ritual surface to `0.3.2` while the overlay
+    /// remains at `0.0.1` and project at `0.3.0`. The earlier `0.5.0` row is
+    /// retained unchanged in the historical mapping table. Two domains unmoved by one authored bump is the
     /// same property the overlay has demonstrated all along, and the authored
     /// constant and a domain version being different numbers at the same time
     /// is exactly what the table exists to make possible.
@@ -1156,13 +1173,13 @@ mod tests {
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use giwri_grammar::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.5.0");
+        assert_eq!(SCHEMA_VERSION, "0.5.1");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
         assert_eq!(
             schemas.ritual.to_string(),
-            "0.3.1",
-            "the `0.5.0` row moved only the manifest surface, so the Ritual domain stands still"
+            "0.3.2",
+            "the `0.5.1` row moves the Ritual domain for bounded recurrence"
         );
         assert_eq!(schemas.project.to_string(), "0.3.0");
 
@@ -1189,7 +1206,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.1""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.2""#),
             "while the moved domain carries the new surface version"
         );
     }
@@ -1206,7 +1223,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.2","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "neither `env` nor `secrets` was authored, so neither member appears"
@@ -1221,7 +1238,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -1282,7 +1299,7 @@ mod tests {
         let sourced = |declaration: &str| {
             ritual_record(&format!(
                 concat!(
-                    "giwri_schema = \"0.5.0\"\n",
+                    "giwri_schema = \"0.5.1\"\n",
                     "[ritual]\n",
                     "default-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
@@ -1324,7 +1341,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",
@@ -1547,7 +1564,7 @@ mod tests {
     #[test]
     fn a_stdin_declaration_is_recorded_as_its_authored_table() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"minimal\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
