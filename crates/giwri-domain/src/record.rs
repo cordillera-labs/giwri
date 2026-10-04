@@ -86,6 +86,8 @@ pub enum RecordKind {
     EdgeObligation,
     /// One durable AND-join decision scoped to a fork cohort and visit.
     JoinDecision,
+    /// One closed realized path leaf in a continuation outcome projection.
+    TerminalOccurrence,
     ExecutionContinuation,
     Activation,
     ResolvedInputSet,
@@ -124,7 +126,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -137,6 +139,7 @@ impl RecordKind {
         Self::RouteDecision,
         Self::EdgeObligation,
         Self::JoinDecision,
+        Self::TerminalOccurrence,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::ResolvedInputSet,
@@ -175,6 +178,7 @@ impl RecordKind {
             Self::RouteDecision => "route_decision",
             Self::EdgeObligation => "edge_obligation",
             Self::JoinDecision => "join_decision",
+            Self::TerminalOccurrence => "terminal_occurrence",
             Self::ExecutionContinuation => "execution_continuation",
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
@@ -322,6 +326,7 @@ mod tests {
             (RecordKind::RouteDecision, "route_decision"),
             (RecordKind::EdgeObligation, "edge_obligation"),
             (RecordKind::JoinDecision, "join_decision"),
+            (RecordKind::TerminalOccurrence, "terminal_occurrence"),
             (RecordKind::ExecutionContinuation, "execution_continuation"),
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),

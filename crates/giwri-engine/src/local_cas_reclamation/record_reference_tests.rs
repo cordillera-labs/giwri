@@ -5,7 +5,8 @@ use crate::{
     EdgeObligationRecord, EffectiveConfigurationSnapshot, EntrySelectionSource,
     GraphInstanceSource, JoinBranchEvidence, JoinDecisionOutcome, JoinDecisionRecord,
     JoinPathClosure, JoinRequiredBranch, RouteDecisionMatch, RouteDecisionRecord, SlotCandidate,
-    SlotObservation, StdioFacts, StdioFragment, StreamFact,
+    SlotObservation, StdioFacts, StdioFragment, StreamFact, TerminalOccurrenceCategory,
+    TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord,
 };
 use giwri_domain::{
     ActivationId, AuthorityContext, CanonicalJson, CaptureObservationId, ClockQuality,
@@ -156,6 +157,41 @@ fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
         obligation.id(),
         EdgeObligationRecord::DOMAIN,
         &obligation.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
+        std::path::PathBuf::from("/outside/ritual"),
+    ));
+    let continuation = crate::ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    let occurrence = TerminalOccurrenceRecord::new(
+        RecordId::generate(RecordKind::TerminalOccurrence),
+        &continuation,
+        TerminalOccurrencePath::Obligation {
+            obligation: RecordId::generate(RecordKind::EdgeObligation),
+        },
+        TerminalOccurrenceCause::ResolvedActivation {
+            activation: RecordId::generate(RecordKind::Activation),
+            resolution: RecordId::generate(RecordKind::ActivationResolution),
+        },
+        None,
+        None,
+        TerminalOccurrenceCategory::Success,
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        occurrence.id(),
+        TerminalOccurrenceRecord::DOMAIN,
+        &occurrence.to_canonical_bytes(),
     );
 }
 

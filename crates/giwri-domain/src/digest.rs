@@ -54,6 +54,8 @@ pub enum DigestDomain {
     EdgeObligation,
     /// Canonical join-decision record bodies for one cohort-scoped AND-join.
     JoinDecision,
+    /// Canonical `TerminalOccurrence` record bodies for closed path leaves.
+    TerminalOccurrence,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -150,7 +152,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -166,6 +168,7 @@ impl DigestDomain {
         Self::RouteDecision,
         Self::EdgeObligation,
         Self::JoinDecision,
+        Self::TerminalOccurrence,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
@@ -211,6 +214,7 @@ impl DigestDomain {
             Self::RouteDecision => "route-decision",
             Self::EdgeObligation => "edge-obligation",
             Self::JoinDecision => "join-decision",
+            Self::TerminalOccurrence => "terminal-occurrence",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
@@ -262,6 +266,7 @@ impl DigestDomain {
             Self::RouteDecision => "giwri:v1:route-decision",
             Self::EdgeObligation => "giwri:v1:edge-obligation",
             Self::JoinDecision => "giwri:v1:join-decision",
+            Self::TerminalOccurrence => "giwri:v1:terminal-occurrence",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
@@ -631,6 +636,7 @@ mod tests {
             (DigestDomain::RouteDecision, "route-decision"),
             (DigestDomain::EdgeObligation, "edge-obligation"),
             (DigestDomain::JoinDecision, "join-decision"),
+            (DigestDomain::TerminalOccurrence, "terminal-occurrence"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",

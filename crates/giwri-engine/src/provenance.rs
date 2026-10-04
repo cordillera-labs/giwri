@@ -1496,6 +1496,7 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
             | RecordKind::RouteDecision
             | RecordKind::EdgeObligation
             | RecordKind::JoinDecision
+            | RecordKind::TerminalOccurrence
             | RecordKind::TerminalDisposition
             | RecordKind::Capture
             | RecordKind::PublishAttempt
@@ -1677,6 +1678,7 @@ mod tests {
     #[test]
     fn join_decision_is_a_resumable_execution_segment_family() {
         assert!(is_execution_segment_family(RecordKind::JoinDecision));
+        assert!(is_execution_segment_family(RecordKind::TerminalOccurrence));
     }
 
     fn graph(body: &str) -> ValidatedRitual {

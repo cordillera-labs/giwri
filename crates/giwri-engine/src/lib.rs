@@ -238,6 +238,7 @@ mod semantic_delivery;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
+mod terminal_occurrence_record;
 mod typed_input_delivery;
 mod view_assembly;
 
@@ -459,6 +460,10 @@ pub use route_evaluator::{
 };
 pub use semantic_delivery::{
     SemanticDeliveryEncodingError, canonical_json_file_bytes, encode_process_environment_value,
+};
+pub use terminal_occurrence_record::{
+    TerminalOccurrenceCategory, TerminalOccurrenceCause, TerminalOccurrenceKey,
+    TerminalOccurrencePath, TerminalOccurrenceRecord,
 };
 
 pub use runtime_realization::{

@@ -122,6 +122,7 @@ use crate::record_encoding::RecordDecodeError;
 use crate::reuse_decision::ReuseDecision;
 use crate::runtime_resolution::{RuntimeResolution, RuntimeResolutionResult};
 use crate::stdio_fragment::StdioFragment;
+use crate::terminal_occurrence_record::TerminalOccurrenceRecord;
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
@@ -1435,6 +1436,21 @@ impl BranchOwnership {
                     OwnerFact {
                         owner: Some(value.continuation()),
                         activation,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::TerminalOccurrence => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        TerminalOccurrenceRecord::decode,
+                        TerminalOccurrenceRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
                         legacy_root_owner: false,
                         joined_record: None,
                         other_joined_record: None,

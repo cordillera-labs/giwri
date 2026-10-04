@@ -55,6 +55,7 @@ impl ContentKind {
             | DigestDomain::RouteDecision
             | DigestDomain::EdgeObligation
             | DigestDomain::JoinDecision
+            | DigestDomain::TerminalOccurrence
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet

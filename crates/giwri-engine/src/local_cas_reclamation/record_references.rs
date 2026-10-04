@@ -8,7 +8,7 @@ use crate::{
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
     InputConflictFact, InvocationValuesRecord, JoinDecisionRecord, PublishAttempt,
     ResolvedInputSet, RouteDecisionRecord, RuntimeResolution, RuntimeResolutionResult,
-    StdioFragment, TerminalDisposition, Waking, WakingResult,
+    StdioFragment, TerminalDisposition, TerminalOccurrenceRecord, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -64,6 +64,7 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::RouteDecision => RouteDecisionRecord::DOMAIN,
         RecordKind::EdgeObligation => EdgeObligationRecord::DOMAIN,
         RecordKind::JoinDecision => JoinDecisionRecord::DOMAIN,
+        RecordKind::TerminalOccurrence => TerminalOccurrenceRecord::DOMAIN,
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
@@ -109,6 +110,7 @@ fn decode_typed_body(
         | RecordKind::EdgeObligation
         | RecordKind::JoinDecision
         | RecordKind::Activation => decode_provenance(kind, bytes),
+        RecordKind::TerminalOccurrence => decode_terminal_occurrence(kind, bytes),
         RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
         | RecordKind::RuntimeResolutionResult
@@ -251,6 +253,15 @@ fn decode_inputs(
         }
         _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
     }
+}
+
+fn decode_terminal_occurrence(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let body =
+        TerminalOccurrenceRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+    Ok((body.id(), body.content_references().collect()))
 }
 
 fn decode_execution(
