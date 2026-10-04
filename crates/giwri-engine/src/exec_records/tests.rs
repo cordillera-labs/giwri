@@ -2597,6 +2597,35 @@ fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
     assert!(WakingResultFacts::decode(unheard_of.as_bytes()).is_ok());
 }
 
+#[test]
+fn structured_prelaunch_reason_must_agree_with_terminal_detail() {
+    let plan = planned();
+    let contradictory = WakingResult::new(
+        plan.mint_record(RecordKind::WakingResult),
+        WakingId::generate(),
+        plan.activation(),
+        TerminalClassification::detailed(DispositionDetail::spawn_failed()),
+        AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
+            reference: name("agent-api"),
+            reason: crate::SecretUnavailable::Unconfigured,
+            diagnostic: None,
+        }),
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(4),
+    );
+    assert!(matches!(
+        WakingResult::validate_body(&contradictory.to_canonical_bytes()),
+        Err(crate::RecordDecodeError::UnexpectedShape { member, .. })
+            if member == "outcome.reason"
+    ));
+}
+
 /// The full pass covers the whole evidence vocabulary and both harvested
 /// shapes, not the one code that happened to be written first.
 ///
@@ -2638,18 +2667,13 @@ fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registe
             "/in",
         )]),
     ] {
+        let outcome = outcome_for_evidence_shape(detail.code());
         let shaped = WakingResult::new(
             plan.mint_record(RecordKind::WakingResult),
             WakingId::generate(),
             plan.activation(),
             TerminalClassification::detailed(detail),
-            // The prose branch of the outcome vocabulary: validated for shape
-            // and deliberately never reconstructed.
-            AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
-                reference: name("agent-api"),
-                reason: crate::SecretUnavailable::Unconfigured,
-                diagnostic: None,
-            }),
+            outcome,
             Vec::new(),
             StdioFacts::undrained(),
             EvidenceRetention::OnlyWhenResolved,
@@ -2709,6 +2733,21 @@ fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registe
             "evidence of the wrong registered shape was admitted: {swapped}"
         );
     }
+}
+
+fn outcome_for_evidence_shape(code: DetailCode) -> AttemptOutcome {
+    let terminal = match code {
+        DetailCode::NonzeroExit => TerminalOutcome::Exited { code: 7 },
+        DetailCode::Signalled => TerminalOutcome::Signalled { signal: 9 },
+        DetailCode::Timeout => TerminalOutcome::TimedOut {
+            limit: std::time::Duration::from_millis(1),
+        },
+        DetailCode::SlotMissing | DetailCode::InputConflicted => {
+            TerminalOutcome::Exited { code: 0 }
+        }
+        _ => unreachable!("the fixture enumerates only these registered detail codes"),
+    };
+    AttemptOutcome::Ended(terminal)
 }
 
 /// A harvested entry is held to the shape its own change registers.

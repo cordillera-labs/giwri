@@ -17,9 +17,12 @@ mod error;
 mod identity;
 mod observation;
 mod path;
+mod prelaunch_reason;
 mod principal;
 mod record;
 mod reserved;
+mod sandbox_classification;
+mod secret_unavailability;
 mod terminal_classification;
 mod time;
 mod tree;
@@ -47,6 +50,7 @@ pub use observation::{
     ObservationIdError, PromotionEventId, PublishAttemptId, ResurrectionEventId, WakingId,
 };
 pub use path::{LogicalPath, LogicalPathError};
+pub use prelaunch_reason::PreLaunchReason;
 pub use principal::{
     Assurance, AuthorityContext, Interface, InvocationCause, OperationMessage,
     OperationMessageError, PrincipalCandidate, PrincipalCandidates, PrincipalKind, PrincipalRef,
@@ -54,6 +58,8 @@ pub use principal::{
 };
 pub use record::{RecordId, RecordIdError, RecordKind};
 pub use reserved::{ENGINE_RESERVED_CAPTURE_SEGMENTS, ENGINE_STATE_DIRECTORY, GIT_DIRECTORY};
+pub use sandbox_classification::{SetupStage, SetupStep, UnavailableReason};
+pub use secret_unavailability::SecretUnavailable;
 pub use terminal_classification::{AttemptKind, DetailCode, Disposition, EvidenceShape};
 pub use time::{ClockQuality, ObservationDuration, ObservationTimestamp};
 pub use tree::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};

@@ -912,6 +912,7 @@ name = "giwri-sandbox"
 version = "0.1.0"
 dependencies = [
  "caps",
+ "giwri-domain",
  "giwri-grammar",
  "giwri-threshold",
  "landlock",

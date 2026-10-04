@@ -134,8 +134,8 @@ use crate::slot_observation::{
 };
 use crate::stdio_fragment::{StdioFragment, record_stdio_fragment};
 use crate::terminal::{
-    AttemptOutcome, DispositionDetail, PreLaunchFailure, SecretUnavailable, TerminalClassification,
-    classify,
+    AttemptOutcome, DispositionDetail, PreLaunchFailure, SecretUnavailable,
+    SecretUnavailableFromFailure, TerminalClassification, classify,
 };
 use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
 use giwri_domain::{

@@ -4,7 +4,7 @@ use crate::record_encoding::{
 };
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
-use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
+use crate::terminal::{AttemptOutcome, DetailCode, DispositionDetail, TerminalClassification};
 use giwri_domain::{
     ActivationId, CanonicalJson, ContentDigest, DigestDomain, ObservationDuration,
     ObservationTimestamp, RecordId, RecordKind, WakingId,
@@ -220,8 +220,17 @@ impl WakingResult {
             // Claims `disposition` and `disposition_detail` together, and reads
             // the nested evidence against the shape its code registers — the
             // exact pair the projection leaves unpoliced.
-            TerminalClassification::decode(reader)?;
-            AttemptOutcome::validate("outcome", reader.required_member("outcome")?)?;
+            let classification = TerminalClassification::decode(reader)?;
+            let reason = AttemptOutcome::validate("outcome", reader.required_member("outcome")?)?;
+            if let Some(reason) = reason
+                && classification.detail().map(DispositionDetail::code)
+                    != Some(reason.detail_code())
+            {
+                return Err(BodyReader::wrong_shape(
+                    "outcome.reason",
+                    "a reason consistent with the terminal detail code",
+                ));
+            }
             reader.object("candidate", |candidates| {
                 candidates
                     .entries()

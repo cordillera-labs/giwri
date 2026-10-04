@@ -80,7 +80,7 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::PlacementError;
 use crate::secret_resolution::{DeliveryFailure, SecretUnresolved};
 use crate::slot_observation::{SlotFailure, SlotObservation};
-use giwri_domain::{AttemptKind, CanonicalJson};
+use giwri_domain::{AttemptKind, CanonicalJson, PreLaunchReason};
 use giwri_grammar::{Disposition, Name};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
 use std::fmt;
@@ -569,57 +569,18 @@ pub enum PreLaunchFailure {
 /// A reader who wants the underlying prose still gets it: the live value
 /// carries it, [`fmt::Display`] renders it, and the awaken surface's diagnostic
 /// annotation channel is where free text belongs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SecretUnavailable {
-    /// The selected Runtime declares no such requirement.
-    Undeclared,
-    /// No engine-private source selection is configured for it.
-    Unconfigured,
-    /// The explicitly selected source held no value.
-    Absent,
-    /// It is delivered as an ephemeral file and no placement was established.
-    NoPlacement,
-    /// The filesystem refused the ephemeral file.
-    Unwritable,
-    /// Its declared file name has no in-sandbox path.
-    Unnameable,
-    /// The ephemeral placement would have broken §8.0's law.
-    PlacementRefused,
-    /// The filesystem refused to supply the ephemeral directory.
-    PlacementUnavailable,
+pub use giwri_domain::SecretUnavailable;
+
+/// Adapter-local mapping from observed secret failures to the shared durable
+/// reason vocabulary. No message text participates in the classification.
+pub(crate) trait SecretUnavailableFromFailure {
+    fn of_resolution(unresolved: SecretUnresolved) -> Self;
+    fn of_delivery(failure: &DeliveryFailure) -> Self;
+    fn of_placement(error: &PlacementError) -> Self;
 }
 
-impl SecretUnavailable {
-    /// Every reason, in the order the closed vocabulary states them.
-    pub const ALL: [Self; 8] = [
-        Self::Undeclared,
-        Self::Unconfigured,
-        Self::Absent,
-        Self::NoPlacement,
-        Self::Unwritable,
-        Self::Unnameable,
-        Self::PlacementRefused,
-        Self::PlacementUnavailable,
-    ];
-
-    /// The stable keyword this reason is recorded and reported as.
-    #[must_use]
-    pub const fn keyword(self) -> &'static str {
-        match self {
-            Self::Undeclared => "undeclared",
-            Self::Unconfigured => "unconfigured",
-            Self::Absent => "absent",
-            Self::NoPlacement => "no_placement",
-            Self::Unwritable => "unwritable",
-            Self::Unnameable => "unnameable",
-            Self::PlacementRefused => "placement_refused",
-            Self::PlacementUnavailable => "placement_unavailable",
-        }
-    }
-
-    /// The reason a resolution refusal is.
-    #[must_use]
-    pub const fn of_resolution(unresolved: SecretUnresolved) -> Self {
+impl SecretUnavailableFromFailure for SecretUnavailable {
+    fn of_resolution(unresolved: SecretUnresolved) -> Self {
         match unresolved {
             SecretUnresolved::Undeclared => Self::Undeclared,
             SecretUnresolved::Unconfigured => Self::Unconfigured,
@@ -627,9 +588,7 @@ impl SecretUnavailable {
         }
     }
 
-    /// The reason a delivery refusal is.
-    #[must_use]
-    pub const fn of_delivery(failure: &DeliveryFailure) -> Self {
+    fn of_delivery(failure: &DeliveryFailure) -> Self {
         match failure {
             DeliveryFailure::NoPlacement(_) => Self::NoPlacement,
             DeliveryFailure::Unwritable { .. } => Self::Unwritable,
@@ -637,9 +596,7 @@ impl SecretUnavailable {
         }
     }
 
-    /// The reason a placement refusal is.
-    #[must_use]
-    pub const fn of_placement(error: &PlacementError) -> Self {
+    fn of_placement(error: &PlacementError) -> Self {
         match error {
             PlacementError::Refused(_) => Self::PlacementRefused,
             PlacementError::Unavailable(_) => Self::PlacementUnavailable,
@@ -647,24 +604,27 @@ impl SecretUnavailable {
     }
 }
 
-impl fmt::Display for SecretUnavailable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Undeclared => "the selected Runtime declares no such secret requirement",
-            Self::Unconfigured => "no engine-private source selection is configured for it",
-            Self::Absent => "the explicitly selected engine-private source held no value",
-            Self::NoPlacement => {
-                "it is delivered as an ephemeral file and no secret directory was established"
-            }
-            Self::Unwritable => "its ephemeral file could not be written",
-            Self::Unnameable => "its declared file name has no in-sandbox path",
-            Self::PlacementRefused => "the ephemeral secret directory was not admissible",
-            Self::PlacementUnavailable => "no ephemeral secret directory could be created",
-        })
-    }
-}
-
 impl PreLaunchFailure {
+    /// The closed cause and subtype persisted for route predicates.
+    #[must_use]
+    pub fn reason(&self) -> PreLaunchReason {
+        match self {
+            Self::Sandbox(SandboxError::Unavailable(unavailability)) => {
+                PreLaunchReason::SandboxUnavailable(unavailability.reason())
+            }
+            Self::Sandbox(SandboxError::Refused(_)) => PreLaunchReason::SandboxRefused,
+            Self::Sandbox(SandboxError::SetupFailed { stage, step, .. }) => {
+                PreLaunchReason::SandboxSetupFailed {
+                    stage: *stage,
+                    step: *step,
+                }
+            }
+            Self::Sandbox(SandboxError::SpawnFailed { .. }) => PreLaunchReason::SandboxSpawnFailed,
+            Self::SecretUnresolved { reason, .. } => PreLaunchReason::SecretUnavailable(*reason),
+            Self::CaptureUnenforceable { .. } => PreLaunchReason::CaptureUnenforceable,
+        }
+    }
+
     /// The registered detail code this pre-launch failure is classified as.
     #[must_use]
     pub const fn detail(&self) -> DispositionDetail {
@@ -695,17 +655,18 @@ impl PreLaunchFailure {
     /// that question in whichever direction the last edit happened to leave it,
     /// so the durable one is named and the readable one is `Display`.
     ///
-    /// The sandbox arm renders the sandbox's own closed four-way taxonomy,
-    /// which is that layer's to state.
+    /// The sandbox and capture arms deliberately discard their arbitrary
+    /// diagnostic text. The structured `reason` carries the exact closed
+    /// subtype; the live `Display` retains the operator-facing explanation.
     #[must_use]
     pub fn canonical_detail(&self) -> String {
         match self {
-            Self::Sandbox(error) => error.to_string(),
+            Self::Sandbox(_) => self.reason().category().replace('_', " "),
             Self::SecretUnresolved {
                 reference, reason, ..
             } => format!("the required secret '{reference}' could not be delivered: {reason}"),
-            Self::CaptureUnenforceable { detail } => {
-                format!("the capture transport could not be established: {detail}")
+            Self::CaptureUnenforceable { .. } => {
+                "the capture transport could not be established".to_owned()
             }
         }
     }
@@ -775,10 +736,14 @@ impl AttemptOutcome {
                 CanonicalJson::string(failure.canonical_detail()),
             ),
         };
-        CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("kind", CanonicalJson::string(kind.keyword())),
             member("detail", detail),
-        ])
+        ];
+        if let Self::NeverLaunched(failure) = self {
+            members.push(member("reason", failure.reason().to_canonical_value()));
+        }
+        CanonicalJson::object_of_distinct_members(members)
     }
 }
 
@@ -808,12 +773,16 @@ impl AttemptOutcome {
     /// trust check a `WakingResult` gets before its projections are used, so a
     /// value it waves through is a value the engine goes on to treat as
     /// observed.
-    pub fn validate(member_name: &str, value: &CanonicalJson) -> Result<(), RecordDecodeError> {
+    pub fn validate(
+        member_name: &str,
+        value: &CanonicalJson,
+    ) -> Result<Option<PreLaunchReason>, RecordDecodeError> {
         BodyReader::item(member_name, value, |outcome| {
             // The kind decides which of the encoder's three numeric domains
             // the detail has to fall in, so it is carried rather than collapsed
             // to "is it a number".
             let kind = outcome.named("kind", AttemptKind::of_keyword)?;
+            let reason = outcome.optional_member("reason");
             match kind {
                 // `TerminalOutcome`'s exit code and signal number are both
                 // `i32` (`giwri_sandbox::boundary`), and `CanonicalJson::integer`
@@ -822,6 +791,12 @@ impl AttemptOutcome {
                 // written, so admitting it would be admitting a record from
                 // somewhere else as one of ours.
                 AttemptKind::Exited | AttemptKind::Signalled => {
+                    if reason.is_some() {
+                        return Err(BodyReader::wrong_shape(
+                            "reason",
+                            "absent for a launched attempt",
+                        ));
+                    }
                     i32::try_from(outcome.integral("detail")?)
                         .map(drop)
                         .map_err(|_| {
@@ -837,6 +812,12 @@ impl AttemptOutcome {
                 // clamp enforces. `integral` already refuses anything outside
                 // that bound, so what is left to say is the sign.
                 AttemptKind::TimedOut => {
+                    if reason.is_some() {
+                        return Err(BodyReader::wrong_shape(
+                            "reason",
+                            "absent for a launched attempt",
+                        ));
+                    }
                     if outcome.integral("detail")? < 0 {
                         return Err(BodyReader::wrong_shape(
                             "detail",
@@ -848,7 +829,13 @@ impl AttemptOutcome {
                     outcome.text("detail")?;
                 }
             }
-            Ok(())
+            reason
+                .map(|value| {
+                    PreLaunchReason::from_canonical(value).ok_or_else(|| {
+                        BodyReader::wrong_shape("reason", "a closed pre-launch cause and subtype")
+                    })
+                })
+                .transpose()
         })
     }
 }
@@ -1020,6 +1007,61 @@ mod tests {
             member("kind", CanonicalJson::string(kind)),
             member("detail", detail),
         ])
+    }
+
+    #[test]
+    fn never_launched_attempts_record_closed_cause_and_typed_subtype() {
+        let failures = [
+            PreLaunchFailure::Sandbox(SandboxError::Unavailable(Unavailability::new(
+                UnavailableReason::UsernsDenied,
+                "host said something diagnostic",
+            ))),
+            PreLaunchFailure::Sandbox(SandboxError::SetupFailed {
+                stage: giwri_sandbox::SetupStage::RootConstruction,
+                step: giwri_sandbox::SetupStep::PivotRoot,
+                detail: "mount diagnostic".to_owned(),
+            }),
+            PreLaunchFailure::SecretUnresolved {
+                reference: name("agent-api"),
+                reason: SecretUnavailable::Unconfigured,
+                diagnostic: None,
+            },
+            PreLaunchFailure::CaptureUnenforceable {
+                detail: "transport diagnostic".to_owned(),
+            },
+        ];
+        for failure in failures {
+            let reason = failure.reason();
+            let recorded = AttemptOutcome::NeverLaunched(failure).to_canonical_value();
+            assert_eq!(
+                AttemptOutcome::validate("outcome", &recorded),
+                Ok(Some(reason))
+            );
+        }
+        let diagnostic = "untrusted pre-launch diagnostic";
+        for failure in [
+            PreLaunchFailure::Sandbox(SandboxError::Refused(diagnostic.to_owned())),
+            PreLaunchFailure::Sandbox(SandboxError::SpawnFailed {
+                detail: diagnostic.to_owned(),
+            }),
+            PreLaunchFailure::CaptureUnenforceable {
+                detail: diagnostic.to_owned(),
+            },
+        ] {
+            assert!(failure.to_string().contains(diagnostic));
+            assert!(
+                !encoded(&AttemptOutcome::NeverLaunched(failure).to_canonical_value())
+                    .contains(diagnostic)
+            );
+        }
+        assert_eq!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("never_launched", CanonicalJson::string("legacy diagnostic")),
+            ),
+            Ok(None),
+            "a historical outcome without structured reason remains readable"
+        );
     }
 
     /// The validator admits exactly the numeric domains the encoder writes,
@@ -1758,8 +1800,8 @@ mod tests {
             assert_eq!(outcome.to_string(), rendered);
         }
 
-        // Two refusals that share one registered code stay distinguishable in
-        // the terminal fact, which is the whole point of keeping both.
+        // Two refusals that share one registered code stay distinguishable by
+        // their typed reason, without persisting arbitrary diagnostic text.
         let refused = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(
             SandboxError::Refused("the ceiling is zero".into()),
         ));
@@ -1772,8 +1814,10 @@ mod tests {
             classify(&refused, &[]).detail().unwrap().code(),
             classify(&missing, &[]).detail().unwrap().code()
         );
-        assert!(encoded(&refused.to_canonical_value()).contains("the ceiling is zero"));
-        assert!(encoded(&missing.to_canonical_value()).contains("payload: not found"));
+        assert!(encoded(&refused.to_canonical_value()).contains("sandbox_refused"));
+        assert!(encoded(&missing.to_canonical_value()).contains("sandbox_spawn_failed"));
+        assert!(!encoded(&refused.to_canonical_value()).contains("the ceiling is zero"));
+        assert!(!encoded(&missing.to_canonical_value()).contains("payload: not found"));
         assert!(refused.to_string().starts_with("never launched: "));
 
         // The second source of a known non-launch renders and encodes as one
@@ -1832,6 +1876,7 @@ mod tests {
                 .canonical_detail()
                 .contains("the capture transport could not be established")
         );
+        assert!(!refusal.canonical_detail().contains("the FIFO"));
         assert!(
             refusal
                 .to_string()
