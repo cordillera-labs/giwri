@@ -22,6 +22,7 @@ mod graph;
 mod graph_error;
 mod record_members;
 mod recurrence;
+mod route_normalization;
 mod runtime_identity;
 mod static_plan;
 
@@ -37,5 +38,6 @@ pub use graph::{
 };
 pub use graph_error::{GraphError, GraphErrorKind};
 pub use recurrence::{InferredCycle, RecurrenceError, infer_bounded_cycle};
+pub use route_normalization::normalized_route_rules_record;
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use static_plan::StaticPlan;
