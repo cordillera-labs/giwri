@@ -16,6 +16,10 @@ pub enum RouteComparison {
     Ge(i64),
 }
 
+// CanonicalJson contains only finite numbers, so its PartialEq is reflexive
+// even though its internal representation cannot derive Eq over f64.
+impl Eq for RouteComparison {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScalarType {
     Null,

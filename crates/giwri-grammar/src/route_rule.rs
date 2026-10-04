@@ -32,7 +32,7 @@ impl OutputPath {
 }
 
 /// The additional typed fact conjoined with an explicit disposition.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClassifiedTest {
     Value {
         source: ValuePath,
@@ -43,7 +43,7 @@ pub enum ClassifiedTest {
 }
 
 /// The three local forms of one routing condition.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteWhen {
     /// Matches a required, successful own-output JSON scalar.
     Output {
@@ -60,10 +60,46 @@ pub enum RouteWhen {
 }
 
 /// One rule contributes an unordered target set when its predicate matches.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteRule {
     pub when: RouteWhen,
     pub targets: BTreeSet<Name>,
+}
+
+/// Authored route rules with duplicate full rules coalesced. Rule order is
+/// retained only for source diagnostics; semantics and normalization are sets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteRules(pub Vec<RouteRule>);
+
+impl RouteRules {
+    /// Parse a complete `route` array and enforce the sole fallback rule.
+    ///
+    /// # Errors
+    ///
+    /// Refuses malformed members and multiple authored `otherwise` rules.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        let value = ValueReader::new(location, value);
+        let mut rules = Vec::new();
+        let mut has_fallback = false;
+        for entry in value.array()? {
+            let rule = RouteRule::from_authored(entry.value(), entry.location())?;
+            if matches!(rule.when, RouteWhen::Otherwise) {
+                if has_fallback {
+                    return Err(entry.error(DefinitionErrorKind::InvalidRouteRule(
+                        "otherwise may appear only once".to_owned(),
+                    )));
+                }
+                has_fallback = true;
+            }
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+        Ok(Self(rules))
+    }
 }
 
 impl RouteRule {
@@ -223,5 +259,21 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn rule_set_coalesces_identical_rules_but_refuses_repeated_fallback() {
+        let document = toml::Value::Table(toml::from_str::<toml::Table>(
+            "rules = [{ when = { output = 'score', ge = 1 }, to = ['a'] }, { when = { output = 'score', ge = 1 }, to = ['a'] }]",
+        ).unwrap());
+        let rules = RouteRules::from_authored(&document["rules"], "route").unwrap();
+        assert_eq!(rules.0.len(), 1);
+        let repeated = toml::Value::Table(
+            toml::from_str::<toml::Table>(
+                "rules = [{ when = 'otherwise', to = [] }, { when = 'otherwise', to = [] }]",
+            )
+            .unwrap(),
+        );
+        assert!(RouteRules::from_authored(&repeated["rules"], "route").is_err());
     }
 }

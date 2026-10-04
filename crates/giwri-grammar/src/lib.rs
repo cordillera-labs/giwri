@@ -76,7 +76,7 @@ pub use ritual::{
 pub use route_attempt::{PreLaunchMatch, RouteAttempt};
 pub use route_comparison::RouteComparison;
 pub use route_detail::{RouteDetail, RouteDetailEvidence};
-pub use route_rule::{ClassifiedTest, OutputPath, RouteRule, RouteWhen};
+pub use route_rule::{ClassifiedTest, OutputPath, RouteRule, RouteRules, RouteWhen};
 pub use runtime_source::{
     NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
     OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
