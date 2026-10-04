@@ -168,7 +168,7 @@ impl EffectivePolicy {
 
 /// A Ritual whose cross-construct graph has been validated, together with the
 /// facts derived from it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ValidatedRitual {
     ritual: Ritual,
     summons: Vec<Name>,

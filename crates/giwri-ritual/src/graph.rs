@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A Ritual whose references, graph shape, scopes, and input-routing
 /// satisfiability have all been statically validated.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ValidatedRitual {
     inner: structural::ValidatedRitual,
 }
