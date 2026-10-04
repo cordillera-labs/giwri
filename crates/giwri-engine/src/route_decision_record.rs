@@ -130,11 +130,21 @@ pub struct CanonicalRouteRuleIdentity(Vec<u8>);
 impl CanonicalRouteRuleIdentity {
     /// Copies a normalized identity after checking that it is a complete
     /// canonical route-rule record.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the identity bytes are not a canonical,
+    /// normalized full route-rule record.
     pub fn from_rule_identity(identity: &RouteRuleIdentity) -> Result<Self, RecordDecodeError> {
         Self::from_canonical_bytes(identity.as_bytes())
     }
 
     /// Reads canonical full-rule bytes from an already parsed value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the value is not a normalized full route-rule
+    /// record.
     pub fn from_value(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
         Self::from_canonical_bytes(&value.to_canonical_bytes())
     }
@@ -286,6 +296,11 @@ impl RouteDecisionRecord {
     /// checks that the route belongs to the same continuation. Static
     /// back-edge budget verification uses this visit together with the pinned
     /// definition during history verification.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source Activation, fate, visit, matching
+    /// rules, evaluated facts, or admitted targets are inconsistent.
     #[allow(clippy::too_many_arguments)]
     pub fn new_at(
         id: RecordId,
@@ -526,6 +541,10 @@ impl RouteDecisionRecord {
         Ok(record)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one closed RouteDecision V1 validator checks interdependent cross-field invariants"
+    )]
     fn validate(
         &self,
         source_and_fate: Option<(&ActivationRecord, &ActivationFate, Option<&LoopVisitRecord>)>,
@@ -1003,7 +1022,7 @@ fn validate_attempt_predicate(
     member: &str,
 ) -> Result<RouteAttempt, RecordDecodeError> {
     match object_member(value, "kind").and_then(CanonicalJson::text) {
-        Some("exited") | Some("signalled") => {
+        Some("exited" | "signalled") => {
             let (member_name, expected) =
                 if object_member(value, "kind").and_then(CanonicalJson::text) == Some("exited") {
                     ("code", &["kind", "code"][..])

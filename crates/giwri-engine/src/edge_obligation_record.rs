@@ -71,6 +71,11 @@ pub struct EdgeBindingReference {
 
 impl EdgeBindingReference {
     /// Associates an exact typed source selector with its binding destination.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the destination path is not canonical or the
+    /// source selector names the wrong record family.
     pub fn new(
         mut destination: EdgeBindingDestination,
         source: EdgeBindingSourceReference,
@@ -116,7 +121,7 @@ pub struct EdgeObligationRecord {
 }
 
 impl EdgeObligationRecord {
-    /// Digest domain for canonical EdgeObligation bodies.
+    /// Digest domain for canonical `EdgeObligation` bodies.
     pub const DOMAIN: DigestDomain = DigestDomain::EdgeObligation;
     /// Closed family body schema.
     pub const SCHEMA: i32 = 1;
@@ -125,6 +130,11 @@ impl EdgeObligationRecord {
     /// entry. A route-created obligation retains its creating decision and may
     /// carry an inherited cohort or the new cohort opened by that decision.
     /// Initial selected entries have no source Summon and no fork cohort.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the record identity, origin scope, or bindings
+    /// do not match the immutable continuation and edge.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: RecordId,
@@ -150,6 +160,11 @@ impl EdgeObligationRecord {
     }
 
     /// Creates an obligation at a supplied chronology observation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the record identity, origin scope, or bindings
+    /// do not match the immutable continuation and edge.
     #[allow(clippy::too_many_arguments)]
     pub fn new_at(
         id: RecordId,
@@ -277,7 +292,12 @@ impl EdgeObligationRecord {
         body_with_schema(Self::SCHEMA, members)
     }
 
-    /// Decodes one canonical, closed EdgeObligation V1 body.
+    /// Decodes one canonical, closed `EdgeObligation` V1 body.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for noncanonical bytes, unknown members or schemas,
+    /// invalid references, or inconsistent binding scope.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
         let record = BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
