@@ -11,14 +11,19 @@
 //! lexicographic by name so no hash iteration order can reach an output.
 
 use crate::graph_error::{GraphError, GraphErrorKind};
+use crate::recurrence::InferredCycle;
 use giwri_grammar::ViewPath;
 use giwri_grammar::{
-    AccessMode, BindingKind, BoundarySummon, Disposition, InputEntry, InputSource, ReusePolicy,
-    Ritual, RuntimeDefinition, SlotKind, Summon,
+    AccessMode, BindingKind, BoundarySummon, Disposition, InputDelivery, InputEntry, InputSource,
+    InputValueSource, ReusePolicy, Ritual, RouteWhen, RuntimeDefinition, SlotKind, Summon,
+    ValueSource as SemanticValueSource,
 };
 use giwri_grammar::{Containment, containment, equal_scope_join, refines};
 use giwri_grammar::{Name, RESERVED_PROJECT_SLOT, SlotRef};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "typed_control.rs"]
+mod typed_control;
 
 /// Which declared construct stands at the producer end of a derived edge.
 ///
@@ -150,6 +155,9 @@ pub struct StructuralRelation {
 pub struct EffectivePolicy {
     successors: BTreeMap<Disposition, Vec<Name>>,
     explicit: bool,
+    /// Present when this Summon uses value-sensitive 0.5.1 routing. The
+    /// legacy disposition map is intentionally not used to approximate it.
+    route: Option<giwri_grammar::RouteRules>,
 }
 
 impl EffectivePolicy {
@@ -163,6 +171,12 @@ impl EffectivePolicy {
     #[must_use]
     pub const fn is_explicit(&self) -> bool {
         self.explicit
+    }
+
+    /// The exact typed route rules, when this Summon routes by predicates.
+    #[must_use]
+    pub const fn route(&self) -> Option<&giwri_grammar::RouteRules> {
+        self.route.as_ref()
     }
 }
 
@@ -178,6 +192,7 @@ pub struct ValidatedRitual {
     relations: Vec<StructuralRelation>,
     policies: BTreeMap<Name, EffectivePolicy>,
     runtimes: BTreeMap<Name, Name>,
+    cycle: Option<InferredCycle>,
 }
 
 impl ValidatedRitual {
@@ -204,14 +219,18 @@ impl ValidatedRitual {
         let edges = derive_edges(&ritual);
         let relations = structural_relations(&ritual);
         let entries: BTreeSet<Name> = ritual.entries.iter().cloned().collect();
-        check_activation_roots(&ritual, &entries, &templates, &edges)?;
+        let cycle = typed_control::infer_recurrence(&ritual, &edges)?;
+        typed_control::check_typed_control_references(&ritual, cycle.as_ref(), &edges)?;
+        typed_control::check_typed_input_deliveries(&ritual, &runtimes)?;
+        typed_control::check_route_edges(&ritual, &edges)?;
+        check_activation_roots(&ritual, &entries, &templates, &edges, cycle.as_ref())?;
 
-        // Reachability precedes cycle detection: a region no entry can reach
-        // is diagnosed as unreachable whether or not it also cycles, and the
-        // chant-circle diagnostic is reserved for a cycle that an activated
-        // graph would actually walk into.
-        let adjacency = adjacency(&edges, &relations);
-        check_reachability(&ritual, &entries, &templates, &adjacency)?;
+        // Unreachable components are diagnosed before the ordinary DAG check:
+        // an inaccessible cycle is not an active chant circle.
+        let all_adjacency = adjacency(&edges, &relations, None);
+        check_reachability(&ritual, &entries, &templates, &all_adjacency)?;
+
+        let adjacency = adjacency(&edges, &relations, cycle.as_ref());
         check_chant_circles(&ritual, &adjacency)?;
         check_declared_scopes(&ritual)?;
 
@@ -224,6 +243,7 @@ impl ValidatedRitual {
             edges,
             relations,
             runtimes,
+            cycle,
         })
     }
 
@@ -313,6 +333,12 @@ impl ValidatedRitual {
         self.policies.get(summon)
     }
 
+    /// The statically inferred bounded cycle, if this Ritual has one.
+    #[must_use]
+    pub const fn cycle(&self) -> Option<&InferredCycle> {
+        self.cycle.as_ref()
+    }
+
     /// The forward successor adjacency every traversal of this graph walks:
     /// the union of the derived edge set and the expansion-wiring structural
     /// relations, producer to consumer.
@@ -322,7 +348,7 @@ impl ValidatedRitual {
     /// asking for it.
     #[must_use]
     pub fn successors(&self) -> BTreeMap<Name, BTreeSet<Name>> {
-        adjacency(&self.edges, &self.relations)
+        adjacency(&self.edges, &self.relations, self.cycle.as_ref())
     }
 }
 
@@ -635,7 +661,8 @@ fn resolve_gathers(ritual: &Ritual) -> Result<(), GraphError> {
     Ok(())
 }
 
-/// Resolves the names that route activation: entries, `after`, and policy.
+/// Resolves the names that route activation: entries, `after`, policy, and
+/// typed-route targets.
 fn resolve_routing(ritual: &Ritual, templates: &BTreeSet<Name>) -> Result<(), GraphError> {
     for entry in &ritual.entries {
         if !ritual.summons.contains_key(entry) {
@@ -662,46 +689,85 @@ fn resolve_routing(ritual: &Ritual, templates: &BTreeSet<Name>) -> Result<(), Gr
             }
         }
 
-        let Some(policy) = &summon.policy else {
-            continue;
-        };
-        for (disposition, successors) in &policy.successors {
-            let location = format!("ritual.summon.{name}.policy.{}", disposition.key());
-            // `publish_ambiguous` is scoped to Publish boundary Activations.
-            // Routed anywhere else it is wiring that nothing can ever
-            // traverse, so it is refused where it was written rather than
-            // resolved into an effective policy no Activation can reach.
-            if *disposition == Disposition::PublishAmbiguous && !is_publish(summon) {
-                return Err(GraphError::new(
-                    location,
-                    GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
-                ));
+        if let Some(policy) = &summon.policy {
+            for (disposition, successors) in &policy.successors {
+                let location = format!("ritual.summon.{name}.policy.{}", disposition.key());
+                // `publish_ambiguous` is scoped to Publish boundary Activations.
+                // Routed anywhere else it is wiring that nothing can ever
+                // traverse, so it is refused where it was written rather than
+                // resolved into an effective policy no Activation can reach.
+                if *disposition == Disposition::PublishAmbiguous && !is_publish(summon) {
+                    return Err(GraphError::new(
+                        location,
+                        GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
+                    ));
+                }
+                for successor in successors {
+                    if !ritual.summons.contains_key(successor) {
+                        return Err(GraphError::new(
+                            location,
+                            GraphErrorKind::UndeclaredSuccessor(successor.clone()),
+                        ));
+                    }
+                    if templates.contains(successor) {
+                        return Err(GraphError::new(
+                            location,
+                            GraphErrorKind::SuccessorIsAnExpansionTemplate(successor.clone()),
+                        ));
+                    }
+                    // An ambiguous Publish leaves the destination in a state GIWRI
+                    // could not establish. Handing that straight to another
+                    // Publish is the automatic retry the boundary architecture
+                    // forbids: diagnosis, notification, and human review are
+                    // ordinary successors; a second mutation attempt is not.
+                    if *disposition == Disposition::PublishAmbiguous
+                        && ritual.summons.get(successor).is_some_and(is_publish)
+                    {
+                        return Err(GraphError::new(
+                            location,
+                            GraphErrorKind::AutomaticPublishRecovery(successor.clone()),
+                        ));
+                    }
+                }
             }
-            for successor in successors {
-                if !ritual.summons.contains_key(successor) {
-                    return Err(GraphError::new(
-                        location,
-                        GraphErrorKind::UndeclaredSuccessor(successor.clone()),
-                    ));
-                }
-                if templates.contains(successor) {
-                    return Err(GraphError::new(
-                        location,
-                        GraphErrorKind::SuccessorIsAnExpansionTemplate(successor.clone()),
-                    ));
-                }
-                // An ambiguous Publish leaves the destination in a state GIWRI
-                // could not establish. Handing that straight to another
-                // Publish is the automatic retry the boundary architecture
-                // forbids: diagnosis, notification, and human review are
-                // ordinary successors; a second mutation attempt is not.
-                if *disposition == Disposition::PublishAmbiguous
-                    && ritual.summons.get(successor).is_some_and(is_publish)
-                {
-                    return Err(GraphError::new(
-                        location,
-                        GraphErrorKind::AutomaticPublishRecovery(successor.clone()),
-                    ));
+        }
+
+        if let Some(route) = &summon.route {
+            for (index, rule) in route.0.iter().enumerate() {
+                for target in &rule.targets {
+                    let location = format!("ritual.summon.{name}.route[{index}].to");
+                    if !ritual.summons.contains_key(target) {
+                        return Err(GraphError::new(
+                            location,
+                            GraphErrorKind::UndeclaredSuccessor(target.clone()),
+                        ));
+                    }
+                    if templates.contains(target) {
+                        return Err(GraphError::new(
+                            location,
+                            GraphErrorKind::SuccessorIsAnExpansionTemplate(target.clone()),
+                        ));
+                    }
+                    let may_be_ambiguous_publish = match &rule.when {
+                        RouteWhen::Otherwise => true,
+                        RouteWhen::Classified { disposition, .. } => {
+                            *disposition == Disposition::PublishAmbiguous
+                        }
+                        RouteWhen::Output { .. } => false,
+                    };
+                    if may_be_ambiguous_publish
+                        && is_publish(summon)
+                        && ritual.summons.get(target).is_some_and(is_publish)
+                    {
+                        // Without a typed predicate, an otherwise rule can
+                        // select the Publish target on an ambiguous Publish
+                        // outcome. Preserve the existing no-automatic-retry
+                        // invariant conservatively.
+                        return Err(GraphError::new(
+                            location,
+                            GraphErrorKind::AutomaticPublishRecovery(target.clone()),
+                        ));
+                    }
                 }
             }
         }
@@ -762,10 +828,42 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
         {
             ordered.insert((stdin.producer.clone(), consumer.clone()));
         }
+        for input in &summon.typed_inputs {
+            let source = match &input.source {
+                InputValueSource::Semantic(SemanticValueSource::Resolution(reference)) => {
+                    Some(&reference.producer)
+                }
+                InputValueSource::Evidence(reference) => Some(&reference.producer),
+                InputValueSource::Semantic(
+                    SemanticValueSource::Invocation(_) | SemanticValueSource::Visit(_),
+                ) => None,
+            };
+            if let Some(producer) = source
+                && !producer.is_reserved_producer()
+            {
+                // A filesystem-delivered slot is already represented by its
+                // full EdgeBinding from the compatibility projection. An env
+                // delivery has no view target, but remains a real control and
+                // value dependency and must not disappear from the graph.
+                if matches!(input.delivery, InputDelivery::Environment(_)) {
+                    ordered.insert((producer.clone(), consumer.clone()));
+                }
+            }
+        }
         if let Some(BoundarySummon::Publish(publish)) = summon.boundary()
             && !publish.from.producer.is_reserved_producer()
         {
             ordered.insert((publish.from.producer.clone(), consumer.clone()));
+        }
+        for carry in summon.carry.values() {
+            if let SemanticValueSource::Resolution(reference) = &carry.next
+                && !reference.producer.is_reserved_producer()
+            {
+                // `carry.next` names a prior-visit value crossing the
+                // recurrence back edge. It contributes control connectivity,
+                // not an ordinary same-visit filesystem binding.
+                ordered.insert((reference.producer.clone(), consumer.clone()));
+            }
         }
     }
     for (producer, summon) in &ritual.summons {
@@ -849,38 +947,45 @@ fn check_activation_roots(
     entries: &BTreeSet<Name>,
     templates: &BTreeSet<Name>,
     edges: &[DerivedEdge],
+    cycle: Option<&InferredCycle>,
 ) -> Result<(), GraphError> {
-    let mut incoming: BTreeMap<&Name, &Name> = BTreeMap::new();
-    for edge in edges {
-        incoming.entry(&edge.consumer).or_insert(&edge.producer);
-    }
-
     for entry in entries {
-        if let Some(producer) = incoming.get(entry) {
+        let feedback = cycle
+            .filter(|cycle| &cycle.entry == entry)
+            .map(|cycle| &cycle.back_edge);
+        if let Some(edge) = edges.iter().find(|edge| {
+            &edge.consumer == entry
+                && feedback.is_none_or(|feedback| {
+                    edge.producer != feedback.0 || edge.consumer != feedback.1
+                })
+        }) {
             return Err(GraphError::new(
                 "ritual.entries",
                 GraphErrorKind::EntryHasIncomingEdge {
                     entry: entry.clone(),
-                    producer: (*producer).clone(),
+                    producer: edge.producer.clone(),
                 },
             ));
         }
     }
 
     for template in templates {
-        if let Some(producer) = incoming.get(template) {
+        if let Some(edge) = edges.iter().find(|edge| &edge.consumer == template) {
             return Err(GraphError::new(
                 format!("ritual.summon.{template}"),
                 GraphErrorKind::TemplateHasIncomingEdge {
                     template: template.clone(),
-                    producer: (*producer).clone(),
+                    producer: edge.producer.clone(),
                 },
             ));
         }
     }
 
     for name in ritual.summons.keys() {
-        if incoming.contains_key(name) || entries.contains(name) || templates.contains(name) {
+        if edges.iter().any(|edge| &edge.consumer == name)
+            || entries.contains(name)
+            || templates.contains(name)
+        {
             continue;
         }
         return Err(GraphError::new(
@@ -896,9 +1001,18 @@ fn check_activation_roots(
 fn adjacency(
     edges: &[DerivedEdge],
     relations: &[StructuralRelation],
+    cycle: Option<&InferredCycle>,
 ) -> BTreeMap<Name, BTreeSet<Name>> {
     let mut adjacency: BTreeMap<Name, BTreeSet<Name>> = BTreeMap::new();
     for edge in edges {
+        if cycle.is_some_and(|cycle| {
+            edge.producer == cycle.back_edge.0 && edge.consumer == cycle.back_edge.1
+        }) {
+            // The feedback edge joins visits; it is not an ordinary
+            // same-visit dependency and would make every topological planner
+            // treat the bounded loop as an invalid chant circle.
+            continue;
+        }
         adjacency
             .entry(edge.producer.clone())
             .or_default()
@@ -1043,13 +1157,15 @@ struct DeclaredScope {
 ///
 fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
     let mut scopes = Vec::new();
-    for (index, input) in summon.inputs.iter().enumerate() {
-        scopes.push(DeclaredScope {
-            path: input.target.clone(),
-            kind: BindingKind::Read,
-            location: format!("ritual.summon.{name}.input[{index}].target"),
-            is_input: true,
-        });
+    for (index, input) in summon.typed_inputs.iter().enumerate() {
+        if let InputDelivery::Materialized { target, .. } = &input.delivery {
+            scopes.push(DeclaredScope {
+                path: target.clone(),
+                kind: BindingKind::Read,
+                location: format!("ritual.summon.{name}.input[{index}].target"),
+                is_input: true,
+            });
+        }
     }
     for (index, binding) in summon.bindings.iter().enumerate() {
         scopes.push(DeclaredScope {
@@ -1168,6 +1284,10 @@ fn effective_policy(summon: &Summon, derived: &BTreeSet<Name>) -> EffectivePolic
                 .flatten()
                 .cloned()
                 .collect(),
+            // Typed routes have fact predicates the legacy policy table
+            // cannot represent. Keep their rules on `EffectivePolicy::route`
+            // and never approximate them by activating every derived edge.
+            None if summon.route.is_some() => BTreeSet::new(),
             None if disposition == Disposition::Resolved => derived.clone(),
             None => BTreeSet::new(),
         };
@@ -1176,6 +1296,7 @@ fn effective_policy(summon: &Summon, derived: &BTreeSet<Name>) -> EffectivePolic
     EffectivePolicy {
         successors,
         explicit: summon.policy.is_some(),
+        route: summon.route.clone(),
     }
 }
 

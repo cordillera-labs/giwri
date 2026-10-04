@@ -15,8 +15,12 @@ pub use structural::{
 };
 
 use crate::graph_error::{GraphError, GraphErrorKind};
+use crate::recurrence::InferredCycle;
 use giwri_grammar::Name;
-use giwri_grammar::{Disposition, InputSource, Ritual, RuntimeDefinition};
+use giwri_grammar::{
+    Disposition, InputSource, InputValueSource, Ritual, RouteWhen, RuntimeDefinition,
+    ValueSource as SemanticValueSource,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A Ritual whose references, graph shape, scopes, and input-routing
@@ -104,6 +108,12 @@ impl ValidatedRitual {
         self.inner.policy(summon)
     }
 
+    /// The statically inferred bounded cycle, if this Ritual has one.
+    #[must_use]
+    pub const fn cycle(&self) -> Option<&InferredCycle> {
+        self.inner.cycle()
+    }
+
     #[must_use]
     pub fn successors(&self) -> BTreeMap<Name, BTreeSet<Name>> {
         self.inner.successors()
@@ -137,8 +147,18 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
             }
         }
 
-        for (index, input) in summon.inputs.iter().enumerate() {
-            let reference = input.source.slot_ref();
+        for (index, input) in summon.typed_inputs.iter().enumerate() {
+            let (reference, source) = match &input.source {
+                InputValueSource::Semantic(SemanticValueSource::Resolution(reference)) => {
+                    (reference, InputSource::Resolution(reference.clone()))
+                }
+                InputValueSource::Evidence(reference) => {
+                    (reference, InputSource::Evidence(reference.clone()))
+                }
+                InputValueSource::Semantic(
+                    SemanticValueSource::Invocation(_) | SemanticValueSource::Visit(_),
+                ) => continue,
+            };
             let producer = &reference.producer;
 
             // Instance-initial project state and Gather projection completion
@@ -148,7 +168,7 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
                 continue;
             }
 
-            let key = if input.source.is_evidence() {
+            let key = if source.is_evidence() {
                 "evidence-from"
             } else {
                 "from"
@@ -157,7 +177,7 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
             let routed = routed_dispositions(graph, producer, consumer, &location)?;
 
             for disposition in routed {
-                match &input.source {
+                match &source {
                     InputSource::Resolution(_) if disposition != Disposition::Resolved => {
                         return Err(GraphError::new(
                             location,
@@ -211,6 +231,22 @@ fn routed_dispositions(
     let mut routed = Vec::new();
     for (candidate, policy) in graph.policies() {
         if candidate != producer {
+            continue;
+        }
+        if let Some(route) = policy.route() {
+            for rule in &route.0 {
+                if !rule.targets.contains(consumer) {
+                    continue;
+                }
+                match &rule.when {
+                    RouteWhen::Output { .. } => routed.push(Disposition::Resolved),
+                    RouteWhen::Classified { disposition, .. } => routed.push(*disposition),
+                    // The fallback is checked after ordinary rules. The
+                    // static graph cannot prove which terminal class remains
+                    // unmatched, so each class remains a possible route here.
+                    RouteWhen::Otherwise => routed.extend(Disposition::ALL),
+                }
+            }
             continue;
         }
         for disposition in Disposition::ALL {

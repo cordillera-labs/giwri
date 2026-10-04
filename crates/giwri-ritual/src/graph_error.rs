@@ -141,6 +141,14 @@ pub enum GraphErrorKind {
     ChantCircle(Vec<Name>),
     /// Two input entries claim overlapping targets in one view.
     OverlappingInputTargets { first: ViewPath, second: ViewPath },
+    /// A new typed input, route, or recurrence reference could not be proved
+    /// compatible with the graph's declared values and scopes.
+    InvalidTypedControl { reason: String },
+    /// A route rule names a target that is not a derived consumer edge.
+    RouteTargetHasNoDerivedEdge { source: Name, target: Name },
+    /// A control graph has recurrence annotations or a cycle shape the
+    /// bounded first slice cannot represent.
+    InvalidRecurrence { reason: String },
     /// Two declarations of one node of the view contradict each other. The
     /// node is the whole of the comparison: a trailing slash is inert, so
     /// `/x` and `/x/` reach this the same way two identical spellings do.
@@ -307,6 +315,13 @@ impl fmt::Display for GraphErrorKind {
                 f,
                 "input target '{second}' overlaps the target '{first}' of another input"
             ),
+            Self::RouteTargetHasNoDerivedEdge { source, target } => write!(
+                f,
+                "route target '{target}' from '{source}' has no derived edge; add an input binding or `after` relation"
+            ),
+            Self::InvalidTypedControl { reason } | Self::InvalidRecurrence { reason } => {
+                f.write_str(reason)
+            }
             Self::ContradictoryScopes { path, declared_at } => write!(
                 f,
                 "'{path}' is already declared at {declared_at}; equal scopes are contradictions rather than priorities"
