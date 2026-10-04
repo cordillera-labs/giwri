@@ -77,6 +77,8 @@ pub enum DefinitionErrorKind {
     InvalidRouteDetail(String),
     /// A route rule has an invalid local predicate or target shape.
     InvalidRouteRule(String),
+    /// A Summon used both the legacy output policy and authored route rules.
+    ConflictingSummonRouting,
     /// A typed input has an invalid destination or conflicting source.
     InvalidTypedInput(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
@@ -232,6 +234,9 @@ impl fmt::Display for DefinitionErrorKind {
                 write!(f, "invalid route detail predicate: {message}")
             }
             Self::InvalidRouteRule(message) => write!(f, "invalid route rule: {message}"),
+            Self::ConflictingSummonRouting => {
+                f.write_str("a Summon cannot declare both policy and route")
+            }
             Self::InvalidTypedInput(message) => write!(f, "invalid typed input: {message}"),
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {

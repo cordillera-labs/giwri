@@ -50,7 +50,10 @@ impl TypedInput {
         value: &toml::Value,
         location: &str,
     ) -> std::result::Result<Self, DefinitionError> {
-        let value = ValueReader::new(location, value);
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> std::result::Result<Self, DefinitionError> {
         let mut reader = value.table()?;
         let from = reader.optional("from");
         let evidence = reader.optional("evidence-from");
@@ -110,7 +113,10 @@ impl TypedStdin {
         value: &toml::Value,
         location: &str,
     ) -> std::result::Result<Self, DefinitionError> {
-        let value = ValueReader::new(location, value);
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> std::result::Result<Self, DefinitionError> {
         let mut reader = value.table()?;
         if let Some(evidence) = reader.optional("evidence-from") {
             return Err(evidence.error(DefinitionErrorKind::StdinEvidenceSource));

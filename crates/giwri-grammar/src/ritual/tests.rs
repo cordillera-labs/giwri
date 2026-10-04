@@ -3,6 +3,7 @@ use crate::authored_duration::AuthoredDurationError;
 use crate::document::RitualDocument;
 use crate::error::DefinitionError;
 use crate::name::{NameError, SlotRefError};
+use crate::reader::ValueReader;
 use crate::scope::ViewPathError;
 use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
 
@@ -1297,6 +1298,13 @@ fn an_input_entry_declares_exactly_one_source_class() {
     assert_eq!(parsed.inputs[0].source.slot_ref().slot, name("artifacts"));
     assert!(parsed.inputs[1].source.is_evidence());
     assert_eq!(parsed.inputs[1].source.slot_ref().producer, name("build"));
+    assert_eq!(parsed.typed_inputs.len(), 2);
+    assert_eq!(
+        parsed.typed_inputs[0].source,
+        InputValueSource::Semantic(crate::ValueSource::Resolution(
+            SlotRef::parse("build.artifacts").unwrap()
+        ))
+    );
 
     assert_eq!(
         kind_of(concat!(
@@ -1328,6 +1336,90 @@ fn an_input_entry_declares_exactly_one_source_class() {
             found: "integer",
         }
     );
+}
+
+#[test]
+fn bounded_recurrence_example_parses_after_slash_prefixing_view_paths() {
+    let contract = include_str!("../../../../docs/bounded-recurrence-v1-contract.md");
+    let sample = contract
+        .split("```toml\n")
+        .nth(1)
+        .expect("the contract includes the approved TOML example")
+        .split("\n```")
+        .next()
+        .expect("the approved TOML example is fenced");
+    // The contract's path coordinates are under owner review. Prefixing only
+    // the existing absolute-view path fields lets this gate exercise every
+    // other authored construct without choosing that policy here.
+    let sample = sample
+        .replace("target = \"in/", "target = \"/in/")
+        .replace("path = \"out/", "path = \"/out/");
+    let document: toml::Table = toml::from_str(&sample).expect("the approved sample is TOML");
+    let ritual_value = document
+        .get("ritual")
+        .expect("the sample declares its Ritual table");
+    let parsed = Ritual::parse(&ValueReader::new("ritual", ritual_value))
+        .expect("the approved bounded-recurrence syntax parses");
+
+    assert_eq!(parsed.arguments.len(), 2);
+    assert_eq!(
+        parsed.arguments[&name("model_tier")]
+            .default
+            .as_ref()
+            .unwrap()
+            .to_canonical_bytes(),
+        br#""mid""#
+    );
+    let review = &parsed.summons[&name("review")];
+    assert_eq!(
+        review.max_visits.as_ref().unwrap().argument,
+        name("max_rounds")
+    );
+    assert_eq!(
+        review.carry[&name("plan")].first.to_string(),
+        "project.capture"
+    );
+    assert_eq!(review.carry[&name("plan")].next.to_string(), "fold.plan");
+    assert_eq!(review.typed_inputs.len(), 3);
+    assert_eq!(
+        review.typed_inputs[0].source,
+        InputValueSource::Semantic(crate::ValueSource::Visit(crate::VisitValue::Carry(name(
+            "plan"
+        ))))
+    );
+    assert!(matches!(
+        review.typed_inputs[1].delivery,
+        InputDelivery::Environment(_)
+    ));
+    assert_eq!(review.inputs.len(), 0);
+
+    let decide = &parsed.summons[&name("decide")];
+    assert!(decide.policy.is_none());
+    assert_eq!(decide.route.as_ref().unwrap().0.len(), 2);
+    assert!(parsed.summons[&name("review")].route.is_none());
+    assert!(parsed.summons[&name("review")].policy.is_some());
+}
+
+#[test]
+fn new_routing_is_exclusive_with_the_legacy_policy_and_source_prefixes_are_reserved() {
+    let conflict = kind_of(concat!("policy.resolved = []\n", "route = []\n"));
+    assert_eq!(conflict, DefinitionErrorKind::ConflictingSummonRouting);
+    assert_eq!(
+        kindless_summon("command = [\"true\"]\n")
+            .unwrap()
+            .typed_inputs,
+        Vec::<TypedInput>::new()
+    );
+    for reserved in ["invocation", "visit"] {
+        let body = format!("[ritual.summon.{reserved}]\ncommand = [\"true\"]\n");
+        let result = bare_ritual(&format!(
+            "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{body}"
+        ));
+        assert!(matches!(
+            result.unwrap_err().kind(),
+            DefinitionErrorKind::ReservedProducerName
+        ));
+    }
 }
 
 #[test]
@@ -1369,8 +1461,17 @@ fn a_summon_slot_requires_its_observation_adapter() {
         kind_of("slots.report = { path = \"/r\", kind = \"file\", shape = { type = \"any\" } }\n"),
         DefinitionErrorKind::ShapeOnNonJsonSlot,
     );
+    let json = summon(
+        "slots.report = { path = \"/r\", kind = \"json\", shape = { type = \"enum\", values = [\"revise\", \"done\"] } }\n",
+    )
+    .unwrap();
+    assert_eq!(json.slots[&name("report")].kind, SlotKind::Json);
     assert!(matches!(
-        kind_of("slots.report = { path = \"/r\", kind = \"json\" }\n"),
+        &json.slots[&name("report")].shape,
+        Some(JsonShape::Enum { .. })
+    ));
+    assert!(matches!(
+        kind_of("slots.report = { path = \"/r\", kind = \"stream\" }\n"),
         DefinitionErrorKind::UnknownValue { .. }
     ));
 }
@@ -2548,6 +2649,7 @@ fn the_ritual_table_claims_exactly_its_declared_keys() {
             (ritual::ENTRIES, "[\"only\"]"),
             (ritual::DEFAULT_RUNTIME, "\"local\""),
             (ritual::DIAGNOSTIC_CAPTURE, "\"never\""),
+            (ritual::ARGUMENT, "{ tier = { kind = \"json\" } }"),
             (ritual::RUNTIME, "{ local = { capabilities = [] } }"),
             (ritual::SUMMON, "{ only = { command = [\"true\"] } }"),
             (ritual::EXPANSION, "{}"),
@@ -2642,6 +2744,12 @@ fn a_summon_claims_exactly_its_declared_keys() {
             (summon::SLOTS, "{}"),
             (summon::POLICY, "{}"),
             (summon::AFTER, "[]"),
+            (summon::MAX_VISITS, "{ from = \"invocation.rounds\" }"),
+            (
+                summon::CARRY,
+                "{ plan = { kind = \"tree\", first = \"only.out\", next = \"only.out\" } }",
+            ),
+            (summon::ROUTE, "[]"),
         ],
         &[summon::COMMAND],
         |entries| {
@@ -2678,6 +2786,7 @@ fn an_input_entry_claims_exactly_its_declared_keys() {
             (input::FROM, "\"other.out\""),
             (input::EVIDENCE_FROM, "\"other.out\""),
             (input::TARGET, "\"/in\""),
+            (input::ENV, "\"MODEL_TIER\""),
             (input::ACCESS, "\"read\""),
         ],
         &[input::FROM, input::TARGET, input::ACCESS],

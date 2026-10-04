@@ -85,6 +85,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidRouteAttempt(_) => "invalid_route_attempt",
         DefinitionErrorKind::InvalidRouteDetail(_) => "invalid_route_detail",
         DefinitionErrorKind::InvalidRouteRule(_) => "invalid_route_rule",
+        DefinitionErrorKind::ConflictingSummonRouting => "conflicting_summon_routing",
         DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
@@ -483,6 +484,10 @@ mod tests {
                     expected: "",
                 },
                 "unknown_value",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonRouting,
+                "conflicting_summon_routing",
             ),
             (
                 DefinitionErrorKind::ConflictingInputSource,

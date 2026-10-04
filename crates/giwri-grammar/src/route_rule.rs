@@ -81,7 +81,10 @@ impl RouteRules {
         value: &toml::Value,
         location: &str,
     ) -> std::result::Result<Self, DefinitionError> {
-        let value = ValueReader::new(location, value);
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut rules = Vec::new();
         let mut has_fallback = false;
         for entry in value.array()? {

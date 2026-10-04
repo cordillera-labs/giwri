@@ -27,6 +27,8 @@ pub mod ritual {
     pub const DEFAULT_RUNTIME: &str = "default-runtime";
     /// `[ritual].diagnostic_capture` — the Ritual-wide setting.
     pub const DIAGNOSTIC_CAPTURE: &str = "diagnostic_capture";
+    /// `[ritual.argument.<name>]` invocation-value declarations.
+    pub const ARGUMENT: &str = "argument";
     /// `[ritual.runtime.<name>]` — the Runtime namespace.
     pub const RUNTIME: &str = "runtime";
     /// `[ritual.summon.<name>]` — the Summon construct namespace.
@@ -42,6 +44,7 @@ pub mod ritual {
         ENTRIES,
         DEFAULT_RUNTIME,
         DIAGNOSTIC_CAPTURE,
+        ARGUMENT,
         RUNTIME,
         SUMMON,
         EXPANSION,
@@ -124,6 +127,12 @@ pub mod summon {
     pub const POLICY: &str = "policy";
     /// The declared ordering predecessors.
     pub const AFTER: &str = "after";
+    /// A bounded-cycle visit budget source.
+    pub const MAX_VISITS: &str = "max_visits";
+    /// The bounded-cycle carried value declarations.
+    pub const CARRY: &str = "carry";
+    /// Unordered output/disposition routing rules.
+    pub const ROUTE: &str = "route";
 
     /// Every key one Summon admits, including the ones it claims in order to
     /// refuse them with something better than "unknown key".
@@ -143,6 +152,9 @@ pub mod summon {
         SLOTS,
         POLICY,
         AFTER,
+        MAX_VISITS,
+        CARRY,
+        ROUTE,
     ];
 }
 
@@ -165,11 +177,13 @@ pub mod input {
     pub const EVIDENCE_FROM: &str = "evidence-from";
     /// Where the value appears in the consumer's view.
     pub const TARGET: &str = "target";
+    /// Process-environment delivery target for a constrained scalar value.
+    pub const ENV: &str = "env";
     /// How the view exposes it.
     pub const ACCESS: &str = "access";
 
     /// Every key one input entry admits.
-    pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ACCESS];
+    pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ENV, ACCESS];
 }
 
 /// A Summon's `stdin` declaration.
