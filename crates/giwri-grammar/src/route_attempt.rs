@@ -1,0 +1,251 @@
+//! Closed predicates over the governing physical attempt of one activation.
+//!
+//! This is intentionally standalone until the 0.5.1 Ritual cutover. The
+//! predicate carries typed categories, never a diagnostic string.
+
+use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::reader::{Result, ValueReader};
+use giwri_domain::{
+    AttemptKind, PreLaunchReason, SecretUnavailable, SetupStage, SetupStep, UnavailableReason,
+};
+
+/// A route test against one governing `WakingResult.outcome`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteAttempt {
+    Exited(i32),
+    Signalled(i32),
+    TimedOut,
+    NeverLaunched(PreLaunchMatch),
+}
+
+/// Category-only matching is allowed; optional subtype members narrow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreLaunchMatch {
+    SandboxUnavailable(Option<UnavailableReason>),
+    SandboxRefused,
+    SandboxSetupFailed {
+        stage: Option<SetupStage>,
+        step: Option<SetupStep>,
+    },
+    SandboxSpawnFailed,
+    SecretUnavailable(Option<SecretUnavailable>),
+    CaptureUnenforceable,
+}
+
+impl PreLaunchMatch {
+    /// Whether a recorded typed cause satisfies this authored predicate.
+    #[must_use]
+    pub fn matches(self, reason: PreLaunchReason) -> bool {
+        match (self, reason) {
+            (Self::SandboxUnavailable(expected), PreLaunchReason::SandboxUnavailable(actual)) => {
+                expected.is_none_or(|expected| expected == actual)
+            }
+            (Self::SandboxRefused, PreLaunchReason::SandboxRefused)
+            | (Self::SandboxSpawnFailed, PreLaunchReason::SandboxSpawnFailed)
+            | (Self::CaptureUnenforceable, PreLaunchReason::CaptureUnenforceable) => true,
+            (
+                Self::SandboxSetupFailed { stage, step },
+                PreLaunchReason::SandboxSetupFailed {
+                    stage: actual_stage,
+                    step: actual_step,
+                },
+            ) => {
+                stage.is_none_or(|stage| stage == actual_stage)
+                    && step.is_none_or(|step| step == actual_step)
+            }
+            (Self::SecretUnavailable(expected), PreLaunchReason::SecretUnavailable(actual)) => {
+                expected.is_none_or(|expected| expected == actual)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl RouteAttempt {
+    /// Parse an authored `attempt = { ... }` table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown kinds/categories/subtypes, inappropriate members,
+    /// out-of-range numbers, and inconsistent setup stage/step pairs.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        let value = ValueReader::new(location, value);
+        let mut reader = value.table()?;
+        let kind_entry = reader.required("kind")?;
+        let kind = AttemptKind::of_keyword(kind_entry.string()?).ok_or_else(|| {
+            kind_entry.error(DefinitionErrorKind::InvalidRouteAttempt(
+                "kind must be exited, signalled, timed_out, or never_launched".to_owned(),
+            ))
+        })?;
+        let attempt = match kind {
+            AttemptKind::Exited => Self::Exited(narrow(&reader.required("code")?, "exit code")?),
+            AttemptKind::Signalled => {
+                Self::Signalled(narrow(&reader.required("signal")?, "signal")?)
+            }
+            AttemptKind::TimedOut => Self::TimedOut,
+            AttemptKind::NeverLaunched => {
+                let category = reader.required("category")?;
+                match category.string()? {
+                    "sandbox_unavailable" => {
+                        Self::NeverLaunched(PreLaunchMatch::SandboxUnavailable(
+                            reader
+                                .optional("reason")
+                                .map(|value| {
+                                    UnavailableReason::from_keyword(value.string()?).ok_or_else(
+                                        || {
+                                            value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                                "unknown sandbox unavailability reason".to_owned(),
+                                            ))
+                                        },
+                                    )
+                                })
+                                .transpose()?,
+                        ))
+                    }
+                    "sandbox_refused" => Self::NeverLaunched(PreLaunchMatch::SandboxRefused),
+                    "sandbox_setup_failed" => {
+                        let stage = reader
+                            .optional("stage")
+                            .map(|value| {
+                                SetupStage::from_keyword(value.string()?).ok_or_else(|| {
+                                    value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                        "unknown sandbox setup stage".to_owned(),
+                                    ))
+                                })
+                            })
+                            .transpose()?;
+                        let step = reader
+                            .optional("step")
+                            .map(|value| {
+                                SetupStep::from_keyword(value.string()?).ok_or_else(|| {
+                                    value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                        "unknown sandbox setup step".to_owned(),
+                                    ))
+                                })
+                            })
+                            .transpose()?;
+                        if let (Some(stage), Some(step)) = (stage, step) {
+                            let dual_stage =
+                                matches!(step, SetupStep::ProtocolDecode | SetupStep::DeathSignal);
+                            if stage != step.stage() && !dual_stage {
+                                return Err(category.error(
+                                    DefinitionErrorKind::InvalidRouteAttempt(
+                                        "setup stage and step disagree".to_owned(),
+                                    ),
+                                ));
+                            }
+                        }
+                        Self::NeverLaunched(PreLaunchMatch::SandboxSetupFailed { stage, step })
+                    }
+                    "sandbox_spawn_failed" => {
+                        Self::NeverLaunched(PreLaunchMatch::SandboxSpawnFailed)
+                    }
+                    "secret_unresolved" => Self::NeverLaunched(PreLaunchMatch::SecretUnavailable(
+                        reader
+                            .optional("reason")
+                            .map(|value| {
+                                SecretUnavailable::of_keyword(value.string()?).ok_or_else(|| {
+                                    value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                        "unknown secret unavailability reason".to_owned(),
+                                    ))
+                                })
+                            })
+                            .transpose()?,
+                    )),
+                    "capture_unenforceable" => {
+                        Self::NeverLaunched(PreLaunchMatch::CaptureUnenforceable)
+                    }
+                    _ => {
+                        return Err(category.error(DefinitionErrorKind::InvalidRouteAttempt(
+                            "unknown pre-launch cause category".to_owned(),
+                        )));
+                    }
+                }
+            }
+        };
+        reader.finish()?;
+        Ok(attempt)
+    }
+}
+
+fn narrow(value: &ValueReader<'_>, what: &str) -> Result<i32> {
+    i32::try_from(value.integer()?).map_err(|_| {
+        value.error(DefinitionErrorKind::InvalidRouteAttempt(format!(
+            "{what} is outside the i32 range"
+        )))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> std::result::Result<RouteAttempt, DefinitionError> {
+        let table = toml::Value::Table(toml::from_str(text).unwrap());
+        RouteAttempt::from_authored(&table, "ritual.summon.review.route[0].when.attempt")
+    }
+
+    #[test]
+    fn parses_numeric_attempts_and_closed_prelaunch_subtypes() {
+        assert_eq!(
+            parse("kind = 'exited'\ncode = 2").unwrap(),
+            RouteAttempt::Exited(2)
+        );
+        assert_eq!(
+            parse("kind = 'signalled'\nsignal = 9").unwrap(),
+            RouteAttempt::Signalled(9)
+        );
+        assert_eq!(parse("kind = 'timed_out'").unwrap(), RouteAttempt::TimedOut);
+        let broad = parse("kind = 'never_launched'\ncategory = 'sandbox_unavailable'").unwrap();
+        let RouteAttempt::NeverLaunched(broad) = broad else {
+            panic!("expected pre-launch")
+        };
+        assert!(broad.matches(PreLaunchReason::SandboxUnavailable(
+            UnavailableReason::ALL[0]
+        )));
+        assert!(!broad.matches(PreLaunchReason::SandboxRefused));
+        let narrow = parse(
+            "kind = 'never_launched'\ncategory = 'secret_unresolved'\nreason = 'unconfigured'",
+        )
+        .unwrap();
+        assert_eq!(
+            narrow,
+            RouteAttempt::NeverLaunched(PreLaunchMatch::SecretUnavailable(Some(
+                SecretUnavailable::Unconfigured
+            )))
+        );
+        let setup = parse(
+            "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstep = 'pivot-root'",
+        )
+        .unwrap();
+        let RouteAttempt::NeverLaunched(setup) = setup else {
+            panic!("expected pre-launch")
+        };
+        assert!(setup.matches(PreLaunchReason::SandboxSetupFailed {
+            stage: SetupStage::RootConstruction,
+            step: SetupStep::PivotRoot,
+        }));
+        assert!(!setup.matches(PreLaunchReason::SandboxSetupFailed {
+            stage: SetupStage::NamespaceCreation,
+            step: SetupStep::Unshare,
+        }));
+    }
+
+    #[test]
+    fn refuses_mismatched_fields_and_unknown_subtypes() {
+        for text in [
+            "kind = 'exited'\nsignal = 1",
+            "kind = 'timed_out'\ncode = 0",
+            "kind = 'exited'\ncode = 2147483648",
+            "kind = 'never_launched'\ncategory = 'sandbox_refused'\nreason = 'x'",
+            "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'namespace-creation'\nstep = 'pivot-root'",
+            "kind = 'never_launched'\ncategory = 'secret_unresolved'\nreason = 'other'",
+            "kind = 'never_launched'\ncategory = 'other'",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+}

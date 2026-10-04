@@ -71,6 +71,8 @@ pub enum DefinitionErrorKind {
     InvalidRecurrenceAnnotation(String),
     /// A route's value comparison has an invalid operator or literal set.
     InvalidRouteComparison(String),
+    /// A route's physical-attempt predicate has an invalid kind or typed subtype.
+    InvalidRouteAttempt(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     ConflictingInputSource,
@@ -216,6 +218,9 @@ impl fmt::Display for DefinitionErrorKind {
             }
             Self::InvalidRouteComparison(message) => {
                 write!(f, "invalid route comparison: {message}")
+            }
+            Self::InvalidRouteAttempt(message) => {
+                write!(f, "invalid route attempt predicate: {message}")
             }
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {
