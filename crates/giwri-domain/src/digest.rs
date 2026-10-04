@@ -52,6 +52,8 @@ pub enum DigestDomain {
     RouteDecision,
     /// Canonical edge-obligation record bodies authorizing one successor path.
     EdgeObligation,
+    /// Canonical join-decision record bodies for one cohort-scoped AND-join.
+    JoinDecision,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -148,7 +150,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -163,6 +165,7 @@ impl DigestDomain {
         Self::LoopVisit,
         Self::RouteDecision,
         Self::EdgeObligation,
+        Self::JoinDecision,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
@@ -207,6 +210,7 @@ impl DigestDomain {
             Self::LoopVisit => "loop-visit",
             Self::RouteDecision => "route-decision",
             Self::EdgeObligation => "edge-obligation",
+            Self::JoinDecision => "join-decision",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
@@ -257,6 +261,7 @@ impl DigestDomain {
             Self::LoopVisit => "giwri:v1:loop-visit",
             Self::RouteDecision => "giwri:v1:route-decision",
             Self::EdgeObligation => "giwri:v1:edge-obligation",
+            Self::JoinDecision => "giwri:v1:join-decision",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
@@ -625,6 +630,7 @@ mod tests {
             (DigestDomain::LoopVisit, "loop-visit"),
             (DigestDomain::RouteDecision, "route-decision"),
             (DigestDomain::EdgeObligation, "edge-obligation"),
+            (DigestDomain::JoinDecision, "join-decision"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",

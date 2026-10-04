@@ -211,6 +211,7 @@ mod input_resolution;
 mod instance_recovery;
 mod invocation_record;
 mod invocation_values;
+mod join_decision_record;
 mod local_cas_reclamation;
 mod loop_visit_record;
 mod materialization_cache;
@@ -403,6 +404,10 @@ pub use invocation_record::InvocationValuesRecord;
 pub use invocation_values::{
     ArgumentDeclaration, EffectiveInvocationValue, InvocationValueOrigin, InvocationValues,
     InvocationValuesError,
+};
+pub use join_decision_record::{
+    JoinBranchEvidence, JoinDecisionKey, JoinDecisionOutcome, JoinDecisionRecord, JoinPathClosure,
+    JoinRequiredBranch,
 };
 pub use local_cas_reclamation::{
     LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,

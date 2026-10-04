@@ -3,8 +3,9 @@ use crate::record_encoding::{body, body_with_schema, member, timestamp_value};
 use crate::{
     ActivationFate, ActivationRecord, ActivationResolution, CaptureRetention, EdgeObligationOrigin,
     EdgeObligationRecord, EffectiveConfigurationSnapshot, EntrySelectionSource,
-    GraphInstanceSource, RouteDecisionMatch, RouteDecisionRecord, SlotCandidate, SlotObservation,
-    StdioFacts, StdioFragment, StreamFact,
+    GraphInstanceSource, JoinBranchEvidence, JoinDecisionOutcome, JoinDecisionRecord,
+    JoinPathClosure, JoinRequiredBranch, RouteDecisionMatch, RouteDecisionRecord, SlotCandidate,
+    SlotObservation, StdioFacts, StdioFragment, StreamFact,
 };
 use giwri_domain::{
     ActivationId, AuthorityContext, CanonicalJson, CaptureObservationId, ClockQuality,
@@ -155,6 +156,62 @@ fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
         obligation.id(),
         EdgeObligationRecord::DOMAIN,
         &obligation.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn join_decision_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
+        std::path::PathBuf::from("/outside/ritual"),
+    ));
+    let continuation = crate::ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    let closed_path = RecordId::generate(RecordKind::EdgeObligation);
+    let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
+    let mut branches = vec![
+        JoinRequiredBranch::closed(
+            closed_path,
+            "inspect_draft".parse::<Name>().unwrap(),
+            None,
+            JoinPathClosure::RouteDecision {
+                decision: RecordId::generate(RecordKind::RouteDecision),
+            },
+        ),
+        JoinRequiredBranch::blocked(
+            blocked_path,
+            "inspect_revision".parse::<Name>().unwrap(),
+            None,
+            closed_path,
+        ),
+    ];
+    branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+    let blocked_paths = branches
+        .iter()
+        .filter_map(|branch| match branch.evidence() {
+            JoinBranchEvidence::Blocked { .. } => Some(branch.fork_obligation()),
+            _ => None,
+        })
+        .collect();
+    let decision = JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &continuation,
+        "choose".parse::<Name>().unwrap(),
+        RecordId::generate(RecordKind::RouteDecision),
+        None,
+        branches,
+        JoinDecisionOutcome::Skipped { blocked_paths },
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        decision.id(),
+        JoinDecisionRecord::DOMAIN,
+        &decision.to_canonical_bytes(),
     );
 }
 

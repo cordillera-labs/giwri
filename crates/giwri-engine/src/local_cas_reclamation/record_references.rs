@@ -6,9 +6,9 @@ use crate::record_encoding::RecordDecodeError;
 use crate::{
     ActivationResolution, BoundaryFailure, CaptureRecord, EdgeObligationRecord,
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
-    InputConflictFact, InvocationValuesRecord, PublishAttempt, ResolvedInputSet,
-    RouteDecisionRecord, RuntimeResolution, RuntimeResolutionResult, StdioFragment,
-    TerminalDisposition, Waking, WakingResult,
+    InputConflictFact, InvocationValuesRecord, JoinDecisionRecord, PublishAttempt,
+    ResolvedInputSet, RouteDecisionRecord, RuntimeResolution, RuntimeResolutionResult,
+    StdioFragment, TerminalDisposition, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -63,6 +63,7 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::LoopVisit => crate::LoopVisitRecord::DOMAIN,
         RecordKind::RouteDecision => RouteDecisionRecord::DOMAIN,
         RecordKind::EdgeObligation => EdgeObligationRecord::DOMAIN,
+        RecordKind::JoinDecision => JoinDecisionRecord::DOMAIN,
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
@@ -106,6 +107,7 @@ fn decode_typed_body(
         | RecordKind::LoopVisit
         | RecordKind::RouteDecision
         | RecordKind::EdgeObligation
+        | RecordKind::JoinDecision
         | RecordKind::Activation => decode_provenance(kind, bytes),
         RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
@@ -189,6 +191,11 @@ fn decode_provenance(
         RecordKind::EdgeObligation => {
             let body =
                 EdgeObligationRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), body.content_references().collect()))
+        }
+        RecordKind::JoinDecision => {
+            let body =
+                JoinDecisionRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
             Ok((body.id(), body.content_references().collect()))
         }
         RecordKind::ExecutionContinuation => {

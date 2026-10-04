@@ -1495,6 +1495,7 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
             | RecordKind::LoopVisit
             | RecordKind::RouteDecision
             | RecordKind::EdgeObligation
+            | RecordKind::JoinDecision
             | RecordKind::TerminalDisposition
             | RecordKind::Capture
             | RecordKind::PublishAttempt
@@ -1652,7 +1653,7 @@ fn producer_kind_of_keyword(value: &str) -> Option<ProducerKind> {
 mod tests {
     use super::{
         ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-        GraphInstanceRecord, GraphInstanceSource, RecordDecodeError,
+        GraphInstanceRecord, GraphInstanceSource, RecordDecodeError, is_execution_segment_family,
     };
     use crate::record_encoding::member;
     use crate::{
@@ -1672,6 +1673,11 @@ mod tests {
     };
     use std::collections::BTreeSet;
     use std::path::PathBuf;
+
+    #[test]
+    fn join_decision_is_a_resumable_execution_segment_family() {
+        assert!(is_execution_segment_family(RecordKind::JoinDecision));
+    }
 
     fn graph(body: &str) -> ValidatedRitual {
         let document = format!("giwri_schema = \"0.5.1\"\n{body}");

@@ -84,6 +84,8 @@ pub enum RecordKind {
     RouteDecision,
     /// One admitted control edge and its exact successor path.
     EdgeObligation,
+    /// One durable AND-join decision scoped to a fork cohort and visit.
+    JoinDecision,
     ExecutionContinuation,
     Activation,
     ResolvedInputSet,
@@ -122,7 +124,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -134,6 +136,7 @@ impl RecordKind {
         Self::LoopVisit,
         Self::RouteDecision,
         Self::EdgeObligation,
+        Self::JoinDecision,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::ResolvedInputSet,
@@ -171,6 +174,7 @@ impl RecordKind {
             Self::LoopVisit => "loop_visit",
             Self::RouteDecision => "route_decision",
             Self::EdgeObligation => "edge_obligation",
+            Self::JoinDecision => "join_decision",
             Self::ExecutionContinuation => "execution_continuation",
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
@@ -317,6 +321,7 @@ mod tests {
             (RecordKind::LoopVisit, "loop_visit"),
             (RecordKind::RouteDecision, "route_decision"),
             (RecordKind::EdgeObligation, "edge_obligation"),
+            (RecordKind::JoinDecision, "join_decision"),
             (RecordKind::ExecutionContinuation, "execution_continuation"),
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),

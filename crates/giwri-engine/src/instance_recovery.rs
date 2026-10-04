@@ -112,6 +112,7 @@ use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, 
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::input_resolution::ResolvedInputSet;
 use crate::invocation_record::InvocationValuesRecord;
+use crate::join_decision_record::{JoinDecisionOutcome, JoinDecisionRecord};
 use crate::provenance::{
     ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
     GraphInstanceRecord, is_execution_segment_family,
@@ -1415,6 +1416,25 @@ impl BranchOwnership {
                     OwnerFact {
                         owner: Some(value.continuation()),
                         activation: None,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::JoinDecision => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        JoinDecisionRecord::decode,
+                        JoinDecisionRecord::id,
+                    )?;
+                    let activation = match value.outcome() {
+                        JoinDecisionOutcome::Eligible { activation } => Some(*activation),
+                        JoinDecisionOutcome::Skipped { .. } => None,
+                    };
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation,
                         legacy_root_owner: false,
                         joined_record: None,
                         other_joined_record: None,
