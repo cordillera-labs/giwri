@@ -223,9 +223,10 @@ fn check_structured_joins(
                 {
                     Some(reference.producer.clone())
                 }
-                InputValueSource::Semantic(ValueSource::Invocation(_) | ValueSource::Visit(_))
+                InputValueSource::Semantic(
+                    ValueSource::Invocation(_) | ValueSource::Visit(_) | ValueSource::Resolution(_),
+                )
                 | InputValueSource::Evidence(_) => None,
-                InputValueSource::Semantic(ValueSource::Resolution(_)) => None,
             })
             .collect::<BTreeSet<_>>();
         if let Some(stdin) = &summon.typed_stdin
