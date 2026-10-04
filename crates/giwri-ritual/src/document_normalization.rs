@@ -88,7 +88,12 @@
 //! than given an invented spelling; integers outside ±(2^53 − 1) and non-finite
 //! floats are refused for the reasons RFC 8785 gives.
 
+use crate::declaration_normalization::{
+    normalized_argument_definitions_record, normalized_carry_declarations_record,
+    normalized_max_visits_record, normalized_typed_inputs_record, normalized_typed_stdin_record,
+};
 use crate::record_members;
+use crate::route_normalization::normalized_route_rules_record;
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
 use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
@@ -191,18 +196,29 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
             CanonicalJson::string(default_runtime.as_str()),
         ));
     }
+    if !ritual.arguments.is_empty() {
+        members.push(member(
+            "argument",
+            normalized_argument_definitions_record(&ritual.arguments),
+        ));
+    }
     push_keyed_constructs(
         &mut members,
         record_members::RUNTIME,
         &ritual.runtimes,
         runtime_definition_record,
     );
-    push_keyed_constructs(
-        &mut members,
-        record_members::SUMMON,
-        &ritual.summons,
-        summon_record,
-    );
+    if !ritual.summons.is_empty() {
+        let summons = ritual
+            .summons
+            .iter()
+            .map(|(name, summon)| member(name.as_str(), summon_record(summon)))
+            .collect();
+        members.push(member(
+            record_members::SUMMON,
+            CanonicalJson::object_of_distinct_members(summons),
+        ));
+    }
     push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
         expansion_record(expansion, PathSpelling::Authored)
     });
@@ -412,6 +428,14 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     if let Some(stdin) = &summon.stdin {
         members.push(member("stdin", stdin_record(stdin)));
     }
+    // Producer-slot stdin is already stated by the established `stdin`
+    // record. The typed member adds the invocation/visit forms that have no
+    // legacy projection, leaving existing 0.5.0 bytes intact.
+    if summon.stdin.is_none() {
+        if let Some(stdin) = &summon.typed_stdin {
+            members.push(member("typed_stdin", normalized_typed_stdin_record(stdin)));
+        }
+    }
     if let Some(capture) = summon.diagnostic_capture {
         members.push(member(
             "diagnostic_capture",
@@ -427,6 +451,18 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
         .map(|input| input_record(input, PathSpelling::Authored))
         .collect();
     push_unless_empty(&mut members, "input", canonical_set(inputs));
+    let typed_only_inputs = summon
+        .typed_inputs
+        .iter()
+        .filter(|input| !has_legacy_input_projection(input))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !typed_only_inputs.is_empty() {
+        members.push(member(
+            "typed_input",
+            normalized_typed_inputs_record(&typed_only_inputs),
+        ));
+    }
 
     let bindings = summon
         .bindings
@@ -442,9 +478,43 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     if let Some(policy) = &summon.policy {
         members.push(member("policy", policy_record(policy)));
     }
+    if let Some(route) = &summon.route {
+        // Route thresholds are parsed from the authored surface, which bounds
+        // them to exact canonical integers before they reach this record.
+        let route_record = normalized_route_rules_record(route)
+            .expect("parsed route thresholds are canonicalizable");
+        members.push(member("route", route_record));
+    }
+    if let Some(max_visits) = &summon.max_visits {
+        members.push(member(
+            "max_visits",
+            normalized_max_visits_record(max_visits),
+        ));
+    }
+    if !summon.carry.is_empty() {
+        members.push(member(
+            "carry",
+            normalized_carry_declarations_record(&summon.carry),
+        ));
+    }
     push_unless_empty(&mut members, "after", canonical_set(names(&summon.after)));
 
     CanonicalJson::object_of_distinct_members(members)
+}
+
+/// Whether the established consumer-input record already carries every
+/// semantic fact from this typed input. Legacy materialized producer inputs
+/// (including evidence inputs) are recorded there with their authored target;
+/// invocation, visit, and environment declarations need their typed record.
+fn has_legacy_input_projection(input: &giwri_grammar::TypedInput) -> bool {
+    matches!(
+        (&input.source, &input.delivery),
+        (
+            giwri_grammar::InputValueSource::Semantic(giwri_grammar::ValueSource::Resolution(_))
+                | giwri_grammar::InputValueSource::Evidence(_),
+            giwri_grammar::InputDelivery::Materialized { .. }
+        )
+    )
 }
 
 pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> CanonicalJson {

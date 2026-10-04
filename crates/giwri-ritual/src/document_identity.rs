@@ -309,6 +309,64 @@ mod tests {
         );
     }
 
+    const DECLARATIONS: &str = concat!(
+        "giwri_schema = \"0.5.0\"\n",
+        "[ritual]\nname = \"recurrence\"\nentries = [\"review\"]\n",
+        "default-runtime = \"local\"\n",
+        "[ritual.runtime.local]\n",
+        "[ritual.argument.rounds]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 1, max = 8 }\ndefault = 3\n",
+        "[ritual.argument.seed]\nkind = \"json\"\nshape = { type = \"string\", max_bytes = 32 }\n",
+        "[ritual.summon.review]\ncommand = [\"true\"]\n",
+        "max_visits = { from = \"invocation.rounds\" }\n",
+        "carry.plan = { kind = \"tree\", first = \"invocation.seed\", next = \"fold.plan\" }\n",
+        "input = [\n",
+        " { from = \"invocation.seed\", env = \"SEED\" },\n",
+        " { from = \"visit.number\", env = \"ROUND\" },\n",
+        "]\nstdin = { from = \"visit.plan\" }\n",
+        "slots.result = { path = \"/out/result\", kind = \"json\" }\n",
+        "route = [\n",
+        " { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },\n",
+        " { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },\n",
+        "]\n",
+    );
+
+    #[test]
+    fn typed_declarations_and_recurrence_controls_contribute_to_definition_identity() {
+        let baseline = identity(DECLARATIONS).normalized_definition();
+        for edited in [
+            DECLARATIONS.replace("default = 3", "default = 4"),
+            DECLARATIONS.replace("env = \"SEED\"", "env = \"PLAN\""),
+            DECLARATIONS.replace(
+                "stdin = { from = \"visit.plan\" }",
+                "stdin = { from = \"invocation.seed\" }",
+            ),
+            DECLARATIONS.replace("path = \"/out/result\"", "path = \"/out/other\""),
+            DECLARATIONS.replace("eq = \"revise\"", "eq = \"retry\""),
+            DECLARATIONS.replace("invocation.rounds", "invocation.seed"),
+            DECLARATIONS.replace("next = \"fold.plan\"", "next = \"fold.other\""),
+        ] {
+            assert_ne!(baseline, identity(&edited).normalized_definition());
+        }
+    }
+
+    #[test]
+    fn typed_input_and_route_order_do_not_change_definition_identity() {
+        let reordered = DECLARATIONS
+            .replace(
+                " { from = \"invocation.seed\", env = \"SEED\" },\n { from = \"visit.number\", env = \"ROUND\" },",
+                " { from = \"visit.number\", env = \"ROUND\" },\n { from = \"invocation.seed\", env = \"SEED\" },",
+            )
+            .replace(
+                " { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },\n { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },",
+                " { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },\n { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },",
+            );
+        assert_eq!(
+            identity(DECLARATIONS).normalized_definition(),
+            identity(&reordered).normalized_definition()
+        );
+    }
+
     /// DB-INV-04: the fault overlay carries its own lineage, and an unfaulted
     /// Ritual has no identity in that domain at all.
     #[test]
