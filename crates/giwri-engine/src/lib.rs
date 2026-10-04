@@ -237,6 +237,7 @@ mod semantic_delivery;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
+mod typed_input_delivery;
 mod view_assembly;
 
 // The Waking lifecycle composes a sandbox, and `giwri-sandbox` provides a
@@ -508,6 +509,10 @@ pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
     EvidenceShape, PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification,
     TerminalEvidence, classify,
+};
+pub use typed_input_delivery::{
+    PreparedTypedInputs, TypedDeliveryEncoding, TypedDeliveryProvenance, TypedDeliveryTarget,
+    TypedInputDeliveryError, VerifiedTypedValue, VerifiedTypedValueKind, prepare_typed_inputs,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
