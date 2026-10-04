@@ -82,6 +82,43 @@ input = [
 ]
 "#;
 
+const STRUCTURED_JOIN_ROUTE: &str = r#"
+giwri_schema = "0.5.1"
+
+[ritual]
+name = "structured-join"
+entries = ["fork"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.summon.fork]
+command = ["true"]
+binding = [{ kind = "create", path = "/out" }]
+slots.choice = { path = "/out/choice", kind = "json", shape = { type = "enum", values = ["go"] } }
+route = [{ when = { output = "choice", eq = "go" }, to = ["left", "right"] }]
+
+[ritual.summon.left]
+command = ["true"]
+input = [{ from = "fork.choice", target = "/in/choice", access = "read" }]
+binding = [{ kind = "create", path = "/out" }]
+slots.result = { path = "/out/result", kind = "file" }
+
+[ritual.summon.right]
+command = ["true"]
+input = [{ from = "fork.choice", target = "/in/choice", access = "read" }]
+binding = [{ kind = "create", path = "/out" }]
+slots.result = { path = "/out/result", kind = "file" }
+
+[ritual.summon.join]
+command = ["true"]
+input = [
+  { from = "left.result", target = "/in/left", access = "read" },
+  { from = "right.result", target = "/in/right", access = "read" },
+]
+binding = [{ kind = "create", path = "/out" }]
+"#;
+
 fn name(value: &str) -> Name {
     Name::new(value).expect("fixture name is valid")
 }
@@ -152,6 +189,159 @@ fn route_target_must_match_an_existing_derived_edge() {
         error.kind(),
         GraphErrorKind::RouteTargetHasNoDerivedEdge { source, target }
             if source == &name("decide") && target == &name("review")
+    ));
+}
+
+#[test]
+fn one_typed_route_target_set_proves_a_structured_join() {
+    let graph = parse(STRUCTURED_JOIN_ROUTE).expect("one decision selects both join branches");
+    assert!(
+        graph
+            .edges()
+            .iter()
+            .any(|edge| { edge.producer == name("left") && edge.consumer == name("join") })
+    );
+    assert!(
+        graph
+            .edges()
+            .iter()
+            .any(|edge| { edge.producer == name("right") && edge.consumer == name("join") })
+    );
+}
+
+#[test]
+fn unique_linear_branch_paths_prove_a_structured_join() {
+    let chained = STRUCTURED_JOIN_ROUTE
+        .replace("from = \"left.result\"", "from = \"left_done.result\"")
+        .replace("from = \"right.result\"", "from = \"right_done.result\"")
+        .replace(
+            "[ritual.summon.join]",
+            concat!(
+                "[ritual.summon.left_done]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"left.result\", target = \"/in/result\", access = \"read\" }]\n",
+                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+                "[ritual.summon.right_done]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"right.result\", target = \"/in/result\", access = \"read\" }]\n",
+                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+                "[ritual.summon.join]"
+            ),
+        );
+    parse(&chained).expect("each selected branch has one linear path to the join");
+}
+
+#[test]
+fn separate_route_rules_cannot_prove_alternative_subset_reconvergence() {
+    let split = STRUCTURED_JOIN_ROUTE
+        .replace("values = [\"go\"]", "values = [\"left\", \"right\"]")
+        .replace(
+            "route = [{ when = { output = \"choice\", eq = \"go\" }, to = [\"left\", \"right\"] }]",
+            concat!(
+                "route = [\n",
+                "  { when = { output = \"choice\", eq = \"left\" }, to = [\"left\"] },\n",
+                "  { when = { output = \"choice\", eq = \"right\" }, to = [\"right\"] },\n",
+                "]"
+            ),
+        );
+    let error =
+        parse(&split).expect_err("separate predicates do not establish a shared fork cohort");
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidTypedControl { reason }
+            if reason.contains("structured fork")
+    ));
+}
+
+#[test]
+fn a_route_fork_cannot_pair_outputs_across_cycle_visit_scope() {
+    let crossed_scope = BOUNDED_ROUTE
+        .replace(
+            "eq = \"done\" }, to = [\"report\"]",
+            "eq = \"done\" }, to = [\"left\", \"right\"]",
+        )
+        .replace(
+            "[ritual.summon.report]\ncommand = [\"true\"]\ninput = [\n  { from = \"visit.plan\", target = \"/in/plan\", access = \"read\" },\n  { from = \"decide.assessment\", target = \"/in/assessment\", access = \"read\" },\n]\n",
+            concat!(
+                "[ritual.summon.left]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"decide.assessment\", target = \"/in/assessment\", access = \"read\" }]\n",
+                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+                "[ritual.summon.right]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"decide.assessment\", target = \"/in/assessment\", access = \"read\" }]\n",
+                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+                "[ritual.summon.report]\n",
+                "command = [\"true\"]\n",
+                "input = [\n",
+                "  { from = \"left.result\", target = \"/in/left\", access = \"read\" },\n",
+                "  { from = \"right.result\", target = \"/in/right\", access = \"read\" },\n",
+                "]\n"
+            ),
+        );
+    let error = parse(&crossed_scope)
+        .expect_err("one visit's fork cannot be statically paired with an outside-cycle join");
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidTypedControl { reason }
+            if reason.contains("structured fork") && reason.contains("cross-visit")
+    ));
+}
+
+#[test]
+fn unrelated_legacy_fan_in_stays_outside_typed_route_validation() {
+    let mixed = STRUCTURED_JOIN_ROUTE.replace(
+        "entries = [\"fork\"]",
+        "entries = [\"fork\", \"legacy_start\"]",
+    ) + concat!(
+        "\n[ritual.summon.legacy_start]\n",
+        "command = [\"true\"]\n",
+        "policy.resolved = [\"legacy_left\", \"legacy_right\"]\n\n",
+        "[ritual.summon.legacy_left]\n",
+        "command = [\"true\"]\n",
+        "slots.result = { path = \"/legacy-left\", kind = \"file\" }\n\n",
+        "[ritual.summon.legacy_right]\n",
+        "command = [\"true\"]\n",
+        "slots.result = { path = \"/legacy-right\", kind = \"file\" }\n\n",
+        "[ritual.summon.legacy_join]\n",
+        "command = [\"true\"]\n",
+        "input = [\n",
+        "  { from = \"legacy_left.result\", target = \"/in/left\", access = \"read\" },\n",
+        "  { from = \"legacy_right.result\", target = \"/in/right\", access = \"read\" },\n",
+        "]\n"
+    );
+    parse(&mixed).expect("an unrelated legacy fan-in is not part of the typed-route slice");
+}
+
+#[test]
+fn a_nested_fork_before_the_join_is_rejected() {
+    let nested = STRUCTURED_JOIN_ROUTE
+        .replace(
+            "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n[ritual.summon.right]",
+            concat!(
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n",
+                "policy.resolved = [\"join\", \"left_side\"]\n\n",
+                "[ritual.summon.right]"
+            ),
+        )
+        .replace(
+            "[ritual.summon.join]",
+            concat!(
+                "[ritual.summon.left_side]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"left.result\", target = \"/in/result\", access = \"read\" }]\n",
+                "\n[ritual.summon.join]"
+            ),
+        );
+    let error = parse(&nested).expect_err("a branch may not fork again before its join edge");
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidTypedControl { reason }
+            if reason.contains("structured fork")
     ));
 }
 

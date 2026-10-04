@@ -10,7 +10,7 @@ use giwri_grammar::{
     ClassifiedTest, InputDelivery, InputValueSource, JsonShape, Name, Ritual, RouteComparison,
     RouteWhen, SlotKind, SlotRef, ValueContract, ValueSource, VisitValue,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, GraphError>;
 
@@ -169,7 +169,271 @@ pub(super) fn check_typed_control_references(
         check_typed_stdin(ritual, consumer, summon, cycle, edges)?;
         check_route_predicates(ritual, consumer, summon, cycle, edges)?;
     }
+    check_structured_joins(ritual, cycle, edges)?;
     Ok(())
+}
+
+/// Proves that required multi-predecessor inputs are supplied by branches
+/// selected together at one route decision. Each selected branch must then
+/// have a single, non-branching path to exactly one of the consumer's required
+/// producers. This deliberately rejects predicate correlation across route
+/// rules: only one rule's target set (or one legacy disposition target set)
+/// is evidence that branches share a cohort.
+fn check_structured_joins(
+    ritual: &Ritual,
+    cycle: Option<&InferredCycle>,
+    edges: &[DerivedEdge],
+) -> Result<()> {
+    let mut outgoing: BTreeMap<Name, BTreeSet<Name>> = BTreeMap::new();
+    let mut incoming: BTreeMap<Name, BTreeSet<Name>> = BTreeMap::new();
+    for edge in edges {
+        if !ritual.summons.contains_key(&edge.producer)
+            || !ritual.summons.contains_key(&edge.consumer)
+            || cycle.is_some_and(|cycle| {
+                edge.producer == cycle.back_edge.0 && edge.consumer == cycle.back_edge.1
+            })
+        {
+            continue;
+        }
+        outgoing
+            .entry(edge.producer.clone())
+            .or_default()
+            .insert(edge.consumer.clone());
+        incoming
+            .entry(edge.consumer.clone())
+            .or_default()
+            .insert(edge.producer.clone());
+    }
+    let cycle_members = cycle.map(|cycle| &cycle.members);
+    let typed_route_targets = ritual
+        .summons
+        .values()
+        .filter_map(|summon| summon.route.as_ref())
+        .flat_map(|route| route.0.iter())
+        .flat_map(|rule| rule.targets.iter().cloned())
+        .collect::<BTreeSet<_>>();
+
+    for (consumer, summon) in &ritual.summons {
+        let mut required = summon
+            .typed_inputs
+            .iter()
+            .filter_map(|input| match &input.source {
+                InputValueSource::Semantic(ValueSource::Resolution(reference))
+                    if !reference.producer.is_reserved_producer() =>
+                {
+                    Some(reference.producer.clone())
+                }
+                InputValueSource::Semantic(ValueSource::Invocation(_) | ValueSource::Visit(_))
+                | InputValueSource::Evidence(_) => None,
+                InputValueSource::Semantic(ValueSource::Resolution(_)) => None,
+            })
+            .collect::<BTreeSet<_>>();
+        if let Some(stdin) = &summon.typed_stdin
+            && let ValueSource::Resolution(reference) = &stdin.source
+            && !reference.producer.is_reserved_producer()
+        {
+            required.insert(reference.producer.clone());
+        }
+        if required.len() < 2 {
+            continue;
+        }
+        // A legacy fan-in elsewhere in a mixed Ritual retains its established
+        // semantics. Apply this first-slice restriction when at least one
+        // required predecessor is downstream of an authored typed-route edge.
+        if !required.iter().any(|predecessor| {
+            typed_route_targets
+                .iter()
+                .any(|target| is_reachable(target, predecessor, &outgoing))
+        }) {
+            continue;
+        }
+
+        let join_is_in_cycle = cycle_members.is_some_and(|members| members.contains(consumer));
+        let same_visit_scope = required.iter().all(|predecessor| {
+            cycle_members.is_some_and(|members| members.contains(predecessor)) == join_is_in_cycle
+        });
+        let is_structured = same_visit_scope
+            && ritual.summons.keys().any(|fork| {
+                cycle_members.is_some_and(|members| members.contains(fork)) == join_is_in_cycle
+                    && co_selected_target_sets(ritual, fork, edges)
+                        .into_iter()
+                        .any(|targets| {
+                            proves_join_branches(
+                                fork,
+                                &targets,
+                                &required,
+                                &outgoing,
+                                &incoming,
+                                cycle_members,
+                                join_is_in_cycle,
+                            )
+                        })
+            });
+        if !is_structured {
+            return Err(typed_control_error(
+                format!("ritual.summon.{consumer}.input"),
+                "required inputs from multiple Summons need one statically proven structured fork: a single route decision must select every branch together, with one unique path per branch to this join; alternative-subset, nested-fork, and cross-cohort or cross-visit pairings are not supported",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_reachable(start: &Name, goal: &Name, outgoing: &BTreeMap<Name, BTreeSet<Name>>) -> bool {
+    let mut pending = vec![start.clone()];
+    let mut seen = BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        if &current == goal {
+            return true;
+        }
+        pending.extend(outgoing.get(&current).into_iter().flatten().cloned());
+    }
+    false
+}
+
+/// The independently selectable target sets of one producer's terminal
+/// decision. Typed route rules are intentionally kept separate; the union of
+/// overlapping rules is not a statically guaranteed target set. Legacy
+/// disposition lists and the derived default are each one guaranteed set.
+fn co_selected_target_sets(
+    ritual: &Ritual,
+    source: &Name,
+    edges: &[DerivedEdge],
+) -> Vec<BTreeSet<Name>> {
+    let summon = &ritual.summons[source];
+    if let Some(route) = &summon.route {
+        return route
+            .0
+            .iter()
+            .map(|rule| rule.targets.iter().cloned().collect())
+            .filter(|targets: &BTreeSet<Name>| !targets.is_empty())
+            .collect();
+    }
+    if let Some(policy) = &summon.policy {
+        return policy
+            .successors
+            .values()
+            .map(|targets| targets.iter().cloned().collect())
+            .filter(|targets: &BTreeSet<Name>| !targets.is_empty())
+            .collect();
+    }
+    let defaults = edges
+        .iter()
+        .filter(|edge| &edge.producer == source && ritual.summons.contains_key(&edge.consumer))
+        .map(|edge| edge.consumer.clone())
+        .collect::<BTreeSet<_>>();
+    (!defaults.is_empty())
+        .then_some(defaults)
+        .into_iter()
+        .collect()
+}
+
+fn proves_join_branches(
+    fork: &Name,
+    targets: &BTreeSet<Name>,
+    required: &BTreeSet<Name>,
+    outgoing: &BTreeMap<Name, BTreeSet<Name>>,
+    incoming: &BTreeMap<Name, BTreeSet<Name>>,
+    cycle_members: Option<&BTreeSet<Name>>,
+    expected_cycle_membership: bool,
+) -> bool {
+    let mut target_destinations: BTreeMap<&Name, Vec<&Name>> = BTreeMap::new();
+    for target in targets {
+        for predecessor in required {
+            if has_unique_linear_path(
+                fork,
+                target,
+                predecessor,
+                outgoing,
+                incoming,
+                cycle_members,
+                expected_cycle_membership,
+            ) {
+                target_destinations
+                    .entry(target)
+                    .or_default()
+                    .push(predecessor);
+            }
+        }
+    }
+
+    // One fork-selected obligation cannot stand in for two required branches,
+    // and two selected obligations cannot ambiguously claim the same join edge.
+    if target_destinations
+        .values()
+        .any(|destinations| destinations.len() > 1)
+    {
+        return false;
+    }
+    required.iter().all(|predecessor| {
+        target_destinations
+            .values()
+            .filter(|destinations| destinations.contains(&predecessor))
+            .count()
+            == 1
+    })
+}
+
+/// A path is accepted only when every node after the fork target has exactly
+/// one predecessor and one successor through the corresponding join producer.
+/// That excludes nested forks and reconvergence before the consumer.
+fn has_unique_linear_path(
+    fork: &Name,
+    start: &Name,
+    goal: &Name,
+    outgoing: &BTreeMap<Name, BTreeSet<Name>>,
+    incoming: &BTreeMap<Name, BTreeSet<Name>>,
+    cycle_members: Option<&BTreeSet<Name>>,
+    expected_cycle_membership: bool,
+) -> bool {
+    let in_cycle = |name: &Name| cycle_members.is_some_and(|members| members.contains(name));
+    if in_cycle(fork) != expected_cycle_membership
+        || in_cycle(start) != expected_cycle_membership
+        || in_cycle(goal) != expected_cycle_membership
+    {
+        return false;
+    }
+    if incoming
+        .get(start)
+        .is_none_or(|parents| parents != &BTreeSet::from([fork.clone()]))
+    {
+        return false;
+    }
+
+    let mut current = start;
+    let mut seen = BTreeSet::new();
+    loop {
+        if !seen.insert(current.clone()) {
+            return false;
+        }
+        if current == goal {
+            return outgoing
+                .get(current)
+                .is_none_or(|children| children.len() == 1);
+        }
+        let Some(children) = outgoing.get(current) else {
+            return false;
+        };
+        if children.len() != 1 {
+            return false;
+        }
+        let Some(next) = children.iter().next() else {
+            return false;
+        };
+        if in_cycle(next) != expected_cycle_membership {
+            return false;
+        }
+        if incoming
+            .get(next)
+            .is_none_or(|parents| parents != &BTreeSet::from([current.clone()]))
+        {
+            return false;
+        }
+        current = next;
+    }
 }
 
 fn check_cycle_carry_contracts(
