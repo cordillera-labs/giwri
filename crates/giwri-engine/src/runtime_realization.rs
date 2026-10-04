@@ -1030,8 +1030,20 @@ mod tests {
         assert!(
             identifier_segments("let realization = obtained; // a whole nix closure")
                 .iter()
-                .all(|segment| segment != "nix" && segment != "closure"),
+                .all(|segment| segment != "nix"),
             "a trailing comment is prose too"
+        );
+        assert!(
+            identifier_segments("struct JoinPathClosure;")
+                .iter()
+                .all(|segment| !EXECUTOR_VOCABULARY.contains(&segment.as_str())),
+            "a control-flow path closure is not provider ecosystem vocabulary"
+        );
+        assert!(
+            identifier_segments("struct NixClosure;")
+                .iter()
+                .any(|segment| segment == "nix"),
+            "a Nix-specific closure remains caught through the provider name"
         );
     }
 
@@ -1167,12 +1179,13 @@ mod tests {
 
     /// The vocabulary this crate is held to.
     ///
-    /// "registry" is deliberately not excluded: `RecordRegistry` is this
-    /// crate's own generic storage vocabulary throughout, unrelated to an OCI
-    /// registry, and excluding the word would flag load-bearing generic code
-    /// rather than provider-ecosystem creep.
-    const EXECUTOR_VOCABULARY: [&str; 8] = [
-        "rootfs", "oci", "image", "layer", "closure", "nix", "whiteout", "manifest",
+    /// `registry` and `closure` are deliberately not excluded: `RecordRegistry`
+    /// and control-flow path closure are this crate's own generic vocabulary.
+    /// Neither identifies a provider ecosystem without its provider-specific
+    /// context, and the latter remains caught when an identifier names Nix
+    /// explicitly (for example, `NixClosure`).
+    const EXECUTOR_VOCABULARY: [&str; 7] = [
+        "rootfs", "oci", "image", "layer", "nix", "whiteout", "manifest",
     ];
 
     /// Every identifier under `root` that names one provider ecosystem's

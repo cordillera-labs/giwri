@@ -285,7 +285,7 @@ fn unsupported_execution_semantics_are_refused_before_any_decider_hook() {
 }
 
 #[test]
-fn invocation_typed_environment_is_supported_and_invocation_stdin_fails_before_admission() {
+fn invocation_typed_environment_is_supported_and_invocation_stdin_fails_static_validation() {
     let typed_env = graph(concat!(
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"typed-env\"\nentries = [\"build\"]\n\n",
@@ -298,30 +298,32 @@ fn invocation_typed_environment_is_supported_and_invocation_stdin_fails_before_a
         unsupported_execution(&typed_env, &BTreeSet::from([name("build")])),
         None
     );
-
-    let invocation_stdin = graph(concat!(
-        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
-        "name = \"typed-stdin\"\nentries = [\"build\"]\n\n",
-        "[ritual.argument.prompt]\nkind = \"json\"\ndefault = \"hello\"\n\n",
-        "[ritual.summon.build]\ncommand = [\"make\"]\n",
-        "stdin = { from = \"invocation.prompt\" }\n",
-    ));
-    let expected = UnsupportedExecution::TypedStdin(name("build"));
-    assert_eq!(
-        unsupported_execution(&invocation_stdin, &BTreeSet::from([name("build")])),
-        Some(expected.clone())
-    );
     let mut decider = Tabulated::default();
-    assert!(matches!(
-        traverse(
-            &invocation_stdin,
-            &BTreeSet::from([name("build")]),
-            &mut decider
-        ),
-        Err(TraversalError::UnsupportedExecution(actual)) if actual == expected
-    ));
-    assert!(decider.lifecycle.is_empty());
-    assert!(decider.contexts.is_empty());
+    assert!(traverse(&typed_env, &BTreeSet::from([name("build")]), &mut decider).is_ok());
+    assert_eq!(decider.decided, ["build"]);
+
+    let stdin_document = format!(
+        "giwri_schema = \"0.5.1\"\n\n{}",
+        concat!(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"typed-stdin\"\nentries = [\"build\"]\n\n",
+            "[ritual.argument.prompt]\nkind = \"json\"\ndefault = \"hello\"\n\n",
+            "[ritual.summon.build]\ncommand = [\"make\"]\n",
+            "stdin = { from = \"invocation.prompt\" }\n",
+        )
+    );
+    let error = ValidatedRitual::validate(
+        RitualDocument::parse(&stdin_document)
+            .expect("the authored document parses before semantic validation")
+            .ritual,
+    )
+    .expect_err("invocation JSON cannot satisfy immutable-file stdin");
+    assert!(
+        error
+            .to_string()
+            .contains("stdin requires a value statically proven to be one immutable file"),
+        "{error}"
+    );
 }
 
 #[test]
